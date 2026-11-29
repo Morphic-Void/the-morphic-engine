@@ -34,6 +34,12 @@ Fixture-role builds reuse the same library. Host-private module,
 filesystem-image and thread owners are explicit Host/test sources. The library
 owns the shared imports across both architectures and all three configurations.
 
+Rendering and MorphicTests also reference `BasisUniversal.lib`. Its encoder,
+transcoder and Zstd sources compile once per architecture/configuration rather
+than once in each consumer. The library and both consumers import the same Basis
+feature settings and disable exceptions consistently. Their engine adapters and
+linked runtime state remain local to each binary.
+
 The solution platform named `x86` maps to project platform `Win32`, so its test
 executable is loaded from `build/bin/Win32/<configuration>`. The x64 jobs use
 `build/bin/x64/<configuration>`. Tests run from the repository root and write

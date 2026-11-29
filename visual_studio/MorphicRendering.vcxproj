@@ -47,6 +47,7 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <Import Project="MorphicEngineSettings.props" />
+  <Import Project="BasisUniversalSettings.props" />
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <OutDir>$(SolutionDir)build\bin\$(Platform)\$(Configuration)\</OutDir>
@@ -56,12 +57,9 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
-      <!-- Upstream basisu_transcoder_internal.h contains a Windows-1252 en dash in a comment. -->
-      <DisableSpecificWarnings>4828;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\rendering;$(ProjectDir)..\external\basis_universal;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>BASISU_SUPPORT_SSE=0;BASISU_SUPPORT_OPENCL=0;BASISD_SUPPORT_KTX2_ZSTD=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\rendering;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <ExceptionHandling>false</ExceptionHandling>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -109,38 +107,6 @@
     <ClCompile Include="..\rendering\runtime\shader_compiler.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir)..\build\dependencies\dxc\inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
-    <ClCompile Include="..\external\basis_universal\encoder\3rdparty\android_astc_decomp.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_hdr_6x6_enc.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_hdr_common.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_ldr_common.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_ldr_encode.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_xbc7_encode.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_ldr_fencode.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_tinyexr.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_uastc_hdr_4x4_enc.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_backend.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_basis_file.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc7enc.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_comp.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc15_spmd.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc15_spmd_sse.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_enc.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_etc.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_frontend.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_gpu_texture.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_kernels_sse.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_opencl.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_pvrtc1_4.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_resampler.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_resample_filters.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_ssim.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_uastc_enc.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc7e_scalar.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\basisu_dds_export.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\jpgd.cpp" />
-    <ClCompile Include="..\external\basis_universal\encoder\pvpngreader.cpp" />
-    <ClCompile Include="..\external\basis_universal\transcoder\basisu_transcoder.cpp" />
-    <ClCompile Include="..\external\basis_universal\zstd\zstd.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\rendering\module\types\erased_owner_payloads.def" />
@@ -159,6 +125,11 @@
     <ClInclude Include="..\rendering\runtime\texture_jobs.hpp" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="BasisUniversal.vcxproj">
+      <Project>{76F876E1-F81D-477E-8157-E11BBB48D032}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <GlobalPropertiesToRemove>FixtureRole</GlobalPropertiesToRemove>
+    </ProjectReference>
     <ProjectReference Include="MorphicCore.vcxproj">
       <Project>{753693E2-E2F8-4B3F-A601-BA6F16D453B1}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

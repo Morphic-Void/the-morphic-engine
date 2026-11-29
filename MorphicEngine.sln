@@ -24,6 +24,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MorphicTests", "visual_stud
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MorphicCore", "visual_studio\MorphicCore.vcxproj", "{753693E2-E2F8-4B3F-A601-BA6F16D453B1}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "BasisUniversal", "visual_studio\BasisUniversal.vcxproj", "{76F876E1-F81D-477E-8157-E11BBB48D032}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MorphicFoundation", "visual_studio\MorphicFoundation.vcxitems", "{A250136D-15BB-4A6C-A3BB-29C92A92E205}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MorphicFramework", "visual_studio\MorphicFramework.vcxitems", "{093DF26D-776A-4556-91E0-16DC0EC4AE94}"
@@ -258,6 +260,18 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Debug|x64.ActiveCfg = Debug|x64
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Debug|x64.Build.0 = Debug|x64
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Debug|x86.ActiveCfg = Debug|Win32
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Debug|x86.Build.0 = Debug|Win32
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Development|x64.ActiveCfg = Development|x64
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Development|x64.Build.0 = Development|x64
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Development|x86.ActiveCfg = Development|Win32
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Development|x86.Build.0 = Development|Win32
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Release|x64.ActiveCfg = Release|x64
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Release|x64.Build.0 = Release|x64
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Release|x86.ActiveCfg = Release|Win32
+		{76F876E1-F81D-477E-8157-E11BBB48D032}.Release|x86.Build.0 = Release|Win32
 		{753693E2-E2F8-4B3F-A601-BA6F16D453B1}.Debug|x64.ActiveCfg = Debug|x64
 		{753693E2-E2F8-4B3F-A601-BA6F16D453B1}.Debug|x64.Build.0 = Debug|x64
 		{753693E2-E2F8-4B3F-A601-BA6F16D453B1}.Debug|x86.ActiveCfg = Debug|Win32
@@ -371,6 +385,7 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{76F876E1-F81D-477E-8157-E11BBB48D032} = {D02DC606-1D6D-4D98-BC9A-A447D956FC1E}
 		{2C7642C2-DE97-451F-86E3-19BFA38D93C6} = {7AF023C4-3013-B9A5-3FBF-F7DD4B582158}
 		{0BF5D948-138E-45A7-915F-AA8C3D6DBA08} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{D02DC606-1D6D-4D98-BC9A-A447D956FC1E} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}

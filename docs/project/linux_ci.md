@@ -31,9 +31,9 @@ root `CMakeLists.txt` supports Linux-only, single-configuration Debug and Releas
 builds for GCC and Clang. It does not replace or rewrite Visual Studio files.
 
 At configuration time, `tools/cmake_sources.py` reads each target's `.vcxproj`
-and follows shared `.vcxitems` imports and the recognised engine settings property
-sheet. It writes source manifests into the
-build directory. CMake watches the input project files and extractor so edits
+and follows shared `.vcxitems` imports and the recognised engine and Basis settings
+property sheets. It writes source manifests into the build directory. CMake
+watches the input project files and extractor so edits
 cause reconfiguration on the next build. No generated manifests are committed.
 
 `MorphicCore` is a static library containing Foundation and Framework, including
@@ -61,17 +61,22 @@ when their Visual Studio equivalents change.
 Foundation and Framework sources are compiled once into `MorphicCore`, matching
 the Visual Studio ownership. Linux symbols default to hidden visibility, with module
 entry points exported by the existing platform macros. Engine targets and
-SuiteUTF disable exceptions through the `MorphicEngineSettings` interface target;
-Core propagates this requirement to its consumers. The policy checker retains
+the BasisUniversal and SuiteUTF libraries disable exceptions through the
+`MorphicEngineSettings` interface target. Core propagates this requirement to its
+consumers. The policy checker retains
 exception support and does not link that settings target.
-GCC builds also use `-fno-gnu-unique` for Core, its consumers and SuiteUTF. GNU-unique
-template statics can otherwise keep a retired module loaded despite `dlclose`,
+GCC builds also use `-fno-gnu-unique` for Core, its consumers, BasisUniversal and
+SuiteUTF. GNU-unique template statics can otherwise keep a retired module loaded despite `dlclose`,
 preventing a later binding from receiving fresh module-local state; see
 [GCC's code-generation options](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html).
-The rendering target also compiles Basis Universal and its Zstd C source.
-Its private Basis include path and SSE/OpenCL-disabled, KTX2-Zstd-enabled
-definitions match the Windows build. Exception flags apply only to C++;
-both C and C++ symbols retain hidden visibility inside the rendering module.
+The `BasisUniversal` static library compiles the vendor encoder, transcoder and
+Zstd C source once. Rendering and MorphicTests link it and inherit its Basis
+include path and SSE/OpenCL-disabled, KTX2-Zstd-enabled definitions, matching
+the Windows build. Exception flags apply only to C++; both C and C++ symbols
+retain hidden visibility inside each final binary. The archive also propagates
+`--exclude-libs` for itself, preventing Zstd's explicit export attributes from
+exposing its API through a consumer. The engine's codec adapter and vendor
+initialization state remain binary-local.
 The policy checker runs before engine target compilation and policy errors
 stop the build.
 

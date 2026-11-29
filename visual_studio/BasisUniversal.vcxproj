@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32"><Configuration>Debug</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Development|Win32"><Configuration>Development</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32"><Configuration>Release</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Development|x64"><Configuration>Development</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{76F876E1-F81D-477E-8157-E11BBB48D032}</ProjectGuid>
+    <RootNamespace>BasisUniversal</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Development'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="Shared" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <Import Project="MorphicEngineSettings.props" />
+  <Import Project="BasisUniversalSettings.props" />
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)build\bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>BasisUniversal</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ExceptionHandling>false</ExceptionHandling>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Development'">
+    <ClCompile>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Platform)'=='Win32'">
+    <ClCompile><PreprocessorDefinitions>WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\external\basis_universal\encoder\3rdparty\android_astc_decomp.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_hdr_6x6_enc.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_hdr_common.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_ldr_common.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_ldr_encode.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_xbc7_encode.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_astc_ldr_fencode.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_tinyexr.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_uastc_hdr_4x4_enc.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_backend.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_basis_file.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc7enc.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_comp.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc15_spmd.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc15_spmd_sse.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_enc.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_etc.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_frontend.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_gpu_texture.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_kernels_sse.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_opencl.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_pvrtc1_4.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_resampler.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_resample_filters.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_ssim.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_uastc_enc.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_bc7e_scalar.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\basisu_dds_export.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\jpgd.cpp" />
+    <ClCompile Include="..\external\basis_universal\encoder\pvpngreader.cpp" />
+    <ClCompile Include="..\external\basis_universal\transcoder\basisu_transcoder.cpp" />
+    <ClCompile Include="..\external\basis_universal\zstd\zstd.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="MorphicPolicyValidator.vcxproj">
+      <Project>{9F240D42-75CB-4F16-A5B4-2B8D6A7E2C41}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="MorphicPolicy.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>

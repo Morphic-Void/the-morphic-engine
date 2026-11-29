@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+     License: MIT (see LICENSE file in repository root)
+
+     Shared feature switches for the Basis Universal archive and its consumers.
+     CMake mirrors these usage requirements on the BasisUniversal target. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\external\basis_universal;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>BASISU_SUPPORT_SSE=0;BASISU_SUPPORT_OPENCL=0;BASISD_SUPPORT_KTX2_ZSTD=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- Upstream basisu_transcoder_internal.h contains a Windows-1252 en dash in a comment. -->
+      <DisableSpecificWarnings>4828;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

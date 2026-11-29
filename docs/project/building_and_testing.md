@@ -31,17 +31,26 @@ definitions keep consumers on the same Debug/Release diagnostic configuration.
 Windows also supports Development and both Win32 and x64. Fixture-role properties
 are removed from references to `MorphicCore`; they affect fixture code only.
 The static library does not share mutable runtime state between DLLs, and does
-not contain Host-private implementation or Basis Universal. Basis Universal
-continues to compile in Rendering and MorphicTests pending its separate conversion.
+not contain Host-private implementation or Basis Universal.
 
-Core and every engine consumer, including MorphicTests and the fixtures, import
-`visual_studio/MorphicEngineSettings.props`. It disables compiler exception handling
+`BasisUniversal` is a separate static library containing the 32 vendor encoder,
+transcoder and Zstd source files. Rendering and MorphicTests link the same archive
+per architecture/configuration; each retains its own linked vendor state and its
+own `rendering/runtime/basis_codec.cpp` adapter. The library does not depend on Core.
+`visual_studio/BasisUniversalSettings.props` supplies the archive and both consumers
+with the same include path and SSE/OpenCL-disabled, KTX2-Zstd-enabled feature
+switches. CMake publishes the equivalent requirements from `BasisUniversal` and
+builds its C and C++ sources with position-independent code and hidden symbols.
+
+Core, BasisUniversal and every engine consumer, including MorphicTests and the
+fixtures, import `visual_studio/MorphicEngineSettings.props`. It disables compiler exception handling
 and defines `_HAS_EXCEPTIONS=0` consistently for the MSVC standard library.
 Projects retain explicit `ExceptionHandling=false` declarations for the policy
 validator's static project audit, which does not evaluate property-sheet imports.
 SuiteUTF already uses both settings. Linux applies `-fno-exceptions` through the
 `MorphicEngineSettings` CMake interface target, inherited by Core's consumers and
-used by SuiteUTF. The standalone policy validator retains exception support.
+used by BasisUniversal and SuiteUTF. The standalone policy validator retains
+exception support.
 
 After changing project items or Solution Explorer groups, run
 `python -B tools/check_vs_filters.py` from the repository root. It checks existing

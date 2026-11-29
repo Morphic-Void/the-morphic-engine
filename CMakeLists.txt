@@ -76,6 +76,21 @@ target_compile_options(MorphicCore PUBLIC "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno
 target_link_libraries(MorphicCore PUBLIC MorphicEngineSettings SuiteUTF Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(MorphicCore PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 
+# Compile the vendor encoder/transcoder and Zstd once for Rendering and tests.
+morphic_sources(basis_sources visual_studio/BasisUniversal.vcxproj)
+add_library(BasisUniversal STATIC ${basis_sources})
+target_include_directories(BasisUniversal PUBLIC "${CMAKE_SOURCE_DIR}/external/basis_universal")
+target_compile_definitions(BasisUniversal PUBLIC
+    BASISU_SUPPORT_SSE=0 BASISU_SUPPORT_OPENCL=0 BASISD_SUPPORT_KTX2_ZSTD=1)
+target_compile_definitions(BasisUniversal PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
+target_compile_options(BasisUniversal PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno-gnu-unique>")
+target_link_libraries(BasisUniversal PUBLIC MorphicEngineSettings Threads::Threads)
+# Zstd explicitly exports its API even under -fvisibility=hidden. Keep all
+# symbols supplied by this private vendor archive inside each final binary.
+target_link_options(BasisUniversal INTERFACE "LINKER:--exclude-libs,$<TARGET_FILE_NAME:BasisUniversal>")
+set_target_properties(BasisUniversal PROPERTIES
+    C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+
 morphic_sources(policy_sources visual_studio/MorphicPolicyValidator.vcxproj)
 add_executable(MorphicPolicyValidator ${policy_sources})
 target_link_libraries(MorphicPolicyValidator PRIVATE Threads::Threads)
@@ -86,6 +101,7 @@ add_custom_target(MorphicPolicyCheck
     VERBATIM
 )
 add_dependencies(MorphicCore MorphicPolicyCheck)
+add_dependencies(BasisUniversal MorphicPolicyCheck)
 
 morphic_sources(pump_fixture_sources visual_studio/MorphicPumpFixture.vcxproj)
 foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform MorphicTests MorphicSchemaFixture
@@ -128,7 +144,8 @@ target_include_directories(MorphicTests PRIVATE
     "${CMAKE_SOURCE_DIR}/tests/environment"
     "${CMAKE_SOURCE_DIR}/host" "${CMAKE_SOURCE_DIR}/executive" "${CMAKE_SOURCE_DIR}/rendering" "${CMAKE_SOURCE_DIR}/platform")
 
-target_include_directories(MorphicRendering PRIVATE "${CMAKE_SOURCE_DIR}/external/basis_universal")
+target_link_libraries(MorphicRendering PRIVATE BasisUniversal)
+target_link_libraries(MorphicTests PRIVATE BasisUniversal)
 set(dxc_root "${CMAKE_SOURCE_DIR}/build/dependencies/dxc")
 if(NOT EXISTS "${dxc_root}/include/dxc/dxcapi.h")
     message(FATAL_ERROR "Run python3 tools/acquire_dxc.py before configuring shader support.")
@@ -145,10 +162,6 @@ foreach(licence IN LISTS dxc_licences)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${licence}" "$<TARGET_FILE_DIR:MorphicRendering>/dxc-licences"
         VERBATIM)
 endforeach()
-target_compile_definitions(MorphicRendering PRIVATE
-    BASISU_SUPPORT_SSE=0 BASISU_SUPPORT_OPENCL=0 BASISD_SUPPORT_KTX2_ZSTD=1)
-target_include_directories(MorphicTests PRIVATE "${CMAKE_SOURCE_DIR}/external/basis_universal")
-target_compile_definitions(MorphicTests PRIVATE BASISU_SUPPORT_SSE=0 BASISU_SUPPORT_OPENCL=0 BASISD_SUPPORT_KTX2_ZSTD=1)
 set_target_properties(MorphicHost PROPERTIES OUTPUT_NAME MorphicEngine)
 add_dependencies(MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform)
 add_dependencies(MorphicTests MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform

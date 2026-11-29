@@ -95,25 +95,31 @@ class SourceManifestTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 collect_sources(self.project(body), self.root)
 
-    def test_engine_settings_import_is_tracked_and_checked(self):
+    def check_settings_import(self, name):
         settings = self.project(
             '<ItemDefinitionGroup><ClCompile><ExceptionHandling>false</ExceptionHandling>'
             '<PreprocessorDefinitions>_HAS_EXCEPTIONS=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>'
-            '</ClCompile></ItemDefinitionGroup>', 'vs/MorphicEngineSettings.props')
-        body = ('<Import Project="MorphicEngineSettings.props" />'
+            '</ClCompile></ItemDefinitionGroup>', 'vs/' + name)
+        body = (f'<Import Project="{name}" />'
                 '<ItemGroup><ClCompile Include="..\\source.cpp" /></ItemGroup>')
         project = self.project(body, 'vs/app.vcxproj')
         sources, projects = collect_sources(project, self.root)
         self.assertEqual(sources, [self.root / 'source.cpp'])
         self.assertEqual(projects, [project, settings])
-        with self.assertRaisesRegex(ValueError, 'conditional engine settings'):
+        with self.assertRaisesRegex(ValueError, 'conditional build settings'):
             collect_sources(self.project(body.replace('<Import ', '<Import Condition="false" '),
                                          'vs/app.vcxproj'), self.root)
         self.project(body, 'vs/app.vcxproj')
         self.project('<ItemGroup><ClCompile Include="missing.cpp" /></ItemGroup>',
-                     'vs/MorphicEngineSettings.props')
+                     'vs/' + name)
         with self.assertRaisesRegex(ValueError, 'missing file'):
             collect_sources(project, self.root)
+
+    def test_engine_settings_import_is_tracked_and_checked(self):
+        self.check_settings_import('MorphicEngineSettings.props')
+
+    def test_basis_settings_import_is_tracked_and_checked(self):
+        self.check_settings_import('BasisUniversalSettings.props')
 
     def test_conditional_shared_import_fails(self):
         self.project('<ItemGroup><ClCompile Include="source.cpp" /></ItemGroup>', "core.vcxitems")
