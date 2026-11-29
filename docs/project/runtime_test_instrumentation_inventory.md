@@ -30,8 +30,8 @@ Source: [HostWait_test_cases.cpp](../../tests/test_suites/HostWait_test_cases.cp
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
-| `publication_boundaries` (95) | Injection | See source assertions and runner. | Partial: public checks retained |
-| `delayed_signal` (136) | Injection | See source assertions and runner. | Removed; archived |
+| `publication_boundaries` (95) | Injection | See source assertions and runner. | Public checks retained and expanded; native wake/release and repeated-publication replacements added. Exact reset/ack/park interleavings remain outstanding; see [restoration](owner_wait_test_restoration.md). |
+| `delayed_signal` (136) | Injection | See source assertions and runner. | Original removed and archived. Public native-wakeup regressions added; deterministic delayed native signal and stored native-failure checks remain outstanding; see [restoration](owner_wait_test_restoration.md). |
 | `adapters` (166) | Independent | See source assertions and runner. | Retained |
 | `cadence` (244) | Independent | See source assertions and runner. | Retained |
 | `native_queue` (273) | Independent | See source assertions and runner. | Retained |

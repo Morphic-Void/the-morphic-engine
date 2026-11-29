@@ -38,15 +38,27 @@ CWaitDeadline limit(TTestContext& ctx, const std::uint64_t milliseconds)
 void publication_boundaries(TTestContext& ctx)
 {
     COwnerWait owner;
+    const CWaitDeadline immediate = limit(ctx, 0u);
     TEST_EXPECT(ctx, !owner.endpoint().is_valid());
+    TEST_EXPECT(ctx, !owner.endpoint().signal());
+    TEST_EXPECT(ctx, (owner.error().code == EWaitError::invalid_argument));
+    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::invalid_argument));
+    TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::invalid_argument));
+    owner.release(); // Uninitialised release is harmless; it does not latch release.
     TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
+    TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::invalid_argument));
+    TEST_EXPECT(ctx, owner.endpoint().is_valid());
+    TEST_EXPECT(ctx, (owner.error().code == EWaitError::none));
+    TEST_EXPECT(ctx, (owner.wait(CWaitDeadline{}).status == EOwnerWaitStatus::invalid_argument));
+    TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::timed_out));
     const SWakeEndpoint wake = owner.endpoint();
     std::atomic<std::uint32_t> value{ 0u };
-    const CWaitDeadline immediate = limit(ctx, 0u);
 
     //  Coalesced work preceding acknowledgement belongs to the durable pass.
     value.store(42u, std::memory_order_relaxed);
     TEST_EXPECT(ctx, wake.signal());
+    TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::activity));
+    TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::activity));
     value.store(42u, std::memory_order_relaxed);
     TEST_EXPECT(ctx, wake.signal());
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
@@ -58,9 +70,13 @@ void publication_boundaries(TTestContext& ctx)
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::activity));
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
 
-    owner.release();
+    TEST_EXPECT(ctx, wake.signal());
+    owner.release(); // Release wins over already-pending activity.
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::released));
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
+    TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::released));
+    TEST_EXPECT(ctx, wake.signal()); // Release is not producer quiescence.
+    owner.release();
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::released));
 }
 

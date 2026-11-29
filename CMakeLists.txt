@@ -177,6 +177,10 @@ set_tests_properties(MorphicPolicyAuditing PROPERTIES TIMEOUT 60)
 add_test(NAME MorphicOrdinary COMMAND MorphicTests -t1 --log-tag=linux-ci
     "--output-directory=${CMAKE_BINARY_DIR}/test-output")
 set_tests_properties(MorphicOrdinary PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 600)
+add_test(NAME MorphicOwnerWaitNative COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/tests/owner_wait/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
+    "--output-directory=${CMAKE_BINARY_DIR}/owner-wait")
+set_tests_properties(MorphicOwnerWaitNative PROPERTIES TIMEOUT 120)
 # Controlled acceptance-fixture regressions are routine, but use independent
 # processes so each DLL bootstrap/installation has its own lifetime.
 foreach(fixture_case IN ITEMS pump-executive)

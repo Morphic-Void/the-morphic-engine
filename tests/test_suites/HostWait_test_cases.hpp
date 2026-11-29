@@ -14,3 +14,4 @@
 #include "tests/support/test_context.hpp"
 
 void run_host_wait_tests(tests::TTestContext& ctx);
+int run_owner_wait_native_tests(const char* const case_name);

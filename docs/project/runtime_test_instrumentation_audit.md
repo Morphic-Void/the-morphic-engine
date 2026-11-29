@@ -12,6 +12,11 @@ with a disposition for every case in the inventory and a verified local archive.
 The findings and validation below describe the original baseline, not current
 test coverage. The static libraries and replacement test design remain future work.
 
+Subsequent work: the shared libraries have since been implemented. The
+[public-interface COwnerWait restoration](owner_wait_test_restoration.md) records
+the first replacement tests, their native-notification sensitivity checks and
+the coverage still outstanding. The historical findings below are unchanged.
+
 ## Findings
 
 The macro combines three different things: extra object storage, injected runtime

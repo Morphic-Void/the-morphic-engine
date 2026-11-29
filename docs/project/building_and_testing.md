@@ -6,6 +6,29 @@ Author: Ritchie Brannan
 
 # Building and Testing
 
+## Owner-wait regression tests
+
+Public `COwnerWait` contract checks run with the ordinary suite and
+`MorphicTests --timed-wait`. Native signal, release and repeated-publication
+regressions run separately through a bounded subprocess harness:
+
+```powershell
+python tests/owner_wait/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/owner-wait
+```
+
+On Linux, use `ctest --test-dir <cmake-build-directory> -R '^MorphicOwnerWaitNative$' --output-on-failure`.
+Windows CI runs the Python harness in all four build configurations; Linux CTest
+runs it in every existing compiler/configuration job. Windows additionally tests
+cross-thread message notification and engine notification with message waiting
+enabled. These cases require a thread message queue, not a visible window.
+
+Each case runs in a separate process with a 20-second timeout, logs and a JSON
+result record. Direct `--owner-wait-native=<case>` selectors are intended for
+diagnosis; use the harness for bounded validation. The cases are `signal`,
+`release`, `publication`, and, on Windows, `message` and `signal-messages`.
+Unsupported message selectors fail explicitly on other platforms. See the
+[restoration audit](owner_wait_test_restoration.md) for coverage and limitations.
+
 ## Visual Studio layout
 
 Open `MorphicEngine.sln` from the repository root. The engine's project files,

@@ -11,6 +11,12 @@ tests, and keep a local archive. Baseline revision:
 This implements the removal stage only. No static-library conversion or new
 fault-injection architecture is included. No commits or pushes were made.
 
+Subsequent restoration is recorded separately in
+[COwnerWait public-interface tests](owner_wait_test_restoration.md). That work
+adds public contract and native wakeup regressions without restoring the macro,
+private access, object fields or callbacks. This ledger continues to describe
+the original removal; its counts are not replacement-equivalence claims.
+
 ## Disposition of every audited case
 
 The [136-family inventory](runtime_test_instrumentation_inventory.md) now has a

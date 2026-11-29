@@ -184,6 +184,7 @@ void print_usage()
         "  --platform-window  Run focused portable window/Host tests\n"
         "  --platform-input   Run synthetic portable input/Host tests\n"
         "  --timed-wait       Run awake-clock and timed-wait tests\n"
+        "  --owner-wait-native=<case>  Run signal/release/publication/message/signal-messages (use tests/owner_wait/run_tests.py)\n"
         "  --platform-native  Explicit Windows visible-window/modal acceptance\n"
         "  --platform-input-native  Windows desktop native-message acceptance\n"
         "  --platform-input-interactive  30-second physical desktop observation\n"
