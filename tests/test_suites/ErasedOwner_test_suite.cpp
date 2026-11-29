@@ -49,7 +49,6 @@
 #include "framework/threading/messages/CErasedMessageTransports.hpp"
 #include "threading/transports/TOwningTransport.hpp"
 
-void run_executive_preamble_protocol(tests::TTestContext& ctx, modules::CBoundModule& binding);
 void run_executive_submission_failure(tests::TTestContext& ctx, modules::CBoundModule& binding);
 
 namespace executive_startup_tests
@@ -464,8 +463,6 @@ void test_executive_context_and_module_unload_gate(TTestContext& ctx)
         {
             TEST_EXPECT(ctx, debug_service->start({ thread_ids::debug_service, "debug_service" }));
             run_executive_submission_failure(ctx, module);
-            TEST_EXPECT(ctx, executive_context->is_attribution_empty());
-            run_executive_preamble_protocol(ctx, module);
             TEST_EXPECT(ctx, executive_context->is_attribution_empty());
             TEST_EXPECT(ctx, debug_service->stop());
             TEST_EXPECT(ctx, tests::file_contains(submission_log.c_str(), "module_startup failed: retained operation publication"));

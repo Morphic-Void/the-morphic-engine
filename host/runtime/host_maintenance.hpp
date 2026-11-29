@@ -55,10 +55,6 @@ private:
     std::uint64_t m_next_sequence{ 1u };
     std::uint32_t m_count{ 0u }, m_lane{ 0u }, m_cursors[5]{};
     bool m_running{ false }, m_stop_requested{ false }, m_pressure{ false };
-#if defined(MV_HOST_RUNTIME_TESTS)
-    friend struct SHostRuntimeTestAccess;
-    friend struct SHostMaintenanceTestAccess;
-#endif
 };
 
 }   //  namespace host

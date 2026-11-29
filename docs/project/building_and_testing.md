@@ -17,11 +17,31 @@ repository root.
 Foundation uses the `foundation/` directory and `MorphicFoundation`
 shared items. It contains reusable mechanisms and abstract identities.
 `MorphicFramework` supplies configured catalogues, shared contracts and common
-participation implementation. Each executable and DLL imports both shared-item
-files and compiles their sources once, preserving binary-local registry and
-reporting state. Host-private repository, filesystem image, native module and
+participation implementation. `MorphicCore` imports both shared-item files and
+builds one static library per architecture/configuration. Executables, DLLs and
+fixtures link that library, preserving separate binary-local registry and
+reporting state. Module bindings and local type registrations remain in their
+owning projects. Host-private repository, filesystem image, native module and
 thread ownership live under `host/`; only Host and the tests compile those subjects.
 The policy validator enforces the Foundation and Framework include boundaries.
+
+The same ownership applies to Linux CMake: `MorphicCore` is a position-independent
+static library with hidden symbols, linked into every consumer. Its public build
+definitions keep consumers on the same Debug/Release diagnostic configuration.
+Windows also supports Development and both Win32 and x64. Fixture-role properties
+are removed from references to `MorphicCore`; they affect fixture code only.
+The static library does not share mutable runtime state between DLLs, and does
+not contain Host-private implementation or Basis Universal. Basis Universal
+continues to compile in Rendering and MorphicTests pending its separate conversion.
+
+Core and every engine consumer, including MorphicTests and the fixtures, import
+`visual_studio/MorphicEngineSettings.props`. It disables compiler exception handling
+and defines `_HAS_EXCEPTIONS=0` consistently for the MSVC standard library.
+Projects retain explicit `ExceptionHandling=false` declarations for the policy
+validator's static project audit, which does not evaluate property-sheet imports.
+SuiteUTF already uses both settings. Linux applies `-fno-exceptions` through the
+`MorphicEngineSettings` CMake interface target, inherited by Core's consumers and
+used by SuiteUTF. The standalone policy validator retains exception support.
 
 After changing project items or Solution Explorer groups, run
 `python -B tools/check_vs_filters.py` from the repository root. It checks existing
@@ -72,45 +92,47 @@ historical evidence. Directory moves alone do not change ABI or stored-data vers
 
 ### Execution test organisation
 
+The [29 Nov 2026 runtime-instrumentation audit](runtime_test_instrumentation_audit.md)
+records the `MV_HOST_RUNTIME_TESTS` facilities, dependent cases, coverage limits
+and pre-removal baseline. The subsequent
+[removal ledger](runtime_test_instrumentation_removal.md) records the archived
+dependent tests and the independent coverage that remains.
+
 `ModulePreamble_test_cases.cpp` covers the common Host execution machinery and
 real module integration. `LifecycleExecution_test_cases.cpp`,
 `PumpExecution_test_cases.cpp` and `InputExecution_test_cases.cpp` hold their
 respective acceptance-fixture regressions. The ordinary HostPump suite calls
-these groups; existing focused selectors remain available. Common POD connection
-cancellation runs once through the CommonPod group.
+these groups. The removal ledger lists the retired focused selectors.
 
-Shared support is limited to controlled Host setup/allocation observations in
+Shared support includes binding setup and allocation observations in
 `tests/support/module_preamble_fixture.hpp` and bounded submission capture in
 `tests/support/execution_facade_fixture.hpp`. Domain-specific validation and
 custody state remain with each fixture.
 
-Six additional fixture groups run separately from the ordinary suite in Windows
-CI and CTest. Build MorphicTests, MorphicPumpProvider, MorphicPlatform and
-MorphicInputPlatform in the same configuration, then run locally:
+Two additional fixture groups run separately from the ordinary suite in Windows
+CI. Build MorphicTests and MorphicInputPlatform in the same configuration, then
+run locally:
 
 ```powershell
-$cases = @('provider-execution', 'provider-refusals', 'provider-retirement',
-    'provider-notification', 'platform-execution', 'pump-executive')
+$cases = @('platform-execution', 'pump-executive')
 foreach ($case in $cases) {
     & .\build\bin\x64\Debug\MorphicTests.exe -t1 "--$case" "--log-tag=fixture-$case"
     if ($LASTEXITCODE -ne 0) { throw "Fixture group failed: $case" }
 }
 ```
 
-CMake builds the required modules with MorphicTests and registers the same
-selectors with the `execution-fixtures` label:
+CMake registers the portable `pump-executive` selector with the
+`execution-fixtures` label:
 
 ```sh
 ctest --test-dir <cmake-build-directory> -L execution-fixtures --output-on-failure
 ```
 
-Each group has its own process. Within a Provider group, fresh execution contexts
-share one installed DLL image; every scenario must retire its Host graph and
-empty its allocation attribution before the next begins. This avoids assuming
-that ELF `dlclose` resets an image retained by the loader. These are fixture and
-lifetime regressions, not same-file unload/rebootstrap or physical Input checks.
-The InputPlatform portion of `platform-execution` is Windows-only; its production
-Platform lifetime check also runs on Linux.
+Each group has its own process. `platform-execution` retains the Windows
+InputPlatform report-stop checks; its former Host-driven production Platform
+lifetime case was removed. Explicit invocation on other platforms reports that
+the fixture is unsupported and returns failure. The real Host lifecycle, pump
+and Input acceptance harnesses remain separate from these focused groups.
 
 ## Shader compiler dependency
 

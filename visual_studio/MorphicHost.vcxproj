@@ -77,10 +77,11 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
-  <ImportGroup Label="Shared">
-    <Import Project="MorphicFoundation.vcxitems" Label="Shared" />
-    <Import Project="MorphicFramework.vcxitems" Label="Shared" />
-  </ImportGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\foundation;$(MSBuildThisFileDirectory)..\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
@@ -99,6 +100,7 @@
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Development|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
+  <Import Project="MorphicEngineSettings.props" />
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <TargetName>MorphicEngine</TargetName>
@@ -321,6 +323,11 @@
     <None Include="..\development\bootstrap\flow-test-inline.cfg" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="MorphicCore.vcxproj">
+      <Project>{753693E2-E2F8-4B3F-A601-BA6F16D453B1}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <GlobalPropertiesToRemove>FixtureRole</GlobalPropertiesToRemove>
+    </ProjectReference>
     <ProjectReference Include="..\external\SuiteUTF\SuiteUTF.vcxproj">
       <Project>{0BF5D948-138E-45A7-915F-AA8C3D6DBA08}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

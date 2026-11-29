@@ -1,5 +1,10 @@
 # Host restriction and bounded maintenance
 
+The validation results below are historical. The 29 November 2026
+[runtime-test removal ledger](../project/runtime_test_instrumentation_removal.md)
+records removal of the Host-private maintenance tests; the public restriction
+contract and independent tests remain.
+
 This is the implemented portable contract committed in `078b595`, following the
 [notification increment](service_notifications.md). It refines the agreed
 [Platform design](platform_host_pumped_design.md) and

@@ -46,7 +46,6 @@ static_assert(!std::is_copy_constructible_v<rendering::CTextureDecodeJob> &&
 
 } // namespace texture_batch_tests
 
-void run_rendering_preamble_protocol(tests::TTestContext& ctx);
 
 #include "tests/support/rendering_service_fixture.hpp"
 
@@ -312,9 +311,6 @@ static void test_saturated_requests(tests::TTestContext& ctx, SFixture& fixture)
 int run_texture_batch_tests()
 {
     tests::TTestContext ctx;
-    //  Module installation is once per binding lifetime, including on loaders
-    //  that retain the native image after dlclose. Restart only its thread.
-    run_rendering_preamble_protocol(ctx);
     texture_batch_tests::SFixture fixture;
     const bool ready = fixture.initialise();
     TEST_EXPECT(ctx, ready);

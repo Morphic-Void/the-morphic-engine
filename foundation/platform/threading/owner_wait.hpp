@@ -60,9 +60,6 @@ public:
 
 private:
     friend struct SWakeEndpoint;
-#if defined(MV_HOST_RUNTIME_TESTS)
-    friend struct SOwnerWaitTestAccess;
-#endif
     [[nodiscard]] bool signal() noexcept;
     [[nodiscard]] bool wake_native() noexcept;
     static constexpr std::uint32_t k_pending = 1u, k_released = 2u;
@@ -70,12 +67,6 @@ private:
     std::atomic<std::uint32_t> m_failure{ 0u };
     void* m_native{ nullptr };
     bool m_initialised{ false };
-#if defined(MV_HOST_RUNTIME_TESTS)
-    void* m_test_context{ nullptr };
-    void (*m_test_before_ack)(void*){ nullptr };
-    void (*m_test_before_signal)(void*){ nullptr };
-    void (*m_test_before_park)(void*){ nullptr };
-#endif
 };
 
 inline bool SWakeEndpoint::signal() const noexcept

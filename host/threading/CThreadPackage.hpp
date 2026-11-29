@@ -102,12 +102,6 @@ private:
     modules::SHostExecutionContext* m_host_execution{ nullptr };
     CNotification* m_host_notification{ nullptr };
     bool m_host_pinned{ false };
-#if defined(MV_HOST_RUNTIME_TESTS)
-    friend struct SThreadPackageTestAccess;
-    friend struct SDirectConnectionTestAccess;
-    bool m_test_fail_join{ false };
-    bool m_test_reject_create{ false };
-#endif
 };
 
 inline CThreadPackage::CThreadPackage(

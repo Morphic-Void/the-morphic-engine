@@ -162,11 +162,7 @@ bool CHost::initialise_runtime(const char* const executive_file) noexcept
     m_asset_service.set_filesystem(m_filesystem);
     m_module_service.set_filesystem(m_filesystem);
     const auto scan = threading::make_pod_message(0, FilesystemScanRequest{});
-#if defined(MV_HOST_RUNTIME_TESTS)
-    m_scan_in_flight = !m_test_reject_initial_scan && worker_package(0u)->post(scan);
-#else
     m_scan_in_flight = worker_package(0u)->post(scan);
-#endif
     m_initial_scan = m_scan_in_flight;
     return m_scan_in_flight;
 }
@@ -789,9 +785,6 @@ void CHost::run_turn() noexcept
             else m_asset_service.complete(message, package);
             if (count == 63u) m_turn_pending = true;
         }
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_after_worker_drain) m_test_after_worker_drain(*this, package);
-#endif
         workers_drained = workers_drained && pods_drained && owners_drained && !m_maintenance.references(package) &&
             worker_ended_before_drain;
     }
@@ -819,12 +812,6 @@ void CHost::run_turn() noexcept
         }
         m_initial_scan = false;
         m_scan_in_flight = false;
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_after_worker_failure != nullptr)
-        {
-            m_test_after_worker_failure(*this);
-        }
-#endif
     }
     pump_clients();
     m_maintenance.poll_stop();
@@ -957,9 +944,6 @@ void CHost::check_shutdown_deadline() noexcept
     {
         std::uint64_t remaining = 0u;
         platform::threading::WaitError error = m_fatal_deadline.remaining_nanoseconds(remaining);
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_clock_failure == 4u) error = { platform::threading::EWaitError::native_failure, 456u };
-#endif
         if ((error.code != platform::threading::EWaitError::none) || !remaining)
         {
             terminate_runtime();
@@ -972,23 +956,11 @@ void CHost::check_shutdown_deadline() noexcept
     {
         m_shutdown_timed = true;
         error = m_shutdown_deadline.set_after_milliseconds(10000u);
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_clock_failure == 1u)
-        {
-            error = { platform::threading::EWaitError::native_failure, 123u };
-        }
-#endif
     }
     std::uint64_t remaining = 0u;
     if (error.code == platform::threading::EWaitError::none)
     {
         error = m_shutdown_deadline.remaining_nanoseconds(remaining);
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_clock_failure == 2u)
-        {
-            error = { platform::threading::EWaitError::native_failure, 456u };
-        }
-#endif
     }
     if (error.code != platform::threading::EWaitError::none)
     {
@@ -1016,9 +988,6 @@ void CHost::begin_emergency_shutdown() noexcept
     {
         m_emergency_shutdown = true;
         platform::threading::WaitError error = m_fatal_deadline.set_after_milliseconds(10000u);
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_clock_failure == 3u) error = { platform::threading::EWaitError::native_failure, 123u };
-#endif
         if (error.code != platform::threading::EWaitError::none) terminate_runtime();
         m_fatal_timed = true;
     }

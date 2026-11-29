@@ -70,6 +70,12 @@ def collect_sources(project, repository):
                     if conditional:
                         raise ValueError(f"{path}: conditional shared import is unsupported")
                     visit(resolve_path(imported, path))
+                elif imported == "MorphicEngineSettings.props":
+                    if conditional:
+                        raise ValueError(f"{path}: conditional engine settings import is unsupported")
+                    # Track this input and inspect it for source entries too.
+                    # Its compiler settings are mirrored by CMake's interface target.
+                    visit(resolve_path(imported, path))
                 elif not (imported.startswith("$(VCTargetsPath)") or
                           imported.startswith("$(UserRootDir)") or
                           imported in {"MorphicPolicy.targets", "MorphicGameInput.targets"}):

@@ -228,7 +228,6 @@
     <ClInclude Include="..\tests\support\test_allocator.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_context.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_scopes.hpp"><Filter>Tests\support</Filter></ClInclude>
-    <ClInclude Include="..\tests\support\direct_connection_fixture.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\input_schema.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\endpoint_fixture.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\test_suites\ExecutionFixture_test_cases.hpp"><Filter>Tests\test_suites</Filter></ClInclude>

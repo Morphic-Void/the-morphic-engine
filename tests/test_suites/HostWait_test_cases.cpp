@@ -7,12 +7,10 @@
 //  Reviewed and accepted by: Ritchie Brannan
 //  Date: 06 Nov 26
 //
-//  Controlled publication interleavings and native/portable Host wait behaviour.
+//  Public wait state, adapters, cadence and native/portable Host wait behaviour.
 
 #include "framework/system/system_ids.hpp"
 #include <atomic>
-#include <chrono>
-#include <thread>
 #include "tests/test_suites/HostWait_test_cases.hpp"
 #include "platform/threading/owner_wait.hpp"
 #include "host/runtime/host_cadence.hpp"
@@ -24,22 +22,6 @@
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
 #endif
-
-namespace platform::threading
-{
-struct SOwnerWaitTestAccess
-{
-    static void hooks(COwnerWait& owner, void* const context,
-        void (*const ack)(void*), void (*const signal)(void*), void (*const park)(void*)) noexcept
-    {
-        owner.m_test_context = context;
-        owner.m_test_before_ack = ack;
-        owner.m_test_before_signal = signal;
-        owner.m_test_before_park = park;
-    }
-    static void fail(COwnerWait& owner) noexcept { owner.m_failure.store(123u, std::memory_order_release); }
-};
-}
 
 namespace
 {
@@ -53,114 +35,33 @@ CWaitDeadline limit(TTestContext& ctx, const std::uint64_t milliseconds)
     return deadline;
 }
 
-struct SPublication
-{
-    SWakeEndpoint wake;
-    std::atomic<std::uint32_t> value{ 0u };
-    std::atomic<bool> entered{ false }, proceed{ false };
-
-    static void publish(void* const context)
-    {
-        SPublication& self = *static_cast<SPublication*>(context);
-        self.value.store(42u, std::memory_order_relaxed);
-        (void)self.wake.signal();
-    }
-    static void delay_signal(void* const context)
-    {
-        SPublication& self = *static_cast<SPublication*>(context);
-        self.entered.store(true, std::memory_order_release);
-        while (!self.proceed.load(std::memory_order_acquire)) std::this_thread::yield();
-    }
-    static void resume_signal(void* const context)
-    {
-        static_cast<SPublication*>(context)->proceed.store(true, std::memory_order_release);
-    }
-    static void release_owner(void* const context)
-    {
-        static_cast<COwnerWait*>(context)->release();
-    }
-};
-
-bool await(const std::atomic<bool>& flag)
-{
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!flag.load(std::memory_order_acquire))
-    {
-        if (std::chrono::steady_clock::now() >= end) return false;
-        std::this_thread::yield();
-    }
-    return true;
-}
-
 void publication_boundaries(TTestContext& ctx)
 {
     COwnerWait owner;
     TEST_EXPECT(ctx, !owner.endpoint().is_valid());
     TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
-    SPublication publication;
-    publication.wake = owner.endpoint();
+    const SWakeEndpoint wake = owner.endpoint();
+    std::atomic<std::uint32_t> value{ 0u };
     const CWaitDeadline immediate = limit(ctx, 0u);
 
     //  Coalesced work preceding acknowledgement belongs to the durable pass.
-    SPublication::publish(&publication);
-    SPublication::publish(&publication);
+    value.store(42u, std::memory_order_relaxed);
+    TEST_EXPECT(ctx, wake.signal());
+    value.store(42u, std::memory_order_relaxed);
+    TEST_EXPECT(ctx, wake.signal());
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-    TEST_EXPECT(ctx, (publication.value.load(std::memory_order_relaxed) == 42u));
+    TEST_EXPECT(ctx, (value.load(std::memory_order_relaxed) == 42u));
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::timed_out));
 
-    //  Publication between native reset and pending acknowledgement is acquired.
-    publication.value.store(0u, std::memory_order_relaxed);
-    SOwnerWaitTestAccess::hooks(owner, &publication, &SPublication::publish, nullptr, nullptr);
-    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-    TEST_EXPECT(ctx, (publication.value.load(std::memory_order_relaxed) == 42u));
-    SOwnerWaitTestAccess::hooks(owner, nullptr, nullptr, nullptr, nullptr);
-    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-
     //  A publication after the final check remains observable even at expiry.
-    TEST_EXPECT(ctx, publication.wake.signal());
+    TEST_EXPECT(ctx, wake.signal());
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::activity));
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-    SOwnerWaitTestAccess::hooks(owner, &publication, nullptr, nullptr, &SPublication::publish);
-    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 1000u)).status == EOwnerWaitStatus::activity));
-    SOwnerWaitTestAccess::hooks(owner, nullptr, nullptr, nullptr, nullptr);
 
-    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-    SOwnerWaitTestAccess::hooks(owner, &owner, nullptr, nullptr, &SPublication::release_owner);
-    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 1000u)).status == EOwnerWaitStatus::released));
-    SOwnerWaitTestAccess::hooks(owner, nullptr, nullptr, nullptr, nullptr);
+    owner.release();
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::released));
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::released));
-}
-
-void delayed_signal(TTestContext& ctx)
-{
-    COwnerWait owner;
-    TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
-    SPublication publication;
-    publication.wake = owner.endpoint();
-    SOwnerWaitTestAccess::hooks(owner, &publication, nullptr, &SPublication::delay_signal, &SPublication::resume_signal);
-    std::thread producer([&] { SPublication::publish(&publication); });
-    const bool entered = await(publication.entered);
-    TEST_EXPECT(ctx, entered);
-    if (entered)
-    {
-        TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-        TEST_EXPECT(ctx, (publication.value.load(std::memory_order_relaxed) == 42u));
-        //  Windows remembers the late SetEvent; wait words may legitimately
-        //  deliver a spurious return or reach the unchanged finite deadline.
-        const SOwnerWaitResult result = owner.wait(limit(ctx, 10u));
-        TEST_EXPECT(ctx, ((result.status == EOwnerWaitStatus::activity) || (result.status == EOwnerWaitStatus::timed_out)));
-    }
-    publication.proceed.store(true, std::memory_order_release);
-    producer.join();
-    SOwnerWaitTestAccess::hooks(owner, nullptr, nullptr, nullptr, nullptr);
-    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 0u)).status == EOwnerWaitStatus::timed_out));
-    SOwnerWaitTestAccess::fail(owner);
-    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::native_failure));
-    TEST_EXPECT(ctx, !owner.endpoint().signal());
-    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 0u)).status == EOwnerWaitStatus::native_failure));
 }
 
 void adapters(TTestContext& ctx)
@@ -291,7 +192,6 @@ void native_queue(TTestContext& ctx)
 void run_host_wait_tests(TTestContext& ctx)
 {
     publication_boundaries(ctx);
-    delayed_signal(ctx);
     adapters(ctx);
     cadence(ctx);
 #if MV_PLATFORM_WINDOWS

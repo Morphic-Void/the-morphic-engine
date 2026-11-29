@@ -21,10 +21,18 @@ The existing `MorphicPolicy.targets` integration builds and runs `MorphicPolicyV
 before compilation of consuming projects. Policy errors fail the build;
 the workflow does not bypass them. Test failures also fail the job.
 
-Foundation (`MorphicFoundation`) and Framework shared implementations are compiled once
-inside each participating executable or fixture DLL. Host-private module,
-filesystem-image and thread owners are explicit Host/test sources. The shared
-imports preserve this layout across both architectures and configurations.
+The separate execution-fixture step runs `platform-execution` and
+`pump-executive`. The four Host-private provider selectors were removed with
+`MV_HOST_RUNTIME_TESTS`; see the
+[removal ledger](runtime_test_instrumentation_removal.md). The real Host pump
+acceptance harness and its Provider DLL remain in CI.
+
+Foundation (`MorphicFoundation`) and Framework shared implementations are compiled
+once into `MorphicCore.lib` per architecture/configuration. The engine, modules,
+tests and fixture DLLs reference that project and link their own runtime state.
+Fixture-role builds reuse the same library. Host-private module,
+filesystem-image and thread owners are explicit Host/test sources. The library
+owns the shared imports across both architectures and all three configurations.
 
 The solution platform named `x86` maps to project platform `Win32`, so its test
 executable is loaded from `build/bin/Win32/<configuration>`. The x64 jobs use

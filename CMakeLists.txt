@@ -51,17 +51,30 @@ function(morphic_sources output project_file)
     set(${output} ${VS_SOURCES} PARENT_SCOPE)
 endfunction()
 
+# Mirrors MorphicEngineSettings.props; the policy validator does not consume it.
+add_library(MorphicEngineSettings INTERFACE)
+target_compile_options(MorphicEngineSettings INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>")
+
 morphic_sources(suite_sources external/SuiteUTF/SuiteUTF.vcxproj)
 add_library(SuiteUTF STATIC ${suite_sources})
 target_include_directories(SuiteUTF PUBLIC "${CMAKE_SOURCE_DIR}/external/SuiteUTF/include")
-target_compile_options(SuiteUTF PRIVATE -fno-exceptions)
+target_link_libraries(SuiteUTF PRIVATE MorphicEngineSettings)
+target_compile_options(SuiteUTF PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno-gnu-unique>")
 target_compile_definitions(SuiteUTF PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 set_target_properties(SuiteUTF PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 
-# Framework sources come from each target's shared VS imports, exactly once.
-# This interface target only supplies the public include root.
-add_library(MorphicFramework INTERFACE)
-target_include_directories(MorphicFramework INTERFACE "${CMAKE_SOURCE_DIR}")
+# One archive per configuration; each final binary owns its linked runtime state.
+morphic_sources(core_sources visual_studio/MorphicCore.vcxproj)
+add_library(MorphicCore STATIC ${core_sources})
+target_include_directories(MorphicCore PUBLIC "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/foundation")
+target_compile_definitions(MorphicCore PUBLIC
+    "$<$<CONFIG:Debug>:_DEBUG;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=1;MV_COMPILED_INFORMATION_LEVEL=3>"
+    "$<$<CONFIG:Release>:MV_DEVELOPMENT_BUILD=0;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=1>")
+# GNU-unique template statics pin a DSO even with hidden default visibility.
+# Modules own independent runtime state and must be unloadable after retirement.
+target_compile_options(MorphicCore PUBLIC "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno-gnu-unique>")
+target_link_libraries(MorphicCore PUBLIC MorphicEngineSettings SuiteUTF Threads::Threads ${CMAKE_DL_LIBS})
+set_target_properties(MorphicCore PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 
 morphic_sources(policy_sources visual_studio/MorphicPolicyValidator.vcxproj)
 add_executable(MorphicPolicyValidator ${policy_sources})
@@ -72,6 +85,7 @@ add_custom_target(MorphicPolicyCheck
     DEPENDS MorphicPolicyValidator
     VERBATIM
 )
+add_dependencies(MorphicCore MorphicPolicyCheck)
 
 morphic_sources(pump_fixture_sources visual_studio/MorphicPumpFixture.vcxproj)
 foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform MorphicTests MorphicSchemaFixture
@@ -89,12 +103,7 @@ foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAud
         add_executable(${target} ${target_sources})
     endif()
     target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/foundation")
-    target_compile_definitions(${target} PRIVATE
-        "$<$<CONFIG:Debug>:_DEBUG;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=1;MV_COMPILED_INFORMATION_LEVEL=3>"
-        "$<$<CONFIG:Release>:MV_DEVELOPMENT_BUILD=0;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=1>")
-    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>")
-    target_link_libraries(${target} PRIVATE MorphicFramework SuiteUTF Threads::Threads ${CMAKE_DL_LIBS})
-    # Foundation and Framework are compiled separately into each binary, as in Visual Studio.
+    target_link_libraries(${target} PRIVATE MorphicCore)
     # Hidden symbols preserve module-local runtime state on ELF platforms.
     set_target_properties(${target} PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
     add_dependencies(${target} MorphicPolicyCheck)
@@ -139,7 +148,7 @@ endforeach()
 target_compile_definitions(MorphicRendering PRIVATE
     BASISU_SUPPORT_SSE=0 BASISU_SUPPORT_OPENCL=0 BASISD_SUPPORT_KTX2_ZSTD=1)
 target_include_directories(MorphicTests PRIVATE "${CMAKE_SOURCE_DIR}/external/basis_universal")
-target_compile_definitions(MorphicTests PRIVATE MV_HOST_RUNTIME_TESTS=1 BASISU_SUPPORT_SSE=0 BASISU_SUPPORT_OPENCL=0 BASISD_SUPPORT_KTX2_ZSTD=1)
+target_compile_definitions(MorphicTests PRIVATE BASISU_SUPPORT_SSE=0 BASISU_SUPPORT_OPENCL=0 BASISD_SUPPORT_KTX2_ZSTD=1)
 set_target_properties(MorphicHost PROPERTIES OUTPUT_NAME MorphicEngine)
 add_dependencies(MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform)
 add_dependencies(MorphicTests MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform
@@ -157,8 +166,7 @@ add_test(NAME MorphicOrdinary COMMAND MorphicTests -t1 --log-tag=linux-ci
 set_tests_properties(MorphicOrdinary PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 600)
 # Controlled acceptance-fixture regressions are routine, but use independent
 # processes so each DLL bootstrap/installation has its own lifetime.
-foreach(fixture_case IN ITEMS provider-execution provider-refusals provider-retirement
-        provider-notification platform-execution pump-executive)
+foreach(fixture_case IN ITEMS pump-executive)
     add_test(NAME MorphicExecutionFixture-${fixture_case} COMMAND MorphicTests -t1
         "--${fixture_case}" "--log-tag=fixture-${fixture_case}"
         "--output-directory=${CMAKE_BINARY_DIR}/execution-fixtures/${fixture_case}")

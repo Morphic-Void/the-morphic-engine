@@ -38,13 +38,15 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings" />
-  <ImportGroup Label="Shared">
-    <Import Project="MorphicFoundation.vcxitems" Label="Shared" />
-    <Import Project="MorphicFramework.vcxitems" Label="Shared" />
-  </ImportGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\foundation;$(MSBuildThisFileDirectory)..\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
+  <Import Project="MorphicEngineSettings.props" />
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <OutDir>$(SolutionDir)build\bin\$(Platform)\$(Configuration)\</OutDir>
@@ -70,25 +72,25 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
-      <PreprocessorDefinitions>MV_HOST_RUNTIME_TESTS=1;_DEBUG;_CONSOLE;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=1;MV_COMPILED_INFORMATION_LEVEL=3;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=1;MV_COMPILED_INFORMATION_LEVEL=3;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Development'">
     <ClCompile>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>MV_HOST_RUNTIME_TESTS=1;NDEBUG;_CONSOLE;MV_DEBUG_BUILD=1;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;MV_DEBUG_BUILD=1;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <ClCompile>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>MV_HOST_RUNTIME_TESTS=1;NDEBUG;_CONSOLE;MV_DEVELOPMENT_BUILD=0;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;MV_DEVELOPMENT_BUILD=0;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Platform)'=='Win32'">
-    <ClCompile><PreprocessorDefinitions>MV_HOST_RUNTIME_TESTS=1;WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile><PreprocessorDefinitions>WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\tests\test_suites\SchemaReference_test_cases.cpp" />
@@ -245,7 +247,6 @@
     <ClInclude Include="..\tests\support\test_allocator.hpp" />
     <ClInclude Include="..\tests\support\test_context.hpp" />
     <ClInclude Include="..\tests\support\test_scopes.hpp" />
-    <ClInclude Include="..\tests\support\direct_connection_fixture.hpp" />
     <ClInclude Include="..\tests\support\input_schema.hpp" />
     <ClInclude Include="..\tests\support\endpoint_fixture.hpp" />
     <ClInclude Include="..\tests\test_suites\ExecutionFixture_test_cases.hpp" />
@@ -326,6 +327,11 @@
     <None Include="..\development\logical-roots\dev-source\test_input.tga" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="MorphicCore.vcxproj">
+      <Project>{753693E2-E2F8-4B3F-A601-BA6F16D453B1}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <GlobalPropertiesToRemove>FixtureRole</GlobalPropertiesToRemove>
+    </ProjectReference>
     <ProjectReference Include="..\external\SuiteUTF\SuiteUTF.vcxproj">
       <Project>{0BF5D948-138E-45A7-915F-AA8C3D6DBA08}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
@@ -431,7 +437,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)external\basis_universal;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>MV_HOST_RUNTIME_TESTS=1;BASISU_SUPPORT_SSE=0;BASISU_SUPPORT_OPENCL=0;BASISD_SUPPORT_KTX2_ZSTD=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BASISU_SUPPORT_SSE=0;BASISU_SUPPORT_OPENCL=0;BASISD_SUPPORT_KTX2_ZSTD=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>

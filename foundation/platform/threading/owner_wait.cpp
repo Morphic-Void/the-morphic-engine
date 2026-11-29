@@ -88,9 +88,6 @@ bool COwnerWait::signal() noexcept
     {
         return false;
     }
-#if defined(MV_HOST_RUNTIME_TESTS)
-    if (!(previous & k_pending) && m_test_before_signal) m_test_before_signal(m_test_context);
-#endif
     return (previous & k_pending) || wake_native();
 }
 
@@ -114,9 +111,6 @@ WaitError COwnerWait::begin_cycle() noexcept
         m_failure.store(native_error ? native_error : ERROR_GEN_FAILURE, std::memory_order_release);
         return error();
     }
-#endif
-#if defined(MV_HOST_RUNTIME_TESTS)
-    if (m_test_before_ack) m_test_before_ack(m_test_context);
 #endif
     m_state.fetch_and(~k_pending, std::memory_order_acq_rel);
     return {};
@@ -169,9 +163,6 @@ SOwnerWaitResult COwnerWait::wait(const CWaitDeadline& deadline, const bool nati
             if (m_state.load(std::memory_order_acquire)) continue;
             return { EOwnerWaitStatus::timed_out, 0u };
         }
-#if defined(MV_HOST_RUNTIME_TESTS)
-        if (m_test_before_park) m_test_before_park(m_test_context);
-#endif
 #if MV_PLATFORM_WINDOWS
         const std::uint32_t milliseconds = internal::finite_wait_milliseconds(remaining);
         const HANDLE handle = m_native;

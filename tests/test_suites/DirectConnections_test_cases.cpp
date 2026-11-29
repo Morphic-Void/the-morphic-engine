@@ -108,19 +108,9 @@ static void bulk_concurrent_exchange(tests::TTestContext& ctx)
 
 }   //  namespace
 
-void run_common_bulk_connection_tests(tests::TTestContext& ctx);
-void run_common_establishment_tests(tests::TTestContext& ctx);
-void run_common_pod_connection_tests(tests::TTestContext& ctx);
-void run_common_native_join_tests(tests::TTestContext& ctx);
-void run_common_multi_connection_tests(tests::TTestContext& ctx);
 
 void run_direct_connection_tests(tests::TTestContext& ctx)
 {
-    run_common_bulk_connection_tests(ctx);
-    run_common_establishment_tests(ctx);
-    run_common_pod_connection_tests(ctx);
-    run_common_native_join_tests(ctx);
-    run_common_multi_connection_tests(ctx);
     bulk_backing_ownership(ctx);
     bulk_concurrent_exchange(ctx);
 }

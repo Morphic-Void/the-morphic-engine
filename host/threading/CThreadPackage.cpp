@@ -111,10 +111,7 @@ bool CThreadPackage::startup() noexcept
                     if (prepared)
                     {
                         m_resources.control_state.mark_pending();
-#if defined(MV_HOST_RUNTIME_TESTS)
-                        if (!m_test_reject_create)
-#endif
-                            m_created = m_thread.create(&CThreadPackage::thread_entry_point, this);
+                        m_created = m_thread.create(&CThreadPackage::thread_entry_point, this);
                     }
                     if (m_created)
                     {
@@ -161,9 +158,6 @@ bool CThreadPackage::install_host_execution(modules::SHostExecutionContext& view
 bool CThreadPackage::join_execution() noexcept
 {
     if (!m_thread.is_valid()) return true;
-#if defined(MV_HOST_RUNTIME_TESTS)
-    if (m_test_fail_join) return false;
-#endif
     return m_thread.join_and_close();
 }
 

@@ -1,5 +1,10 @@
 # Module preamble implementation checkpoints
 
+The test commands and results below are historical. On 29 November 2026,
+`MV_HOST_RUNTIME_TESTS` and its dependent tests were removed and archived;
+the [removal ledger](../project/runtime_test_instrumentation_removal.md) identifies
+retired selectors and remaining coverage.
+
 Implementation checkpoints, 22–23 November 2026. The implementation and automated
 qualification are complete within the recorded scope, with final coordinator
 review accepted on 23 November; see the

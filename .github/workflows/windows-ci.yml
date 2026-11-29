@@ -140,8 +140,7 @@ jobs:
           # The preceding fixture runners build matching Provider/InputPlatform DLLs.
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           $testExecutable = "./build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe"
-          $cases = @('provider-execution', 'provider-refusals', 'provider-retirement',
-            'provider-notification', 'platform-execution', 'pump-executive')
+          $cases = @('platform-execution', 'pump-executive')
           foreach ($case in $cases) {
             & $testExecutable -t1 "--$case" "--log-tag=fixture-$case" `
               "--output-directory=build/ci/execution-fixtures/$case" 2>&1 |

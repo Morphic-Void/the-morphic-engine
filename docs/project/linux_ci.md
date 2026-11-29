@@ -31,17 +31,18 @@ root `CMakeLists.txt` supports Linux-only, single-configuration Debug and Releas
 builds for GCC and Clang. It does not replace or rewrite Visual Studio files.
 
 At configuration time, `tools/cmake_sources.py` reads each target's `.vcxproj`
-and follows shared `.vcxitems` imports. It writes source manifests into the
+and follows shared `.vcxitems` imports and the recognised engine settings property
+sheet. It writes source manifests into the
 build directory. CMake watches the input project files and extractor so edits
 cause reconfiguration on the next build. No generated manifests are committed.
 
-`MorphicFramework` is an interface target supplying the repository include root.
-Its Visual Studio shared import contributes public headers and common compiled
-implementation, including each binary's concrete SYSTEM owner-operation table.
-The source extractor includes that implementation once in each Host, module and
-fixture target; the interface target does not compile a second copy. Foundation and
-Framework state remain separate per binary, with hidden ELF symbols. Consumers
-use explicit `framework/...` includes.
+`MorphicCore` is a static library containing Foundation and Framework, including
+the concrete SYSTEM owner-operation table. Its Visual Studio project owns both
+shared imports; consumers reference the library and compile only their own sources.
+CMake builds the library once per configuration with position-independent code
+and hidden symbols. Each final executable/DLL retains separate runtime state.
+The target supplies public include roots and configuration definitions; consumers
+continue to use explicit `framework/...` includes.
 
 Foundation uses the `foundation/` directory and `MorphicFoundation` shared-item name.
 All Foundation and Framework implementations are contributed by those imports;
@@ -57,10 +58,16 @@ MSBuild logic or translate compiler settings, include paths, target types, or
 project dependencies; those are explicitly defined in CMake and must be reviewed
 when their Visual Studio equivalents change.
 
-Foundation sources are compiled into each executable/module, matching the existing
-Visual Studio layout. Linux symbols default to hidden visibility, with module
+Foundation and Framework sources are compiled once into `MorphicCore`, matching
+the Visual Studio ownership. Linux symbols default to hidden visibility, with module
 entry points exported by the existing platform macros. Engine targets and
-SuiteUTF disable exceptions; the policy checker retains exception support.
+SuiteUTF disable exceptions through the `MorphicEngineSettings` interface target;
+Core propagates this requirement to its consumers. The policy checker retains
+exception support and does not link that settings target.
+GCC builds also use `-fno-gnu-unique` for Core, its consumers and SuiteUTF. GNU-unique
+template statics can otherwise keep a retired module loaded despite `dlclose`,
+preventing a later binding from receiving fresh module-local state; see
+[GCC's code-generation options](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html).
 The rendering target also compiles Basis Universal and its Zstd C source.
 Its private Basis include path and SSE/OpenCL-disabled, KTX2-Zstd-enabled
 definitions match the Windows build. Exception flags apply only to C++;

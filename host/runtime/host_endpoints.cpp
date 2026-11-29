@@ -216,9 +216,6 @@ void CHost::create_child(SClientRecord& requester, const modules::SChildExecutio
         attempt.package->install_owner_wake(m_owner_wait.endpoint()) &&
         client.install_host_execution(m_maintenance.restrictions().reader()) &&
         attempt.package->install_batch_client(m_batch_pool.shared(), requester.module, module->binding);
-#if defined(MV_HOST_RUNTIME_TESTS)
-    if (prepared && m_test_before_client_start) m_test_before_client_start(*attempt.package);
-#endif
     if (!prepared || !attempt.package->startup())
     {
         client.phase = EClientPhase::stopped;

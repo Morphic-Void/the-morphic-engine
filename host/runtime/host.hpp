@@ -192,19 +192,6 @@ private:
     threading::CWaitDeadline m_fatal_deadline;
     bool m_fatal_timed{ false };
     [[noreturn]] void terminate_runtime() noexcept;
-#if defined(MV_HOST_RUNTIME_TESTS)
-    friend struct SHostRuntimeTestAccess;
-    friend struct SHostMaintenanceTestAccess;
-    friend struct SModulePreambleTestAccess;
-    friend struct SPlatformHostTestAccess;
-    friend struct SReportHostTestAccess;
-    bool m_test_reject_initial_scan{ false };
-    std::uint32_t m_test_clock_failure{ 0u };
-    void* m_test_state{ nullptr };
-    void (*m_test_after_worker_drain)(CHost&, threading::CThreadPackage&){ nullptr };
-    void (*m_test_after_worker_failure)(CHost&){ nullptr };
-    void (*m_test_before_client_start)(threading::CThreadPackage&){ nullptr };
-#endif
     std::int32_t m_worker_slots[k_max_worker_count]{ -1, -1 };
     std::uint32_t m_worker_count{ 0u };
     std::uint32_t m_batch_runner_count{ 0u };

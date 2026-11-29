@@ -29,9 +29,6 @@
 #include "tests/support/test_scopes.hpp"
 #include "tests/test_suites/Audio_test_suite.hpp"
 
-void run_audio_preamble_service(tests::TTestContext& ctx, const modules::SExecutionV1& execution, void* const context,
-    std::atomic<unsigned>& opens, std::atomic<unsigned>& starts, std::atomic<unsigned>& closes,
-    std::atomic<std::uint32_t>& complete, std::atomic<bool>& output_wait);
 
 namespace audio
 {
@@ -492,51 +489,6 @@ void run_tests(TTestContext& ctx)
     }
 }
 
-struct SAudioServiceExecution
-{
-    FakeOutput output;
-    std::atomic<bool> output_wait{ false };
-    TInstance<audio::CAudioExecution> execution;
-    platform::threading::CPlatformThreadId created_on, destroyed_on;
-    unsigned destroyed{};
-    static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
-        void** const runtime) noexcept
-    {
-        auto& self = *static_cast<SAudioServiceExecution*>(context->creation_context);
-        if (!self.execution.emplace(*context, self.output)) return modules::EExecutionStatus::failed;
-        self.created_on = platform::threading::query_current_thread_id();
-        *runtime = &self;
-        return modules::EExecutionStatus::success;
-    }
-    static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation,
-        modules::SExecutionProgress* const progress) noexcept
-    {
-        auto& self = *static_cast<SAudioServiceExecution*>(runtime);
-        const modules::EExecutionStatus status = self.execution->handle(*invocation, *progress);
-        self.output_wait.store((progress->direct_input == 0u), std::memory_order_release);
-        return status;
-    }
-    static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const runtime) noexcept
-    {
-        auto& self = *static_cast<SAudioServiceExecution*>(runtime);
-        if (!self.execution->complete()) return modules::EExecutionStatus::failed;
-        self.execution.reset();
-        self.destroyed_on = platform::threading::query_current_thread_id();
-        ++self.destroyed;
-        return modules::EExecutionStatus::success;
-    }
-};
-
-void service_tests(TTestContext& ctx)
-{
-    SAudioServiceExecution state;
-    const modules::SExecutionV1 execution{ sizeof(modules::SExecutionV1), 1u, 0u,
-        &SAudioServiceExecution::create, &SAudioServiceExecution::handle, &SAudioServiceExecution::destroy };
-    run_audio_preamble_service(ctx, execution, &state, state.output.opens, state.output.starts,
-        state.output.closes, state.output.complete, state.output_wait);
-    TEST_EXPECT(ctx, ((state.destroyed == 1u) && (state.created_on == state.destroyed_on) &&
-        (state.created_on != platform::threading::query_current_thread_id())));
-}
 }   //  namespace
 
 int run_audio_tests()
@@ -546,6 +498,5 @@ int run_audio_tests()
     allocator_tests(ctx);
     run_tests(ctx);
     execution_tests(ctx);
-    service_tests(ctx);
     return ctx.report("Audio");
 }

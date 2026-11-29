@@ -1,0 +1,117 @@
+Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+License: MIT (see LICENSE file in repository root)
+
+MV_HOST_RUNTIME_TESTS pre-removal audit: local validation excerpts
+29 Nov 2026; Windows x64 Debug
+Source: 845af6b824f01d28737a59bcd3877e358ce3b959
+MSBuild 18.11.1.51303; v143 / MSVC 14.44.35207; SDK 10.0.26100.0.
+Solution build exit 0. Ordinary tests exit 0. Each focused group exit 0.
+Fatal subprocess harness exit 0 (each subprocess intentionally fails fast).
+Fixture DLLs outside the solution were reused from 25 Nov, not rebuilt.
+These are observed assertion counts, not stable case totals.
+
+ORDINARY SUITE EXCERPTS
+AssetRepository: 76 passed, 0 failed
+FilesystemImage: 1904 passed, 0 failed
+File: 145 passed, 0 failed
+AsyncState: 51 passed, 0 failed
+TimedWait: 344 passed, 0 failed
+Audio: 3244 passed, 0 failed
+HostWorkers: 22252 passed, 0 failed
+HostPump: 112026 passed, 0 failed
+TextureService: 162 passed, 0 failed
+BundleService: 760 passed, 0 failed
+BundleRequests: 3145 passed, 0 failed
+TextureBatch: 2070 passed, 0 failed
+ShaderReflection: 5934 passed, 0 failed
+ShaderConditioning: 1649 passed, 0 failed
+BakedDocument: 13320 passed, 0 failed
+BakedDocumentTransfer: 629 passed, 0 failed
+Bundle: 1997 passed, 0 failed
+BundleBuilder: 2080 passed, 0 failed
+DocumentWriter: 16757 passed, 0 failed
+SchemaModel: 1172 passed, 0 failed
+Schema: 87391 passed, 0 failed
+DocumentStructure: 1248 passed, 0 failed
+DocumentParser: 18168 passed, 0 failed
+CMemoryToken: 1052 passed, 0 failed
+CMemoryView: 71 passed, 0 failed
+ErasedOwner: 1217 passed, 0 failed
+MessageHelpers: 193 passed, 0 failed
+ErasedPod: 193 passed, 0 failed
+LiveDocument: 4654 passed, 0 failed
+TPodVector: 126 passed, 0 failed
+TVector: 1949 passed, 0 failed
+ByteBuffers: 239 passed, 0 failed
+BumpBuffer: 504 passed, 0 failed
+BuddyAllocator: 1226077 passed, 0 failed
+BuddyAllocatorChain: 1220 passed, 0 failed
+TrackedAllocator: 61974 passed, 0 failed
+HybridAllocator: 4256 passed, 0 failed
+ContainerContexts: 1987 passed, 0 failed
+PermutationValidation: 150 passed, 0 failed
+ImageView: 314258 passed, 0 failed
+TextLinter: 562 passed, 0 failed
+TInstance: 71 passed, 0 failed
+ExecutionInstance: 25 passed, 0 failed
+TProcessLifetime: 18 passed, 0 failed
+DebugService: 856 passed, 0 failed
+SystemTypeIdentity: 159 passed, 0 failed
+TPodFifo: 164 passed, 0 failed
+StringBuffers: 185 passed, 0 failed
+TOrderedCollection: 2213 passed, 0 failed
+TUnorderedCollection: 990 passed, 0 failed
+MovableSlots: 1148 passed, 0 failed
+TOwningTransport: 167 passed, 0 failed
+TQueueTransport: 730 passed, 0 failed
+TRingTransport: 143 passed, 0 failed
+TBulkTransport: 83 passed, 0 failed
+TMpmcTransport: 262 passed, 0 failed
+ALL TESTS PASSED
+ALL TESTS PASSED
+
+FOCUSED GROUP EXCERPTS
+ProviderExecution: 23918 passed, 0 failed
+ProviderRefusals: 167 passed, 0 failed
+ProviderRetirement: 109 passed, 0 failed
+ProviderNotification: 4260 passed, 0 failed
+PlatformExecution: 175 passed, 0 failed
+PumpExecutive: 177 passed, 0 failed
+
+FATAL HARNESS OUTPUT
+PASS fatal start-clock: 0.110s
+PASS fatal read-clock: 0.080s
+PASS fatal deadline: 10.084s
+
+SHA-256 OF LOCAL CONSOLE/BUILD LOGS
+c0ffe1c84de690ff27cf346c7df759aa32e1de5e5cd09d687859ffee389d818d  build-debug-x64.log
+b1381c40038ce5f550c3deb067032daf8cfce3414c797d848e9d4dac3df7b732  fatal-debug-x64.log
+531b58c03d5f8e8b2bc016f36e0502325f0e0e94f62ccea35e961d8bbf88bb96  ordinary-debug-x64.log
+6d2436bb8d5b90f76aee17151b6ad8d001d82c33816fda84d915609784bb35bc  platform-execution.log
+a2e7698086830169e4b260d6f8572f664c1aa36fdba0116aaf879af867eff8c5  provider-execution.log
+2fe1a50c438a24f3f75aa25788a0abb662426e993f5ad6c826801e839081bd2f  provider-notification.log
+5107362253f122196e009f4aa3d8a5f184374d6a4d1513f4e9a9b63d17a47c0c  provider-refusals.log
+0989405b6cea744fcdddf0dc571600b14122f0b6531c08f7f7a1c922d1cdfcf2  provider-retirement.log
+00a2d12c65c6e23d22b752be6f6db03a4744bb39b57710526d6d85ea120d8dc6  pump-executive.log
+
+SHA-256 OF EXECUTABLE AND DLLS IN THE BASELINE OUTPUT DIRECTORY
+This is an artifact identity record, not proof each DLL was loaded by every run.
+52f6ba9d2dee5b050ef775064b2de4002ec810a349322698cb3f4ddfe0db5677  MorphicTests.exe
+0689e2fee0a1c9df8662a59680469f24e2a3ad7ce6bbbcc9284f7a83172bfc59  dxcompiler.dll
+156030ed7928791df36ab9033061a151be61251054c45cf3ae65cd460509b04e  GameInputRedist.dll
+555f554b7d7127b36b077bec0b51fc676cb8ffcda08a3ac9abb2d7ab880cbf71  MorphicAudio.dll
+a6188ed12c52fa7f69d6098d55c0fba74c186eb10197793e4e2d34d2327276bc  MorphicExecutive.dll
+7ca675093c4db7eefb83738ce67968a0d9c18f3cb1cdf298e9f00840b6ce91f7  MorphicInputExecutive.dll
+7ba3a4a5515159482f09377a9f1960f43367fc2cc40b72efae7f1bc69e727de8  MorphicInputPlatform.dll
+d5ead2c005c9e2659c015026da971d80e5765668b79eea6f742db7a739b85d32  MorphicInputSecondary.dll
+c0c6ea5e15a0e4eb11be3162c83e09392e2deadd28112aa2e18b94a3e1cce1ed  MorphicLifecycleExecutive.dll
+2a65e63040ff6c9d475d1c021dce7c1e68f8e99f76974fa2feb181f41de912a3  MorphicLifecycleMissingExecution.dll
+e603702955188cf2eefbdb06319682565f493916bece2f719a2462692aa6c81f  MorphicLifecyclePassive.dll
+951ec287d011a9122203d22f4c99b30f1f6efc25e16b30b065d3a8a8a999b738  MorphicLifecycleRenderingDisposal.dll
+97984fc35b88d6de89e868ea879614b268438235eeb51fe8c517c2b6f1d584b6  MorphicLifecycleRenderingFailure.dll
+0689b56873c814550e8ee17de5ccf537f312104dac29a5ee3b08fa21e70c59ec  MorphicLifecycleService.dll
+c5fa6dadec109e5f253e63b62db8a20ca31b3e4aba8296b0422dbe5b697832a0  MorphicPlatform.dll
+abb82bd1407fcabc72ea3536e0e1f1d2d54344048b66ceba5b4bb38640e1146f  MorphicPumpExecutive.dll
+0e420e6b250f1d33620848f0cb4658aabad6e42a0cba28d05885538e039c3a5c  MorphicPumpProvider.dll
+1aa00afbf16e97db8f20882a60f464b4dee5aaafc8ffbe23bed05d309dd8f42f  MorphicPumpReplacement.dll
+815317505bf750a136f53c23c5a17e7c6b157eece375ffb7a6256061df8f8543  MorphicRendering.dll

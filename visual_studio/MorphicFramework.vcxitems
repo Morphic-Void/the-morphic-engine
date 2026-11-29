@@ -4,7 +4,7 @@
   Date:    04 Nov 26
 
   Shares component contracts and common implementation with Host, modules and
-  fixtures. Each binary compiles these sources and imports Foundation separately.
+  fixtures. MorphicCore compiles these sources with Foundation once per configuration.
 -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Label="Globals">

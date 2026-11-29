@@ -47,9 +47,6 @@ public:
     void limit_wait(std::uint64_t& remaining) noexcept;
 
 private:
-#if defined(MV_HOST_RUNTIME_TESTS)
-    friend struct SDirectConnectionTestAccess;
-#endif
     enum class EPhase : std::uint8_t { offered, installing, activating, active, closing };
     struct SSide
     {

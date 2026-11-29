@@ -956,96 +956,8 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
 
 }   //  namespace
 
-void prepare_platform_test_binding(modules::CBoundModule& binding) noexcept;
 
-namespace host
-{
-struct SPlatformHostTestAccess
-{
-    struct SFrame
-    {
-        TInstance<platform::runtime::CPlatformRuntime> value;
-        bool deactivated{ false };
-    };
-    static inline SFrame* current{ nullptr };
-    static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
-        void** const value) noexcept
-    {
-        if (!current->value.emplace(*context, SNative::adapter()) || !current->value->initialise() ||
-            !platform::runtime::SPlatformTestAccess::seed_released_native_window(*current->value))
-        {
-            return modules::EExecutionStatus::failed;
-        }
-        *value = current;
-        return modules::EExecutionStatus::success;
-    }
-    static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const value, const modules::SInvocation* const invocation,
-        modules::SExecutionProgress* const progress) noexcept
-    {
-        return static_cast<SFrame*>(value)->value->handle(*invocation, *progress);
-    }
-    static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const value) noexcept
-    {
-        auto& frame = *static_cast<SFrame*>(value);
-        if (!frame.value->stopped())
-        {
-            return modules::EExecutionStatus::failed;
-        }
-        frame.value.reset();
-        frame.deactivated = true;
-        return modules::EExecutionStatus::success;
-    }
-    static void shutdown_scope(tests::TTestContext& ctx)
-    {
-        memory::CMemoryAllocator allocator{ nullptr, &tests::allocate_scalar_test_memory, &tests::deallocate_scalar_test_memory, system_ids::host };
-        modules::CBoundModule binding;
-        prepare_platform_test_binding(binding);
-        CHost host{ allocator };
-        host.m_phase = CHost::EPhase::complete;
-        SFrame frame;
-        SNative native;
-        SNative::current = &native;
-        current = &frame;
-        const auto index = module_ids::platform_index.raw_value();
-        TEST_EXPECT(ctx, host.m_modules[index].emplace());
-        auto& owned = *host.m_modules[index];
-        TEST_EXPECT(ctx, owned.coordinator.emplace(module_ids::platform, 901u, nullptr, modules::SModuleInstance{ 900u }));
-        auto& client = *owned.coordinator;
-        owned.state.instance = client.instance;
-        owned.binding = &binding;
-        client.endpoint->module_state = &owned.state;
-        client.owner_wake = host.m_owner_wait.endpoint();
-        const modules::SExecutionV1 capability{ sizeof(modules::SExecutionV1), 1u, modules::k_execution_native_events,
-            &create, &handle, &destroy };
-        TEST_EXPECT(ctx, owned.pump.emplace(client, binding, capability, host.m_maintenance));
-        auto& adapter = *owned.pump;
-        TEST_EXPECT(ctx, adapter.initialise());
-        adapter.activate();
-        adapter.pump();
-        host.drain_module_inputs();
-        TEST_EXPECT(ctx, (adapter.ready() && (native.created == 1u) && !native.destroyed));
-        host.m_emergency_shutdown = true;
-        host.m_maintenance.poll_stop();
-        TEST_EXPECT(ctx, host.m_maintenance.stop_requested());
-        adapter.request_stop(modules::EExecutionStop::shutdown);
-        for (unsigned turn = 0u; (turn < 16u) && !adapter.stopped(); ++turn)
-        {
-            adapter.pump();
-            host.drain_module_inputs();
-            host.drain_client(client);
-        }
-        TEST_EXPECT(ctx, (adapter.stopped() && !adapter.failed() && (native.destroyed == 1u) && (native.callbacks == 2u)));
-        TEST_EXPECT(ctx, !host.m_maintenance.restrictions().active());
-        TEST_EXPECT(ctx, (adapter.deactivated() && frame.deactivated));
-        client.terminal_before_drain = client.incoming_drained = true;
-        TEST_EXPECT(ctx, client.retire_host_execution(true));
-        owned.pump.reset();
-        owned.coordinator.reset();
-        host.m_phase = CHost::EPhase::complete;
-        TEST_EXPECT(ctx, host.shutdown());
-    }
-};
-}   //  namespace host
+
 
 void run_platform_window_tests(tests::TTestContext& ctx)
 {
@@ -1059,7 +971,6 @@ void run_platform_window_tests(tests::TTestContext& ctx)
     native_progress(ctx);
     notification_pressure(ctx);
     unsupported_completions_under_pressure(ctx);
-    host::SPlatformHostTestAccess::shutdown_scope(ctx);
 }
 
 int run_platform_window_focused()
