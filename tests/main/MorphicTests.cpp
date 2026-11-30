@@ -27,6 +27,7 @@
 #include "tests/test_suites/SchemaTraversal_test_cases.hpp"
 #include "tests/test_suites/TimedWait_test_suite.hpp"
 #include "tests/test_suites/HostWait_test_cases.hpp"
+#include "tests/test_suites/ThreadPackage_test_cases.hpp"
 
 int run_schema_process_focused();
 int run_module_preamble_focused();
@@ -98,6 +99,12 @@ int main(const int argc, char** const argv)
 
     for (int i = 1; i < argc; ++i)
     {
+        constexpr char package_prefix[] = "--thread-package=";
+        if (std::strncmp(argv[i], package_prefix, (sizeof(package_prefix) - 1u)) == 0)
+        {
+            const int result = run_thread_package_tests(argv[i] + (sizeof(package_prefix) - 1u));
+            return test_environment::is_clean() ? result : 1;
+        }
         constexpr char owner_wait_prefix[] = "--owner-wait-native=";
         if (std::strncmp(argv[i], owner_wait_prefix, (sizeof(owner_wait_prefix) - 1u)) == 0)
         {

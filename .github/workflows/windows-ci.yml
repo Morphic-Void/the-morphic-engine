@@ -83,6 +83,14 @@ jobs:
             --output-directory build/ci/owner-wait
           exit $LASTEXITCODE
 
+      - name: Test package lifetime with bounded subprocesses
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          python tests/thread_package/run_tests.py `
+            --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+            --output-directory build/ci/thread-package
+          exit $LASTEXITCODE
+
       - name: Test Host worker configuration and acceptance
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }

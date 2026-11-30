@@ -16,6 +16,11 @@ Subsequent restoration is recorded separately in
 adds public contract and native wakeup regressions without restoring the macro,
 private access, object fields or callbacks. This ledger continues to describe
 the original removal; its counts are not replacement-equivalence claims.
+The subsequent [package/subscription restoration](thread_package_test_restoration.md)
+partially replaces `failed_preparation_join` and `installed_subscription` using
+public lifecycle operations and the existing binding fixture. Native join-failure
+injection and POD/bulk connection cases remain gaps; the removals below describe
+the original removal stage.
 
 ## Disposition of every audited case
 

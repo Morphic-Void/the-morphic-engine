@@ -68,11 +68,11 @@ Source: [HostMaintenance_test_cases.cpp](../../tests/test_suites/HostMaintenance
 | `rejected_creation` (1232) | Access | See source assertions and runner. | Removed; archived |
 | `seal_lanes` (1262) | Access | Parameters: `const bool owner_first`. Both values in the runner. | Removed; archived |
 | `startup_rollback` (1310) | Injection | Already installed notification; refused native creation. | Partial: public checks retained |
-| `failed_preparation_join` (1338) | Injection | See source assertions and runner. | Removed; archived |
+| `failed_preparation_join` (1338) | Injection | See source assertions and runner. | Original removed/archived; [partial package replacement](thread_package_test_restoration.md). Provisioning rejection and injected join refusal remain gaps. |
 | `bounds` (1378) | Access | See source assertions and runner. | Removed; archived |
 | `deferred_retirement` (1403) | Access | See source assertions and runner. | Removed; archived |
 | `retained_capture_pressure` (1462) | Access | See source assertions and runner. | Removed; archived |
-| `installed_subscription` (1644) | Injection | See source assertions and runner. | Removed; archived |
+| `installed_subscription` (1644) | Injection | See source assertions and runner. | Original removed/archived; [normal component subscription restored](thread_package_test_restoration.md). Host fan-out, quiet-window and injected join refusal remain gaps. |
 
 ## ModulePreamble
 
@@ -109,7 +109,7 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `common_pod_pressure` (2045) | Access | Parameters: `const bool cancel`. Both values in the runner. | Removed; archived |
 | `common_pod_wake_failure` (2101) | Access | Parameters: `const bool after_read`. Both values in the runner. | Removed; archived |
 | `common_retirement_admission` (2125) | Access | See source assertions and runner. | Removed; archived |
-| `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Removed; archived |
+| `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Removed; archived; POD/bulk connection coverage deferred. [Package tests](thread_package_test_restoration.md) do not restore these connection guarantees. |
 | `common_endpoint_pairings` (2416) | Access | See source assertions and runner. | Removed; archived |
 | `common_explicit_consent` (2476) | Access | Parameters: `const bool reject`. Both values in the runner. | Removed; archived |
 | `common_requester_limit` (2507) | Access | Parameters: `const bool departing`. Both values in the runner. | Removed; archived |

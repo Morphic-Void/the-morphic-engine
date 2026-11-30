@@ -15,7 +15,10 @@ test coverage. The static libraries and replacement test design remain future wo
 Subsequent work: the shared libraries have since been implemented. The
 [public-interface COwnerWait restoration](owner_wait_test_restoration.md) records
 the first replacement tests, their native-notification sensitivity checks and
-the coverage still outstanding. The historical findings below are unchanged.
+the coverage still outstanding. The subsequent [package and subscription restoration](thread_package_test_restoration.md)
+records preparation, native join/retention and normal subscription checks, with
+explicit gaps for injected join refusal and connection coverage. The historical
+findings below are unchanged.
 
 ## Findings
 

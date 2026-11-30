@@ -29,6 +29,23 @@ diagnosis; use the harness for bounded validation. The cases are `signal`,
 Unsupported message selectors fail explicitly on other platforms. See the
 [restoration audit](owner_wait_test_restoration.md) for coverage and limitations.
 
+## Package lifetime regression tests
+
+The package preparation, terminal/returned distinction, native exit and
+subscription cases run in the existing MorphicTests executable through:
+
+```powershell
+python tests/thread_package/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/thread-package
+```
+
+On Linux, use `ctest --test-dir <cmake-build-directory> -R '^MorphicThreadPackage$' --output-on-failure`.
+Both CI matrices run this harness separately from the ordinary suite. Each case
+has its own 20-second process watchdog and saved log/JSON result. The diagnostic
+selector `--thread-package=<case>` accepts `preparation`, `terminal`, `join-exit`,
+`retire-exit`, `shutdown-exit`, `prepare-exit` and `subscription`; use the harness
+for bounded validation. See the [restoration audit](thread_package_test_restoration.md)
+for the native TLS gate, scheduling limits and coverage still outstanding.
+
 ## Visual Studio layout
 
 Open `MorphicEngine.sln` from the repository root. The engine's project files,
