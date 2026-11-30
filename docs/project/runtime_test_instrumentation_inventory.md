@@ -202,16 +202,16 @@ Source: [SchemaService_test_cases.cpp](../../tests/test_suites/SchemaService_tes
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
-| `process_operations` (314) | Access | See source assertions and runner. | Removed; archived |
-| `process_rejection` (374) | Access | See source assertions and runner. | Removed; archived |
+| `process_operations` (314) | Access | See source assertions and runner. | Partial replacement: [SchemaCompletion](schema_service_test_restoration.md) `document`/`runtime` cover owned-input output, release/disposal and reclamation. Assembly matrix, retained inputs, alignment and multiple acquisitions remain. |
+| `process_rejection` (374) | Access | See source assertions and runner. | Partial replacement: [SchemaCompletion](schema_service_test_restoration.md) checks an admitted malformed section and exhausted work credits. Original admission, role/conflict, other limit and runtime semantic-rejection matrices remain. |
 | `process_transport_and_pins` (664) | Access | See source assertions and runner. | Removed; archived |
-| `process_drain` (725) | Access | See source assertions and runner. | Removed; archived |
-| `process_worker_failure` (746) | Access | See source assertions and runner. | Removed; archived |
+| `process_drain` (725) | Access | See source assertions and runner. | Replaced by [SchemaCompletion](schema_service_test_restoration.md) `lost-before`/`lost-after`: real native return/join/drain, delivery failure and readable historical acquired output through release/disposal. Full CHost final-publication race remains separate. |
+| `process_worker_failure` (746) | Access | See source assertions and runner. | Conditioning-allocation subcase replaced by [SchemaCompletion](schema_service_test_restoration.md) `allocation` with synchronized scoped injection. Uncertain publication/poisoning subcase remains. |
 | `process_departure` (789) | Access | See source assertions and runner. | Removed; archived |
 | `process_shared_budget` (806) | Independent | See source assertions and runner. | Retained |
 | `process_pressure` (846) | Access | See source assertions and runner. | Removed; archived |
 | `process_deadlines` (898) | Access | See source assertions and runner. | Removed; archived |
-| `process_full_output` (938) | Access | at_acceptance true/false. | Removed; archived |
+| `process_full_output` (938) | Access | at_acceptance true/false. | Terminal backpressure replaced by [SchemaCompletion](schema_service_test_restoration.md) `full-output`, including credit retention and allocation-free retry. Acceptance backpressure and client-acquisition departure handling remain. |
 | `schema_full_output` (987) | Access | See source assertions and runner. | Removed; archived |
 | `worker_poison` (1027) | Access | retiring false/true. | Removed; archived |
 | `vanished_recipient` (1074) | Access | See source assertions and runner. | Removed; archived |

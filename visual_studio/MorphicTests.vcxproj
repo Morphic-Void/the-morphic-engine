@@ -127,6 +127,7 @@
     <ClCompile Include="..\tests\test_suites\ConnectionEstablishment_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\CommunicationFacade_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\ConnectionRequests_test_cases.cpp" />
+    <ClCompile Include="..\tests\test_suites\SchemaCompletion_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\AsyncState_test_suite.cpp" />
     <ClCompile Include="..\tests\test_suites\HostRuntime_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\HostPump_test_suite.cpp" />
@@ -277,6 +278,7 @@
     <ClInclude Include="..\tests\test_suites\ConnectionEstablishment_test_cases.hpp" />
     <ClInclude Include="..\tests\test_suites\CommunicationFacade_test_cases.hpp" />
     <ClInclude Include="..\tests\test_suites\ConnectionRequests_test_cases.hpp" />
+    <ClInclude Include="..\tests\test_suites\SchemaCompletion_test_cases.hpp" />
     <ClInclude Include="..\host\runtime\host_cadence.hpp" />
     <ClInclude Include="..\tests\test_suites\AsyncState_test_suite.hpp" />
     <ClInclude Include="..\tests\test_suites\HostPump_test_suite.hpp" />

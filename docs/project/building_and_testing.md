@@ -115,6 +115,23 @@ and bulk. Each subprocess has a 20-second watchdog with log/JSON results. See th
 [restoration record](connection_request_test_restoration.md) for selectors,
 fault sensitivity and the distinction from full Host registry/DLL replacement.
 
+## Schema service failure and completion tests
+
+Run the ten bounded service cases with:
+
+```powershell
+python tests/schema_completion/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/schema-completion
+```
+
+On Linux use `ctest --test-dir <cmake-build-directory> -R '^MorphicSchemaCompletion$' --output-on-failure`.
+Both CI matrices run the harness separately from ordinary tests. The diagnostic
+selector `--schema-completion=<case>` accepts `document`, `runtime`, `invalid-schema`,
+`limit`, `allocation`, `cancel-before`, `cancel-after`, `full-output`, `lost-before`
+and `lost-after`. Each process has a 20-second watchdog and log/JSON results.
+The existing `--schema-process` shared-budget selector is unchanged. See the
+[restoration record](schema_service_test_restoration.md) for native worker gates,
+fault sensitivity and the distinction from the complete Host loop.
+
 ## POD and bulk connection retention tests
 
 Run the bounded connection-lifetime harness with:

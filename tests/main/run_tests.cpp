@@ -165,6 +165,7 @@ void print_usage()
         "  --bulk-transport   Run focused TBulk transport regressions\n"
         "  --schema           Run schema regression tests\n"
         "  --schema-process   Run schema shared-budget preservation checks\n"
+        "  --schema-completion=<case>  Run a bounded schema service completion case\n"
         "  --schema-references  Run focused text/span regressions\n"
         "  --schema-traversal   Run bounded traversal/depth regressions\n"
         "  --platform-report  Run focused portable report capture tests\n"

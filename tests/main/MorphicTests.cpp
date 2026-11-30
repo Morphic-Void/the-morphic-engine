@@ -33,6 +33,7 @@
 #include "tests/test_suites/ConnectionEstablishment_test_cases.hpp"
 #include "tests/test_suites/CommunicationFacade_test_cases.hpp"
 #include "tests/test_suites/ConnectionRequests_test_cases.hpp"
+#include "tests/test_suites/SchemaCompletion_test_cases.hpp"
 
 int run_schema_process_focused();
 int run_module_preamble_focused();
@@ -104,6 +105,12 @@ int main(const int argc, char** const argv)
 
     for (int i = 1; i < argc; ++i)
     {
+        constexpr char schema_completion_prefix[] = "--schema-completion=";
+        if (std::strncmp(argv[i], schema_completion_prefix, (sizeof(schema_completion_prefix) - 1u)) == 0)
+        {
+            const int result = run_schema_completion_tests(argv[i] + (sizeof(schema_completion_prefix) - 1u));
+            return test_environment::is_clean() ? result : 1;
+        }
         constexpr char requests_prefix[] = "--connection-requests=";
         if (std::strncmp(argv[i], requests_prefix, (sizeof(requests_prefix) - 1u)) == 0)
         {

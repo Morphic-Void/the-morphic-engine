@@ -61,9 +61,15 @@ real-module coverage from the remaining exact-boundary checks.
 
 ## Schema, provider and platform integration
 
-- Schema processing/rejection, transport ownership and pins, drain, worker failure,
-  recipient departure, pressure/deadlines, full output, publication poisoning and
-  vanished recipients need replacement service-level coverage.
+- Schema processing still needs the full assembly/output and admission-rejection
+  matrices, retained-input ownership/pins, multiple acquisitions and explicit
+  alignment checks beyond the two owned-input completion baselines.
+- Acceptance-channel backpressure, recipient departure/replacement, pressure and
+  deadline boundaries, poisoned/uncertain worker publication and native backend
+  failure remain. Controlled joined-worker failure settlement does not establish
+  CHost's final completion-publication/drain race.
+- Prepared-schema (`SchemaPrepare`) completion, full output and vanished-recipient
+  lifetimes need separate coverage; process-result tests do not substitute for it.
 - Real provider DLL participation needs its refusal, borrow/notification/credit
   cancellation, retirement and ownership-accounting scenarios reviewed.
 - Platform report handoff and capture stop/pressure/departure boundaries, together
