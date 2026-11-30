@@ -64,10 +64,11 @@ real-module coverage from the remaining exact-boundary checks.
 - Schema processing still needs the full assembly/output and admission-rejection
   matrices, retained-input ownership/pins, multiple acquisitions and explicit
   alignment checks beyond the two owned-input completion baselines.
-- Acceptance-channel backpressure, recipient departure/replacement, pressure and
-  deadline boundaries, poisoned/uncertain worker publication and native backend
-  failure remain. Controlled joined-worker failure settlement does not establish
-  CHost's final completion-publication/drain race.
+- Recipient departure/replacement through the real Host registry and DLL lifecycle,
+  abandonment of already-published acquisitions, pressure/deadline boundaries,
+  poisoned/uncertain worker publication and native backend failure remain.
+  Controlled joined-worker failure settlement does not establish CHost's final
+  completion-publication/drain race.
 - Prepared-schema (`SchemaPrepare`) completion, full output and vanished-recipient
   lifetimes need separate coverage; process-result tests do not substitute for it.
 - Real provider DLL participation needs its refusal, borrow/notification/credit

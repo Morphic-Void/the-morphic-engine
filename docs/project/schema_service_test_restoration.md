@@ -8,10 +8,14 @@ The [inventory](runtime_test_instrumentation_inventory.md) records partial and
 complete replacements by original family; the [audit](runtime_test_instrumentation_audit.md)
 contains the remaining work. Historical removal counts and archives are unchanged.
 
+This records the initial ten-case batch. The subsequent
+[acceptance/departure restoration](schema_lifecycle_test_restoration.md) extends the
+suite to thirteen cases and updates the current coverage limits.
+
 ## Implementation and observable coverage
 
 [SchemaCompletion_test_cases.cpp](../../tests/test_suites/SchemaCompletion_test_cases.cpp)
-adds ten separately bounded cases to MorphicTests. A real `CThreadPackage` runs
+initially added ten separately bounded cases to MorphicTests. A real `CThreadPackage` runs
 production `SchemaProcessConditioning::execute()` and backing reclamation. The
 controller uses the public `CAssetService` and existing endpoint fixture, reserves
 reply credits through `CDispatch`, and consumes actual worker/client channels.
@@ -101,7 +105,8 @@ publication/drain race, native backend failure, poisoned/uncertain dispatch,
 cancellation inside the schema algorithm, or actual module departure/replacement
 on a failure path. `SchemaPrepare` is a separate protocol and remains outstanding.
 
-Acceptance-channel backpressure, recipient departure, full admission/pressure/
+Acceptance-channel backpressure and controlled recipient departure are now covered
+by the [extension](schema_lifecycle_test_restoration.md). Full admission/pressure/
 deadline matrices, source ownership/pins, assembly combinations, multiple
 acquisitions and explicit output alignment remain separate work. Schema-document
 output preserves definitions; semantic unresolved-type rejection is not inferred

@@ -145,6 +145,8 @@ struct SWorker
     memory::CMemoryContext* memory{};
     std::atomic<bool> ready{ false };
     std::atomic<unsigned> received{ 0u }, executed{ 0u }, execute_until{ 0u }, publish_until{ 0u };
+    std::atomic<unsigned> probe_requested{ 0u }, probe_observed{ 0u };
+    const void* output_bytes{}; // Published by the executed handshake.
     std::atomic<unsigned> drop_before{ 0u }, drop_after{ 0u }, reclaimed{ 0u };
 
     static std::uint32_t MV_STD_ABI_CALL run(void* const data) noexcept
@@ -157,9 +159,11 @@ struct SWorker
         unsigned sequence = 0u;
         while (!context.exit_requested())
         {
+            const unsigned probe = self.probe_requested.load(std::memory_order_acquire);
             threading::CErasedPodMsg message;
             if (!context.read(message))
             {
+                self.probe_observed.store(probe, std::memory_order_release);
                 std::this_thread::yield();
                 continue;
             }
@@ -172,8 +176,10 @@ struct SWorker
             {
                 ++sequence;
                 self.received.store(sequence, std::memory_order_release);
+                self.probe_observed.store(probe, std::memory_order_release);
                 while ((self.execute_until.load(std::memory_order_acquire) < sequence) && !context.exit_requested())
                 {
+                    self.probe_observed.store(self.probe_requested.load(std::memory_order_acquire), std::memory_order_release);
                     std::this_thread::yield();
                 }
                 if (context.exit_requested() || (self.drop_before.load(std::memory_order_acquire) == sequence))
@@ -183,6 +189,7 @@ struct SWorker
                 SAllocations::conditioning = true;
                 work.process->execute();
                 SAllocations::conditioning = false;
+                self.output_bytes = static_cast<const CBakedDocumentBlock&>(*work.process->output).buffer_bytes().data();
                 self.executed.store(sequence, std::memory_order_release);
                 while ((self.publish_until.load(std::memory_order_acquire) < sequence) && !context.exit_requested())
                 {
@@ -267,7 +274,7 @@ struct SFixture
         threading::CErasedPodMsg message;
         require(ctx, !client.channel->read_preamble_pod(message), "no duplicate or premature reply");
     }
-    void submit(const Output output, const char* const text, const bool limited = false)
+    void enqueue(const Output output, const char* const text, const bool limited = false)
     {
         ++sequence;
         threading::CErasedOwnerMsg message = threading::make_owner_message<SchemaProcessRequest>(k_slot);
@@ -286,6 +293,9 @@ struct SFixture
             service.request_process(message, client, false, false);
         }
         require(ctx, !message.has_owner(), "service consumes request envelope");
+    }
+    void accepted()
+    {
         const SchemaProcessAccepted accepted = read<SchemaProcessAccepted>(k_slot);
         require(ctx, ((accepted.request_id.value == sequence) && (accepted.contract_version == 1u)),
             "exact acceptance identity and version");
@@ -297,6 +307,33 @@ struct SFixture
         require(ctx, allocations.live(envelope), "received operation retains its envelope");
         require(ctx, (!service.work_idle() && (client.reserved_replies == 1u)), "accepted operation retains terminal obligation");
         no_reply();
+    }
+    void submit(const Output output, const char* const text, const bool limited = false)
+    {
+        enqueue(output, text, limited);
+        accepted();
+    }
+    void probe_worker()
+    {
+        const unsigned probe = state.probe_requested.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+        require(ctx, await([&] { return state.probe_observed.load(std::memory_order_acquire) == probe; }),
+            "worker observed queue after blocked acceptance retry");
+    }
+    void fill_output()
+    {
+        for (unsigned index = 0u; index < 32u; ++index)
+        {
+            require(ctx, client.post(threading::make_pod_message(-1, AssetReleaseResult{})), "fill actual recipient output channel");
+        }
+    }
+    void drain_fillers()
+    {
+        threading::CErasedPodMsg message;
+        for (unsigned index = 0u; index < 32u; ++index)
+        {
+            require(ctx, (client.channel->read_preamble_pod(message) && message.is_payload_a<AssetReleaseResult>() &&
+                (message.query_async_slot() == -1)), "drain only output fillers");
+        }
     }
     void execute()
     {
@@ -437,6 +474,67 @@ SchemaProcessResult success(SFixture& f, const Output kind)
 
 void run_case(SFixture& f, const char* const name)
 {
+    if (std::strcmp(name, "acceptance-full") == 0)
+    {
+        f.fill_output();
+        f.enqueue(Output::schema_document, k_document);
+        const std::size_t attempts = f.allocations.allocation_attempts();
+        const std::uint64_t published = f.client.pending_replies->published();
+        f.progress();
+        f.progress();
+        f.probe_worker();
+        require(f.ctx, (f.state.received.load(std::memory_order_acquire) == 0u),
+            "blocked acceptance does not dispatch conditioning work");
+        require(f.ctx, ((f.allocations.allocation_attempts() == attempts) &&
+            (f.client.pending_replies->published() == published) && (f.client.reserved_replies == 2u) &&
+            f.allocations.live(f.envelope) && f.service.process_output_ready(f.client) && !f.service.work_idle()),
+            "busy acceptance retains envelope and both credits without allocation");
+        f.drain_fillers();
+        f.accepted();
+        f.execute();
+        f.complete();
+        const SchemaProcessResult result = f.terminal(Status::success);
+        f.validate_output(result, Output::schema_document);
+        f.release(result);
+        return;
+    }
+    const bool departure_before = std::strcmp(name, "departure-before") == 0;
+    const bool departure_after = std::strcmp(name, "departure-after") == 0;
+    if (departure_before || departure_after)
+    {
+        f.submit(Output::schema_document, k_document);
+        if (departure_after) f.execute();
+        tests::SCommonEndpointFixture successor{ f.client.module, (f.client.identity.value + 1u), 32u };
+        successor.phase = host::EClientPhase::ready;
+        f.client.phase = host::EClientPhase::stopped;
+        f.service.release_client_acquisitions(f.client);
+        const std::uint64_t published = f.client.pending_replies->published();
+        f.no_reply();
+        require(f.ctx, (!f.service.client_idle(f.client) && f.service.client_idle(successor) &&
+            (f.client.reserved_replies == 1u)), "departure retains pending operation on original identity");
+        if (departure_before)
+        {
+            require(f.ctx, f.allocations.live(f.envelope), "departure preserves envelope borrowed by gated worker");
+            f.execute();
+        }
+        else
+        {
+            require(f.ctx, f.allocations.live(f.state.output_bytes), "departure preserves produced backing until completion");
+        }
+        const void* const bytes = f.state.output_bytes;
+        f.complete();
+        f.work_idle();
+        require(f.ctx, (f.client.replies_idle() && f.service.client_idle(f.client) && f.service.is_idle()),
+            "departed operation and reply credit retire before fixture teardown");
+        require(f.ctx, (f.client.pending_replies->published() == published), "no result published to departed recipient");
+        threading::CErasedPodMsg message;
+        require(f.ctx, (!successor.channel->read_preamble_pod(message) && successor.replies_idle() &&
+            f.service.client_idle(successor)), "successor receives no departed operation or reply");
+        require(f.ctx, ((f.state.reclaimed.load(std::memory_order_acquire) == 1u) &&
+            (!bytes || !f.allocations.live(bytes))), "departed private output reclaimed once before fixture teardown");
+        f.service.detach_client(f.client);
+        return;
+    }
     const bool document = std::strcmp(name, "document") == 0;
     const bool runtime = std::strcmp(name, "runtime") == 0;
     const bool lost_before = std::strcmp(name, "lost-before") == 0;
@@ -488,13 +586,7 @@ void run_case(SFixture& f, const char* const name)
     f.execute();
     if (allocation) require(f.ctx, f.allocations.failure_observed(), "conditioning allocation failure was injected");
     if (cancel_after) f.service.cancel_process({ { f.sequence } }, f.client);
-    if (full)
-    {
-        for (unsigned index = 0u; index < 32u; ++index)
-        {
-            require(f.ctx, f.client.post(threading::make_pod_message(-1, AssetReleaseResult{})), "fill actual recipient output channel");
-        }
-    }
+    if (full) f.fill_output();
     f.complete();
     if (full)
     {
@@ -505,11 +597,7 @@ void run_case(SFixture& f, const char* const name)
         require(f.ctx, ((f.allocations.allocation_attempts() == attempts) &&
             (f.client.pending_replies->published() == published) && (f.client.reserved_replies == 1u) &&
             f.service.process_output_ready(f.client) && !f.service.work_idle()), "busy terminal output retains result and credit without allocation");
-        threading::CErasedPodMsg message;
-        for (unsigned index = 0u; index < 32u; ++index)
-        {
-            require(f.ctx, (f.client.channel->read_preamble_pod(message) && message.is_payload_a<AssetReleaseResult>()), "drain only output fillers");
-        }
+        f.drain_fillers();
         const SchemaProcessResult result = f.terminal(Status::success);
         f.validate_output(result, Output::schema_document);
         f.release(result);
@@ -553,7 +641,7 @@ int run_schema_completion_tests(const char* const case_name)
 {
     bool known = false;
     for (const char* const name : { "document", "runtime", "invalid-schema", "limit", "allocation", "cancel-before",
-        "cancel-after", "full-output", "lost-before", "lost-after" })
+        "cancel-after", "full-output", "lost-before", "lost-after", "acceptance-full", "departure-before", "departure-after" })
     {
         known |= std::strcmp(case_name, name) == 0;
     }
