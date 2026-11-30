@@ -293,3 +293,9 @@ includes and assertions are preserved in the originals and the local `removal.pa
 | `tests/test_suites/TextureBatch_test_suite.cpp` | Edited. |
 | `visual_studio/MorphicTests.vcxproj` | Edited. |
 | `visual_studio/MorphicTests.vcxproj.filters` | Edited. |
+
+## Subsequent preamble lifecycle restoration
+
+The [deferred-quiescence and stale-control restoration](lifecycle_retention_test_restoration.md)
+adds real-preamble pressure and exact-token checks for POD and bulk without
+restoring conditional library instrumentation. Historical removal counts remain unchanged.

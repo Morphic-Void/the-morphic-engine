@@ -46,6 +46,22 @@ selector `--thread-package=<case>` accepts `preparation`, `terminal`, `join-exit
 for bounded validation. See the [restoration audit](thread_package_test_restoration.md)
 for the native TLS gate, scheduling limits and coverage still outstanding.
 
+## Preamble lifecycle retention tests
+
+Run the real-preamble pressure, stale-control and successor-token regressions:
+
+```powershell
+python tests/lifecycle_retention/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/lifecycle-retention
+```
+
+The existing Windows and Linux matrices run this harness separately from the
+ordinary suite (`MorphicLifecycleRetention` in CTest). Eight `pod-`/`bulk-`
+cases cover `deferred`, `closing`, `retired` and `successor`. A ninth `guard-read`
+control must produce the expected native memory fault after its armed marker;
+the harness verifies that exit rather than treating any nonzero result as success.
+Each subprocess is bounded to 20 seconds. See the
+[restoration audit](lifecycle_retention_test_restoration.md) for scope and evidence.
+
 ## POD and bulk connection retention tests
 
 Run the bounded connection-lifetime harness with:

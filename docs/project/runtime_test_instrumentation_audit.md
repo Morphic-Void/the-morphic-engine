@@ -352,3 +352,9 @@ The local invocation used the installed Python 3.14 executable explicitly becaus
 the WindowsApps command alias was unavailable inside the sandbox. The fatal
 harness writes its child logs using its own endpoint-fatal tags. The six focused
 groups and the ordinary suite have separate output directories.
+
+## Subsequent preamble lifecycle restoration
+
+The [deferred-quiescence and stale-control restoration](lifecycle_retention_test_restoration.md)
+adds real-preamble pressure and exact-token checks for POD and bulk without
+restoring conditional library instrumentation. Historical removal counts remain unchanged.

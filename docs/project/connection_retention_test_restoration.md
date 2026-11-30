@@ -180,3 +180,9 @@ logs with a SHA-256 manifest. The original pre-removal archive and both earlier
 restoration archives remain unchanged. `before-pin-retention-fix.zip` preserves
 the preceding source/evidence/manifest and the review probe that originally
 passed all eight selectors despite unpinning before join.
+
+## Subsequent preamble lifecycle restoration
+
+The [deferred-quiescence and stale-control restoration](lifecycle_retention_test_restoration.md)
+adds real-preamble pressure and exact-token checks for POD and bulk without
+restoring conditional library instrumentation. Historical removal counts remain unchanged.

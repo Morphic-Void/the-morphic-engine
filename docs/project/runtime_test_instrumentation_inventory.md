@@ -118,7 +118,7 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `common_reused_correlation` (2657) | Access | See source assertions and runner. | Removed; archived |
 | `common_authenticated_selection` (2672) | Access | Parameters: `const bool pump`. Both values in the runner. | Removed; archived |
 | `common_close_during_signal` (2770) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [admitted-operation retention restored for POD/bulk](connection_retention_test_restoration.md). Original module-preamble pairing matrix remains deferred. |
-| `common_deferred_quiescence` (2813) | Access | See source assertions and runner. | Removed; archived |
+| `common_deferred_quiescence` (2813) | Access | Original used POD despite its bulk fixture name. | Original removed/archived; [real-preamble pressure, stale-control and successor-token coverage restored for POD/bulk](lifecycle_retention_test_restoration.md). Native wake delivery and the execution pairing matrix remain separate. |
 | `common_address_replacement` (2856) | Access | See source assertions and runner. | Removed; archived |
 | `provider_borrow_destruction_gate` (2894) | Access | See source assertions and runner. | Removed; archived |
 | `standard_coordinator_controls` (2972) | Independent | See source assertions and runner. | Retained |
