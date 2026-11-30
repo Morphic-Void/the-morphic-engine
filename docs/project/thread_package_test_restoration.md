@@ -5,8 +5,8 @@ License: MIT (see LICENSE file in repository root)
 
 Implemented 30 Nov 2026 after the public-interface replacement review. This is
 the second restoration following the [instrumentation removal](runtime_test_instrumentation_removal.md),
-after the [COwnerWait tests](owner_wait_test_restoration.md). The original audit,
-inventory and immutable pre-removal archive remain the historical baseline.
+after the [COwnerWait tests](owner_wait_test_restoration.md). The archived pre-removal audit,
+inventory and source archive remain the historical baseline.
 
 ## Implementation
 

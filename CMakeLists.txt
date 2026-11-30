@@ -193,6 +193,10 @@ add_test(NAME MorphicLifecycleRetention COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/lifecycle_retention/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/lifecycle-retention")
 set_tests_properties(MorphicLifecycleRetention PROPERTIES TIMEOUT 210)
+add_test(NAME MorphicConnectionEstablishment COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/tests/connection_establishment/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
+    "--output-directory=${CMAKE_BINARY_DIR}/connection-establishment")
+set_tests_properties(MorphicConnectionEstablishment PROPERTIES TIMEOUT 450)
 # Controlled acceptance-fixture regressions are routine, but use independent
 # processes so each DLL bootstrap/installation has its own lifetime.
 foreach(fixture_case IN ITEMS pump-executive)

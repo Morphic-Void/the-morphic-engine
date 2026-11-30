@@ -5,8 +5,8 @@ License: MIT (see LICENSE file in repository root)
 
 Implemented 29 Nov 2026, following review of the replacement design. This is the
 first restoration following the [runtime instrumentation removal](runtime_test_instrumentation_removal.md).
-The original [audit](runtime_test_instrumentation_audit.md), case inventory and
-immutable pre-removal source archive remain the baseline, not current coverage.
+The archived pre-removal audit, case inventory and source archive preserve the
+baseline. The [current audit](runtime_test_instrumentation_audit.md) tracks remaining coverage.
 
 ## Implementation and ownership
 

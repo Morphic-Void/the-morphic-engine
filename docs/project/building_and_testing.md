@@ -62,6 +62,24 @@ the harness verifies that exit rather than treating any nonzero result as succes
 Each subprocess is bounded to 20 seconds. See the
 [restoration audit](lifecycle_retention_test_restoration.md) for scope and evidence.
 
+## Connection establishment and cleanup tests
+
+Run the bounded real-preamble failure and cleanup harness:
+
+```powershell
+python tests/connection_establishment/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/connection-establishment
+```
+
+Both existing CI matrices run these 20 cases separately from the ordinary suite
+(`MorphicConnectionEstablishment` in CTest). POD and bulk cover rejection,
+unsupported consent, queued/blocked installation and allocation-failure sweeps.
+Two additional POD cases retain a separate requester's success/failure result
+across transport retirement. The diagnostic selector is
+`--connection-establishment=<case>`; use the harness for its 20-second per-process
+watchdog, logs and JSON results. See the
+[restoration audit](connection_establishment_test_restoration.md) for coverage,
+fault sensitivity and remaining limits.
+
 ## POD and bulk connection retention tests
 
 Run the bounded connection-lifetime harness with:
@@ -173,11 +191,9 @@ historical evidence. Directory moves alone do not change ABI or stored-data vers
 
 ### Execution test organisation
 
-The [29 Nov 2026 runtime-instrumentation audit](runtime_test_instrumentation_audit.md)
-records the `MV_HOST_RUNTIME_TESTS` facilities, dependent cases, coverage limits
-and pre-removal baseline. The subsequent
-[removal ledger](runtime_test_instrumentation_removal.md) records the archived
-dependent tests and the independent coverage that remains.
+The [runtime testing audit](runtime_test_instrumentation_audit.md) tracks remaining
+coverage and design decisions. The [removal ledger](runtime_test_instrumentation_removal.md)
+records the historical removals and preservation of independent tests.
 
 `ModulePreamble_test_cases.cpp` covers the common Host execution machinery and
 real module integration. `LifecycleExecution_test_cases.cpp`,

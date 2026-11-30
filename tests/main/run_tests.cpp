@@ -184,6 +184,7 @@ void print_usage()
         "  --platform-window  Run focused portable window/Host tests\n"
         "  --platform-input   Run synthetic portable input/Host tests\n"
         "  --timed-wait       Run awake-clock and timed-wait tests\n"
+        "  --connection-establishment=<case>  Run establishment/cleanup checks (use tests/connection_establishment/run_tests.py)\n"
         "  --lifecycle-retention=<case>  Run preamble pressure/stale-control checks (use tests/lifecycle_retention/run_tests.py)\n"
         "  --connection-retention=<case>  Run POD/bulk lifetime checks (use tests/connection_retention/run_tests.py)\n"
         "  --thread-package=<case>     Run package lifetime checks (use tests/thread_package/run_tests.py)\n"

@@ -118,8 +118,6 @@ quiescent, is not independently observed. No production test hook is added.
 - `common_close_during_signal`: admitted publication and notification crossing
   closure are covered for both POD and bulk. This does not restore the old
   pumped/serviced module-preamble pairing matrix or facade authentication.
-- `common_deferred_quiescence`: lifecycle backpressure, stale install/activate
-  messages and exact-token rejection after retirement remain deferred.
 - Connection setup limits, conflicts, expiry, allocation failure, partial
   installation, address replacement, and full Host/module integration remain
   separate work. Setup in this fixture does not establish equivalent coverage.

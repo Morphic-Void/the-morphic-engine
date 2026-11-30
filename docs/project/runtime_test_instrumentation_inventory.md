@@ -5,7 +5,7 @@ License: MIT (see LICENSE file in repository root)
 
 Audit date: 29 Nov 2026. Source revision: `845af6b824f01d28737a59bcd3877e358ce3b959`.
 
-Companion to [the findings](runtime_test_instrumentation_audit.md). The [removal ledger](runtime_test_instrumentation_removal.md) records the subsequent implementation.
+This is the historical case inventory. The [current audit](runtime_test_instrumentation_audit.md) tracks remaining coverage; the [removal ledger](runtime_test_instrumentation_removal.md) records the removal implementation.
 
 This inventory names every case function in the eight directly affected test translation units,
 including independent neighbours that must not disappear accidentally. Function names, parameters

@@ -66,14 +66,14 @@ Additional dependent test code outside the eight inventoried translation units:
   live-worker/unwind-marker and deadline timing checks; they are archived, not
   replaced by the ordinary suite.
 
-The historical [audit](runtime_test_instrumentation_audit.md) remains the record
-of the removed tests' requirements and limitations. Lower pass counts after
-removal are an intentional coverage reduction, not evidence of equivalent
-replacement coverage.
+The pre-removal archive preserves the original requirements and limitations.
+The [current audit](runtime_test_instrumentation_audit.md) tracks remaining coverage.
+Lower pass counts after removal are an intentional coverage reduction, not
+evidence of equivalent replacement coverage.
 
 ## Production and configuration removals
 
-Every block in the audit's complete macro-controlled surface was removed:
+Every block in the archived audit's macro-controlled surface was removed:
 
 - `COwnerWait`: conditional friend, opaque context pointer, three callbacks and
   their three call sites. The normal native signal/reset/wait operations remain.
