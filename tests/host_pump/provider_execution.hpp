@@ -26,6 +26,7 @@
 #include "containers/TInstance.hpp"
 #include "platform/threading/processor_relax.hpp"
 #include "tests/host_pump/fixture_types.hpp"
+#include "tests/host_pump/ordered_shutdown.hpp"
 #include <cstdlib>
 #include <cstring>
 
@@ -36,7 +37,7 @@ class CProviderExecution
 {
 public:
     CProviderExecution(const modules::SExecutionContext& context, const char* const selected) noexcept
-        : m_communication{ *context.communication }, m_services{ m_communication },
+        : m_communication{ *context.communication }, m_services{ m_communication }, m_ordered{ m_communication },
           m_execution{ context.execution }, m_instance{ context.instance }, m_endpoint{ context.endpoint }
     {
         const std::size_t size = std::strlen(selected);
@@ -55,7 +56,8 @@ public:
         return m_stop && m_admission_closed && !m_count && m_services.idle() && !m_borrow.value &&
             !m_test_asset && !m_test_acquisition && (m_released == m_created) && (m_disposed == m_created) &&
             (!m_credits || m_credit_creation_complete) && !m_test_unsafe && !m_credit_unsafe &&
-            (!scenario("mixed") || ((m_extra_retired + m_extra_refused) == m_extra_posted)) && m_stop_delay_complete;
+            (!scenario("mixed") || ((m_extra_retired + m_extra_refused) == m_extra_posted)) &&
+            (!ordered_scenario() || m_ordered.complete()) && m_stop_delay_complete;
     }
     modules::EExecutionStatus handle(const modules::SInvocation& invocation, modules::SExecutionProgress& progress) noexcept
     {
@@ -114,7 +116,7 @@ public:
             case modules::EExecutionEvent::child_retired:
             case modules::EExecutionEvent::child_stop_result:
             {
-                if (!child_notice(invocation)) m_failed = true;
+                if (!(ordered_scenario() ? m_ordered.notice(invocation) : child_notice(invocation))) m_failed = true;
                 break;
             }
             default:
@@ -125,11 +127,13 @@ public:
         }
         m_runnable = false;
         m_next_wake = UINT64_MAX;
-        if (!m_stop && !m_ready && !scenario("activation-timeout") && (++m_starting >= 3u))
+        if (!m_stop && !m_ready && !scenario("activation-timeout") &&
+            (!ordered_scenario() || m_ordered.ready()) && (++m_starting >= 3u))
         {
             m_ready = true;
         }
         if (scenario("mixed")) m_failed |= !advance_children();
+        if (ordered_scenario()) m_failed |= !m_ordered.advance(m_stop, m_runnable);
         if (m_stop && !m_admission_requested)
         {
             modules::SExecutionIntent close;
@@ -211,6 +215,7 @@ private:
     };
     modules::CCommunication m_communication;
     services::CProviderClient m_services;
+    COrderedShutdown m_ordered;
     const modules::SHostExecutionContext* const m_execution;
     const modules::SModuleInstance m_instance;
     const services::SClientToken m_endpoint;
@@ -254,6 +259,10 @@ private:
     bool m_failed{ false }, m_reported{ false }, m_failure_triggered{ false }, m_stopped_logged{ false }, m_runnable{ false };
     std::uint64_t m_next_wake{ UINT64_MAX };
 
+    bool ordered_scenario() const noexcept
+    {
+        return scenario("ordered-unload") || scenario("ordered-shutdown");
+    }
     bool scenario(const char* const name) const noexcept { return std::strcmp(m_selected, name) == 0; }
     void limit_wait(const std::uint64_t delay) noexcept
     {

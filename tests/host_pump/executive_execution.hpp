@@ -247,6 +247,7 @@ private:
     bool supported() const noexcept
     {
         return rejected() || activation_failure() || pump_failure() || borrow_scenario() || notification_scenario() || modal_scenario() || scenario("normal") || scenario("mixed") ||
+            scenario("ordered-unload") || scenario("ordered-shutdown") ||
             scenario("empty-provider") || scenario("cleanup-credits") || scenario("inbox-full") ||
             scenario("stop-timeout") || scenario("deactivate-failed") || scenario("sequence") ||
             scenario("shutdown-pending") || scenario("replacement") || scenario("emergency") || scenario("threaded-credits") ||
@@ -744,6 +745,12 @@ private:
             {
                 case EStage::load:
                 {
+                    if (scenario("ordered-unload") || scenario("ordered-shutdown"))
+                    {
+                        MV_LOG(info, "Ordered shutdown: ready provider load result received");
+                        next(scenario("ordered-unload") ? EStage::unload : EStage::self_stop);
+                        break;
+                    }
                     next(activation_failure() ? EStage::wait_stop : (rejected() ? EStage::self_stop :
                         ((m_replacement || native_scenario()) ? EStage::open : EStage::duplicate)));
                     if (m_replacement) MV_LOG(info, "Pump fixture: independent provider survived Executive replacement");
@@ -849,6 +856,7 @@ private:
                 }
                 case EStage::unload:
                 {
+                    if (scenario("ordered-unload")) MV_LOG(info, "Ordered shutdown: correlated provider unload succeeded");
                     if (scenario("platform-shell")) MV_LOG(info, "Pump fixture: Platform shell loaded on demand, routed and retired without a service thread");
                     if (scenario("deactivate-failed"))
                     {

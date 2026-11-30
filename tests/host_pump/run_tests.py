@@ -20,7 +20,7 @@ REJECTED = ("bad-size", "bad-version", "bad-flags", "bad-callback",
             "bad-provider-null", "bad-provider-contract", "bad-provider-duplicate", "bad-provider-query")
 CASES = ("normal", "sequence", "empty-provider", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
          "platform-report-cancel", "platform-report-shutdown", "platform-report-departure") + REJECTED + (
-         "mixed", "activation-failed", "activation-null", "unauthorised-native-stop", "unauthorised-native-events", "invalid-submission", "pump-failed",
+         "mixed", "ordered-unload", "ordered-shutdown", "activation-failed", "activation-null", "unauthorised-native-stop", "unauthorised-native-events", "invalid-submission", "pump-failed",
          "deactivate-failed", "shutdown-pending", "replacement", "inbox-full", "emergency",
          "cleanup-credits", "threaded-credits", "activation-timeout", "stop-timeout",
          "borrow-normal", "borrow-cancel", "borrow-abandoned", "borrow-shutdown", "borrow-provider-failed",
@@ -107,6 +107,27 @@ def main():
                            "Module unloaded on Host worker, mount render", "fatal shutdown could not prove quiescence"):
                 if marker in events:
                     raise RuntimeError(f"{case}: unexpected {marker}; inspect {runtime}")
+        if case in ("ordered-unload", "ordered-shutdown"):
+            markers = ["Ordered shutdown: both children ready",
+                       "Ordered shutdown: ready provider load result received",
+                       "Ordered shutdown: child 0 cleanup completed",
+                       "Ordered shutdown: child 0 retired with affine destruction",
+                       "Ordered shutdown: child 1 cleanup completed",
+                       "Ordered shutdown: child 1 retired with affine destruction",
+                       "Pump provider: stopped after continued progress",
+                       "Pump provider: deactivated",
+                       "Module unloaded on Host worker, mount render"]
+            if case == "ordered-unload":
+                markers.append("Ordered shutdown: correlated provider unload succeeded")
+            sequence = []
+            for marker in markers:
+                values = [int(match.group(1)) for line in events.splitlines()
+                          if marker in line and (match := re.match(r"\[(\d+)\]", line))]
+                if len(values) != 1:
+                    raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")
+                sequence.append(values[0])
+            if sequence != sorted(sequence) or len(set(sequence)) != len(sequence):
+                raise RuntimeError(f"{case}: coordinator/child retirement order invalid; inspect {runtime}")
         if case == "schema-process":
             configurations = re.findall(
                 r"\[executable:host\].* Host: Background workers ([12]), dedicated conditioning workers ([01]), reported hardware threads \d+$",

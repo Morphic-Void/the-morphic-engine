@@ -10,6 +10,7 @@
     <ClCompile Include="..\tests\host_pump\fixture.cpp"><Filter>Tests\host_pump</Filter></ClCompile>
     <ClCompile Include="..\tests\module_lifecycle\local_type_ids.cpp"><Filter>Tests\module_lifecycle</Filter></ClCompile>
     <ClInclude Include="..\tests\host_pump\provider_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
+    <ClInclude Include="..\tests\host_pump\ordered_shutdown.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\executive_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\credit_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\borrow_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>

@@ -177,6 +177,7 @@ public:
         CProviderFixture* const self = modules::TExecutionInstance<CProviderFixture>::get(runtime);
         if (!self || !self->m_provider.context_valid() || !self->m_provider.complete())
         {
+            MV_LOG_IMMEDIATE(error, "Pump provider: destroy attempted before cleanup completed");
             return EExecutionStatus::failed;
         }
         if (scenario("deactivate-failed"))

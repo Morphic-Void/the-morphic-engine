@@ -108,6 +108,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\tests\host_pump\provider_execution.hpp" />
+    <ClInclude Include="..\tests\host_pump\ordered_shutdown.hpp" />
     <ClInclude Include="..\tests\host_pump\executive_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\credit_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\borrow_execution.hpp" />

@@ -459,6 +459,17 @@ maintenance and window-runtime behaviour. See the
 [first-window evidence](../modules/platform_first_window.md#implementation-evidence-4-november-2026)
 for the delivered coverage and checkpoint-specific limits.
 
+The default pump cases include `ordered-unload` and `ordered-shutdown`, which
+check coordinator-owned child stop order through real modules. To run just these
+against already-built Host and pump fixtures:
+
+```powershell
+python tests/host_pump/run_tests.py --engine build/bin/x64/Debug/MorphicEngine.exe --output-directory build/ordered-shutdown --host-workers 1 --cases ordered-unload ordered-shutdown
+```
+
+See the [ordered-shutdown restoration record](host_shutdown_test_restoration.md)
+for assertions, fault sensitivity and remaining gaps.
+
 Windows native acceptance is explicit: `tests/platform/run_native.py` exercises
 the real adapter in process, while `tests/host_pump/run_tests.py --native` runs
 move/size/menu scenarios through the real Host and loaded Platform DLL. These

@@ -8,6 +8,9 @@ Each still needs a decision to restore, replace or deliberately retire the check
 
 ## Host failure and shutdown
 
+The [Host shutdown review](host_shutdown_test_design.md) distinguishes surviving
+real-module coverage from the remaining exact-boundary checks.
+
 - Initial-scan submission failure must leave startup in a clean, stoppable state.
 - A worker's final publication during failure must be observed before cancellation
   or retirement discards its result, notification ownership or retained replies.
@@ -15,8 +18,9 @@ Each still needs a decision to restore, replace or deliberately retire the check
   resources, including diagnostic reporting and fatal termination without unsafe
   unwinding. Tests must distinguish an injected policy outcome from an actual
   backend failure.
-- Global failure and ordered shutdown must preserve notification, batch, provider
-  borrow and module-state lifetimes until their obligations settle.
+- The Host's independent provider-borrow destruction gate remains an explicit gap;
+  broader global-failure, batch and module-state retention checks still need
+  case-by-case replacement decisions beyond the existing Host-pump scenarios.
 
 ## Startup, maintenance and module execution
 
@@ -29,9 +33,9 @@ Each still needs a decision to restore, replace or deliberately retire the check
   maintenance, deferred retirement and retained-capture pressure remain to review.
 - Host retained ingress/output, fallback continuation, admission turns, replacement
   results, operation-owned results and reports need end-to-end lifetime checks.
-- Provider-borrow destruction gates, pumped destroy refusal, coordinator children
-  and real DLL create/run/destroy paths need integration coverage, including
-  Audio, Rendering and Executive startup/protocol interactions.
+- Remaining coordinator child creation/failure and real DLL lifecycle scenarios
+  need integration coverage, including Audio, Rendering and Executive
+  startup/protocol interactions beyond the existing fixtures.
 - Subscription coverage still needs Host fan-out and quiet/resume behaviour
   through the complete Host driver.
 

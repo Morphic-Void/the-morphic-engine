@@ -62,7 +62,7 @@ Source: [HostMaintenance_test_cases.cpp](../../tests/test_suites/HostMaintenance
 | `readiness` (752) | Access | Scenarios 0..9; scenario 7 writes preparation state. | Removed; archived |
 | `terminal_batch` (821) | Access | Parameters: `const bool completed`. Both values in the runner. | Removed; archived |
 | `child_host_stop` (867) | Access | See source assertions and runner. | Removed; archived |
-| `ordered_shutdown` (1059) | Access | See source assertions and runner. | Removed; archived |
+| `ordered_shutdown` (1059) | Access | See source assertions and runner. | Replaced by public real-module ordered unload/Host-shutdown cases; see [restoration record](host_shutdown_test_restoration.md). Private Host-state assertions retired. |
 | `ready_fifo_request` (1106) | Access | Parameters: `const bool preparation_first`. Both values in the runner. | Removed; archived |
 | `stop_identity` (1175) | Access | See source assertions and runner. | Removed; archived |
 | `rejected_creation` (1232) | Access | See source assertions and runner. | Removed; archived |
