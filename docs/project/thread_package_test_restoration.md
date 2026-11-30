@@ -104,6 +104,11 @@ No safe public owner-side operation was identified that deterministically forces
 an OS join failure. Self-join would violate the package owner's usage contract.
 That gap is recorded explicitly rather than reintroducing a private failure flag.
 
+Subsequent work: [POD/bulk connection retention tests](connection_retention_test_restoration.md)
+now cover component quiescence, admitted operations and native lifetime. The gaps
+above describe this package-only restoration; the later audit records which
+connection requirements were restored and which remain outstanding.
+
 ## Validation and local reference archive
 
 Validation completed on 30 Nov 2026:

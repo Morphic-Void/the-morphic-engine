@@ -46,6 +46,22 @@ selector `--thread-package=<case>` accepts `preparation`, `terminal`, `join-exit
 for bounded validation. See the [restoration audit](thread_package_test_restoration.md)
 for the native TLS gate, scheduling limits and coverage still outstanding.
 
+## POD and bulk connection retention tests
+
+Run the bounded connection-lifetime harness with:
+
+```powershell
+python tests/connection_retention/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/connection-retention
+```
+
+On Linux, use `ctest --test-dir <cmake-build-directory> -R '^MorphicConnectionRetention$' --output-on-failure`.
+Both CI matrices run the eight selectors separately from the ordinary suite.
+The diagnostic selector `--connection-retention=<case>` accepts `pod-` or `bulk-`
+followed by `quiescence`, `operation`, `terminal` or `exit`. Each quiescence case
+checks both acknowledgement orders. Use the harness for the 20-second per-process
+watchdog and saved logs/JSON results. See the [restoration audit](connection_retention_test_restoration.md)
+for the controlled endpoint roles, native join checks and remaining gaps.
+
 ## Visual Studio layout
 
 Open `MorphicEngine.sln` from the repository root. The engine's project files,

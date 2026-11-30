@@ -19,6 +19,9 @@ the coverage still outstanding. The subsequent [package and subscription restora
 records preparation, native join/retention and normal subscription checks, with
 explicit gaps for injected join refusal and connection coverage. The historical
 findings below are unchanged.
+The [connection retention restoration](connection_retention_test_restoration.md)
+subsequently adds POD/bulk component lifetime checks, including native join
+sensitivity, without restoring private access or injected join failure.
 
 ## Findings
 

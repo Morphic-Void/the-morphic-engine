@@ -99,7 +99,7 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `common_bulk_configuration` (1623) | Access | Parameters: `const bool wrong_producer`. Both values in the runner. | Removed; archived |
 | `common_bulk_validation` (1653) | Access | See source assertions and runner. | Removed; archived |
 | `common_bulk_allocation` (1671) | Access | See source assertions and runner. | Removed; archived |
-| `common_bulk_retained_closure` (1692) | Access | Parameters: `const bool wake_failed`. Both values in the runner. | Removed; archived |
+| `common_bulk_retained_closure` (1692) | Access | Parameters: `const bool wake_failed`. Both values in the runner. | Original removed/archived; [component backing/view retention restored](connection_retention_test_restoration.md). Facade behavior and wake-failure branch remain gaps. |
 | `common_partial_installation` (1759) | Access | Parameters: `const bool bulk`. Both values in the runner. | Removed; archived |
 | `common_activation_and_timeout` (1783) | Access | All four expire/bulk combinations. | Removed; archived |
 | `common_request_conflicts` (1866) | Access | See source assertions and runner. | Removed; archived |
@@ -109,7 +109,7 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `common_pod_pressure` (2045) | Access | Parameters: `const bool cancel`. Both values in the runner. | Removed; archived |
 | `common_pod_wake_failure` (2101) | Access | Parameters: `const bool after_read`. Both values in the runner. | Removed; archived |
 | `common_retirement_admission` (2125) | Access | See source assertions and runner. | Removed; archived |
-| `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Removed; archived; POD/bulk connection coverage deferred. [Package tests](thread_package_test_restoration.md) do not restore these connection guarantees. |
+| `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [POD/bulk native lifetime replacement](connection_retention_test_restoration.md). Injected join refusal and failed module-create semantics remain gaps. |
 | `common_endpoint_pairings` (2416) | Access | See source assertions and runner. | Removed; archived |
 | `common_explicit_consent` (2476) | Access | Parameters: `const bool reject`. Both values in the runner. | Removed; archived |
 | `common_requester_limit` (2507) | Access | Parameters: `const bool departing`. Both values in the runner. | Removed; archived |
@@ -117,7 +117,7 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `common_result_after_retirement` (2620) | Access | See source assertions and runner. | Removed; archived |
 | `common_reused_correlation` (2657) | Access | See source assertions and runner. | Removed; archived |
 | `common_authenticated_selection` (2672) | Access | Parameters: `const bool pump`. Both values in the runner. | Removed; archived |
-| `common_close_during_signal` (2770) | Access | Parameters: `const bool pump`. Both values in the runner. | Removed; archived |
+| `common_close_during_signal` (2770) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [admitted-operation retention restored for POD/bulk](connection_retention_test_restoration.md). Original module-preamble pairing matrix remains deferred. |
 | `common_deferred_quiescence` (2813) | Access | See source assertions and runner. | Removed; archived |
 | `common_address_replacement` (2856) | Access | See source assertions and runner. | Removed; archived |
 | `provider_borrow_destruction_gate` (2894) | Access | See source assertions and runner. | Removed; archived |

@@ -21,6 +21,9 @@ partially replaces `failed_preparation_join` and `installed_subscription` using
 public lifecycle operations and the existing binding fixture. Native join-failure
 injection and POD/bulk connection cases remain gaps; the removals below describe
 the original removal stage.
+The later [POD/bulk connection retention restoration](connection_retention_test_restoration.md)
+replaces lifetime portions of the connection cases. Its audit distinguishes
+component checks from the remaining facade, fault-injection and backpressure gaps.
 
 ## Disposition of every audited case
 

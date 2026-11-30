@@ -91,6 +91,14 @@ jobs:
             --output-directory build/ci/thread-package
           exit $LASTEXITCODE
 
+      - name: Test POD and bulk connection retention with bounded subprocesses
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          python tests/connection_retention/run_tests.py `
+            --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+            --output-directory build/ci/connection-retention
+          exit $LASTEXITCODE
+
       - name: Test Host worker configuration and acceptance
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }

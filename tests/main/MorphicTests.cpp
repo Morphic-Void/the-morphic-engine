@@ -28,6 +28,7 @@
 #include "tests/test_suites/TimedWait_test_suite.hpp"
 #include "tests/test_suites/HostWait_test_cases.hpp"
 #include "tests/test_suites/ThreadPackage_test_cases.hpp"
+#include "tests/test_suites/ConnectionRetention_test_cases.hpp"
 
 int run_schema_process_focused();
 int run_module_preamble_focused();
@@ -99,6 +100,12 @@ int main(const int argc, char** const argv)
 
     for (int i = 1; i < argc; ++i)
     {
+        constexpr char connection_prefix[] = "--connection-retention=";
+        if (std::strncmp(argv[i], connection_prefix, (sizeof(connection_prefix) - 1u)) == 0)
+        {
+            const int result = run_connection_retention_tests(argv[i] + (sizeof(connection_prefix) - 1u));
+            return test_environment::is_clean() ? result : 1;
+        }
         constexpr char package_prefix[] = "--thread-package=";
         if (std::strncmp(argv[i], package_prefix, (sizeof(package_prefix) - 1u)) == 0)
         {
