@@ -27,7 +27,7 @@ result record. Direct `--owner-wait-native=<case>` selectors are intended for
 diagnosis; use the harness for bounded validation. The cases are `signal`,
 `release`, `publication`, and, on Windows, `message` and `signal-messages`.
 Unsupported message selectors fail explicitly on other platforms. See the
-[restoration audit](owner_wait_test_restoration.md) for coverage and limitations.
+[coverage reference](runtime_test_coverage.md#owner-wait) for coverage and limitations.
 
 ## Package lifetime regression tests
 
@@ -43,7 +43,7 @@ Both CI matrices run this harness separately from the ordinary suite. Each case
 has its own 20-second process watchdog and saved log/JSON result. The diagnostic
 selector `--thread-package=<case>` accepts `preparation`, `terminal`, `join-exit`,
 `retire-exit`, `shutdown-exit`, `prepare-exit` and `subscription`; use the harness
-for bounded validation. See the [restoration audit](thread_package_test_restoration.md)
+for bounded validation. See the [coverage reference](runtime_test_coverage.md#package-and-subscription)
 for the native TLS gate, scheduling limits and coverage still outstanding.
 
 ## Preamble lifecycle retention tests
@@ -60,7 +60,7 @@ cases cover `deferred`, `closing`, `retired` and `successor`. A ninth `guard-rea
 control must produce the expected native memory fault after its armed marker;
 the harness verifies that exit rather than treating any nonzero result as success.
 Each subprocess is bounded to 20 seconds. See the
-[restoration audit](lifecycle_retention_test_restoration.md) for scope and evidence.
+[coverage reference](runtime_test_coverage.md#preamble-lifecycle) for scope and evidence.
 
 ## Connection establishment and cleanup tests
 
@@ -77,7 +77,7 @@ Two additional POD cases retain a separate requester's success/failure result
 across transport retirement. The diagnostic selector is
 `--connection-establishment=<case>`; use the harness for its 20-second per-process
 watchdog, logs and JSON results. See the
-[restoration audit](connection_establishment_test_restoration.md) for coverage,
+[coverage reference](runtime_test_coverage.md#connection-establishment) for coverage,
 fault sensitivity and remaining limits.
 
 ## Communication facade regression tests
@@ -95,7 +95,7 @@ Both existing CI matrices run these five cases separately from the ordinary suit
 payload/source identity, pressure recovery, Host/direct input separation, bulk
 roles and views, and closure while a sibling connection remains usable. Each
 process has a 20-second watchdog, log and JSON result. See the
-[restoration audit](communication_facade_test_restoration.md) for fault sensitivity
+[coverage reference](runtime_test_coverage.md#communication-facade) for fault sensitivity
 and limits; these controlled pumped cases do not prove native notification delivery.
 
 ## Connection request identity and negotiation tests
@@ -112,7 +112,7 @@ Both existing CI matrices run its 15 cases separately from the ordinary suite
 bulk configuration/version conflicts, invalid and unavailable requests,
 correlation reuse, delayed delivery, and endpoint-identity replacement for POD
 and bulk. Each subprocess has a 20-second watchdog with log/JSON results. See the
-[restoration record](connection_request_test_restoration.md) for selectors,
+[coverage record](runtime_test_coverage.md#connection-requests) for scope,
 fault sensitivity and the distinction from full Host registry/DLL replacement.
 
 ## Schema service failure and completion tests
@@ -130,10 +130,26 @@ selector `--schema-completion=<case>` accepts `document`, `runtime`, `invalid-sc
 `lost-after`, `acceptance-full`, `departure-before` and `departure-after`.
 Each process has a 20-second watchdog and log/JSON results.
 The existing `--schema-process` shared-budget selector is unchanged. See the
-[restoration record](schema_service_test_restoration.md) for native worker gates,
-fault sensitivity and the distinction from the complete Host loop. The
-[acceptance/departure extension](schema_lifecycle_test_restoration.md) documents
-the worker queue probe and controlled successor isolation.
+[coverage record](runtime_test_coverage.md#schema-service) for native worker gates,
+fault sensitivity, the worker queue probe, controlled successor isolation and
+the distinction from the complete Host loop.
+
+## Prepared-schema completion and retirement tests
+
+Run the nine bounded SchemaPrepare cases with:
+
+```powershell
+python tests/schema_prepare/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/schema-prepare
+```
+
+On Linux use `ctest --test-dir <cmake-build-directory> -R '^MorphicSchemaPrepare$' --output-on-failure`.
+Both CI matrices run the harness using the existing MorphicTests/Core build.
+The selector `--schema-prepare=<case>` accepts `success`, `invalid-schema`, `limit`,
+`allocation`, `full-success`, `full-failure`, `abandonment`, `departure-before` and
+`departure-after`. Each process has a 20-second watchdog and log/JSON results.
+See the [coverage record](runtime_test_coverage.md#prepared-schema-service) for
+worker gates, acquired-result lifetime checks and the deferred uncertain-publication
+variants. SchemaProcess completion and ordinary prepared-schema tests remain separate.
 
 ## POD and bulk connection retention tests
 
@@ -148,7 +164,7 @@ Both CI matrices run the eight selectors separately from the ordinary suite.
 The diagnostic selector `--connection-retention=<case>` accepts `pod-` or `bulk-`
 followed by `quiescence`, `operation`, `terminal` or `exit`. Each quiescence case
 checks both acknowledgement orders. Use the harness for the 20-second per-process
-watchdog and saved logs/JSON results. See the [restoration audit](connection_retention_test_restoration.md)
+watchdog and saved logs/JSON results. See the [coverage reference](runtime_test_coverage.md#connection-retention)
 for the controlled endpoint roles, native join checks and remaining gaps.
 
 ## Visual Studio layout
@@ -487,7 +503,7 @@ against already-built Host and pump fixtures:
 python tests/host_pump/run_tests.py --engine build/bin/x64/Debug/MorphicEngine.exe --output-directory build/ordered-shutdown --host-workers 1 --cases ordered-unload ordered-shutdown
 ```
 
-See the [ordered-shutdown restoration record](host_shutdown_test_restoration.md)
+See the [ordered-shutdown coverage](runtime_test_coverage.md#ordered-shutdown)
 for assertions, fault sensitivity and remaining gaps.
 
 Windows native acceptance is explicit: `tests/platform/run_native.py` exercises

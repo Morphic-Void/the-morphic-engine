@@ -10,17 +10,12 @@ tests, and keep a local archive. Baseline revision:
 
 This ledger records the original removal stage. Its removal counts and validation
 results are historical, not claims about present coverage. Subsequent replacements
-preserve the single Core library configuration and are recorded separately:
+preserve the single Core library configuration and are recorded separately.
 
-| Restoration | Coverage record |
-| --- | --- |
-| Owner wait | [Public contract and native wakeup checks](owner_wait_test_restoration.md) |
-| Package and subscription | [Preparation, native lifetime and subscription checks](thread_package_test_restoration.md) |
-| Connection retention | [POD/bulk backing, admitted operations and native lifetime](connection_retention_test_restoration.md) |
-| Preamble lifecycle | [Deferred quiescence, stale controls and successor tokens](lifecycle_retention_test_restoration.md) |
-| Connection establishment | [Consent refusal, allocation rollback, partial installation and retained POD results](connection_establishment_test_restoration.md) |
-| Communication facade | [POD delivery/pressure, source identity, bulk views and isolated closure](communication_facade_test_restoration.md) |
-| Connection requests | [Reciprocal negotiation, conflicts, correlation reuse, delayed delivery and endpoint identity replacement](connection_request_test_restoration.md) |
+The [current coverage reference](runtime_test_coverage.md) consolidates completed
+owner-wait, package/subscription, connection, preamble, ordered-shutdown and schema
+work. Superseded implementation plans and restoration reports are retired from
+maintained documentation and preserved in the local audit-consolidation archive.
 
 The [current audit](runtime_test_instrumentation_audit.md) is the remaining-work
 list. The inventory's current-disposition column links replacements to the
@@ -151,42 +146,40 @@ as historical rather than rewritten as current coverage.
 
 ## Local archive
 
-The archive is outside build output, under the existing ignored internal-staging
-directory. Normal build cleanup will not remove it:
+The original removal created an 861-file whole-source archive under
+`not_for_redistribution/runtime-test-archive/2026-11-29-845af6b8/`. Its original
+verification and removal totals below are historical.
+
+After the SchemaPrepare restoration/review, completed and independent test
+references were retired on 30 Nov 2026. The current archive contains:
 
 ```text
-D:\TheMorphicEngine\not_for_redistribution\runtime-test-archive\2026-11-29-845af6b8\
-    pre-removal-source.zip
-    manifest.json
-    README.txt
-    additional-originals\policy\morphic_policy.cfg
-    case-dispositions.json
-    changed-files.json
-    removal.patch
-    post-removal-validation.json
-    post-removal-validation.txt
-    validation\
-    final-runtime_test_instrumentation_*.md
+remaining-reference-source.zip
+manifest.json
+reference-retirement.json
+pre-retirement-manifest.json
+README.txt
+additional-originals/policy/morphic_policy.cfg
+case-dispositions.json
+changed-files.json
+post-removal-validation.json
+post-removal-validation.txt
+validation/
+final-runtime_test_instrumentation_*.md
 ```
 
-The ZIP preserves 861 original files byte-for-byte: all tracked tests, Host,
-Foundation, Framework, Visual Studio metadata, workflows, tools and documentation,
-plus the uncommitted pre-removal audit. It contains complete original files,
-not just removed excerpts. `manifest.json` gives per-file SHA-256 hashes and the
-source revision. Every member was read back and verified against that manifest.
+The original `pre-removal-source.zip` and duplicate `removal.patch` were deleted.
+The [reference-retirement record](runtime_test_coverage.md#original-reference-retirement)
+lists the completed families removed and the unresolved work retained. Current
+per-member/artifact hashes and before/after provenance are in the manifests above.
+All 74 unresolved/partial family bodies remain unchanged; retired spans in mixed
+files preserve historical line positions. Use the current curated ZIP when
+consulting an outstanding case. These extracts are references, not a second build
+or a compatibility implementation. The source revision remains available in Git.
 
-ZIP SHA-256:
-`f62e59e776b7b77f90b6192979cd7248bebfb2c36e430b5bee4739fdb031dce9`.
-
-The original policy configuration was separately copied before editing; SHA-256:
-`f6c3b17aa99fcd2a1237ba0b9147a3f36316bd599e69aeb68d46221785511ab4`.
-
-The disposition and changed-file manifests index the archived code. The local
-patch captures exact tracked-file removals and surrounding changes. The archive
-is not included in any project or source extraction and is not a compatibility
-implementation. To consult a removed case, extract its original path from the
-ZIP and use the baseline line recorded in the inventory. No checkout reset is
-needed. The archive contains source, not a second maintained set of binaries.
+Historical validation documents and replacement archives retain their original
+point-in-time descriptions and hashes. The retirement record explicitly accounts
+for the authorized baseline-archive changes; the other archives are unchanged.
 
 ## Validation
 
@@ -225,7 +218,7 @@ Additional checks passed:
 - All ten affected production files match their former macro-disabled source
   paths, apart from whitespace. Active source, build configuration and policy
   contain no `MV_HOST_RUNTIME_TESTS` references or removed accessor references.
-- All 861 archived originals match their SHA-256 manifest; the policy original
+- At removal, all 861 archived originals matched their SHA-256 manifest; the policy original
   has its separate recorded hash.
 - Final policy validation: zero errors, zero warnings, one existing suppressed
   negative-test diagnostic. Early x64 Debug build warnings about the now-removed
@@ -239,8 +232,8 @@ Additional checks passed:
 Full local logs remain under `build/reviews/runtime-removal/` and are copied to
 the archive's `validation/` directory. `post-removal-validation.txt` records all
 reported suite/focused counts and log hashes; the JSON records exit results and
-MorphicTests/InputPlatform binary hashes. Final audit documents are copied beside
-the original ZIP. Counts are observations, not fixed expectations for future
+MorphicTests/InputPlatform binary hashes. Final removal-stage audit documents are preserved beside
+the curated reference ZIP. Counts are observations, not fixed expectations for future
 replacement coverage.
 
 This validates the four Windows build/ordinary-test configurations, not a remote
@@ -250,11 +243,12 @@ conversion, and no static-library performance claim is made by this removal.
 
 ## Changed-file and helper ledger
 
-Each original file is in the local archive, except the policy configuration, which is in
-`additional-originals/policy/morphic_policy.cfg`. This table accounts for changed tracked
-files; the case inventory accounts separately for each removed or reduced test family.
-Removed helper type names are listed for navigation; exact helper methods, comments,
-includes and assertions are preserved in the originals and the local `removal.patch`.
+This historical table accounts for changed tracked files at removal; the case
+inventory accounts separately for each removed or reduced family. Outstanding
+reference bodies and shared helpers remain in the curated archive. Completed and
+independent test copies and the duplicate patch have since been retired; consult
+the reference-retirement record for current retention. Original tracked versions
+remain in Git. The original policy file is in `additional-originals/policy/morphic_policy.cfg`.
 
 | File | Change / removed helper types |
 | --- | --- |

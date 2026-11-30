@@ -139,6 +139,14 @@ jobs:
             --output-directory build/ci/schema-completion
           exit $LASTEXITCODE
 
+      - name: Test prepared-schema completion and retirement
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          python tests/schema_prepare/run_tests.py `
+            --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+            --output-directory build/ci/schema-prepare
+          exit $LASTEXITCODE
+
       - name: Test Host worker configuration and acceptance
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }

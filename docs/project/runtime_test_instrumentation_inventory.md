@@ -1,7 +1,7 @@
 Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
 License: MIT (see LICENSE file in repository root)
 
-# Runtime instrumentation: pre-removal case inventory
+# Runtime instrumentation: historical cases and current disposition
 
 Audit date: 29 Nov 2026. Source revision: `845af6b824f01d28737a59bcd3877e358ce3b959`.
 
@@ -12,6 +12,15 @@ including independent neighbours that must not disappear accidentally. Function 
 and line numbers refer to the recorded revision; the original assertions and internal loops are
 preserved by that revision. Rows are case families, not individual assertions or runtime counts.
 Runner wrappers and shared assertion helpers are not counted as separate tests.
+Completed batches are checked in the [audit](runtime_test_instrumentation_audit.md);
+[current coverage](runtime_test_coverage.md) replaces superseded restoration notes.
+Original local reference bodies for the 52 preserved independent families and ten
+fully replaced families were retired on 30 Nov 2026. All 74 unresolved/partial
+families and their shared fixtures remain in the curated archive; see the
+[retention record](runtime_test_coverage.md#original-reference-retirement). Historical
+line numbers are retained, including blanked retired spans in mixed files.
+Partial replacements remain partial; the historical 84 dependent/52 independent
+family counts are not a current coverage score.
 
 - **Injection**: uses macro-controlled storage/calls, directly or through a fixture.
 - **Access**: uses a macro-controlled friend, directly or through a fixture, without the added fault fields.
@@ -26,19 +35,19 @@ depend on Host private access, so those complete families were removed in this t
 
 ## HostWait
 
-Source: [HostWait_test_cases.cpp](../../tests/test_suites/HostWait_test_cases.cpp).
+Baseline source: `tests/test_suites/HostWait_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
-| `publication_boundaries` (95) | Injection | See source assertions and runner. | Public checks retained and expanded; native wake/release and repeated-publication replacements added. Exact reset/ack/park interleavings remain outstanding; see [restoration](owner_wait_test_restoration.md). |
-| `delayed_signal` (136) | Injection | See source assertions and runner. | Original removed and archived. Public native-wakeup regressions added; deterministic delayed native signal and stored native-failure checks remain outstanding; see [restoration](owner_wait_test_restoration.md). |
+| `publication_boundaries` (95) | Injection | See source assertions and runner. | Public checks retained and expanded; native wake/release and repeated-publication replacements added. Exact reset/ack/park interleavings remain outstanding; see [restoration](runtime_test_coverage.md#owner-wait). |
+| `delayed_signal` (136) | Injection | See source assertions and runner. | Original removed and archived. Public native-wakeup regressions added; deterministic delayed native signal and stored native-failure checks remain outstanding; see [restoration](runtime_test_coverage.md#owner-wait). |
 | `adapters` (166) | Independent | See source assertions and runner. | Retained |
 | `cadence` (244) | Independent | See source assertions and runner. | Retained |
 | `native_queue` (273) | Independent | See source assertions and runner. | Retained |
 
 ## HostRuntime
 
-Source: [HostRuntime_test_cases.cpp](../../tests/test_suites/HostRuntime_test_cases.cpp).
+Baseline source: `tests/test_suites/HostRuntime_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
@@ -51,7 +60,7 @@ Source: [HostRuntime_test_cases.cpp](../../tests/test_suites/HostRuntime_test_ca
 
 ## HostMaintenance
 
-Source: [HostMaintenance_test_cases.cpp](../../tests/test_suites/HostMaintenance_test_cases.cpp).
+Baseline source: `tests/test_suites/HostMaintenance_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
@@ -62,21 +71,21 @@ Source: [HostMaintenance_test_cases.cpp](../../tests/test_suites/HostMaintenance
 | `readiness` (752) | Access | Scenarios 0..9; scenario 7 writes preparation state. | Removed; archived |
 | `terminal_batch` (821) | Access | Parameters: `const bool completed`. Both values in the runner. | Removed; archived |
 | `child_host_stop` (867) | Access | See source assertions and runner. | Removed; archived |
-| `ordered_shutdown` (1059) | Access | See source assertions and runner. | Replaced by public real-module ordered unload/Host-shutdown cases; see [restoration record](host_shutdown_test_restoration.md). Private Host-state assertions retired. |
+| `ordered_shutdown` (1059) | Access | See source assertions and runner. | Replaced by public real-module ordered unload/Host-shutdown cases; see [coverage record](runtime_test_coverage.md#ordered-shutdown). Private Host-state assertions retired.  Original reference body retired 30 Nov 2026. |
 | `ready_fifo_request` (1106) | Access | Parameters: `const bool preparation_first`. Both values in the runner. | Removed; archived |
 | `stop_identity` (1175) | Access | See source assertions and runner. | Removed; archived |
 | `rejected_creation` (1232) | Access | See source assertions and runner. | Removed; archived |
 | `seal_lanes` (1262) | Access | Parameters: `const bool owner_first`. Both values in the runner. | Removed; archived |
 | `startup_rollback` (1310) | Injection | Already installed notification; refused native creation. | Partial: public checks retained |
-| `failed_preparation_join` (1338) | Injection | See source assertions and runner. | Original removed/archived; [partial package replacement](thread_package_test_restoration.md). Provisioning rejection and injected join refusal remain gaps. |
+| `failed_preparation_join` (1338) | Injection | See source assertions and runner. | Original removed/archived; [partial package replacement](runtime_test_coverage.md#package-and-subscription). Provisioning rejection and injected join refusal remain gaps. |
 | `bounds` (1378) | Access | See source assertions and runner. | Removed; archived |
 | `deferred_retirement` (1403) | Access | See source assertions and runner. | Removed; archived |
 | `retained_capture_pressure` (1462) | Access | See source assertions and runner. | Removed; archived |
-| `installed_subscription` (1644) | Injection | See source assertions and runner. | Original removed/archived; [normal component subscription restored](thread_package_test_restoration.md). Host fan-out, quiet-window and injected join refusal remain gaps. |
+| `installed_subscription` (1644) | Injection | See source assertions and runner. | Original removed/archived; [normal component subscription restored](runtime_test_coverage.md#package-and-subscription). Host fan-out, quiet-window and injected join refusal remain gaps. |
 
 ## ModulePreamble
 
-Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_test_cases.cpp).
+Baseline source: `tests/test_suites/ModulePreamble_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
@@ -95,31 +104,31 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `host_private_frontiers` (872) | Access | See source assertions and runner. | Removed; archived |
 | `private_connection_activation` (912) | Access | See source assertions and runner. | Removed; archived |
 | `preamble_connection_cancellation` (1205) | Access | See source assertions and runner. | Removed; archived |
-| `common_bulk_buffers` (1542) | Access | All four consumer_first/reciprocal combinations. | Original removed/archived; [pumped facade roles, capacity, latest/held views and POD coexistence](communication_facade_test_restoration.md), plus [reciprocal requests in both producer directions](connection_request_test_restoration.md), restored. Facade alignment metadata remains separate. |
-| `common_bulk_configuration` (1623) | Access | Parameters: `const bool wrong_producer`. Both values in the runner. | Original removed/archived; [capacity/producer conflicts, accepted bulk/POD coexistence and continued exchange restored](connection_request_test_restoration.md). |
-| `common_bulk_validation` (1653) | Access | See source assertions and runner. | Original removed/archived; [zero/overflowing capacity, invalid producer and zero-version rejection with cleanup/recovery restored](connection_request_test_restoration.md). |
-| `common_bulk_allocation` (1671) | Access | See source assertions and runner. | Original removed/archived; [record and transport allocation-failure sweeps restored for POD/bulk](connection_establishment_test_restoration.md). Partial notification-pin acquisition failure remains separate. |
-| `common_bulk_retained_closure` (1692) | Access | Parameters: `const bool wake_failed`. Both values in the runner. | Original removed/archived; [component retention](connection_retention_test_restoration.md) and [pumped held-view facade closure in both producer roles](communication_facade_test_restoration.md) restored. Wake-failure branch remains a gap. |
-| `common_partial_installation` (1759) | Access | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [queued-after-stop and blocked-installation cleanup restored for POD/bulk in both endpoint orders](connection_establishment_test_restoration.md). Native execution pairings remain separate. |
+| `common_bulk_buffers` (1542) | Access | All four consumer_first/reciprocal combinations. | Original removed/archived; [pumped facade roles, capacity, latest/held views and POD coexistence](runtime_test_coverage.md#communication-facade), plus [reciprocal requests in both producer directions](runtime_test_coverage.md#connection-requests), restored. Facade alignment metadata remains separate. |
+| `common_bulk_configuration` (1623) | Access | Parameters: `const bool wrong_producer`. Both values in the runner. | Original reference retired; [capacity/producer conflicts, accepted bulk/POD coexistence and continued exchange restored](runtime_test_coverage.md#connection-requests).  Original reference body retired 30 Nov 2026. |
+| `common_bulk_validation` (1653) | Access | See source assertions and runner. | Original reference retired; [zero/overflowing capacity, invalid producer and zero-version rejection with cleanup/recovery restored](runtime_test_coverage.md#connection-requests).  Original reference body retired 30 Nov 2026. |
+| `common_bulk_allocation` (1671) | Access | See source assertions and runner. | Original removed/archived; [record and transport allocation-failure sweeps restored for POD/bulk](runtime_test_coverage.md#connection-establishment). Partial notification-pin acquisition failure remains separate. |
+| `common_bulk_retained_closure` (1692) | Access | Parameters: `const bool wake_failed`. Both values in the runner. | Original removed/archived; [component retention](runtime_test_coverage.md#connection-retention) and [pumped held-view facade closure in both producer roles](runtime_test_coverage.md#communication-facade) restored. Wake-failure branch remains a gap. |
+| `common_partial_installation` (1759) | Access | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [queued-after-stop and blocked-installation cleanup restored for POD/bulk in both endpoint orders](runtime_test_coverage.md#connection-establishment). Native execution pairings remain separate. |
 | `common_activation_and_timeout` (1783) | Access | All four expire/bulk combinations. | Removed; archived |
-| `common_request_conflicts` (1866) | Access | See source assertions and runner. | Original removed/archived; [bulk/POD version checks, actual delayed participation and duplicate-request outcomes restored](connection_request_test_restoration.md). |
-| `common_delayed_request` (1914) | Access | (after_retirement, successor): (false,false), (true,false), (true,true). | Original removed/archived; [closing rejection, closed-admission rejection and fresh successors restored for POD/bulk](connection_request_test_restoration.md). |
+| `common_request_conflicts` (1866) | Access | See source assertions and runner. | Original reference retired; [bulk/POD version checks, actual delayed participation and duplicate-request outcomes restored](runtime_test_coverage.md#connection-requests).  Original reference body retired 30 Nov 2026. |
+| `common_delayed_request` (1914) | Access | (after_retirement, successor): (false,false), (true,false), (true,true). | Original reference retired; [closing rejection, closed-admission rejection and fresh successors restored for POD/bulk](runtime_test_coverage.md#connection-requests).  Original reference body retired 30 Nov 2026. |
 | `common_activation_pressure` (1958) | Access | See source assertions and runner. | Removed; archived |
-| `common_pod_exchange` (2000) | Access | See source assertions and runner. | Original removed/archived; [bidirectional pumped facade FIFO, payload/correlation and source identity restored](communication_facade_test_restoration.md). Native execution pairings remain separate. |
-| `common_pod_pressure` (2045) | Access | Parameters: `const bool cancel`. Both values in the runner. | Original removed/archived; [real lane saturation, no-spin capacity readiness and lossless retry restored](communication_facade_test_restoration.md). Cancellation while output is full and native capacity wakeups remain gaps. |
+| `common_pod_exchange` (2000) | Access | See source assertions and runner. | Original removed/archived; [bidirectional pumped facade FIFO, payload/correlation and source identity restored](runtime_test_coverage.md#communication-facade). Native execution pairings remain separate. |
+| `common_pod_pressure` (2045) | Access | Parameters: `const bool cancel`. Both values in the runner. | Original removed/archived; [real lane saturation, no-spin capacity readiness and lossless retry restored](runtime_test_coverage.md#communication-facade). Cancellation while output is full and native capacity wakeups remain gaps. |
 | `common_pod_wake_failure` (2101) | Access | Parameters: `const bool after_read`. Both values in the runner. | Removed; archived |
 | `common_retirement_admission` (2125) | Access | See source assertions and runner. | Removed; archived |
-| `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [POD/bulk native lifetime replacement](connection_retention_test_restoration.md). Injected join refusal and failed module-create semantics remain gaps. |
+| `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [POD/bulk native lifetime replacement](runtime_test_coverage.md#connection-retention). Injected join refusal and failed module-create semantics remain gaps. |
 | `common_endpoint_pairings` (2416) | Access | See source assertions and runner. | Removed; archived |
-| `common_explicit_consent` (2476) | Access | Parameters: `const bool reject`. Both values in the runner. | Original removed/archived; [consent barriers/refusal](connection_establishment_test_restoration.md) and [reciprocal POD plus independent-requester success/rejection fan-out](connection_request_test_restoration.md) restored. Requester limits/departure remain separate. |
+| `common_explicit_consent` (2476) | Access | Parameters: `const bool reject`. Both values in the runner. | Original removed/archived; [consent barriers/refusal](runtime_test_coverage.md#connection-establishment) and [reciprocal POD plus independent-requester success/rejection fan-out](runtime_test_coverage.md#connection-requests) restored. Requester limits/departure remain separate. |
 | `common_requester_limit` (2507) | Access | Parameters: `const bool departing`. Both values in the runner. | Removed; archived |
 | `common_connection_limits` (2581) | Access | Parameters: `const bool overall`. Both values in the runner. | Removed; archived |
-| `common_result_after_retirement` (2620) | Access | See source assertions and runner. | Original removed/archived; [independent-requester POD result retention restored](connection_establishment_test_restoration.md), including success/cancellation status, exact publication and recovery. Bulk result pressure and requester departure remain separate. |
-| `common_reused_correlation` (2657) | Access | See source assertions and runner. | Original removed/archived; [48 completed rejections, live-correlation exclusion, successful reuse and already-connected result restored](connection_request_test_restoration.md). |
-| `common_authenticated_selection` (2672) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [two direct sources plus Host, source authority, direct-input pause/resume and close isolation restored for pumped preambles](communication_facade_test_restoration.md). Native pairings and scheduler fairness remain separate. |
-| `common_close_during_signal` (2770) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [admitted-operation retention restored for POD/bulk](connection_retention_test_restoration.md). Original module-preamble pairing matrix remains deferred. |
-| `common_deferred_quiescence` (2813) | Access | Original used POD despite its bulk fixture name. | Original removed/archived; [real-preamble pressure, stale-control and successor-token coverage restored for POD/bulk](lifecycle_retention_test_restoration.md). Native wake delivery and the execution pairing matrix remain separate. |
-| `common_address_replacement` (2856) | Access | See source assertions and runner. | Original removed/archived; [POD/bulk replacement identity, stale routing/close/quiescence rejection and current exchange restored at the coordinator/preamble boundary](connection_request_test_restoration.md). Full Host registry detachment and real DLL replacement remain separate. |
+| `common_result_after_retirement` (2620) | Access | See source assertions and runner. | Original removed/archived; [independent-requester POD result retention restored](runtime_test_coverage.md#connection-establishment), including success/cancellation status, exact publication and recovery. Bulk result pressure and requester departure remain separate. |
+| `common_reused_correlation` (2657) | Access | See source assertions and runner. | Original reference retired; [48 completed rejections, live-correlation exclusion, successful reuse and already-connected result restored](runtime_test_coverage.md#connection-requests).  Original reference body retired 30 Nov 2026. |
+| `common_authenticated_selection` (2672) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [two direct sources plus Host, source authority, direct-input pause/resume and close isolation restored for pumped preambles](runtime_test_coverage.md#communication-facade). Native pairings and scheduler fairness remain separate. |
+| `common_close_during_signal` (2770) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [admitted-operation retention restored for POD/bulk](runtime_test_coverage.md#connection-retention). Original module-preamble pairing matrix remains deferred. |
+| `common_deferred_quiescence` (2813) | Access | Original used POD despite its bulk fixture name. | Original removed/archived; [real-preamble pressure, stale-control and successor-token coverage restored for POD/bulk](runtime_test_coverage.md#preamble-lifecycle). Native wake delivery and the execution pairing matrix remain separate. |
+| `common_address_replacement` (2856) | Access | See source assertions and runner. | Original removed/archived; [POD/bulk replacement identity, stale routing/close/quiescence rejection and current exchange restored at the coordinator/preamble boundary](runtime_test_coverage.md#connection-requests). Full Host registry detachment and real DLL replacement remain separate. |
 | `provider_borrow_destruction_gate` (2894) | Access | See source assertions and runner. | Removed; archived |
 | `standard_coordinator_controls` (2972) | Independent | See source assertions and runner. | Retained |
 | `standard_coordinator_child` (3116) | Access | See source assertions and runner. | Removed; archived |
@@ -142,7 +151,7 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 
 ## PlatformReport
 
-Source: [PlatformReport_test_cases.cpp](../../tests/test_suites/PlatformReport_test_cases.cpp).
+Baseline source: `tests/test_suites/PlatformReport_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
@@ -157,7 +166,7 @@ Source: [PlatformReport_test_cases.cpp](../../tests/test_suites/PlatformReport_t
 
 ## PlatformWindow
 
-Source: [PlatformWindow_test_cases.cpp](../../tests/test_suites/PlatformWindow_test_cases.cpp).
+Baseline source: `tests/test_suites/PlatformWindow_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
@@ -176,7 +185,7 @@ Source: [PlatformWindow_test_cases.cpp](../../tests/test_suites/PlatformWindow_t
 
 ## PumpExecution
 
-Source: [PumpExecution_test_cases.cpp](../../tests/test_suites/PumpExecution_test_cases.cpp).
+Baseline source: `tests/test_suites/PumpExecution_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
@@ -198,23 +207,23 @@ Source: [PumpExecution_test_cases.cpp](../../tests/test_suites/PumpExecution_tes
 
 ## SchemaService
 
-Source: [SchemaService_test_cases.cpp](../../tests/test_suites/SchemaService_test_cases.cpp).
+Baseline source: `tests/test_suites/SchemaService_test_cases.cpp` (historical line numbers below; local retention as described above).
 
 | Case (baseline line) | Dependency | Parameters / execution notes | Current disposition |
 | --- | --- | --- | --- |
-| `process_operations` (314) | Access | See source assertions and runner. | Partial replacement: [SchemaCompletion](schema_service_test_restoration.md) `document`/`runtime` cover owned-input output, release/disposal and reclamation. Assembly matrix, retained inputs, alignment and multiple acquisitions remain. |
-| `process_rejection` (374) | Access | See source assertions and runner. | Partial replacement: [SchemaCompletion](schema_service_test_restoration.md) checks an admitted malformed section and exhausted work credits. Original admission, role/conflict, other limit and runtime semantic-rejection matrices remain. |
+| `process_operations` (314) | Access | See source assertions and runner. | Partial replacement: [SchemaCompletion](runtime_test_coverage.md#schema-service) `document`/`runtime` cover owned-input output, release/disposal and reclamation. Assembly matrix, retained inputs, alignment and multiple acquisitions remain. |
+| `process_rejection` (374) | Access | See source assertions and runner. | Partial replacement: [SchemaCompletion](runtime_test_coverage.md#schema-service) checks an admitted malformed section and exhausted work credits. Original admission, role/conflict, other limit and runtime semantic-rejection matrices remain. |
 | `process_transport_and_pins` (664) | Access | See source assertions and runner. | Removed; archived |
-| `process_drain` (725) | Access | See source assertions and runner. | Replaced by [SchemaCompletion](schema_service_test_restoration.md) `lost-before`/`lost-after`: real native return/join/drain, delivery failure and readable historical acquired output through release/disposal. Full CHost final-publication race remains separate. |
-| `process_worker_failure` (746) | Access | See source assertions and runner. | Conditioning-allocation subcase replaced by [SchemaCompletion](schema_service_test_restoration.md) `allocation` with synchronized scoped injection. Uncertain publication/poisoning subcase remains. |
-| `process_departure` (789) | Access | See source assertions and runner. | Replaced by [SchemaCompletion departure cases](schema_lifecycle_test_restoration.md) before/after execution: retained original endpoint, separate successor identity, no late/misdirected reply and explicit private reclamation. Real Host registry/DLL replacement remains separate. |
+| `process_drain` (725) | Access | See source assertions and runner. | Replaced by [SchemaCompletion](runtime_test_coverage.md#schema-service) `lost-before`/`lost-after`: real native return/join/drain, delivery failure and readable historical acquired output through release/disposal. Full CHost final-publication race remains separate.  Original reference body retired 30 Nov 2026. |
+| `process_worker_failure` (746) | Access | See source assertions and runner. | Conditioning-allocation subcase replaced by [SchemaCompletion](runtime_test_coverage.md#schema-service) `allocation` with synchronized scoped injection. Uncertain publication/poisoning subcase remains. |
+| `process_departure` (789) | Access | See source assertions and runner. | Replaced by [SchemaCompletion departure cases](runtime_test_coverage.md#schema-service) before/after execution: retained original endpoint, separate successor identity, no late/misdirected reply and explicit private reclamation. Real Host registry/DLL replacement remains separate.  Original reference body retired 30 Nov 2026. |
 | `process_shared_budget` (806) | Independent | See source assertions and runner. | Retained |
 | `process_pressure` (846) | Access | See source assertions and runner. | Removed; archived |
 | `process_deadlines` (898) | Access | See source assertions and runner. | Removed; archived |
-| `process_full_output` (938) | Access | at_acceptance true/false. | Both branches replaced: [terminal](schema_service_test_restoration.md) `full-output` and [acceptance](schema_lifecycle_test_restoration.md) `acceptance-full` check credit retention and allocation-free retry. Abandoned already-published acquisition handling remains separate. |
-| `schema_full_output` (987) | Access | See source assertions and runner. | Removed; archived |
-| `worker_poison` (1027) | Access | retiring false/true. | Removed; archived |
-| `vanished_recipient` (1074) | Access | See source assertions and runner. | Removed; archived |
+| `process_full_output` (938) | Access | at_acceptance true/false. | Both branches replaced: [terminal](runtime_test_coverage.md#schema-service) `full-output` and [acceptance](runtime_test_coverage.md#schema-service) `acceptance-full` check credit retention and allocation-free retry. Abandoned already-published acquisition handling remains separate. |
+| `schema_full_output` (987) | Access | See source assertions and runner. | Replaced by [SchemaPrepare](runtime_test_coverage.md#prepared-schema-service) `full-success`/`full-failure` and `abandonment`: allocation-free retry, exact result/credit settlement, live acquisition preservation and stopped-client worker retirement.  Original reference body retired 30 Nov 2026. |
+| `worker_poison` (1027) | Access | retiring false/true. | Deferred: preparation/retirement uncertain publication remains. SchemaPrepare completion and departure cases do not replace either poisoned-post variant. Original source remains archived. |
+| `vanished_recipient` (1074) | Access | See source assertions and runner. | Replaced by [SchemaPrepare](runtime_test_coverage.md#prepared-schema-service) `departure-before`/`departure-after`: retained original obligation, no late result, separate successor isolation and worker retirement before teardown. Real Host registry/DLL replacement remains separate.  Original reference body retired 30 Nov 2026. |
 
 ## Baseline runner and helper dependencies
 
@@ -246,7 +255,7 @@ This section describes the archived baseline. See the removal ledger for current
   worker; all listed cases except process_shared_budget depend on that setup. Runner -> BundleRequests;
   focused selector `--schema-process`.
 
-DirectConnections’ own bulk backing/concurrent exchange cases, LifecycleExecution and InputExecution
+DirectConnectionsâ€™ own bulk backing/concurrent exchange cases, LifecycleExecution and InputExecution
 fixtures have no direct macro dependency. Their delegation through affected runners is not a reason
 to remove those independent tests. Audio, TextureBatch, ErasedOwner and BundleRequests also retain
 their other tests; only the delegation identified above is affected.

@@ -61,10 +61,10 @@ The [shader-system extension](shader_reflection_design.md#establishment-usages-a
 remains separate: capacity/role consent is not schema acknowledgement, and held
 views are not independent leases.
 
-[Pumped facade tests](../project/communication_facade_test_restoration.md) cover
+[Pumped facade tests](../project/runtime_test_coverage.md#communication-facade) cover
 both producer roles, exact capacity, latest/held views, inactive closure and
 backing retention until explicit quiescence. A POD sibling remains usable during
-closure. [Request-contract tests](../project/connection_request_test_restoration.md)
+closure. [Request-contract tests](../project/runtime_test_coverage.md#connection-requests)
 add reciprocal negotiation, capacity/producer/version conflicts, invalid requests,
 delayed delivery and replacement authority. Native notification failures remain
 separate.

@@ -68,12 +68,12 @@ Their private descriptor layout is version 1 with exact size/version checks.
 Lifecycle rings hold 256 records per direction and are independent of ordinary
 reply credits and saturation. Host and consumers must be rebuilt together.
 
-[Pumped facade tests](../project/communication_facade_test_restoration.md) cover
+[Pumped facade tests](../project/runtime_test_coverage.md#communication-facade) cover
 bidirectional FIFO/payload identity, pressure recovery, Host/direct source
 separation and closure with a live sibling connection. Native capacity wakeups
 and cancellation while output is full remain separate.
 
-[Request-contract tests](../project/connection_request_test_restoration.md) cover
+[Request-contract tests](../project/runtime_test_coverage.md#connection-requests) cover
 reciprocal consent and result fan-out, correlation reuse, delayed requests and
 replacement endpoint authority. Replacement uses controlled records; full Host
 registry and DLL replacement remain integration work.
