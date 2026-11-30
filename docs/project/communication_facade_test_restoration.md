@@ -4,7 +4,9 @@ License: MIT (see LICENSE file in repository root)
 # Communication facade test restoration
 
 Implemented 30 Nov 2026 as the next batch after connection establishment cleanup.
-The [current audit](runtime_test_instrumentation_audit.md) lists remaining work;
+The later [request-contract restoration](connection_request_test_restoration.md)
+adds reciprocal/configuration coverage and endpoint replacement described as gaps
+at this stage. The [current audit](runtime_test_instrumentation_audit.md) lists remaining work;
 the [inventory](runtime_test_instrumentation_inventory.md) maps replacements to
 archived families without altering the historical removal counts.
 

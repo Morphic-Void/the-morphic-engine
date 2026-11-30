@@ -21,7 +21,7 @@ The existing `MorphicPolicy.targets` integration builds and runs `MorphicPolicyV
 before compilation of consuming projects. Policy errors fail the build;
 the workflow does not bypass them. Test failures also fail the job.
 
-Six bounded regression harnesses also run in every configuration, separately
+Seven bounded regression harnesses also run in every configuration, separately
 from the ordinary suite and using the same MorphicTests executable and libraries:
 
 | Harness | Coverage |
@@ -32,6 +32,7 @@ from the ordinary suite and using the same MorphicTests executable and libraries
 | [Preamble lifecycle](building_and_testing.md#preamble-lifecycle-retention-tests) | Blocked quiescence, stale controls and successor tokens |
 | [Connection establishment](building_and_testing.md#connection-establishment-and-cleanup-tests) | Consent refusal, allocation rollback, partial installation and retained POD results |
 | [Communication facade](building_and_testing.md#communication-facade-regression-tests) | POD exchange/pressure, source identity, bulk views and isolated closure |
+| [Connection requests](building_and_testing.md#connection-request-identity-and-negotiation-tests) | Reciprocal negotiation, conflicts, correlation reuse, delayed delivery and endpoint identity replacement |
 
 Each case has a 20-second subprocess watchdog and saved log/JSON results. The
 establishment harness has 20 selectors; its allocation selectors sweep the

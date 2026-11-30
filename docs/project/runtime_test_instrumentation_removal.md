@@ -20,6 +20,7 @@ preserve the single Core library configuration and are recorded separately:
 | Preamble lifecycle | [Deferred quiescence, stale controls and successor tokens](lifecycle_retention_test_restoration.md) |
 | Connection establishment | [Consent refusal, allocation rollback, partial installation and retained POD results](connection_establishment_test_restoration.md) |
 | Communication facade | [POD delivery/pressure, source identity, bulk views and isolated closure](communication_facade_test_restoration.md) |
+| Connection requests | [Reciprocal negotiation, conflicts, correlation reuse, delayed delivery and endpoint identity replacement](connection_request_test_restoration.md) |
 
 The [current audit](runtime_test_instrumentation_audit.md) is the remaining-work
 list. The inventory's current-disposition column links replacements to the

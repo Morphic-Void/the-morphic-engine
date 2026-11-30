@@ -98,6 +98,23 @@ process has a 20-second watchdog, log and JSON result. See the
 [restoration audit](communication_facade_test_restoration.md) for fault sensitivity
 and limits; these controlled pumped cases do not prove native notification delivery.
 
+## Connection request identity and negotiation tests
+
+Run the bounded request-contract harness:
+
+```powershell
+python tests/connection_requests/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/connection-requests
+```
+
+Both existing CI matrices run its 15 cases separately from the ordinary suite
+(`MorphicConnectionRequests` in CTest). The diagnostic selector is
+`--connection-requests=<case>`. Cases cover reciprocal consent/result fan-out,
+bulk configuration/version conflicts, invalid and unavailable requests,
+correlation reuse, delayed delivery, and endpoint-identity replacement for POD
+and bulk. Each subprocess has a 20-second watchdog with log/JSON results. See the
+[restoration record](connection_request_test_restoration.md) for selectors,
+fault sensitivity and the distinction from full Host registry/DLL replacement.
+
 ## POD and bulk connection retention tests
 
 Run the bounded connection-lifetime harness with:
@@ -216,8 +233,8 @@ records the historical removals and preservation of independent tests. Its
 families to their current replacements.
 
 `ConnectionRetention_test_cases.cpp`, `LifecycleRetention_test_cases.cpp`,
-`ConnectionEstablishment_test_cases.cpp` and `CommunicationFacade_test_cases.cpp`
-hold the focused connection regressions.
+`ConnectionEstablishment_test_cases.cpp`, `CommunicationFacade_test_cases.cpp` and
+`ConnectionRequests_test_cases.cpp` hold the focused connection regressions.
 Their bounded harnesses run separately from the ordinary suite as described above;
 all use the same MorphicTests executable and shared library configuration.
 

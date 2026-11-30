@@ -123,6 +123,14 @@ jobs:
             --output-directory build/ci/communication-facade
           exit $LASTEXITCODE
 
+      - name: Test connection request identity and negotiation
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          python tests/connection_requests/run_tests.py `
+            --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+            --output-directory build/ci/connection-requests
+          exit $LASTEXITCODE
+
       - name: Test Host worker configuration and acceptance
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }

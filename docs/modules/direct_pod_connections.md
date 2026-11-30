@@ -73,6 +73,11 @@ bidirectional FIFO/payload identity, pressure recovery, Host/direct source
 separation and closure with a live sibling connection. Native capacity wakeups
 and cancellation while output is full remain separate.
 
+[Request-contract tests](../project/connection_request_test_restoration.md) cover
+reciprocal consent and result fan-out, correlation reuse, delayed requests and
+replacement endpoint authority. Replacement uses controlled records; full Host
+registry and DLL replacement remain integration work.
+
 Current test commands and replacement coverage are listed in
 [building and testing](../project/building_and_testing.md); the
 [current audit](../project/runtime_test_instrumentation_audit.md) tracks remaining

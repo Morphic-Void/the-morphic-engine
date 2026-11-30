@@ -37,14 +37,14 @@ Each still needs a decision to restore, replace or deliberately retire the check
 
 ## Connection contracts and integration
 
-- Configuration/version conflicts, invalid producer/consumer selection, reciprocal
-  requests and consent/result fan-out to multiple attached requesters need checks.
-- Activation timeout/pressure, conflicting/delayed requests and
-  per-client/global/requester limits remain.
+- Activation timeout/pressure and per-client/global/requester limits remain.
+- Requester departure and terminal-result cleanup need coverage beyond normal
+  reciprocal and multi-requester negotiation.
 - Partial notification-pin acquisition failure needs a separate design; allocator
   failures occur before pins are acquired.
-- Bulk result delivery after retirement, requester departure, correlation reuse,
-  cancellation while POD output is full and endpoint address replacement need coverage.
+- Bulk result delivery after retirement and cancellation while POD output is full
+  remain. Full Host registry detachment/replacement and real DLL replacement are
+  still separate from controlled endpoint-identity replacement.
 - Serviced/native endpoint pairings, full Host routing and quiet/resume wakeups
   remain beyond the pumped POD/bulk facade cases. Source metadata checks do not
   establish scheduler fairness or native capacity notification delivery.

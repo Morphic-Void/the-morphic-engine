@@ -5,7 +5,9 @@ License: MIT (see LICENSE file in repository root)
 
 Implemented 30 Nov 2026 following the reviewed replacement design. This extends
 coverage after the [lifecycle retention restoration](lifecycle_retention_test_restoration.md).
-The [current audit](runtime_test_instrumentation_audit.md) lists remaining work;
+The later [request-contract restoration](connection_request_test_restoration.md)
+adds reciprocal/fan-out, configuration, correlation and endpoint replacement
+coverage. The [current audit](runtime_test_instrumentation_audit.md) lists remaining work;
 historical removal inventories and original source archives remain unchanged.
 
 ## Fixture and build configuration
