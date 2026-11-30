@@ -5,7 +5,7 @@ License: MIT (see LICENSE file in repository root)
 
 Audit date: 29 Nov 2026. Source revision: `845af6b824f01d28737a59bcd3877e358ce3b959`.
 
-This is the historical case inventory. The [current audit](runtime_test_instrumentation_audit.md) tracks remaining coverage; the [removal ledger](runtime_test_instrumentation_removal.md) records the removal implementation.
+Case identities and dependency classifications are historical; the current-disposition column records subsequent replacements. The [current audit](runtime_test_instrumentation_audit.md) tracks remaining coverage; the [removal ledger](runtime_test_instrumentation_removal.md) records the removal implementation.
 
 This inventory names every case function in the eight directly affected test translation units,
 including independent neighbours that must not disappear accidentally. Function names, parameters
@@ -95,28 +95,28 @@ Source: [ModulePreamble_test_cases.cpp](../../tests/test_suites/ModulePreamble_t
 | `host_private_frontiers` (872) | Access | See source assertions and runner. | Removed; archived |
 | `private_connection_activation` (912) | Access | See source assertions and runner. | Removed; archived |
 | `preamble_connection_cancellation` (1205) | Access | See source assertions and runner. | Removed; archived |
-| `common_bulk_buffers` (1542) | Access | All four consumer_first/reciprocal combinations. | Removed; archived |
+| `common_bulk_buffers` (1542) | Access | All four consumer_first/reciprocal combinations. | Original removed/archived; [pumped producer- and consumer-initiated facade roles, exact capacity, latest/held views and POD coexistence restored](communication_facade_test_restoration.md). Reciprocal combinations remain a gap. |
 | `common_bulk_configuration` (1623) | Access | Parameters: `const bool wrong_producer`. Both values in the runner. | Removed; archived |
 | `common_bulk_validation` (1653) | Access | See source assertions and runner. | Removed; archived |
-| `common_bulk_allocation` (1671) | Access | See source assertions and runner. | Removed; archived |
-| `common_bulk_retained_closure` (1692) | Access | Parameters: `const bool wake_failed`. Both values in the runner. | Original removed/archived; [component backing/view retention restored](connection_retention_test_restoration.md). Facade behavior and wake-failure branch remain gaps. |
-| `common_partial_installation` (1759) | Access | Parameters: `const bool bulk`. Both values in the runner. | Removed; archived |
+| `common_bulk_allocation` (1671) | Access | See source assertions and runner. | Original removed/archived; [record and transport allocation-failure sweeps restored for POD/bulk](connection_establishment_test_restoration.md). Partial notification-pin acquisition failure remains separate. |
+| `common_bulk_retained_closure` (1692) | Access | Parameters: `const bool wake_failed`. Both values in the runner. | Original removed/archived; [component retention](connection_retention_test_restoration.md) and [pumped held-view facade closure in both producer roles](communication_facade_test_restoration.md) restored. Wake-failure branch remains a gap. |
+| `common_partial_installation` (1759) | Access | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [queued-after-stop and blocked-installation cleanup restored for POD/bulk in both endpoint orders](connection_establishment_test_restoration.md). Native execution pairings remain separate. |
 | `common_activation_and_timeout` (1783) | Access | All four expire/bulk combinations. | Removed; archived |
 | `common_request_conflicts` (1866) | Access | See source assertions and runner. | Removed; archived |
 | `common_delayed_request` (1914) | Access | (after_retirement, successor): (false,false), (true,false), (true,true). | Removed; archived |
 | `common_activation_pressure` (1958) | Access | See source assertions and runner. | Removed; archived |
-| `common_pod_exchange` (2000) | Access | See source assertions and runner. | Removed; archived |
-| `common_pod_pressure` (2045) | Access | Parameters: `const bool cancel`. Both values in the runner. | Removed; archived |
+| `common_pod_exchange` (2000) | Access | See source assertions and runner. | Original removed/archived; [bidirectional pumped facade FIFO, payload/correlation and source identity restored](communication_facade_test_restoration.md). Native execution pairings remain separate. |
+| `common_pod_pressure` (2045) | Access | Parameters: `const bool cancel`. Both values in the runner. | Original removed/archived; [real lane saturation, no-spin capacity readiness and lossless retry restored](communication_facade_test_restoration.md). Cancellation while output is full and native capacity wakeups remain gaps. |
 | `common_pod_wake_failure` (2101) | Access | Parameters: `const bool after_read`. Both values in the runner. | Removed; archived |
 | `common_retirement_admission` (2125) | Access | See source assertions and runner. | Removed; archived |
 | `common_native_join_retention` (2197) | Injection | Parameters: `const bool bulk`. Both values in the runner. | Original removed/archived; [POD/bulk native lifetime replacement](connection_retention_test_restoration.md). Injected join refusal and failed module-create semantics remain gaps. |
 | `common_endpoint_pairings` (2416) | Access | See source assertions and runner. | Removed; archived |
-| `common_explicit_consent` (2476) | Access | Parameters: `const bool reject`. Both values in the runner. | Removed; archived |
+| `common_explicit_consent` (2476) | Access | Parameters: `const bool reject`. Both values in the runner. | Original removed/archived; [one-consent barrier and either-endpoint rejection/unsupported consent restored for POD/bulk](connection_establishment_test_restoration.md). Reciprocal requests and multi-requester fan-out remain gaps. |
 | `common_requester_limit` (2507) | Access | Parameters: `const bool departing`. Both values in the runner. | Removed; archived |
 | `common_connection_limits` (2581) | Access | Parameters: `const bool overall`. Both values in the runner. | Removed; archived |
-| `common_result_after_retirement` (2620) | Access | See source assertions and runner. | Removed; archived |
+| `common_result_after_retirement` (2620) | Access | See source assertions and runner. | Original removed/archived; [independent-requester POD result retention restored](connection_establishment_test_restoration.md), including success/cancellation status, exact publication and recovery. Bulk result pressure and requester departure remain separate. |
 | `common_reused_correlation` (2657) | Access | See source assertions and runner. | Removed; archived |
-| `common_authenticated_selection` (2672) | Access | Parameters: `const bool pump`. Both values in the runner. | Removed; archived |
+| `common_authenticated_selection` (2672) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [two direct sources plus Host, source authority, direct-input pause/resume and close isolation restored for pumped preambles](communication_facade_test_restoration.md). Native pairings and scheduler fairness remain separate. |
 | `common_close_during_signal` (2770) | Access | Parameters: `const bool pump`. Both values in the runner. | Original removed/archived; [admitted-operation retention restored for POD/bulk](connection_retention_test_restoration.md). Original module-preamble pairing matrix remains deferred. |
 | `common_deferred_quiescence` (2813) | Access | Original used POD despite its bulk fixture name. | Original removed/archived; [real-preamble pressure, stale-control and successor-token coverage restored for POD/bulk](lifecycle_retention_test_restoration.md). Native wake delivery and the execution pairing matrix remain separate. |
 | `common_address_replacement` (2856) | Access | See source assertions and runner. | Removed; archived |

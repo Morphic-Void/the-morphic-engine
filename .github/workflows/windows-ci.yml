@@ -115,6 +115,14 @@ jobs:
             --output-directory build/ci/connection-establishment
           exit $LASTEXITCODE
 
+      - name: Test communication facade data and closure
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          python tests/communication_facade/run_tests.py `
+            --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+            --output-directory build/ci/communication-facade
+          exit $LASTEXITCODE
+
       - name: Test Host worker configuration and acceptance
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }

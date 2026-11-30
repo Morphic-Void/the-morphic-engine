@@ -61,11 +61,18 @@ The [shader-system extension](shader_reflection_design.md#establishment-usages-a
 remains separate: capacity/role consent is not schema acknowledgement, and held
 views are not independent leases.
 
+[Pumped facade tests](../project/communication_facade_test_restoration.md) cover
+both producer roles, exact capacity, latest/held views, inactive closure and
+backing retention until explicit quiescence. A POD sibling remains usable during
+closure. Reciprocal requests and native notification failures remain separate.
+
 ## Historical validation
 
-The records below describe their original binaries and tests. Current migration
-and rebuilt-consumer evidence belongs to the
-[implementation checkpoints](module_preamble_implementation.md).
+The records below and the [implementation checkpoints](module_preamble_implementation.md)
+describe their original binaries and tests. Current replacement coverage and
+commands are listed in [building and testing](../project/building_and_testing.md);
+the [current audit](../project/runtime_test_instrumentation_audit.md) tracks
+remaining gaps, including bulk result delivery after retirement.
 
 ## Validation
 

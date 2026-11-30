@@ -68,9 +68,16 @@ Their private descriptor layout is version 1 with exact size/version checks.
 Lifecycle rings hold 256 records per direction and are independent of ordinary
 reply credits and saturation. Host and consumers must be rebuilt together.
 
-Current validation and its controlled/native/DLL distinctions are recorded in the
-[implementation checkpoints](module_preamble_implementation.md). The history below
-retains its original API and binary scope.
+[Pumped facade tests](../project/communication_facade_test_restoration.md) cover
+bidirectional FIFO/payload identity, pressure recovery, Host/direct source
+separation and closure with a live sibling connection. Native capacity wakeups
+and cancellation while output is full remain separate.
+
+Current test commands and replacement coverage are listed in
+[building and testing](../project/building_and_testing.md); the
+[current audit](../project/runtime_test_instrumentation_audit.md) tracks remaining
+gaps. The [implementation checkpoints](module_preamble_implementation.md) and the
+history below retain their original API, test and binary scope.
 
 ## Historical implementation and validation, 5 November 2026
 

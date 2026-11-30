@@ -1,5 +1,12 @@
 # Module preamble final qualification
 
+This is the historical 23–24 November qualification record. Runtime test
+instrumentation and dependent tests were removed on 29 November; subsequent
+replacement coverage is documented in
+[building and testing](../project/building_and_testing.md) and the
+[remaining-coverage audit](../project/runtime_test_instrumentation_audit.md).
+The counts and commands below retain their original binary scope.
+
 23 November 2026. Implementation and automated qualification are complete within
 the recorded scope, with final coordinator review accepted and no remaining
 implementation completion finding. The user completed manual review and

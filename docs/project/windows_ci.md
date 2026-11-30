@@ -21,6 +21,22 @@ The existing `MorphicPolicy.targets` integration builds and runs `MorphicPolicyV
 before compilation of consuming projects. Policy errors fail the build;
 the workflow does not bypass them. Test failures also fail the job.
 
+Six bounded regression harnesses also run in every configuration, separately
+from the ordinary suite and using the same MorphicTests executable and libraries:
+
+| Harness | Coverage |
+| --- | --- |
+| [Owner wait](building_and_testing.md#owner-wait-regression-tests) | Native wakeups and publication |
+| [Package lifetime](building_and_testing.md#package-lifetime-regression-tests) | Preparation, native exit and subscription lifetime |
+| [Connection retention](building_and_testing.md#pod-and-bulk-connection-retention-tests) | POD/bulk quiescence, admitted operations and native lifetime |
+| [Preamble lifecycle](building_and_testing.md#preamble-lifecycle-retention-tests) | Blocked quiescence, stale controls and successor tokens |
+| [Connection establishment](building_and_testing.md#connection-establishment-and-cleanup-tests) | Consent refusal, allocation rollback, partial installation and retained POD results |
+| [Communication facade](building_and_testing.md#communication-facade-regression-tests) | POD exchange/pressure, source identity, bulk views and isolated closure |
+
+Each case has a 20-second subprocess watchdog and saved log/JSON results. The
+establishment harness has 20 selectors; its allocation selectors sweep the
+allocations reached during setup. These checks do not add another library build.
+
 The separate execution-fixture step runs `platform-execution` and
 `pump-executive`. The four Host-private provider selectors were removed with
 `MV_HOST_RUNTIME_TESTS`; see the
@@ -43,7 +59,8 @@ linked runtime state remain local to each binary.
 The solution platform named `x86` maps to project platform `Win32`, so its test
 executable is loaded from `build/bin/Win32/<configuration>`. The x64 jobs use
 `build/bin/x64/<configuration>`. Tests run from the repository root and write
-their output beneath `build/ci/tests`.
+ordinary-suite output beneath `build/ci/tests`. The bounded harnesses use their
+own subdirectories under `build/ci`, such as `build/ci/connection-establishment`.
 
 Each job builds the six standalone lifecycle fixture roles using the MSBuild
 selected by CI, reusing the solution build through `-SkipSolutionBuild`. It runs

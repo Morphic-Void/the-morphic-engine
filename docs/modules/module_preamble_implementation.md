@@ -3,7 +3,10 @@
 The test commands and results below are historical. On 29 November 2026,
 `MV_HOST_RUNTIME_TESTS` and its dependent tests were removed and archived;
 the [removal ledger](../project/runtime_test_instrumentation_removal.md) identifies
-retired selectors and remaining coverage.
+retired selectors. Subsequent replacements and their commands are listed in
+[building and testing](../project/building_and_testing.md); the
+[current audit](../project/runtime_test_instrumentation_audit.md) tracks remaining
+coverage. The dated checkpoints below do not describe the current test inventory.
 
 Implementation checkpoints, 22–23 November 2026. The implementation and automated
 qualification are complete within the recorded scope, with final coordinator

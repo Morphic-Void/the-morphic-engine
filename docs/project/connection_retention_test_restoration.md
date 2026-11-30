@@ -118,9 +118,10 @@ quiescent, is not independently observed. No production test hook is added.
 - `common_close_during_signal`: admitted publication and notification crossing
   closure are covered for both POD and bulk. This does not restore the old
   pumped/serviced module-preamble pairing matrix or facade authentication.
-- Connection setup limits, conflicts, expiry, allocation failure, partial
-  installation, address replacement, and full Host/module integration remain
-  separate work. Setup in this fixture does not establish equivalent coverage.
+- Connection setup limits, conflicts, expiry, address replacement and full
+  Host/module integration remain separate work. Allocation failure and partial
+  installation are covered by the later
+  [establishment tests](connection_establishment_test_restoration.md).
 
 OS join failure remains unforced: the test does not reintroduce a private refusal
 flag or misuse self-join. Explicit quiescence can legitimately retire connections
@@ -179,8 +180,11 @@ restoration archives remain unchanged. `before-pin-retention-fix.zip` preserves
 the preceding source/evidence/manifest and the review probe that originally
 passed all eight selectors despite unpinning before join.
 
-## Subsequent preamble lifecycle restoration
+## Related coverage
 
-The [deferred-quiescence and stale-control restoration](lifecycle_retention_test_restoration.md)
-adds real-preamble pressure and exact-token checks for POD and bulk without
-restoring conditional library instrumentation. Historical removal counts remain unchanged.
+The [preamble lifecycle tests](lifecycle_retention_test_restoration.md) cover
+blocked quiescence and stale controls. The
+[establishment tests](connection_establishment_test_restoration.md) cover consent
+refusal, allocation rollback, partial installation and retained POD results.
+Both use real pumped preambles and the same library configuration. The
+[current audit](runtime_test_instrumentation_audit.md) tracks remaining work.

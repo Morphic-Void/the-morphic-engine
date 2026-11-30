@@ -1,14 +1,16 @@
 # Testing framework consolidation discussion
 
-Updated 21 October 2026. These discussion points concern reducing intrusive
+Updated 30 November 2026. These discussion points concern reducing intrusive
 testing, improving functional coverage and simplifying shared test code. They
 are not an approved implementation plan or authority to begin implementation.
 
-Bundle work and
-[message and ownership consolidation](../project/completed_milestones.md#message-and-ownership-consolidation)
-are complete. The testing-framework and debug-support reviews can now build on
-those implemented contracts; their scope and implementation remain separate
-decisions.
+Runtime instrumentation removal and the owner-wait, package, connection-retention,
+preamble-lifecycle and connection-establishment replacements are implemented.
+They remain in MorphicTests and preserve the single shared library configuration.
+[Building and testing](../project/building_and_testing.md) lists their current
+commands; the [runtime audit](../project/runtime_test_instrumentation_audit.md)
+tracks unresolved coverage and design decisions. The broader testing-framework
+and debug-support reviews remain separately scoped discussion work.
 
 The aim is a smaller maintenance surface with tests that protect observable
 contracts and remain useful when implementation details change. Fewer lines or
@@ -95,6 +97,6 @@ The initial review should identify:
 - A proposed order of changes that preserves coverage and keeps failures easy
   to diagnose.
 
-Reassess these choices after message consolidation, so the test structure follows
-the selected ownership and messaging contracts. Substantive design choices and
-implementation scope remain for discussion before work begins.
+Reassess these choices as ownership and messaging contracts change. Substantive
+design choices and implementation scope remain for discussion before further
+work begins.

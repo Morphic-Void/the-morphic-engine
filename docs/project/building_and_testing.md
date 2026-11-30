@@ -80,6 +80,24 @@ watchdog, logs and JSON results. See the
 [restoration audit](connection_establishment_test_restoration.md) for coverage,
 fault sensitivity and remaining limits.
 
+## Communication facade regression tests
+
+Run the bounded real-preamble data and closure checks:
+
+```powershell
+python tests/communication_facade/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/communication-facade
+```
+
+Both existing CI matrices run these five cases separately from the ordinary suite
+(`MorphicCommunicationFacade` in CTest). The diagnostic selector
+`--communication-facade=<case>` accepts `pod-exchange`, `pod-pressure`,
+`pod-isolation`, `bulk-first` and `bulk-second`. They cover bidirectional POD
+payload/source identity, pressure recovery, Host/direct input separation, bulk
+roles and views, and closure while a sibling connection remains usable. Each
+process has a 20-second watchdog, log and JSON result. See the
+[restoration audit](communication_facade_test_restoration.md) for fault sensitivity
+and limits; these controlled pumped cases do not prove native notification delivery.
+
 ## POD and bulk connection retention tests
 
 Run the bounded connection-lifetime harness with:
@@ -193,7 +211,15 @@ historical evidence. Directory moves alone do not change ABI or stored-data vers
 
 The [runtime testing audit](runtime_test_instrumentation_audit.md) tracks remaining
 coverage and design decisions. The [removal ledger](runtime_test_instrumentation_removal.md)
-records the historical removals and preservation of independent tests.
+records the historical removals and preservation of independent tests. Its
+[case inventory](runtime_test_instrumentation_inventory.md) maps the original
+families to their current replacements.
+
+`ConnectionRetention_test_cases.cpp`, `LifecycleRetention_test_cases.cpp`,
+`ConnectionEstablishment_test_cases.cpp` and `CommunicationFacade_test_cases.cpp`
+hold the focused connection regressions.
+Their bounded harnesses run separately from the ordinary suite as described above;
+all use the same MorphicTests executable and shared library configuration.
 
 `ModulePreamble_test_cases.cpp` covers the common Host execution machinery and
 real module integration. `LifecycleExecution_test_cases.cpp`,

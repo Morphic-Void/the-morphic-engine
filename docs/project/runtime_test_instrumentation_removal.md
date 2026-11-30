@@ -8,22 +8,22 @@ Implemented 29 Nov 2026 following explicit authorisation to remove
 tests, and keep a local archive. Baseline revision:
 `845af6b824f01d28737a59bcd3877e358ce3b959`.
 
-This implements the removal stage only. No static-library conversion or new
-fault-injection architecture is included. No commits or pushes were made.
+This ledger records the original removal stage. Its removal counts and validation
+results are historical, not claims about present coverage. Subsequent replacements
+preserve the single Core library configuration and are recorded separately:
 
-Subsequent restoration is recorded separately in
-[COwnerWait public-interface tests](owner_wait_test_restoration.md). That work
-adds public contract and native wakeup regressions without restoring the macro,
-private access, object fields or callbacks. This ledger continues to describe
-the original removal; its counts are not replacement-equivalence claims.
-The subsequent [package/subscription restoration](thread_package_test_restoration.md)
-partially replaces `failed_preparation_join` and `installed_subscription` using
-public lifecycle operations and the existing binding fixture. Native join-failure
-injection and POD/bulk connection cases remain gaps; the removals below describe
-the original removal stage.
-The later [POD/bulk connection retention restoration](connection_retention_test_restoration.md)
-replaces lifetime portions of the connection cases. Its audit distinguishes
-component checks from the remaining facade, fault-injection and backpressure gaps.
+| Restoration | Coverage record |
+| --- | --- |
+| Owner wait | [Public contract and native wakeup checks](owner_wait_test_restoration.md) |
+| Package and subscription | [Preparation, native lifetime and subscription checks](thread_package_test_restoration.md) |
+| Connection retention | [POD/bulk backing, admitted operations and native lifetime](connection_retention_test_restoration.md) |
+| Preamble lifecycle | [Deferred quiescence, stale controls and successor tokens](lifecycle_retention_test_restoration.md) |
+| Connection establishment | [Consent refusal, allocation rollback, partial installation and retained POD results](connection_establishment_test_restoration.md) |
+| Communication facade | [POD delivery/pressure, source identity, bulk views and isolated closure](communication_facade_test_restoration.md) |
+
+The [current audit](runtime_test_instrumentation_audit.md) is the remaining-work
+list. The inventory's current-disposition column links replacements to the
+original families without changing their historical classifications or counts.
 
 ## Disposition of every audited case
 
@@ -293,9 +293,3 @@ includes and assertions are preserved in the originals and the local `removal.pa
 | `tests/test_suites/TextureBatch_test_suite.cpp` | Edited. |
 | `visual_studio/MorphicTests.vcxproj` | Edited. |
 | `visual_studio/MorphicTests.vcxproj.filters` | Edited. |
-
-## Subsequent preamble lifecycle restoration
-
-The [deferred-quiescence and stale-control restoration](lifecycle_retention_test_restoration.md)
-adds real-preamble pressure and exact-token checks for POD and bulk without
-restoring conditional library instrumentation. Historical removal counts remain unchanged.

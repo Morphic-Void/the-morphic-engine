@@ -141,15 +141,15 @@ Basis Universal LNK4020 debug-symbol warnings; isolated non-incremental mutation
 links report LNK4075. These are retained in evidence, not claimed as warning-free
 builds. The earlier inventory's UTF-8 punctuation was preserved during editing.
 
-## Remaining scope
+## Fixture limits and related coverage
 
-This restores and strengthens the removed POD deferred-quiescence test and adds
-the corresponding bulk cases. It does not restore the native execution pairing
-matrix, full CHost routing, DLL binding/lifetime qualification, OS wake failure,
-allocation failure, timeouts, address replacement or arbitrary stale protocol
-traffic. The controlled Host driver deliberately handles only the lifecycle
-operations exercised here. The independent tests and earlier restoration suites
-remain in place.
+These cases cover POD/bulk deferred quiescence and stale controls. The later
+[establishment tests](connection_establishment_test_restoration.md) cover consent
+refusal, allocation rollback, partial installation and retained POD results.
+Neither fixture qualifies the native execution pairing matrix, full CHost
+routing, real DLL binding/lifetime, OS wake failure, activation deadlines,
+address replacement or arbitrary stale protocol traffic. The
+[current audit](runtime_test_instrumentation_audit.md) tracks remaining work.
 
 The local archive is
 `not_for_redistribution/runtime-test-archive/2026-11-30-lifecycle-retention-restoration/`.

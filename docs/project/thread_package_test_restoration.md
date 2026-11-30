@@ -94,20 +94,18 @@ The inventory's original family names and counts remain unchanged:
   observations, orderly shutdown, thread affinity and retention are restored.
   CHost notification fan-out, the old quiet-window check and injected join
   refusal are not restored.
-- `common_native_join_retention(false/true)`: POD/bulk connection cases remain
-  deferred. Package retention does not establish connection endpoint, ring,
-  backing ownership or terminal-fallback quiescence. Connection retirement can
-  also use explicit per-side quiescence while execution is still live; it must
-  not be described as universally requiring a native join.
+- `common_native_join_retention(false/true)`: connection-specific lifetime checks
+  are covered by the later [POD/bulk restoration](connection_retention_test_restoration.md).
+  Package retention alone does not establish endpoint, ring or backing ownership.
+  Explicit per-side quiescence can retire a connection while execution is still
+  live; connection retirement must not universally require a native join.
 
 No safe public owner-side operation was identified that deterministically forces
 an OS join failure. Self-join would violate the package owner's usage contract.
 That gap is recorded explicitly rather than reintroducing a private failure flag.
 
-Subsequent work: [POD/bulk connection retention tests](connection_retention_test_restoration.md)
-now cover component quiescence, admitted operations and native lifetime. The gaps
-above describe this package-only restoration; the later audit records which
-connection requirements were restored and which remain outstanding.
+The [current audit](runtime_test_instrumentation_audit.md) tracks the remaining
+connection and package requirements across all restoration batches.
 
 ## Validation and local reference archive
 

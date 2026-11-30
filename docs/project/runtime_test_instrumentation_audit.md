@@ -37,17 +37,19 @@ Each still needs a decision to restore, replace or deliberately retire the check
 
 ## Connection contracts and integration
 
-- Configuration/version validation, producer/consumer selection, reciprocal
+- Configuration/version conflicts, invalid producer/consumer selection, reciprocal
   requests and consent/result fan-out to multiple attached requesters need checks.
 - Activation timeout/pressure, conflicting/delayed requests and
   per-client/global/requester limits remain.
 - Partial notification-pin acquisition failure needs a separate design; allocator
   failures occur before pins are acquired.
 - Bulk result delivery after retirement, requester departure, correlation reuse,
-  cancellation during exchange and endpoint address replacement need coverage.
-- POD exchange/pressure and bulk facade/view behaviour need real preamble-level
-  checks across the relevant endpoint pairings. Include authenticated endpoint
-  selection and inactive return values after closure.
+  cancellation while POD output is full and endpoint address replacement need coverage.
+- Serviced/native endpoint pairings, full Host routing and quiet/resume wakeups
+  remain beyond the pumped POD/bulk facade cases. Source metadata checks do not
+  establish scheduler fairness or native capacity notification delivery.
+- Allocation-free POD facade publication and bulk facade alignment metadata
+  still need explicit replacement checks.
 - Notification failure and exact publish-on-failure semantics remain untested
   by the replacement connection cases.
 - Failed module creation, full Host drain/progress integration and serviced/native
