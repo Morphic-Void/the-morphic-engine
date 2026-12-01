@@ -125,8 +125,8 @@ void adapters(TTestContext& ctx)
     threading::CThreadResources resources(module_ids::executable, module_ids::executable,
         thread_ids::executive, conversion);
     resources.owner_wake = owner.endpoint();
-    TEST_EXPECT(ctx, resources.worker_to_host_msgs.initialise_growable(0u));
-    TEST_EXPECT(ctx, resources.host_to_worker_msgs.initialise_growable(0u));
+    TEST_EXPECT(ctx, resources.worker_to_host_msgs.initialise(0u));
+    TEST_EXPECT(ctx, resources.host_to_worker_msgs.initialise(0u));
     threading::CThreadContext context(resources);
     threading::CErasedPodMsg message;
     message.assign_payload(threading::UnrecognisedMsg{});

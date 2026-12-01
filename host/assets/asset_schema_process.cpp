@@ -186,7 +186,7 @@ void CAssetService::request_process(threading::CErasedOwnerMsg& message, SClient
     }
     else
     {
-        if (workers_unavailable || m_workers_stopped || !m_conditioning || m_conditioning->pod_delivery_poisoned())
+        if (workers_unavailable || m_workers_stopped || !m_conditioning || m_conditioning->delivery_failed())
         {
             process.outcome = Status::delivery_failed;
         }
@@ -265,10 +265,8 @@ void CAssetService::progress_processes() noexcept
             {
                 process.phase = EProcessPhase::executing;
             }
-            else if (m_conditioning->pod_delivery_poisoned())
+            else if (m_conditioning->delivery_failed())
             {
-                // Publication may have preceded the queue fault. Drain proves retirement.
-                process.phase = EProcessPhase::executing;
                 process.outcome = Status::delivery_failed;
                 process.work.stop->store(true, std::memory_order_release);
                 m_conditioning->request_exit();
@@ -459,9 +457,8 @@ void CAssetService::progress_schema_outputs() noexcept
             {
                 backing.reclaiming = true;
             }
-            else if (m_conditioning && m_conditioning->pod_delivery_poisoned())
+            else if (m_conditioning && m_conditioning->delivery_failed())
             {
-                backing.reclaiming = true;
                 m_conditioning->request_exit();
                 m_failed = true;
             }

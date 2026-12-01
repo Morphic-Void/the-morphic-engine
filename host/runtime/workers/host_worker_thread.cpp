@@ -413,6 +413,29 @@ private:
     void operate() noexcept;
     void shutdown() noexcept;
 
+    template<typename TMessage>
+    [[nodiscard]] bool deliver(TMessage&& message) noexcept
+    {
+        //  A completed operation owns this result until Host consumes capacity.
+        //  Exit stops admission of another request, never this final publication.
+        for (;;)
+        {
+            const std::uint32_t epoch = m_context.observe_epoch();
+            const threading::SEndpointPost result = m_context.post(std::forward<TMessage>(message));
+            if (result) return true;
+            if (result.status != threading::EEndpointPost::busy)
+            {
+                return false;
+            }
+            if (m_context.exit_requested())
+            {
+                m_context.mark_exiting();
+                (void)m_context.wait_for_new_epoch_preserving_state(epoch);
+            }
+            else (void)m_context.wait_for_new_epoch(epoch);
+        }
+    }
+
     threading::CThreadContext m_context;
     bool m_failed{ false };
 };
@@ -536,7 +559,7 @@ void CHostWorkerThread::operate() noexcept
                         work.process->execute();
                     }
                     const SchemaProcessDone done{ work.reclaim != nullptr };
-                    if (!m_context.post(threading::make_pod_message(inbound_msg.query_async_slot(), done)))
+                    if (!deliver(threading::make_pod_message(inbound_msg.query_async_slot(), done)))
                     {
                         m_failed = true;
                         return;
@@ -558,7 +581,7 @@ void CHostWorkerThread::operate() noexcept
                             request.state->request.limits, request.state->diagnostic);
                     }
                     const SchemaConditionResult result{ request.retire };
-                    if (!m_context.post(threading::make_pod_message(inbound_msg.query_async_slot(), result)))
+                    if (!deliver(threading::make_pod_message(inbound_msg.query_async_slot(), result)))
                     {
                         m_failed = true;
                         return;
@@ -589,7 +612,7 @@ void CHostWorkerThread::operate() noexcept
                     {
                         MV_LOG(error, "Bundle slot {}: result allocation failed", inbound_msg.query_async_slot());
                     }
-                    if (!m_context.post(std::move(completion)))
+                    if (!deliver(std::move(completion)))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -606,7 +629,7 @@ void CHostWorkerThread::operate() noexcept
                     if (inbound_msg.copy_payload_to(request) && (request.preparation != nullptr))
                         result.status = prepare_bundle(*request.preparation, inbound_msg.query_async_slot());
                     const auto completion = threading::make_pod_message(inbound_msg.query_async_slot(), result);
-                    if (!m_context.post(completion))
+                    if (!deliver(completion))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -633,7 +656,7 @@ void CHostWorkerThread::operate() noexcept
                                 static_cast<unsigned int>(result->status));
                         }
                     }
-                    if (!m_context.post(std::move(completion)))
+                    if (!deliver(std::move(completion)))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -654,7 +677,7 @@ void CHostWorkerThread::operate() noexcept
                     }
 
                     const auto completion = threading::make_pod_message(inbound_msg.query_async_slot(), result);
-                    if (!m_context.post(completion))
+                    if (!deliver(completion))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -678,7 +701,7 @@ void CHostWorkerThread::operate() noexcept
                     {
                         MV_LOG_RICH(error, "File load failed: %s", ((request.file != nullptr) ? request.file : "<null path>"));
                     }
-                    if (!m_context.post(std::move(outbound_msg)))
+                    if (!deliver(std::move(outbound_msg)))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -699,7 +722,7 @@ void CHostWorkerThread::operate() noexcept
                         MV_LOG_RICH(error, "File save failed: %s", ((request.file != nullptr) ? request.file : "<null path>"));
                     }
                     const auto outbound_msg = threading::make_pod_message(inbound_msg.query_async_slot(), result);
-                    if (!m_context.post(outbound_msg))
+                    if (!deliver(outbound_msg))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -718,7 +741,7 @@ void CHostWorkerThread::operate() noexcept
                     {
                         result->buffer = image::codec::tga::encode(request.view, request.options);
                     }
-                    if (!m_context.post(std::move(outbound_msg)))
+                    if (!deliver(std::move(outbound_msg)))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -740,7 +763,7 @@ void CHostWorkerThread::operate() noexcept
                         //  top-left logical origin and reverses addressing for that storage.
                         result->storage_bottom_up = !request.decode_top_down;
                     }
-                    if (!m_context.post(std::move(outbound_msg)))
+                    if (!deliver(std::move(outbound_msg)))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -763,7 +786,7 @@ void CHostWorkerThread::operate() noexcept
                     {
                         MV_LOG(error, "Document slot {}: result allocation failed", inbound_msg.query_async_slot());
                     }
-                    if (!m_context.post(std::move(outbound_msg)))
+                    if (!deliver(std::move(outbound_msg)))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;
@@ -784,7 +807,7 @@ void CHostWorkerThread::operate() noexcept
                     threading::UnrecognisedMsg unrecognised;
                     unrecognised.msg_id = unrecognised_id;
                     const auto outbound_msg = threading::make_pod_message(inbound_msg.query_async_slot(), unrecognised);
-                    if (!m_context.post(outbound_msg))
+                    if (!deliver(outbound_msg))
                     {
                         MV_LOG(error, "Host worker: completion delivery failed at slot {}", inbound_msg.query_async_slot());
                         m_failed = true;

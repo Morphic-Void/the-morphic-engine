@@ -10,6 +10,7 @@
 //  Real worker requests, deterministic admission interleavings and persistence.
 
 #include "framework/system/system_ids.hpp"
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -43,15 +44,25 @@ namespace
 using tests::TTestContext;
 using filesystem_image::ERootState;
 
+bool MV_STD_ABI_CALL prepare_gated_worker(void* const state, const thread_ids::id_type,
+    void* const) noexcept
+{
+    const std::atomic<bool>& released = *static_cast<std::atomic<bool>*>(state);
+    while (!released.load(std::memory_order_acquire)) platform::threading::processor_relax();
+    return true;
+}
+
 struct SFixture
 {
     platform::system::CPerfCountConversion conversion;
     static inline std::uint64_t next_identity{ 3000u };
     tests::SCommonEndpointFixture client{ module_ids::executable, ++next_identity, 32u };
+    std::atomic<bool> workers_released{ true };
     threading::CThreadPackage io{ { thread_ids::bg_file_io, module_ids::executable,
         platform::threading::EThreadPriority::Normal, host::host_worker_thread_entry_point() }, conversion };
     threading::CThreadPackage conditioning{ { thread_ids::bg_conditioning, module_ids::executable,
-        platform::threading::EThreadPriority::Normal, host::host_worker_thread_entry_point() }, conversion };
+        platform::threading::EThreadPriority::Normal, host::host_worker_thread_entry_point(),
+        &prepare_gated_worker, &workers_released }, conversion };
     filesystem_image::CImage image;
     host::CAssetService service;
     std::string directory;
@@ -59,12 +70,14 @@ struct SFixture
     bool controlled{ false };
     std::size_t document_size{ 0u };
 
-    explicit SFixture(const bool echo_io = false) :
-        io({ thread_ids::bg_file_io, module_ids::executable, platform::threading::EThreadPriority::Normal,
-            echo_io ? &tests::echo_pod_messages : host::host_worker_thread_entry_point() }, conversion), controlled(echo_io) {}
+    explicit SFixture(const bool echo_io = false, const bool hold_workers = false) :
+        workers_released{ !hold_workers }, io({ thread_ids::bg_file_io, module_ids::executable, platform::threading::EThreadPriority::Normal,
+            echo_io ? &tests::echo_pod_messages : host::host_worker_thread_entry_point(),
+            &prepare_gated_worker, &workers_released }, conversion), controlled(echo_io) {}
 
     ~SFixture()
     {
+        workers_released.store(true, std::memory_order_release);
         (void)tests::stop_and_join(io, conversion);
         (void)tests::stop_and_join(conditioning, conversion);
         end_client();
@@ -276,6 +289,208 @@ struct SFixture
         TEST_EXPECT(ctx, image.root_state("pack:") == ERootState::missing);
     }
 };
+
+void test_worker_request_pressure(TTestContext& ctx, const bool dedicated)
+{
+    SFixture fixture{ false, true };
+    const bool ready = fixture.initialise(dedicated);
+    TEST_EXPECT(ctx, ready);
+    if (!ready) return;
+    const threading::CErasedPodMsg filler = threading::make_pod_message(-1, ModuleWorkRequest{});
+    for (std::uint32_t index = 0u; index < threading::k_worker_pod_capacity; ++index)
+    {
+        TEST_EXPECT(ctx, fixture.io.post(filler));
+        if (dedicated) TEST_EXPECT(ctx, fixture.conditioning.post(filler));
+    }
+    TEST_EXPECT(ctx, (fixture.io.post(filler).status == threading::EEndpointPost::busy));
+    fixture.load(ctx, 1, "work:/Input/Raw", EAssetFileFormat::raw);
+    fixture.bake(ctx, 2);
+    fixture.service.complete_disposals();
+    TEST_EXPECT(ctx, !fixture.service.output_ready(fixture.client));
+    TEST_EXPECT(ctx, !fixture.service.work_idle());
+    TEST_EXPECT(ctx, !fixture.service.failed());
+    fixture.workers_released.store(true, std::memory_order_release);
+    AssetResult results[2];
+    bool received[2]{};
+    std::uint32_t fillers = 0u;
+    const auto drain = [&](threading::CThreadPackage& worker)
+    {
+        threading::CErasedPodMsg pod;
+        while (worker.read(pod))
+        {
+            if (pod.is_payload_a<ModuleWorkResult>() && (pod.query_async_slot() == -1)) ++fillers;
+            else fixture.service.complete(pod, worker);
+        }
+        threading::CErasedOwnerMsg owner;
+        while (worker.read(owner)) fixture.service.complete(owner, worker);
+    };
+    TEST_EXPECT(ctx, tests::wait_until(fixture.conversion, [&]
+    {
+        drain(fixture.io);
+        if (dedicated) drain(fixture.conditioning);
+        fixture.progress_output();
+        threading::CErasedPodMsg reply;
+        while (fixture.client.channel->read_preamble_pod(reply))
+        {
+            const std::int32_t index = reply.query_async_slot() - 1;
+            TEST_EXPECT(ctx, ((index >= 0) && (index < 2)));
+            if ((index >= 0) && (index < 2))
+            {
+                TEST_EXPECT(ctx, (!received[index] && reply.copy_payload_to(results[index])));
+                received[index] = true;
+            }
+        }
+        return received[0] && received[1];
+    }, 10u));
+    TEST_EXPECT(ctx, (fillers == (threading::k_worker_pod_capacity << (dedicated ? 1u : 0u))));
+    TEST_EXPECT(ctx, (results[0].status == EAssetStatus::success));
+    TEST_EXPECT(ctx, (results[1].status == EAssetStatus::success));
+    TEST_EXPECT(ctx, !fixture.service.failed());
+    fixture.dispose(ctx, results[0].asset);
+    fixture.request_disposal(ctx, { results[1].asset }, 99, fixture.client);
+    fixture.closed(ctx, results[1].asset);
+}
+
+void test_worker_save_order(TTestContext& ctx, const bool return_capacity)
+{
+    SFixture fixture{ false, true };
+    const bool ready = fixture.initialise(false);
+    TEST_EXPECT(ctx, ready);
+    if (!ready) return;
+    CAssetId assets[3];
+    const char* const bytes[]{ "OLD", "MID", "NEW" };
+    for (std::int32_t index = 0; index < 3; ++index)
+    {
+        CErasedOwner owner = CErasedOwner::create<RawAssetTransfer>();
+        RawAssetTransfer* const raw = owner.payload<RawAssetTransfer>();
+        const bool allocated = raw && raw->storage.value.resize(3u, 16u);
+        TEST_EXPECT(ctx, allocated);
+        if (!allocated) return;
+        std::memcpy(raw->storage.value.data(), bytes[index], 3u);
+        fixture.request<RawAssetTransfer>(ctx, (10 + index), std::move(owner));
+        assets[index] = fixture.result(ctx, (10 + index)).asset;
+    }
+    const threading::CErasedPodMsg filler = threading::make_pod_message(-1, ModuleWorkRequest{});
+    for (std::uint32_t index = 0u; index < threading::k_worker_pod_capacity; ++index)
+    {
+        TEST_EXPECT(ctx, fixture.io.post(filler));
+    }
+    fixture.save(ctx, 100, assets[0], "work:/ordered.txt");
+    fixture.save(ctx, 101, assets[1], "work:/ordered.txt");
+
+    //  The worker is held in prepare: temporarily consume only filler requests
+    //  to return capacity deterministically before or after the newest save.
+    threading::CErasedPodMsg work;
+    if (return_capacity)
+    {
+        TEST_EXPECT(ctx, fixture.io.resources().host_to_worker_msgs.read(work));
+        TEST_EXPECT(ctx, work.is_payload_a<ModuleWorkRequest>());
+    }
+    fixture.save(ctx, 102, assets[2], "work:/ordered.txt");
+    //  Retry with either zero or one slot free, then make room for the rest.
+    fixture.service.complete_disposals();
+    const std::uint32_t remaining = threading::k_worker_pod_capacity - (return_capacity ? 1u : 0u);
+    for (std::uint32_t index = 0u; index < remaining; ++index)
+    {
+        TEST_EXPECT(ctx, fixture.io.resources().host_to_worker_msgs.read(work));
+        TEST_EXPECT(ctx, work.is_payload_a<ModuleWorkRequest>());
+    }
+    fixture.service.complete_disposals();
+    fixture.workers_released.store(true, std::memory_order_release);
+    bool received[3]{};
+    for (std::uint32_t count = 0u; count < 3u; ++count)
+    {
+        TEST_EXPECT(ctx, fixture.receive_message(work));
+        AssetResult result;
+        TEST_EXPECT(ctx, (work.copy_payload_to(result) && (result.status == EAssetStatus::success)));
+        const std::int32_t index = work.query_async_slot() - 100;
+        TEST_EXPECT(ctx, ((index >= 0) && (index < 3)));
+        if ((index >= 0) && (index < 3))
+        {
+            TEST_EXPECT(ctx, !received[index]);
+            received[index] = true;
+        }
+    }
+    TEST_EXPECT(ctx, (received[0] && received[1] && received[2]));
+    const CByteBuffer saved = platform::filesystem::loadFile((fixture.directory + "/ordered.txt").c_str());
+    TEST_EXPECT(ctx, (saved.is_ready() && (saved.size() == 3u) && (std::memcmp(saved.data(), "NEW", 3u) == 0)));
+    TEST_EXPECT(ctx, !fixture.service.failed());
+    for (const CAssetId asset : assets) fixture.dispose(ctx, asset);
+    TEST_EXPECT(ctx, fixture.service.is_idle());
+}
+
+void test_worker_pending_shutdown(TTestContext& ctx, const bool dedicated)
+{
+    SFixture fixture{ false, true };
+    const bool ready = fixture.initialise(dedicated);
+    TEST_EXPECT(ctx, ready);
+    if (!ready) return;
+    const threading::CErasedPodMsg filler = threading::make_pod_message(-1, ModuleWorkRequest{});
+    for (std::uint32_t index = 0u; index < threading::k_worker_pod_capacity; ++index)
+    {
+        TEST_EXPECT(ctx, fixture.io.post(filler));
+        if (dedicated) TEST_EXPECT(ctx, fixture.conditioning.post(filler));
+    }
+    fixture.load(ctx, 100, "work:/Input/Raw", EAssetFileFormat::raw);
+    fixture.load(ctx, 101, "work:/Input/Data.json", EAssetFileFormat::raw);
+    fixture.load(ctx, 102, "work:/Input/Image.tga", EAssetFileFormat::raw);
+    CErasedOwner owner = CErasedOwner::create<ImageAssetTransfer>();
+    ImageAssetTransfer* const transfer = owner.payload<ImageAssetTransfer>();
+    const bool allocated = transfer && transfer->storage.value.allocate(4u, 1u, 16u);
+    TEST_EXPECT(ctx, allocated);
+    if (!allocated) return;
+    TEST_EXPECT(ctx, transfer->storage.file.set("work:/encoded.tga"));
+    transfer->description = image::codec::tga::decoded_image_desc::RGBA;
+    transfer->settings.format = EAssetFileFormat::tga;
+    transfer->save = true;
+    transfer->retention = EAssetRetention::discard;
+    fixture.request<ImageAssetTransfer>(ctx, 103, std::move(owner));
+    fixture.service.complete_disposals();
+    TEST_EXPECT(ctx, !fixture.service.output_ready(fixture.client));
+    if (dedicated)
+    {
+        //  A full I/O worker must not prevent another worker's pending dispatch.
+        //  Both native consumers remain held in prepare during these reads.
+        threading::CErasedPodMsg work;
+        for (std::uint32_t index = 0u; index < threading::k_worker_pod_capacity; ++index)
+        {
+            TEST_EXPECT(ctx, fixture.conditioning.resources().host_to_worker_msgs.read(work));
+            TEST_EXPECT(ctx, work.is_payload_a<ModuleWorkRequest>());
+        }
+        fixture.service.complete_disposals();
+        TEST_EXPECT(ctx, fixture.conditioning.resources().host_to_worker_msgs.read(work));
+        TEST_EXPECT(ctx, work.is_payload_a<TgaEncodeRequest>());
+        TEST_EXPECT(ctx, (fixture.io.resources().host_to_worker_msgs.readable_count() == threading::k_worker_pod_capacity));
+    }
+    fixture.io.request_exit();
+    fixture.conditioning.request_exit();
+    fixture.workers_released.store(true, std::memory_order_release);
+    TEST_EXPECT(ctx, tests::stop_and_join(fixture.io, fixture.conversion));
+    if (dedicated) TEST_EXPECT(ctx, tests::stop_and_join(fixture.conditioning, fixture.conversion));
+    fixture.service.fail_pending();
+    bool received[4]{};
+    for (std::uint32_t count = 0u; count < 4u; ++count)
+    {
+        threading::CErasedPodMsg reply;
+        TEST_EXPECT(ctx, fixture.receive_message(reply));
+        AssetResult result;
+        TEST_EXPECT(ctx, (reply.copy_payload_to(result) && (result.status == EAssetStatus::delivery_failed)));
+        const std::int32_t index = reply.query_async_slot() - 100;
+        TEST_EXPECT(ctx, ((index >= 0) && (index < 4)));
+        if ((index >= 0) && (index < 4))
+        {
+            TEST_EXPECT(ctx, !received[index]);
+            received[index] = true;
+        }
+    }
+    TEST_EXPECT(ctx, (received[0] && received[1] && received[2] && received[3]));
+    TEST_EXPECT(ctx, fixture.service.is_idle());
+    //  Reconfiguration after settlement must not retain stale pending links.
+    TEST_EXPECT(ctx, fixture.service.configure_workers(fixture.io, nullptr));
+    fixture.load(ctx, 104, "work:/Input/Raw", EAssetFileFormat::raw);
+    fixture.result(ctx, 104, EAssetStatus::delivery_failed);
+    TEST_EXPECT(ctx, fixture.service.is_idle());
+}
 
 void test_native_loads(TTestContext& ctx, const bool dedicated, const bool attach_image)
 {
@@ -1246,6 +1461,12 @@ void run_schema_service_cases(tests::TTestContext& ctx);
 
 static void run_bundle_request_cases(TTestContext& ctx)
 {
+    test_worker_request_pressure(ctx, false);
+    test_worker_request_pressure(ctx, true);
+    test_worker_save_order(ctx, false);
+    test_worker_save_order(ctx, true);
+    test_worker_pending_shutdown(ctx, false);
+    test_worker_pending_shutdown(ctx, true);
     test_prepared_schema_service(ctx, false, false);
     test_prepared_schema_service(ctx, true, false);
     test_prepared_schema_service(ctx, false, true);

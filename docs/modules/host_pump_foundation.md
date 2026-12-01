@@ -56,8 +56,10 @@ identity. Host infrastructure and module allocations retain separate attribution
 
 Each endpoint has two private 256-record lifecycle rings and two ordinary
 1,024-message POD rings. Direct POD connections also use one fixed 1,024-message
-ring per direction. Owning messages towards Host, Host worker queues, batch returns
-and bulk buffers retain their specialized transports. Self and Host fallback reply
+ring per direction. Host workers also use fixed 1,024-message POD rings; their
+[request and completion pressure](../assets/asynchronous_asset_services.md#host-worker-transport-and-pressure)
+retains the worker execution model and executable-local messages. Owning messages
+towards Host, batch returns and bulk buffers retain their specialized transports. Self and Host fallback reply
 FIFOs grow only to 1,024 entries. Lifecycle controls are not ordinary payload types.
 
 The facade submits PODs to Host, self or an authenticated connection/peer and owning

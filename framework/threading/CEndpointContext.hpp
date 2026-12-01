@@ -16,13 +16,6 @@
 namespace threading
 {
 
-enum class EEndpointPost : std::uint32_t { queued, busy, invalid, transport_failed };
-struct SEndpointPost
-{
-    EEndpointPost status{ EEndpointPost::invalid };
-    [[nodiscard]] operator bool() const noexcept { return status == EEndpointPost::queued; }
-};
-
 //  Host also validates the named operation/resource for every settlement.
 [[nodiscard]] bool endpoint_settlement(const CErasedPodMsg& message) noexcept;
 [[nodiscard]] bool endpoint_settlement(const CErasedOwnerMsg& message) noexcept;
@@ -51,8 +44,7 @@ public:
     }
     [[nodiscard]] SEndpointPost post(const CErasedPodMsg& message) noexcept;
     [[nodiscard]] SEndpointPost post(CErasedOwnerMsg&& message) noexcept;
-    [[nodiscard]] bool pod_submission_poisoned() const noexcept { return m_endpoint.worker_to_host_msgs.posting_poisoned(); }
-    [[nodiscard]] bool has_data() noexcept { return m_endpoint.host_to_worker_msgs.refresh_readable_count() != 0u; }
+    [[nodiscard]] bool has_data() noexcept { return m_endpoint.host_to_worker_msgs.readable_count() != 0u; }
 
 private:
     [[nodiscard]] SEndpointPost publish(const CErasedPodMsg& message) noexcept;

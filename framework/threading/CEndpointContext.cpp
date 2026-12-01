@@ -51,28 +51,16 @@ SEndpointPost CEndpointContext::publish(const CErasedPodMsg& message) noexcept
     {
         return { EEndpointPost::transport_failed };
     }
-    if (m_endpoint.worker_to_host_msgs.posting_poisoned())
-    {
-        fail(EEndpointFailure::transport_poisoned);
-        return { EEndpointPost::transport_failed };
-    }
     if (m_endpoint.published_pods == UINT64_MAX)
     {
         fail(EEndpointFailure::publication_overflow);
         return { EEndpointPost::transport_failed };
     }
-    if (!erased_transport_admission::classify(message.query_message_type_id(), m_endpoint.owner_module_id).is_admitted())
+    const SEndpointPost result = m_endpoint.worker_to_host_msgs.post(message);
+    if (!result)
     {
-        return { EEndpointPost::invalid };
-    }
-    if (!m_endpoint.worker_to_host_msgs.post(message))
-    {
-        if (m_endpoint.worker_to_host_msgs.posting_poisoned())
-        {
-            fail(EEndpointFailure::transport_poisoned);
-            return { EEndpointPost::transport_failed };
-        }
-        return { EEndpointPost::busy };
+        if (result.status == EEndpointPost::transport_failed) fail(EEndpointFailure::execution_failed);
+        return result;
     }
     ++m_endpoint.published_pods;
     (void)m_endpoint.owner_wake.signal();

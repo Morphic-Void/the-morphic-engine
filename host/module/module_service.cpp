@@ -176,9 +176,10 @@ void CModuleService::dispatch(threading::CThreadPackage& worker, debug_system::C
     //  correlation space from asset-worker slots.
     m_worker_slot = (m_worker_slot == INT32_MAX) ? 0 : m_worker_slot + 1;
     const auto message = threading::make_pod_message(m_worker_slot, ModuleWorkRequest{ &m_work });
-    if (!worker.post(message))
+    const threading::SEndpointPost result = worker.post(message);
+    if (!result)
     {
-        finish(modules::EModuleStatus::delivery_failed);
+        if (result.status != threading::EEndpointPost::busy) finish(modules::EModuleStatus::delivery_failed);
         return;
     }
 

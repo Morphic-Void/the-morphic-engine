@@ -23,7 +23,7 @@ void CAssetService::request_schema(const SchemaPrepareRequest& request, const st
     CAssetRecord* const source = disposal_pending(request.source) ? nullptr : m_assets.resolve(request.source);
     if (slot < 0) failure.status = EAssetStatus::invalid_request;
     else if (!source) failure.status = EAssetStatus::invalid_asset;
-    else if (m_workers_stopped || (m_conditioning && m_conditioning->pod_delivery_poisoned())) failure.status = EAssetStatus::delivery_failed;
+    else if (m_workers_stopped || (m_conditioning && m_conditioning->delivery_failed())) failure.status = EAssetStatus::delivery_failed;
     else if ((count >= 4u) || !m_conditioning || !m_next_acquisition) failure.status = EAssetStatus::busy;
     else
     {
@@ -45,15 +45,7 @@ void CAssetService::request_schema(const SchemaPrepareRequest& request, const st
                 {
                     return;
                 }
-                if (m_conditioning->pod_delivery_poisoned())
-                {
-                    //  A queue growth failure can follow publication. Keep every
-                    //  worker-borrowed pointer until completion or terminal drain.
-                    m_failed = true;
-                    m_conditioning->request_exit();
-                    return;
-                }
-                failure.status = EAssetStatus::busy;
+                failure.status = m_conditioning->delivery_failed() ? EAssetStatus::delivery_failed : EAssetStatus::busy;
             }
             else failure.status = EAssetStatus::invalid_asset;
             (void)m_schemas.erase(index);
@@ -168,9 +160,8 @@ void CAssetService::progress_schemas() noexcept
             {
                 operation.phase = ESchemaPhase::reclaiming;
             }
-            else if (m_conditioning && m_conditioning->pod_delivery_poisoned())
+            else if (m_conditioning && m_conditioning->delivery_failed())
             {
-                operation.phase = ESchemaPhase::reclaiming;
                 m_conditioning->request_exit();
                 m_failed = true;
             }

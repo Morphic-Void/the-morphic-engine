@@ -276,7 +276,7 @@ void test_thread_message_copy_boundary(TTestContext& ctx)
     asset.document_findings = document_finding_bit(EDocumentFinding::unquoted_names);
     message.assign_payload(asset);
     threading::transports::CErasedPodMsgTransport transport(system_context::get_ambient_module_id());
-    TEST_EXPECT(ctx, transport.initialise_growable(0u));
+    TEST_EXPECT(ctx, transport.initialise(0u));
     TEST_EXPECT(ctx, transport.post(message));
     threading::CErasedPodMsg received;
     TEST_EXPECT(ctx, transport.read(received));
@@ -388,7 +388,7 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
 
     threading::transports::CErasedPodMsgTransport same_component(
         module_ids::executable);
-    TEST_EXPECT(ctx, same_component.initialise_growable(4u));
+    TEST_EXPECT(ctx, same_component.initialise(4u));
     TEST_EXPECT(ctx, same_component.destination_module_id() == module_ids::executable);
     TEST_EXPECT(ctx, same_component.post(source));
 
@@ -402,7 +402,7 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
 
     threading::transports::CErasedPodMsgTransport cross_component(
         module_ids::executive);
-    TEST_EXPECT(ctx, cross_component.initialise_fixed(4u));
+    TEST_EXPECT(ctx, cross_component.initialise(4u));
     const threading::CErasedPodMsg private_snapshot = source;
     TEST_EXPECT(ctx, !cross_component.post(source));
     TEST_EXPECT(ctx, std::memcmp(&source, &private_snapshot, sizeof(source)) == 0);
@@ -420,7 +420,7 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
 
     threading::transports::CErasedPodMsgTransport local_same_component(
         module_ids::executable);
-    TEST_EXPECT(ctx, local_same_component.initialise_fixed(2u));
+    TEST_EXPECT(ctx, local_same_component.initialise(2u));
     TEST_EXPECT(ctx, local_same_component.post(local_source));
     TEST_EXPECT(ctx, local_same_component.read(received));
     test_environment::STestAssetSaveState local_result{};
@@ -431,11 +431,11 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
 
     threading::transports::CErasedPodMsgTransport local_cross_component(
         module_ids::executive);
-    TEST_EXPECT(ctx, local_cross_component.initialise_fixed(2u));
+    TEST_EXPECT(ctx, local_cross_component.initialise(2u));
     TEST_EXPECT(ctx, !local_cross_component.post(local_source));
     TEST_EXPECT(ctx, std::memcmp(
         &local_source, &local_snapshot, sizeof(local_source)) == 0);
-    TEST_EXPECT(ctx, local_cross_component.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, local_cross_component.readable_count() == 0u);
     local_cross_component.deallocate();
 
     threading::CErasedPodMsg unregistered_local;
@@ -445,12 +445,12 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
         unregistered_local;
     threading::transports::CErasedPodMsgTransport local_registration_gate(
         module_ids::executable);
-    TEST_EXPECT(ctx, local_registration_gate.initialise_fixed(2u));
+    TEST_EXPECT(ctx, local_registration_gate.initialise(2u));
     TEST_EXPECT(ctx, !local_registration_gate.post(unregistered_local));
     TEST_EXPECT(ctx, std::memcmp(
         &unregistered_local, &unregistered_local_snapshot,
         sizeof(unregistered_local)) == 0);
-    TEST_EXPECT(ctx, local_registration_gate.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, local_registration_gate.readable_count() == 0u);
     local_registration_gate.deallocate();
 
     threading::CErasedPodMsg unregistered_system;
@@ -461,12 +461,12 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
         unregistered_system;
     threading::transports::CErasedPodMsgTransport system_registration_gate(
         module_ids::executive);
-    TEST_EXPECT(ctx, system_registration_gate.initialise_fixed(2u));
+    TEST_EXPECT(ctx, system_registration_gate.initialise(2u));
     TEST_EXPECT(ctx, !system_registration_gate.post(unregistered_system));
     TEST_EXPECT(ctx, std::memcmp(
         &unregistered_system, &unregistered_system_snapshot,
         sizeof(unregistered_system)) == 0);
-    TEST_EXPECT(ctx, system_registration_gate.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, system_registration_gate.readable_count() == 0u);
     system_registration_gate.deallocate();
 
     threading::CErasedPodMsg untyped;
@@ -474,27 +474,27 @@ void test_concrete_erased_pod_transport_admission(TTestContext& ctx)
     const threading::CErasedPodMsg untyped_snapshot = untyped;
     threading::transports::CErasedPodMsgTransport identity_gate(
         module_ids::executable);
-    TEST_EXPECT(ctx, identity_gate.initialise_fixed(2u));
+    TEST_EXPECT(ctx, identity_gate.initialise(2u));
     TEST_EXPECT(ctx, !identity_gate.post(untyped));
     TEST_EXPECT(ctx, std::memcmp(
         &untyped, &untyped_snapshot, sizeof(untyped)) == 0);
-    TEST_EXPECT(ctx, identity_gate.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, identity_gate.readable_count() == 0u);
     identity_gate.deallocate();
 
     threading::transports::CErasedPodMsgTransport missing_source(
         module_ids::executable);
-    TEST_EXPECT(ctx, missing_source.initialise_fixed(2u));
+    TEST_EXPECT(ctx, missing_source.initialise(2u));
     const threading::CErasedPodMsg source_snapshot = source;
     (void)system_context::set_ambient_module_id();
     TEST_EXPECT(ctx, !missing_source.post(source));
     TEST_EXPECT(ctx, std::memcmp(
         &source, &source_snapshot, sizeof(source)) == 0);
-    TEST_EXPECT(ctx, missing_source.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, missing_source.readable_count() == 0u);
     (void)system_context::set_ambient_module_id(module_ids::executable);
     missing_source.deallocate();
 
     threading::transports::CErasedPodMsgTransport invalid_destination;
-    TEST_EXPECT(ctx, !invalid_destination.initialise_growable(4u));
+    TEST_EXPECT(ctx, !invalid_destination.initialise(4u));
     TEST_EXPECT(ctx, !invalid_destination.posting_is_valid());
     TEST_EXPECT(ctx, !invalid_destination.reading_is_valid());
 
@@ -529,21 +529,21 @@ void test_concrete_erased_pod_transport_diagnostics(TTestContext& ctx)
         test_environment::STestAssetSaveState{ 22, CAssetId{}, CAssetId{} });
     threading::transports::CErasedPodMsgTransport local_cross_component(
         module_ids::executive);
-    TEST_EXPECT(ctx, local_cross_component.initialise_fixed(1u));
+    TEST_EXPECT(ctx, local_cross_component.initialise(1u));
     const std::uint32_t local_before = service->allocate_incident_id();
     TEST_EXPECT(ctx, !local_cross_component.post(local_message));
     TEST_EXPECT(ctx, service->allocate_incident_id() == local_before + 2u);
-    TEST_EXPECT(ctx, local_cross_component.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, local_cross_component.readable_count() == 0u);
     local_cross_component.deallocate();
 
     threading::CErasedPodMsg system_message;
     system_message.assign_payload(threading::UnrecognisedMsg{ system_type_ids::asset_result });
     threading::transports::CErasedPodMsgTransport capacity_transport(
         module_ids::executable);
-    TEST_EXPECT(ctx, capacity_transport.initialise_fixed(1u));
+    TEST_EXPECT(ctx, capacity_transport.initialise(1u));
     const std::uint32_t success_before = service->allocate_incident_id();
     constexpr std::uint32_t capacity =
-        threading::transports::TQueue<threading::CErasedPodMsg>::k_min_capacity;
+        threading::transports::TRing<threading::CErasedPodMsg>::k_min_capacity;
     for (std::uint32_t index = 0u; index < capacity; ++index)
     {
         TEST_EXPECT(ctx, capacity_transport.post(system_message));
@@ -552,17 +552,17 @@ void test_concrete_erased_pod_transport_diagnostics(TTestContext& ctx)
     const std::uint32_t capacity_before = service->allocate_incident_id();
     TEST_EXPECT(ctx, !capacity_transport.post(system_message));
     TEST_EXPECT(ctx, service->allocate_incident_id() == capacity_before + 1u);
-    TEST_EXPECT(ctx, capacity_transport.refresh_readable_count() == capacity);
+    TEST_EXPECT(ctx, capacity_transport.readable_count() == capacity);
     capacity_transport.deallocate();
 
     threading::transports::CErasedPodMsgTransport missing_source(
         module_ids::executable);
-    TEST_EXPECT(ctx, missing_source.initialise_fixed(1u));
+    TEST_EXPECT(ctx, missing_source.initialise(1u));
     (void)system_context::set_ambient_module_id();
     const std::uint32_t missing_before = service->allocate_incident_id();
     TEST_EXPECT(ctx, !missing_source.post(system_message));
     TEST_EXPECT(ctx, service->allocate_incident_id() == missing_before + 2u);
-    TEST_EXPECT(ctx, missing_source.refresh_readable_count() == 0u);
+    TEST_EXPECT(ctx, missing_source.readable_count() == 0u);
     (void)system_context::set_ambient_module_id(module_ids::executable);
     missing_source.deallocate();
 

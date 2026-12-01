@@ -19,7 +19,19 @@
 #include "framework/threading/messages/CErasedOwnerMsg.hpp"
 #include "framework/threading/messages/CErasedPodMsg.hpp"
 #include "foundation/threading/transports/TOwningTransport.hpp"
-#include "foundation/threading/transports/TQueueTransport.hpp"
+#include "foundation/threading/transports/TRingTransport.hpp"
+
+namespace threading
+{
+
+enum class EEndpointPost : std::uint32_t { queued, busy, invalid, transport_failed };
+struct SEndpointPost
+{
+    EEndpointPost status{ EEndpointPost::invalid };
+    [[nodiscard]] operator bool() const noexcept { return status == EEndpointPost::queued; }
+};
+
+}   //  namespace threading
 
 namespace threading::transports
 {
@@ -37,25 +49,22 @@ public:
 
     [[nodiscard]] bool posting_is_valid() const noexcept;
     [[nodiscard]] bool posting_is_ready() const noexcept;
-    [[nodiscard]] bool posting_poisoned() const noexcept;
-    [[nodiscard]] bool post(const threading::CErasedPodMsg& msg) noexcept;
-    [[nodiscard]] bool post_would_reallocate(const std::uint32_t count) const noexcept;
+    [[nodiscard]] SEndpointPost post(const threading::CErasedPodMsg& msg) noexcept;
+    [[nodiscard]] std::uint32_t writable_count() const noexcept { return m_transport.writable_count(); }
 
     [[nodiscard]] bool reading_is_valid() const noexcept;
     [[nodiscard]] bool reading_is_ready() const noexcept;
     [[nodiscard]] bool read(threading::CErasedPodMsg& msg) noexcept;
-    [[nodiscard]] std::uint32_t current_readable_count() const noexcept;
-    [[nodiscard]] std::uint32_t refresh_readable_count() noexcept;
+    [[nodiscard]] std::uint32_t readable_count() const noexcept;
 
-    [[nodiscard]] bool initialise_fixed(const std::uint32_t capacity, const bool allow_discard = false) noexcept;
-    [[nodiscard]] bool initialise_growable(const std::uint32_t capacity, const std::uint32_t max_capacity = 0u) noexcept;
+    [[nodiscard]] bool initialise(const std::uint32_t capacity) noexcept;
     void deallocate() noexcept { m_transport.deallocate(); }
 
     [[nodiscard]] memory::CMemoryContext* memory_context() const noexcept;
     [[nodiscard]] module_ids::id_type destination_module_id() const noexcept;
 
 private:
-    TQueue<threading::CErasedPodMsg> m_transport;
+    TRing<threading::CErasedPodMsg> m_transport;
     module_ids::id_type m_destination_module_id{};
 };
 
@@ -147,17 +156,7 @@ inline bool CErasedPodMsgTransport::posting_is_valid() const noexcept
 
 inline bool CErasedPodMsgTransport::posting_is_ready() const noexcept
 {
-    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.posting_is_ready();
-}
-
-inline bool CErasedPodMsgTransport::posting_poisoned() const noexcept
-{
-    return m_transport.posting_poisoned();
-}
-
-inline bool CErasedPodMsgTransport::post_would_reallocate(const std::uint32_t count) const noexcept
-{
-    return m_transport.post_would_reallocate(count);
+    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.is_ready();
 }
 
 inline bool CErasedPodMsgTransport::reading_is_valid() const noexcept
@@ -167,7 +166,7 @@ inline bool CErasedPodMsgTransport::reading_is_valid() const noexcept
 
 inline bool CErasedPodMsgTransport::reading_is_ready() const noexcept
 {
-    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.reading_is_ready();
+    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.is_ready();
 }
 
 inline bool CErasedPodMsgTransport::read(threading::CErasedPodMsg& msg) noexcept
@@ -175,24 +174,14 @@ inline bool CErasedPodMsgTransport::read(threading::CErasedPodMsg& msg) noexcept
     return m_transport.read(msg);
 }
 
-inline std::uint32_t CErasedPodMsgTransport::current_readable_count() const noexcept
+inline std::uint32_t CErasedPodMsgTransport::readable_count() const noexcept
 {
-    return m_transport.current_readable_count();
+    return m_transport.readable_count();
 }
 
-inline std::uint32_t CErasedPodMsgTransport::refresh_readable_count() noexcept
+inline bool CErasedPodMsgTransport::initialise(const std::uint32_t capacity) noexcept
 {
-    return m_transport.refresh_readable_count();
-}
-
-inline bool CErasedPodMsgTransport::initialise_fixed(const std::uint32_t capacity, const bool allow_discard) noexcept
-{
-    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.initialise_fixed(capacity, allow_discard);
-}
-
-inline bool CErasedPodMsgTransport::initialise_growable(const std::uint32_t capacity, const std::uint32_t max_capacity) noexcept
-{
-    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.initialise_growable(capacity, max_capacity);
+    return module_ids::ops::is_valid_id(m_destination_module_id) && m_transport.initialise(capacity);
 }
 
 inline memory::CMemoryContext* CErasedPodMsgTransport::memory_context() const noexcept

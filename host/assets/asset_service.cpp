@@ -544,6 +544,8 @@ void CAssetService::deallocate() noexcept
     }
     for (auto& process : m_processes) process = SProcess{};
     m_operations.deallocate();
+    m_pending_io = {};
+    m_pending_conditioning = {};
     m_schemas.deallocate();
     m_acquisitions.deallocate();
     m_report_deliveries.deallocate();
@@ -643,6 +645,7 @@ void CAssetService::finish_operation(const std::int32_t slot, const EAssetStatus
 {
     SOperation& operation = *m_operations.get_object(slot);
     if (operation.phase == EPhase::publishing) return;
+    remove_pending_request(slot);
     if (operation.reserved_binding != 0u)
     {
         if ((m_filesystem == nullptr) || !m_filesystem->remove_bundle(operation.reserved_binding)) m_failed = true;
@@ -842,6 +845,7 @@ void CAssetService::request_disposal(const AssetDisposeRequest& request, const s
 
 void CAssetService::complete_disposals() noexcept
 {
+    retry_worker_requests();
     progress_schemas();
     progress_processes();
     //  Save the next slot before erasing this operation. Disposal replies never
@@ -1041,7 +1045,7 @@ void CAssetService::request(threading::CErasedOwnerMsg& message, SClientRecord& 
             operation.phase = EPhase::bundle_loading;
             outbound = threading::make_pod_message(slot, FileLoadRequest{ operation.physical_file.cstring(), bundle::k_alignment });
         }
-        if (!m_file_io->post(outbound)) finish_operation(slot, EAssetStatus::delivery_failed);
+        if (!post_operation(m_file_io, outbound)) finish_operation(slot, EAssetStatus::delivery_failed);
         return;
     }
 
@@ -1141,7 +1145,7 @@ void CAssetService::request(threading::CErasedOwnerMsg& message, SClientRecord& 
         }
         FileLoadRequest request{ operation.file, ((load->format == EAssetFileFormat::baked) ? std::max(load->alignment, std::size_t{ 32u }) : load->alignment) };
         const auto outbound = threading::make_pod_message(slot, request);
-        if ((m_file_io == nullptr) || !m_file_io->post(outbound))
+        if ((m_file_io == nullptr) || !post_operation(m_file_io, outbound))
         {
             finish_operation(slot, EAssetStatus::delivery_failed);
         }
@@ -1236,7 +1240,7 @@ void CAssetService::begin_save_or_bake(const std::int32_t slot) noexcept
         finish_operation(slot, EAssetStatus::invalid_request);
         return;
     }
-    if (!post_conditioning(outbound))
+    if (!post_operation(m_conditioning, outbound))
     {
         finish_operation(slot, EAssetStatus::delivery_failed);
     }
@@ -1254,7 +1258,7 @@ void CAssetService::begin_file_save(const std::int32_t slot, const CByteConstVie
     operation.file = operation.physical_file.cstring();
     operation.phase = EPhase::saving;
     const auto outbound = threading::make_pod_message(slot, FileSaveRequest{ operation.file, bytes });
-    if ((m_file_io == nullptr) || !m_file_io->post(outbound))
+    if ((m_file_io == nullptr) || !post_operation(m_file_io, outbound))
     {
         finish_operation(slot, EAssetStatus::delivery_failed);
     }
@@ -1263,6 +1267,90 @@ void CAssetService::begin_file_save(const std::int32_t slot, const CByteConstVie
 //==============================================================================
 //  Worker completion dispatch and operation continuation
 //==============================================================================
+
+bool CAssetService::post_operation(threading::CThreadPackage* const worker,
+    const threading::CErasedPodMsg& message) noexcept
+{
+    if (m_workers_stopped || !worker)
+    {
+        return false;
+    }
+    SPendingWorkerRequests& pending = pending_requests(worker);
+    if (pending.first < 0)
+    {
+        const threading::SEndpointPost result = worker->post(message);
+        if (result) return true;
+        if (result.status != threading::EEndpointPost::busy)
+        {
+            return false;
+        }
+    }
+    const std::int32_t slot = message.query_async_slot();
+    SOperation& operation = *m_operations.get_object(slot);
+    MV_ASSERT(operation.pending_worker == nullptr);
+    operation.pending_work = message;
+    operation.pending_worker = worker;
+    operation.pending_previous = pending.last;
+    operation.pending_next = -1;
+    if (pending.last >= 0) m_operations.get_object(pending.last)->pending_next = slot;
+    else pending.first = slot;
+    pending.last = slot;
+    return true;
+}
+
+CAssetService::SPendingWorkerRequests& CAssetService::pending_requests(
+    const threading::CThreadPackage* const worker) noexcept
+{
+    MV_ASSERT((worker == m_file_io) || (worker == m_conditioning));
+    return (worker == m_file_io) ? m_pending_io : m_pending_conditioning;
+}
+
+void CAssetService::remove_pending_request(const std::int32_t slot) noexcept
+{
+    SOperation& operation = *m_operations.get_object(slot);
+    if (!operation.pending_worker) return;
+    SPendingWorkerRequests& pending = pending_requests(operation.pending_worker);
+    if (operation.pending_previous >= 0)
+    {
+        m_operations.get_object(operation.pending_previous)->pending_next = operation.pending_next;
+    }
+    else pending.first = operation.pending_next;
+    if (operation.pending_next >= 0)
+    {
+        m_operations.get_object(operation.pending_next)->pending_previous = operation.pending_previous;
+    }
+    else pending.last = operation.pending_previous;
+    operation.pending_worker = nullptr;
+    operation.pending_previous = -1;
+    operation.pending_next = -1;
+}
+
+void CAssetService::retry_worker_requests() noexcept
+{
+    retry_worker_requests(m_file_io);
+    if (m_conditioning != m_file_io) retry_worker_requests(m_conditioning);
+}
+
+void CAssetService::retry_worker_requests(threading::CThreadPackage* const worker) noexcept
+{
+    if (!worker) return;
+    SPendingWorkerRequests& pending = pending_requests(worker);
+    while (pending.first >= 0)
+    {
+        const std::int32_t slot = pending.first;
+        SOperation& operation = *m_operations.get_object(slot);
+        const threading::SEndpointPost result = worker->post(operation.pending_work);
+        if (result.status == threading::EEndpointPost::busy)
+        {
+            break;
+        }
+        remove_pending_request(slot);
+        if (!result)
+        {
+            finish_operation(slot, EAssetStatus::delivery_failed);
+        }
+    }
+}
 
 bool CAssetService::post_conditioning(const threading::CErasedPodMsg& message) noexcept
 {
@@ -1442,7 +1530,7 @@ void CAssetService::begin_conditioning_load(const std::int32_t slot, const CByte
         request.policy = load.policy;
         outbound = threading::make_pod_message(slot, request);
     }
-    if (!post_conditioning(outbound)) finish_operation(slot, EAssetStatus::delivery_failed);
+    if (!post_operation(m_conditioning, outbound)) finish_operation(slot, EAssetStatus::delivery_failed);
 }
 
 void CAssetService::complete_bundle(const std::int32_t slot) noexcept
@@ -1489,7 +1577,7 @@ void CAssetService::complete_bundle(const std::int32_t slot) noexcept
     operation.worker_result_owner.destroy();
     operation.phase = EPhase::bundle_preparing;
     const auto outbound = threading::make_pod_message(slot, BundlePrepareWork{ &operation.bundle_preparation });
-    if (!post_conditioning(outbound)) finish_operation(slot, EAssetStatus::delivery_failed);
+    if (!post_operation(m_conditioning, outbound)) finish_operation(slot, EAssetStatus::delivery_failed);
 }
 
 void CAssetService::complete_image_decode(const std::int32_t slot) noexcept

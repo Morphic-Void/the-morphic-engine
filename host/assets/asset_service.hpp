@@ -227,6 +227,10 @@ private:
 
         AssetResult working_views;  //  May refer to temporary storage; never publish directly.
         CAssetId retained_asset{};  //  Only this identity permits client views.
+        threading::CThreadPackage* pending_worker{ nullptr };
+        std::int32_t pending_previous{ -1 };
+        std::int32_t pending_next{ -1 };
+        threading::CErasedPodMsg pending_work; //  Borrows the retained operation until dispatch.
         threading::CErasedPodMsg completion; //  Immutable final result until physical publication.
     };
 
@@ -236,6 +240,17 @@ private:
     [[nodiscard]] bool retain_candidate(SOperation& operation) noexcept;
     void begin_save_or_bake(const std::int32_t slot) noexcept;
     void begin_file_save(const std::int32_t slot, const CByteConstView& bytes) noexcept;
+    [[nodiscard]] bool post_operation(threading::CThreadPackage* const worker,
+        const threading::CErasedPodMsg& message) noexcept;
+    struct SPendingWorkerRequests
+    {
+        std::int32_t first{ -1 };
+        std::int32_t last{ -1 };
+    };
+    [[nodiscard]] SPendingWorkerRequests& pending_requests(const threading::CThreadPackage* const worker) noexcept;
+    void remove_pending_request(const std::int32_t slot) noexcept;
+    void retry_worker_requests() noexcept;
+    void retry_worker_requests(threading::CThreadPackage* const worker) noexcept;
     [[nodiscard]] bool post_conditioning(const threading::CErasedPodMsg& message) noexcept;
     void finish_operation(const std::int32_t slot, const EAssetStatus status) noexcept;
     void publish_operation(const std::int32_t slot) noexcept;
@@ -343,6 +358,9 @@ private:
 
     //  Address-stable objects: workers borrow save_settings until completion.
     TUnorderedCollection<SOperation> m_operations;
+    //  Intrusive FIFOs preserve dispatch order without allocating on pipe pressure.
+    SPendingWorkerRequests m_pending_io;
+    SPendingWorkerRequests m_pending_conditioning;
     bool m_failed{ false };
     bool m_workers_stopped{ false };
 };

@@ -130,8 +130,7 @@ bool CHost::workers_failed() noexcept
 {
     for (std::uint32_t index = 0u; index < m_worker_count; ++index)
     {
-        if ((worker_package(index) == nullptr) || (worker_package(index)->query_state() == threading::EThreadRunState::Failed) ||
-            worker_package(index)->pod_delivery_poisoned())
+        if ((worker_package(index) == nullptr) || worker_package(index)->delivery_failed())
         {
             return true;
         }
@@ -518,9 +517,14 @@ void CHost::dispatch_refresh() noexcept
     {
         const auto scan = threading::make_pod_message(0, FilesystemScanRequest{ &m_root_scan });
         m_scan_serial = m_filesystem.write_serial();
-        if (worker_package(0u)->post(scan))
+        const threading::SEndpointPost result = worker_package(0u)->post(scan);
+        if (result)
         {
             m_scan_in_flight = true;
+            return;
+        }
+        if (result.status == threading::EEndpointPost::busy)
+        {
             return;
         }
         failure = filesystem::EFilesystemStatus::delivery_failed;
@@ -708,6 +712,36 @@ void CHost::run() noexcept
     }
 }
 
+bool CHost::drain_worker(threading::CThreadPackage& package) noexcept
+{
+    bool pods_drained = false, owners_drained = false;
+    for (std::uint32_t count = 0u; count < 64u; ++count)
+    {
+        threading::CErasedPodMsg message;
+        if (!package.read(message))
+        {
+            pods_drained = true;
+            break;
+        }
+        if ((&package == worker_package(0u)) && message.is_payload_a<ModuleWorkResult>()) m_module_service.complete(message);
+        else m_asset_service.complete(message, package);
+        if (count == 63u) m_turn_pending = true;
+    }
+    for (std::uint32_t count = 0u; count < 64u; ++count)
+    {
+        threading::CErasedOwnerMsg message;
+        if (!package.read(message))
+        {
+            owners_drained = true;
+            break;
+        }
+        if ((&package == worker_package(0u)) && message.is_message_a<FilesystemScanResult>()) complete_scan(message);
+        else m_asset_service.complete(message, package);
+        if (count == 63u) m_turn_pending = true;
+    }
+    return pods_drained && owners_drained;
+}
+
 void CHost::run_turn() noexcept
 {
     threading::CThreadPackage& file_io = *worker_package(0u);
@@ -760,33 +794,8 @@ void CHost::run_turn() noexcept
         }
         const bool worker_ended_before_drain = package.execution_ended() ||
             (package.query_state() == threading::EThreadRunState::Empty);
-        bool pods_drained = false, owners_drained = false;
-        for (std::uint32_t count = 0u; count < 64u; ++count)
-        {
-            threading::CErasedPodMsg message;
-            if (!package.read(message))
-            {
-                pods_drained = true;
-                break;
-            }
-            if ((&package == &file_io) && message.is_payload_a<ModuleWorkResult>()) m_module_service.complete(message);
-            else m_asset_service.complete(message, package);
-            if (count == 63u) m_turn_pending = true;
-        }
-        for (std::uint32_t count = 0u; count < 64u; ++count)
-        {
-            threading::CErasedOwnerMsg message;
-            if (!package.read(message))
-            {
-                owners_drained = true;
-                break;
-            }
-            if ((&package == &file_io) && message.is_message_a<FilesystemScanResult>()) complete_scan(message);
-            else m_asset_service.complete(message, package);
-            if (count == 63u) m_turn_pending = true;
-        }
-        workers_drained = workers_drained && pods_drained && owners_drained && !m_maintenance.references(package) &&
-            worker_ended_before_drain;
+        const bool drained = drain_worker(package);
+        workers_drained = workers_drained && drained && !m_maintenance.references(package) && worker_ended_before_drain;
     }
 
     if (m_workers_unavailable && workers_drained && !m_worker_failure_drained)
@@ -1022,8 +1031,16 @@ bool CHost::shutdown_threads() noexcept
             }
         }
         package.request_exit();
-        while (package.retains_execution() && !package.execution_ended())
+        for (;;)
         {
+            //  Observe return before the final drain: no later publication can
+            //  follow that proof. A live worker may be waiting for result space.
+            const bool ended = !package.retains_execution() || package.execution_ended();
+            const bool drained = drain_worker(package);
+            if (ended && drained)
+            {
+                break;
+            }
             check_shutdown_deadline();
             platform::threading::processor_relax();
         }

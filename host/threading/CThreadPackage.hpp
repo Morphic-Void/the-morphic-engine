@@ -68,18 +68,18 @@ public:
     bool install_batch_client(SBatchShared& shared, const module_ids::id_type module_id, void* const binding) noexcept;
     void request_exit() noexcept;
     bool read(CErasedPodMsg& msg) noexcept;
-    bool post(const CErasedPodMsg& msg) noexcept;
+    [[nodiscard]] SEndpointPost post(const CErasedPodMsg& msg) noexcept;
     bool read(CErasedOwnerMsg& msg) noexcept;
-    [[nodiscard]] bool pod_delivery_poisoned() const noexcept { return m_resources.host_to_worker_msgs.posting_poisoned(); }
+    [[nodiscard]] bool delivery_failed() const noexcept
+    {
+        return (m_resources.failure.load(std::memory_order_acquire) != EEndpointFailure::none) ||
+            (query_state() == EThreadRunState::Failed);
+    }
     [[nodiscard]] bool capture(CErasedOwnerMsg& msg) noexcept
     {
         const bool captured = m_resources.worker_to_host_owned_msgs.capture(msg);
         if (captured) (void)m_resources.wait_predicate.poke_epoch_and_wake_one();
         return captured;
-    }
-    [[nodiscard]] bool post_without_growth(const CErasedPodMsg& msg) noexcept
-    {
-        return !m_resources.host_to_worker_msgs.post_would_reallocate(1u) && post(msg);
     }
 
     [[nodiscard]] EThreadRunState query_state() const noexcept;
@@ -120,14 +120,19 @@ inline bool CThreadPackage::read(CErasedPodMsg& msg) noexcept
     return consumed;
 }
 
-inline bool CThreadPackage::post(const CErasedPodMsg& msg) noexcept
+inline SEndpointPost CThreadPackage::post(const CErasedPodMsg& msg) noexcept
 {
-    const bool success = m_resources.host_to_worker_msgs.post(msg);
-    if (success)
+    if (delivery_failed())
     {
-        m_resources.wait_predicate.poke_epoch_and_wake_one();
+        return { EEndpointPost::transport_failed };
     }
-    return success;
+    const SEndpointPost result = m_resources.host_to_worker_msgs.post(msg);
+    if (result) m_resources.wait_predicate.poke_epoch_and_wake_one();
+    else if (result.status == EEndpointPost::transport_failed)
+    {
+        m_resources.fail(EEndpointFailure::execution_failed);
+    }
+    return result;
 }
 
 inline bool CThreadPackage::read(CErasedOwnerMsg& msg) noexcept

@@ -446,10 +446,10 @@ Relevant current code makes the exclusions concrete:
   delivery. Both remain deferred in this increment; extracting an additional
   safe fast path requires a separate explicit whitelist review.
 
-Normal transport operations also need narrow entry points. The current POD
-`TQueue` read only copies and advances its reader state, but growable posting can
-allocate. Use non-growing preflight and a single Host producer before permitting
-reply posting. Owner transport read moves into its destination; overwriting an
+Normal transport operations also need narrow entry points. Current module and
+Host-worker POD pipes use fixed rings: reading and posting do not grow storage.
+Preserve the single Host producer and treat a full ring as pressure before
+permitting reply posting. Owner transport read moves into its destination; overwriting an
 occupied destination destroys its old owner. Bypass the package read wrapper's
 optional reattribution for restricted capture, and require an empty slot. Do not
 introduce a local owning temporary whose destructor runs on an error branch.
@@ -515,11 +515,10 @@ priority is allowed only where its protocol already permits it; maintain request
 admission/cancellation correlation so cleanup cannot overtake unadmitted work.
 Do not inspect past a blocked head to find a convenient completion.
 
-The bounded deferred queue does not make existing growable source transports
-globally bounded. It prevents maintenance itself from growing them or consuming
-more owners than it can retain. Completion reserves avoid starvation by newly
-captured client work; fixed owning source queues preserve their existing producer
-backpressure. Converting all transports is outside this increment.
+The bounded deferred queue limits what maintenance captures independently of the
+fixed source-pipe capacities. Maintenance cannot consume more owners than it can
+retain. Completion reserves avoid starvation by newly captured client work;
+fixed POD and owning source queues preserve producer backpressure.
 
 ## Independent stop signalling and safe unwind
 

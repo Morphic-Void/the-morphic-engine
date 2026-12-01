@@ -19,6 +19,9 @@
 namespace threading
 {
 
+//  Match the provisional ordinary module pipe capacity. Worker roles stay SPSC.
+inline constexpr std::uint32_t k_worker_pod_capacity = 1024u;
+
 enum class EEndpointFailure : std::uint32_t
 {
     none, transport_poisoned, publication_overflow, accounting_failure, execution_failed, lifecycle_failure, wake_failed, direct_transport_poisoned
@@ -41,7 +44,7 @@ public:
 
     [[nodiscard]] bool initialise() noexcept
     {
-        return host_to_worker_msgs.initialise_growable(0u) && worker_to_host_msgs.initialise_growable(0u) &&
+        return host_to_worker_msgs.initialise(k_worker_pod_capacity) && worker_to_host_msgs.initialise(k_worker_pod_capacity) &&
             worker_to_host_owned_msgs.initialise(0u);
     }
     void fail(const EEndpointFailure reason) noexcept

@@ -5,6 +5,32 @@ contracts. The [module lifecycle](../modules/asynchronous_module_lifecycle.md)
 describes dependent-module cleanup and worker loading/unloading. Completion
 history and validation are in [completed milestones](../project/completed_milestones.md).
 
+## Host worker transport and pressure
+
+Host file-I/O and conditioning workers use fixed SPSC `TRing` POD pipes with
+1,024 messages per direction. Each direction has one backing ring and cannot
+grow during publication. Executable-local message identities retain their
+same-component admission checks. The owning-result lane remains `TOwning`.
+
+A full pipe returns `busy` without publication or ownership transfer. Asset
+operations retain undispatched work and its borrowed inputs in their existing
+operation records in submission order per worker. New operations join behind
+pending requests; a full worker does not block retries for another worker.
+Host retries after draining worker results; module work and
+filesystem refreshes similarly remain pending. Schema preparation keeps its
+existing admission-time `busy` response, while admitted schema processing and
+reclamation retain their existing retry paths. Invalid messages are rejected
+without failing the worker package; unusable transports fail the package.
+
+A serial worker retains a completed POD or owning result on its stack and waits
+for return-pipe capacity before reading another request. Consuming either result
+lane wakes the worker; consuming a request wakes Host. Stop prevents another
+request from executing, but does not discard the current operation's result.
+Host continues draining results while stopping and joining workers, and releases
+borrowed operation storage only after execution and final output are quiescent.
+The single combined I/O/conditioning worker follows the same rules as separate
+workers. Batch work retains its independent bounded pool transports.
+
 ## Requests and ownership
 
 `CAssetId` is the neutral Foundation identity in `foundation/assets/asset_id.hpp`.

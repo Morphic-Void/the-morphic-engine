@@ -9,10 +9,14 @@
 
 #include "tests/support/thread_helpers.hpp"
 #include "framework/system/system_ids.hpp"
+#include "tests/environment/local_type_ids.hpp"
 #include <atomic>
 #include <cstdint>
 #include <limits>
 
+#include "host/runtime/workers/host_worker_thread.hpp"
+#include "host/module/module_service.hpp"
+#include "host/image/image_messages.hpp"
 #include "host/runtime/workers/batch_pool.hpp"
 #include "host/runtime/workers/worker_policy.hpp"
 #include "platform/threading/processor_relax.hpp"
@@ -22,6 +26,7 @@
 #include "framework/threading/CThreadContext.hpp"
 #include "tests/test_suites/HostWorkers_test_suite.hpp"
 #include "tests/support/test_context.hpp"
+#include "tests/support/test_scopes.hpp"
 
 namespace threading
 {
@@ -439,11 +444,125 @@ void test_batch_shutdown_waits_for_publisher(TTestContext& ctx)
     shared.wake.release_control();
 }
 
+//  Hold the real worker before its first request so saturation is deterministic.
+bool MV_STD_ABI_CALL prepare_pressure_worker(void* const state, const thread_ids::id_type,
+    void* const) noexcept
+{
+    const std::atomic<bool>& released = *static_cast<std::atomic<bool>*>(state);
+    while (!released.load(std::memory_order_acquire)) platform::threading::processor_relax();
+    return true;
+}
+
+void test_worker_invalid_request(TTestContext& ctx)
+{
+    tests::TAssertionTestScope assertions{ ctx };
+    platform::system::CPerfCountConversion conversion;
+    TEST_EXPECT(ctx, conversion.init());
+    std::atomic<bool> released{ false };
+    const threading::ThreadConfig config{ thread_ids::bg_file_io, module_ids::executable,
+        platform::threading::EThreadPriority::Normal, host::host_worker_thread_entry_point(),
+        &prepare_pressure_worker, &released };
+    threading::CThreadPackage package{ config, conversion };
+    const bool started = package.startup();
+    TEST_EXPECT(ctx, started);
+    if (!started) return;
+
+    const threading::CErasedPodMsg invalid;
+    TEST_EXPECT(ctx, (package.post(invalid).status == threading::EEndpointPost::invalid));
+    TEST_EXPECT(ctx, !package.delivery_failed());
+    TEST_EXPECT(ctx, (package.resources().host_to_worker_msgs.readable_count() == 0u));
+    TEST_EXPECT(ctx, (package.post(threading::make_pod_message(17, ModuleWorkRequest{})).status ==
+        threading::EEndpointPost::queued));
+    released.store(true, std::memory_order_release);
+    threading::CErasedPodMsg result;
+    TEST_EXPECT(ctx, tests::wait_until(conversion, [&] { return package.read(result); }));
+    TEST_EXPECT(ctx, (result.is_payload_a<ModuleWorkResult>() && (result.query_async_slot() == 17)));
+    TEST_EXPECT(ctx, !package.delivery_failed());
+    TEST_EXPECT(ctx, tests::stop_and_join(package, conversion));
+}
+
+void test_worker_result_pressure(TTestContext& ctx, const bool owning)
+{
+    platform::system::CPerfCountConversion conversion;
+    TEST_EXPECT(ctx, conversion.init());
+    std::atomic<bool> released{ false };
+    const threading::ThreadConfig config{ thread_ids::bg_file_io, module_ids::executable,
+        platform::threading::EThreadPriority::Normal, host::host_worker_thread_entry_point(),
+        &prepare_pressure_worker, &released };
+    threading::CThreadPackage package{ config, conversion };
+    const bool started = package.startup();
+    TEST_EXPECT(ctx, started);
+    if (!started) return;
+    const std::uint32_t capacity = owning ? package.resources().worker_to_host_owned_msgs.writable_count() :
+        threading::k_worker_pod_capacity;
+    for (std::uint32_t index = 0u; index < capacity; ++index)
+    {
+        const threading::CErasedPodMsg request = owning ?
+            threading::make_pod_message(static_cast<std::int32_t>(index), TgaEncodeRequest{}) :
+            threading::make_pod_message(static_cast<std::int32_t>(index), ModuleWorkRequest{});
+        TEST_EXPECT(ctx, package.post(request));
+    }
+    const threading::CErasedPodMsg last = owning ?
+        threading::make_pod_message(static_cast<std::int32_t>(capacity), TgaEncodeRequest{}) :
+        threading::make_pod_message(static_cast<std::int32_t>(capacity), ModuleWorkRequest{});
+    if (!owning)
+    {
+        TEST_EXPECT(ctx, (package.post(last).status == threading::EEndpointPost::busy));
+        TEST_EXPECT(ctx, !package.delivery_failed());
+    }
+    released.store(true, std::memory_order_release);
+    TEST_EXPECT(ctx, tests::wait_until(conversion, [&] { return static_cast<bool>(package.post(last)); }));
+    TEST_EXPECT(ctx, tests::wait_until(conversion, [&]
+    {
+        const std::uint32_t returned = owning ? package.resources().worker_to_host_owned_msgs.readable_count() :
+            package.resources().worker_to_host_msgs.readable_count();
+        return (returned == capacity) && (package.resources().host_to_worker_msgs.writable_count() == threading::k_worker_pod_capacity) &&
+            (package.query_state() == threading::EThreadRunState::Waiting);
+    }));
+    package.request_exit();
+    TEST_EXPECT(ctx, tests::wait_until(conversion, [&]
+    {
+        return package.query_state() == threading::EThreadRunState::Exiting;
+    }));
+    TEST_EXPECT(ctx, !package.execution_ended());
+    std::uint32_t received = 0u;
+    TEST_EXPECT(ctx, tests::wait_until(conversion, [&]
+    {
+        if (owning)
+        {
+            threading::CErasedOwnerMsg result;
+            if (package.read(result))
+            {
+                TEST_EXPECT(ctx, (result.is_message_a<TgaEncodeResult>() && result.owner().payload<ByteStorage>()));
+                TEST_EXPECT(ctx, (result.query_async_slot() == static_cast<std::int32_t>(received)));
+                ++received;
+            }
+        }
+        else
+        {
+            threading::CErasedPodMsg result;
+            if (package.read(result))
+            {
+                TEST_EXPECT(ctx, result.is_payload_a<ModuleWorkResult>());
+                TEST_EXPECT(ctx, (result.query_async_slot() == static_cast<std::int32_t>(received)));
+                ++received;
+            }
+        }
+        return (received == (capacity + 1u)) && package.execution_ended();
+    }));
+    TEST_EXPECT(ctx, (received == (capacity + 1u)));
+    TEST_EXPECT(ctx, !package.delivery_failed());
+    TEST_EXPECT(ctx, tests::stop_and_join(package, conversion));
+}
+
 }   //  namespace
 
 int run_host_workers_tests()
 {
     TTestContext ctx;
+    test_worker_invalid_request(ctx);
+    test_worker_result_pressure(ctx, false);
+    test_worker_result_pressure(ctx, true);
     test_hardware_limits(ctx);
     test_batch_policy(ctx);
     test_batch_routes(ctx);

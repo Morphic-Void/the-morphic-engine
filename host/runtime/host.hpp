@@ -76,6 +76,7 @@ private:
     [[nodiscard]] bool initialise_runtime(const char* const executive_file) noexcept;
     [[nodiscard]] bool start_threads() noexcept;
     [[nodiscard]] bool workers_failed() noexcept;
+    [[nodiscard]] bool drain_worker(threading::CThreadPackage& package) noexcept;
     [[nodiscard]] std::uint64_t allocate_identity() noexcept;
     void create_child(SClientRecord& requester, const modules::SChildExecution& request, const std::int32_t correlation) noexcept;
     void progress_threads(SModuleEndpoints& module) noexcept;

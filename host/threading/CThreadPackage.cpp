@@ -91,9 +91,9 @@ bool CThreadPackage::startup() noexcept
         return false;
     }
 
-    if (m_preamble || m_resources.host_to_worker_msgs.initialise_growable(0u))
+    if (m_preamble || m_resources.host_to_worker_msgs.initialise(k_worker_pod_capacity))
     {
-        if (m_preamble || m_resources.worker_to_host_msgs.initialise_growable(0u))
+        if (m_preamble || m_resources.worker_to_host_msgs.initialise(k_worker_pod_capacity))
         {
             if (m_resources.worker_to_host_owned_msgs.initialise(0u))
             {
