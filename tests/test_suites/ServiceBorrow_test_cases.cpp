@@ -43,7 +43,7 @@ struct SFixture
     explicit SFixture(TTestContext& ctx)
     {
         client.phase = replacement.phase = provider.phase = host::EClientPhase::ready;
-        const SServiceContract contract{ 1u, 1u };
+        const modules::SDeclaredService contract{ { 1u, 1u }, modules::EServiceDispatch::coordinator };
         const host::SServiceProvider advertisement{ &provider, &contract, 1u };
         TEST_EXPECT(ctx, client.reserve_replies(1u));
         open({ module_ids::rendering, 1u, 1u, { 1u } }, 1, client, &advertisement);
@@ -355,7 +355,7 @@ void separate_consumers(TTestContext& ctx)
     TEST_EXPECT(ctx, f.router.complete(f.provider, f.result()) == EServiceStatus::success);
     f.progress();
     f.observe(ctx);
-    const SServiceContract contract{ 1u, 1u };
+    const modules::SDeclaredService contract{ { 1u, 1u }, modules::EServiceDispatch::coordinator };
     const host::SServiceProvider advertisement{ &f.provider, &contract, 1u };
     TEST_EXPECT(ctx, f.replacement.reserve_replies(1u));
     f.open({ module_ids::rendering, 1u, 1u, { 1u } }, 9, f.replacement, &advertisement);

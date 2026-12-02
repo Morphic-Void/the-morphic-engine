@@ -17,8 +17,8 @@ import time
 
 REJECTED = ("bad-size", "bad-version", "bad-flags", "bad-callback",
             "bad-provider-size", "bad-provider-version", "bad-provider-flags", "bad-provider-count",
-            "bad-provider-null", "bad-provider-contract", "bad-provider-duplicate", "bad-provider-query")
-CASES = ("normal", "sequence", "empty-provider", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
+            "bad-provider-stride", "bad-provider-mode", "bad-provider-null", "bad-provider-contract", "bad-provider-duplicate", "bad-provider-query")
+CASES = ("facility", "normal", "sequence", "empty-provider", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
          "platform-report-cancel", "platform-report-shutdown", "platform-report-departure") + REJECTED + (
          "mixed", "ordered-unload", "ordered-shutdown", "activation-failed", "activation-null", "unauthorised-native-stop", "unauthorised-native-events", "invalid-submission", "pump-failed",
          "deactivate-failed", "shutdown-pending", "replacement", "inbox-full", "emergency",
@@ -97,6 +97,15 @@ def main():
             terminal = "quiescent state retained" if case == "deactivate-failed" else "deactivated"
             if terminal not in events:
                 raise RuntimeError(f"{case}: missing {terminal}; inspect {runtime}")
+        if case == "facility":
+            for marker in ("Facility worker activated after both readiness gates",
+                           "Facility consumer cancelled before master admission",
+                           "Facility consumer drained the committed success after cancellation under full output",
+                           "Facility consumer cancelled after master admission and observed later publication",
+                           "Facility consumer verified independent bytes and descriptors after provider unload",
+                           "Module rendering endpoint retired", "Module unloaded on Host worker, mount render"):
+                if events.count(marker) != 1:
+                    raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")
         if case == "deactivate-failed":
             for marker in ("Pump provider: quiescent state retained",
                            "Pump fixture: destroy refusal unload_failed received",
@@ -128,7 +137,7 @@ def main():
                 sequence.append(values[0])
             if sequence != sorted(sequence) or len(set(sequence)) != len(sequence):
                 raise RuntimeError(f"{case}: coordinator/child retirement order invalid; inspect {runtime}")
-        if case == "schema-process":
+        if case in ("schema-process", "facility"):
             configurations = re.findall(
                 r"\[executable:host\].* Host: Background workers ([12]), dedicated conditioning workers ([01]), reported hardware threads \d+$",
                 events, re.MULTILINE)
@@ -140,8 +149,9 @@ def main():
             worker = "bg_conditioning" if conditioning else "bg_file_io"
             for marker in ("Host schema request conditioning", "Host schema output reclamation"):
                 placements = [line for line in events.splitlines() if marker in line]
-                if len(placements) != 2 or any(f"[executable:{worker}]" not in line for line in placements):
-                    raise RuntimeError(f"{case}: expected two {marker} events on {worker} "
+                expected_count = 3 if case == "facility" else 2
+                if len(placements) != expected_count or any(f"[executable:{worker}]" not in line for line in placements):
+                    raise RuntimeError(f"{case}: expected {expected_count} {marker} events on {worker} "
                                        f"({workers} effective workers); inspect {runtime}")
         if case == "platform-report" and sys.platform == "win32":
             for original, historical in (("cold", "historical"), ("refresh", "historical-refresh")):

@@ -30,6 +30,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\threading\messages\CErasedMessageTransports.hpp"><Filter>Framework\threading\messages</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\threading\CBatchWork.hpp"><Filter>Framework\threading</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\service_protocol.hpp"><Filter>Framework\services</Filter></ClInclude>
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\facility_messages.hpp"><Filter>Framework\services</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\provider_messages.hpp"><Filter>Framework\services</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\provider_client.hpp"><Filter>Framework\services</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\service_notifications.hpp"><Filter>Framework\services</Filter></ClInclude>

@@ -167,6 +167,14 @@ Host-routing fault. Retained-input/pin and broader assembly,
 admission/pressure/deadline matrices remain; document output is not semantic type
 resolution. Existing shared-budget and real Host schema-process tests remain intact.
 
+## Registered facilities
+
+The schema completion harness also runs seven [facility cases](../../tests/test_suites/Facility_test_cases.cpp).
+They exercise registration, immutable backing, transaction admission, cancelled waits,
+retained terminal replies and endpoint retirement through service/channel operations.
+The `facility` pump subprocess loads real fixture modules and checks conditioning and
+reclamation placement for each worker configuration. See the [facility validation record](../modules/host_facilities_validation.md).
+
 ## Prepared-schema service
 
 Nine [SchemaPrepare cases](../../tests/test_suites/SchemaPrepare_test_cases.cpp)

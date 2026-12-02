@@ -11,24 +11,39 @@
 #pragma once
 
 #include "runtime/execution/client_record.hpp"
-#include "framework/services/service_protocol.hpp"
+#include "framework/module/service_provider.hpp"
 
 namespace host
 {
 
 struct SServiceProvider
 {
-    [[nodiscard]] bool available() const noexcept;
+    [[nodiscard]] bool module_ready() const noexcept;
+    [[nodiscard]] const modules::SDeclaredService* find_contract(const services::SServiceContract& contract) const noexcept;
 
     SClientRecord* client{ nullptr };
     //  Borrowed from the installed module; cleared before client/binding retirement.
-    const services::SServiceContract* contracts{ nullptr };
+    const modules::SDeclaredService* contracts{ nullptr };
     std::uint32_t contract_count{ 0u };
+    bool installed{ true };
 };
 
-inline bool SServiceProvider::available() const noexcept
+inline bool SServiceProvider::module_ready() const noexcept
 {
-    return (client != nullptr) && (client->phase == EClientPhase::ready) && !client->stop_requested && !client->provider_closed;
+    return installed && (client != nullptr) && (client->phase == EClientPhase::ready) && !client->stop_requested && !client->terminal();
+}
+
+inline const modules::SDeclaredService* SServiceProvider::find_contract(const services::SServiceContract& contract) const noexcept
+{
+    for (std::uint32_t index = 0u; index < contract_count; ++index)
+    {
+        const modules::SDeclaredService& entry = contracts[index];
+        if ((entry.contract.number == contract.number) && (entry.contract.version == contract.version))
+        {
+            return &entry;
+        }
+    }
+    return nullptr;
 }
 
 }   //  namespace host

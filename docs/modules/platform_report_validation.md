@@ -1,5 +1,71 @@
 # Platform report implementation and validation
 
+**Current design status, 2 December 2026:** the revised worker/facility/payload,
+validation, consumer completion and metadata contracts are agreed. Implementation
+and prerequisite acceptance remain open. The evidence below is historical checkpoint
+evidence, not validation of the revised pipeline. In particular the former five-second
+deadline is not a requirement of the new no-mandatory-deadline design. Reconcile
+the acceptance plan and obtain handoff review using the
+[current design status](pso_creation_stage1.md#remaining-focused-platform-handoff-decisions).
+
+## Revised pipeline acceptance checklist, 2 December 2026
+
+This is a plan, not passing evidence. Execute it for the separately authorised
+scopes in the [implementation handoff](platform_report.md#implementation-handoff-and-order-2-december-2026).
+The user accepted the R1/R2 declaration-mode and cancellation clarifications;
+coordinator re-review resolved both and cleared the handoff. The cases below are
+required implementation evidence, not tests already executed for the new pipeline.
+Use public Framework/module interfaces and bounded subprocess fixtures; preserve
+the repository prohibition on private Host test instrumentation. Record exact
+commands, changed revision, configurations, counts, artifact paths and limitations.
+
+### Increment A: generic Host facilities
+
+| Area | Required evidence |
+| --- | --- |
+| Reuse and activation | An authenticated non-Platform provider registers on a serviced worker, with a pumped/service consumer as appropriate. Declaration/authentication checks, pending readiness, activation, duplicate key and absence are observed without report-specific Host code. |
+| R1 dispatch distinction | A single module declares both coordinator-handled and registered-facility contracts. Check startup declaration access, opens before registration/readiness, active opens, withdrawal and replacement. Coordinator services remain supported and an absent/withdrawn facility never falls back. Update/rebuild affected version-1 declarations and reject unsupported layouts. |
+| Identity and authority | Wrong version/declaration, foreign endpoint/token/acquisition, stale registration, replacement and late completion/publication are rejected without changing current state. Active exact identity controls validity; zero is reserved, with no exhaustion state or lifetime-wide non-reuse requirement. |
+| Admission and closure | Exercise 64 Host/16 module registrations, single-key/current/mutation rules, 256 snapshot acquisitions and existing route/operation capacities. Retiring records/readers count as specified. Reserved withdrawal works under mutation/output pressure. Busy/allocation failures preserve prior state. |
+| Immutable current retention | Publish an acquired immutable Host asset, read it without waking provider, replace it and dispose producer handles. Current remains readable; older descriptors/bytes remain unchanged until their acquisitions release, including provider/module unload. Wrong/mutable representations fail. |
+| Exact refresh completion | Generic snapshot-on-success operation reserves recipient resources before dispatch. Publication secures current and matching result together. Delay delivery, replace current, then prove old completion still identifies its original revision/bytes. Rejection grants no acquisition and preserves old current. |
+| Abandonment and pressure | Exercise requester loss before/after admission and commit, blocked output, definite non-delivery and supported uncertain-exposure paths. Master publication is independent of delivery; retained operation/acquisition/code lifetimes settle through actual quiescence. Label unexercised native failure paths honestly. |
+| R2 explicit cancellation | Live consumer cancels before provider admission, after master admission, and after publication/result commitment under blocked output. Verify exactly one consumer terminal outcome; cancellation-before-commit abandons the result, commit-before-cancel preserves success. A cancelled retained snapshot operation can still support independent master publication, without changing the ordinary resource-commit path or revoking exposed acquisitions. |
+| Read/status ABI | Status-only and current-data observations preserve copied opaque status. Acquisition protects descriptor and full aligned bytes. Assert message/descriptor layouts and POD limits in supported 32/64-bit builds; reject unsupported layouts even with a reused version-1 marker. |
+| Retirement and regression | Withdrawal closes discovery/reads/requests and rejects stale publication without waiting for independent readers. Existing routes/services and schema processing remain covered; no Input/HID migration or coordinator fallback is introduced. |
+
+### Increment B: Platform report integration
+
+| Area | Required evidence |
+| --- | --- |
+| Startup/parking | Required worker creation, declaration setup and registration precede readiness; failures unwind safely. Activation starts initial capture. Idle/waiting worker parks without a polling loop. Startup stop and late setup results remain serviced. |
+| Native inventory and compact layout | SDK-controlled fixtures verify one RGBA8 catalogue profile, restricted GDI fallback, original error retention, bounded count/fetch/profile/topology retries and pre-dedup count checks. Verify 52-byte mode values, exact canonical lists, allowed sharing, distinct provenance and absent/present-empty semantics. |
+| Authored/schema handoff | Inputs are retained types plus owned instances/data with explicit role selectors. Transport busy preserves custody; accepted ownership/aliases and Accepted/terminal/cancellation order are correct. Host conditioning composes/bakes; portable runtime output contains complete retained text/span targets with no dependency on declaration-asset lifetime. |
+| Independent semantics | Mutate schema-valid baked reports to violate identity, provenance, known fields, relationships, range/list sharing and effective limits. Framework validation on worker rejects them and preserves old current. Acquired exact result is validated without an additional whole-block copy or native-staging reliance. |
+| Metadata | Check native observation interval, capture/install IDs, operative native/schema limits, removed budget/deadline fields, defined 20-byte status encoding and all status transitions. New failed refresh status can accompany older current data; delivery failure does not rewrite publication outcome. |
+| Servicing and cancellation | Exercise discovery, authoring, schema admission/execution, validation, publication and retirement, with control/completion intake and output pressure. Test restricted Host execution with independent worker progress, cancellation before Accepted and raced success. Measure entered-call/checkpoint delays and Host responsiveness. |
+| Asynchronous timing/memory policy | Demonstrate elapsed work beyond the former five-second limit does not alone fail capture, using controlled/simulated timing where appropriate. No additional Platform 2 MiB/16 MiB thresholds or cross-phase memory tracker remain. Allocation failures preserve previous data; qualify actual size/peak through existing instrumentation and larger inventories. |
+| Publication/readers/unload | Cold capture, explicit refresh, overlap rejection, requester departure, failed refresh, withdrawal and reload preserve their exact outcomes. Compare acquired historical bytes/descriptors across current replacement and producer unload. Capture publication is separate from recipient delivery. |
+| R2 master semantics | Worker-observed consumer cancellation before master admission starts no capture; cancellation after admission abandons delivery while master work continues. Provider/lifecycle cancellation remains sticky for the capture. Exercise existing cancellation notification, late results and provider-obligation retirement. |
+| Cleanup | Stop during every phase, including startup, long native work and retained schema/publication results. Prove accesses finish before release, native resources retire affinely, and serviced return/join and remaining pins gate unload. Do not claim elapsed time proves retirement. |
+| Migration | Remove superseded Host report orchestration/transfer paths and maintained legacy layouts. Rebuild version-1 producer, validator, consumer, generator and maintained data together; obsolete version-1 bytes are rejected rather than accepted through compatibility paths. |
+
+Both increments require affected portable checks on Windows/Linux and applicable
+current CI builds for shared contracts, including supported 32/64-bit configurations.
+Exercise one Host I/O/conditioning worker as well as normal supported placement.
+Windows native qualification is separate from portable replay; no new Linux display
+backend is implied. Run relevant existing endpoint/lifecycle/schema/input regressions
+where shared paths change. Choose focused checks first and do not repeat a passing
+matrix without a new change, failure or unresolved concern.
+
+Record the public-interface/subprocess tests actually used, which native machine/
+inventory was observed, and any unexercised failure or servicing boundary. Historical
+checkpoint figures below do not satisfy this checklist. Independent review is
+required before each scope's acceptance; no implementation or commit is authorised
+by this plan itself.
+
+## Historical checkpoint evidence
+
 The version-1 Platform report checkpoint is based on `fc3c95737d30d2abebedb712d50a0056e2f37854`. The focused review identified F1 in independent Host admission. **Placement and the Win32 Debug native deadline remain open.** The single-RGBA8 profile, 52-byte shared mode values and generic Host schema composition/baking on conditioning are agreed follow-up work. Prerequisite acceptance and Rendering 1A remain gated. [Coordinator review](platform_report_review.md) · [Staged design](pso_creation_stage1.md)
 
 **Follow-up handoff paused, 19 November 2026.** Independent Host communications

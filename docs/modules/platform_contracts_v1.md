@@ -184,8 +184,11 @@ or thread-affine native work on the binding worker.
 
 Use a standard-layout `SHostPumpV1` containing `u32 size`, `u32 version`, flags,
 and four function pointers. Independently query `morphic_module_service_provider_v1`
-for `modules::SServiceProviderV1`: size/version, flags, contract count and a borrowed
-immutable contract-descriptor array. The advertisement describes offered services;
+for `modules::SServiceProviderV1`. The current export supplies size, version,
+flags, contract count, declaration size and a borrowed immutable array. Each
+entry explicitly selects coordinator or registered-facility dispatch. See the
+[facility contract](host_facilities.md#declaration-and-startup).
+The advertisement describes offered services;
 the pump descriptor describes execution. The router consumes a Host provider record
 and has no dependency on pump callbacks. Version is 1; reserved bits are zero.
 All calls use `MV_STD_ABI_CALL`,

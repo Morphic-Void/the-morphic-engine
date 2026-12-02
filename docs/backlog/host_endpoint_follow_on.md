@@ -29,26 +29,65 @@ retains the detailed decisions for the deferred contracts below.
 
 ## Generic provider registration for input and reports
 
-**Deferred design and implementation.** Reduce Host knowledge of module-specific
+**Facility contract/messages/limits agreed 2 December; implementation open.** Reduce Host knowledge of module-specific
 resources and workflows. Platform should register its facilities through generic
 Host mechanisms; consumers should request or query those facilities without Host
 understanding HID pipe or Platform report semantics. Common endpoint traffic and
 direct connections provide communication, but do not implement that registry.
 
-Select a small registration/lifetime contract first: provider identity, the public
-identifier used by consumers, publication/withdrawal, supported queries and the
-ownership and retirement of exposed resources. Reuse exact endpoint identities,
-service routes, borrows and notifications where they already supply the required
-guarantees. Decide whether providers beyond the currently bound module pump are
-needed for the selected consumer; a general threaded provider adapter is not an
-automatic prerequisite.
+The [agreed facility contract](../modules/pso_creation_stage1.md#generic-facility-registration-and-publication-contract)
+selects a declared module/contract key, exact handling endpoint, installation-bound
+registration token, readiness-gated activation, existing routed requests, a single
+Host-retained current immutable asset with revision-checked atomic publication,
+opaque provider status and withdrawal preserving earlier readers. The
+[messages, ownership and simpler counter policy](../modules/pso_creation_stage1.md#generic-facility-messages-ownership-and-counter-policy)
+are also agreed: bounded owning publication requests, POD results, independent Host
+retention, asynchronous withdrawal and reserved-zero counters without exhaustion
+machinery. The [admission/failure policy](../modules/pso_creation_stage1.md#generic-facility-admission-limits-and-failure-handling)
+is also agreed: bounded registrations/mutations/acquisitions, reserved withdrawal,
+existing route/operation limits, original deadlines and quiescence-based retirement.
+Reuse endpoint identities, service routes,
+borrows and notifications where they already supply the required guarantees.
 
 Migrate input/HID and Platform reports as separate consumer increments. Preserve
 input's Platform-owned streams, readiness/generation rules and acquisition
 lifetimes. Preserve report backing/acquisition lifetime while reassessing which
 orchestration and processing belong to Platform. The
-[report handoff](../modules/platform_report.md) remains paused until explicitly
-resumed; completion of the communication refactor does not approve that proposal.
+[report handoff](../modules/platform_report.md) resumed focused design on 2 December:
+startup creation of a Platform report worker, its work split and direct request
+routing through Host without pump relay are agreed. The worker owns capture
+operations; Host retains immutable current data and independent reader acquisitions.
+The generic facility contract, messages and admission/failure policy are agreed;
+declaration/payload setup is also agreed, with worker-owned bootstrap through generic
+schema services. Independent validation/backing lifetime is also agreed on the
+report worker using the Framework validator and an acquired baked result.
+Platform restriction/cancellation servicing is agreed: background work continues
+during Host restriction, yields through the serviced budget, parks asynchronously
+and retires cancellation through actual quiescence. Consumer reads and refresh
+completion are also agreed: Host status/current reads return immutable acquired
+snapshots, and publication may bind an existing routed operation to secure an
+exact-revision consumer result with current commit. Publication/delivery outcomes
+are separate. Final report/status metadata is also agreed; no further unresolved
+Platform choice was identified at the initial pass. The
+[implementation handoff](../modules/platform_report.md#implementation-handoff-and-order-2-december-2026)
+and [acceptance checklist](../modules/platform_report_validation.md#revised-pipeline-acceptance-checklist-2-december-2026)
+are consolidated for coordinator review: generic Host facilities first, then separately
+authorised Platform integration. No implementation chat is authorised by this plan.
+Coordinator review now requests R1/R2 clarification of dispatch mode and explicit
+consumer cancellation. Both resolutions are now user-agreed and resolved on
+coordinator re-review, with no blocking handoff findings. Scope A is ready for
+implementation authorisation; B follows its acceptance. No work was dispatched.
+The user subsequently authorised the dedicated scope A implementing chat.
+"Implement generic Host facilities", `01a2370f-ee2d-74d3-97f0-defa9f0ce550`, is
+started using Astra at Extra-High in shared main. This does not authorise scope B
+or a commit/push; implementation acceptance remains separate.
+No mandatory capture deadline is agreed for asynchronous
+work; remove the five-second default and retain generic optional deadline support.
+Bespoke Platform memory budgets/cross-phase accounting are
+removed; 2 MiB per report and 16 MiB transient storage are qualification references,
+not additional failure thresholds. Existing generic limits and normal allocation
+failure handling remain. Completion of
+the communication refactor did not approve the earlier orchestration proposal.
 Acceptance should demonstrate publication, use, withdrawal, provider replacement
 and consumer abandonment without adding domain operations to Host.
 

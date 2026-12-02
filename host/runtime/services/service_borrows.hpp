@@ -44,6 +44,7 @@ public:
     void cancel(const services::SServiceBorrow borrow) noexcept;
     void cancel_request(SClientRecord& client, const services::CancelServiceRequest& request) noexcept;
     void retire_client(SClientRecord& client, const bool execution_quiescent) noexcept;
+    void close_route(const services::SServiceRoute route) noexcept;
     void stop_provider(SClientRecord& provider) noexcept;
     [[nodiscard]] bool output_ready(const SClientRecord& client) const noexcept;
     void retry_output(SClientRecord& client) noexcept;

@@ -516,7 +516,8 @@ struct SFixture
     }
     SServiceRoute open(tests::SCommonEndpointFixture& recipient, const SServiceContract contract) noexcept
     {
-        const SServiceContract contracts[]{ platform::windows::k_window_contract, k_input_contract };
+        const modules::SDeclaredService contracts[]{ { platform::windows::k_window_contract, modules::EServiceDispatch::coordinator },
+            { k_input_contract, modules::EServiceDispatch::coordinator } };
         host::SServiceProvider advertisement{ &provider, contracts, 2u };
         host::CRetainedReplies::CDispatch dispatch{ *recipient.pending_replies, 1u };
         TEST_EXPECT(tests, dispatch);

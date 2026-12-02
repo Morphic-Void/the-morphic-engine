@@ -39,7 +39,7 @@ struct SFixture
     tests::SCommonEndpointFixture replacement{ module_ids::executive, 2u };
     tests::SCommonEndpointFixture provider{ module_ids::rendering, 3u };
     host::CServiceRouter router;
-    SServiceContract contract{ 1u, 1u };
+    modules::SDeclaredService contract{ { 1u, 1u }, modules::EServiceDispatch::coordinator };
     host::SServiceProvider advertisement;
     SServiceRoute route;
 
@@ -271,7 +271,8 @@ void common_fifo_and_reply_accounting(TTestContext& ctx)
 void contract_identity(TTestContext& ctx)
 {
     SFixture f{ctx};
-    const SServiceContract contracts[]{ {1u, 1u}, {2u, 3u} };
+    const modules::SDeclaredService contracts[]{
+        { { 1u, 1u }, modules::EServiceDispatch::coordinator }, { { 2u, 3u }, modules::EServiceDispatch::coordinator } };
     f.advertisement.contracts = contracts;
     f.advertisement.contract_count = 2u;
     TEST_EXPECT(ctx, f.client.reserve_replies(1u));

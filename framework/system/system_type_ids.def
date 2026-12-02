@@ -65,4 +65,15 @@
     type_macro(begin_service_borrow_retirement) \
     type_macro(finish_service_borrow_retirement) \
     type_macro(bind_service_notification) \
-    type_macro(provider_operation_result)
+    type_macro(provider_operation_result) \
+    type_macro(facility_register_request) \
+    type_macro(facility_register_result) \
+    type_macro(facility_activated) \
+    type_macro(facility_publish_request) \
+    type_macro(facility_publish_result) \
+    type_macro(facility_status_request) \
+    type_macro(facility_status_result) \
+    type_macro(facility_withdraw_request) \
+    type_macro(facility_withdraw_result) \
+    type_macro(facility_read_request) \
+    type_macro(facility_read_result)

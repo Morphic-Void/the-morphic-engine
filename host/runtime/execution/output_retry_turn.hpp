@@ -15,7 +15,7 @@
 namespace host
 {
 
-enum class EOutputProducer : std::uint32_t { service, borrow, asset, schema, process, report, module, filesystem, bundle, count };
+enum class EOutputProducer : std::uint32_t { service, borrow, asset, schema, process, report, module, filesystem, bundle, facility, count };
 
 class COutputRetryTurn
 {

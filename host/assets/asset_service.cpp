@@ -89,6 +89,10 @@ void CAssetService::request_reference(const BundleReferenceRequest& request, con
 
 bool CAssetService::is_idle() const noexcept
 {
+    for (const SSnapshot& snapshot : m_snapshots)
+    {
+        if (snapshot.identity) return false;
+    }
     return m_operations.is_empty() && m_acquisitions.is_empty() && m_schemas.is_empty() &&
         m_report_deliveries.is_empty() && !m_capture.identity.capture_id && work_idle();
 }
@@ -122,6 +126,14 @@ bool CAssetService::work_idle() const noexcept
     return true;
 }
 
+std::int32_t CAssetService::reserve_acquisition() noexcept
+{
+    if (!m_next_acquisition) return -1;
+    const std::int32_t slot = m_acquisitions.emplace(CAssetAcquisitionId{ m_next_acquisition });
+    if (slot >= 0) ++m_next_acquisition;
+    return slot;
+}
+
 void CAssetService::request_acquire(const AssetAcquireRequest& request, const std::int32_t slot, SClientRecord& client) noexcept
 {
     AssetAcquireResult result;
@@ -152,7 +164,7 @@ void CAssetService::request_acquire(const AssetAcquireRequest& request, const st
         reply(client, slot, result);
         return;
     }
-    const std::int32_t record_slot = (m_next_acquisition != 0u) ? m_acquisitions.emplace() : -1;
+    const std::int32_t record_slot = reserve_acquisition();
     auto* const record = (record_slot >= 0) ? m_acquisitions.get_object(record_slot) : nullptr;
     if ((record == nullptr) || ((source->backing() != nullptr) &&
         !record->backing.acquire(*source->backing(), EAssetBackingRole::acquisition)))
@@ -162,11 +174,10 @@ void CAssetService::request_acquire(const AssetAcquireRequest& request, const st
         reply(client, slot, result);
         return;
     }
-    record->identity = CAssetAcquisitionId{ m_next_acquisition++ };
     record->client = &client;
     record->source = request.source;
     record->requires_quiescence = source->payload<SchemaOutputAsset>() != nullptr;
-    result.acquisition = record->identity;
+    result.acquisition = *m_acquisitions.key_at_slot(record_slot);
     result.view = request.view;
     result.views = bytes ? AssetAcquiredViews{ described.byte_view() } : AssetAcquiredViews{ described.bundle_view() };
     result.status = EAssetStatus::success;
@@ -183,23 +194,32 @@ void CAssetService::request_acquire(const AssetAcquireRequest& request, const st
     }
 }
 
-void CAssetService::request_release(const AssetReleaseRequest& request, const std::int32_t slot, SClientRecord& client) noexcept
+bool CAssetService::release_acquisition(const CAssetAcquisitionId id, SClientRecord& client) noexcept
 {
-    AssetReleaseResult result{ request.acquisition, EAssetStatus::invalid_request };
-    if (request.acquisition && release_schema(request.acquisition, client)) result.status = EAssetStatus::success;
-    if (request.acquisition)
+    if (!id) return false;
+    const std::int32_t index = m_acquisitions.find_slot(id);
+    if (index >= 0)
     {
-        for (std::int32_t index = m_acquisitions.first_live(); index >= 0; index = m_acquisitions.next_live(index))
+        const SAcquisition& record = *m_acquisitions.get_object(index);
+        if (record.client != &client) return false;
+        return m_acquisitions.erase(index);
+    }
+    for (SSnapshot& snapshot : m_snapshots)
+    {
+        if ((snapshot.reader == &client) && (snapshot.identity == id) &&
+            (snapshot.reply_ordinal <= client.pending_replies->published()))
         {
-            const auto& record = *m_acquisitions.get_object(index);
-            if ((record.identity == request.acquisition) && (record.client == &client))
-            {
-                (void)m_acquisitions.erase(index);
-                result.status = EAssetStatus::success;
-                break;
-            }
+            snapshot = {};
+            return true;
         }
     }
+    return release_schema(id, client);
+}
+
+void CAssetService::request_release(const AssetReleaseRequest& request, const std::int32_t slot, SClientRecord& client) noexcept
+{
+    const EAssetStatus status = release_acquisition(request.acquisition, client) ? EAssetStatus::success : EAssetStatus::invalid_request;
+    const AssetReleaseResult result{ request.acquisition, status };
     if (!client.reply(threading::make_pod_message(slot, result)))
     {
         m_failed = true;
@@ -211,11 +231,24 @@ void CAssetService::release_client_acquisitions(SClientRecord& client) noexcept
 {
     const auto state = client.query_state();
     if ((state != threading::EThreadRunState::Exited) && (state != threading::EThreadRunState::Failed) &&
-        (state != threading::EThreadRunState::Empty)) return;
+        (state != threading::EThreadRunState::Empty))
+    {
+        return;
+    }
     if ((client.batch_client() != nullptr) &&
         ((client.batch_client()->outstanding() != 0u) || (client.batch_client()->return_publishers() != 0u)))
     {
         return;
+    }
+    if (client.execution_quiescent())
+    {
+        for (SSnapshot& snapshot : m_snapshots)
+        {
+            if (snapshot.reader == &client)
+            {
+                snapshot = {};
+            }
+        }
     }
     for (std::int32_t slot = m_acquisitions.first_live(); slot >= 0;)
     {
@@ -248,6 +281,10 @@ void CAssetService::release_client_acquisitions(SClientRecord& client) noexcept
 
 bool CAssetService::client_idle(const SClientRecord& client) const noexcept
 {
+    for (const SSnapshot& snapshot : m_snapshots)
+    {
+        if (snapshot.reader == &client) return false;
+    }
     for (const auto& process : m_processes)
     {
         if (process.client == &client) return false;
@@ -547,6 +584,7 @@ void CAssetService::deallocate() noexcept
     m_pending_io = {};
     m_pending_conditioning = {};
     m_schemas.deallocate();
+    for (SSnapshot& snapshot : m_snapshots) snapshot = {};
     m_acquisitions.deallocate();
     m_report_deliveries.deallocate();
     m_report_backings.deallocate();

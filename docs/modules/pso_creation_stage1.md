@@ -27,7 +27,13 @@ On 19 November 2026 this chat's continuing scope became Platform features;
 Rendering/Vulkan work is deferred to a later coordinator-created design chat.
 The user [paused the revised Platform report handoff](#platform-report-handoff-paused-for-host-communications-review)
 for independent Host communications work. That refactor is complete in `ca8770d`
-and `84506a7`; this handoff remains paused until explicitly resumed and re-evaluated.
+and `84506a7`. On 2 December the user resumed focused worker/handoff design against
+the newer infrastructure. The revised Platform/facility contract is now agreed,
+including metadata; implementation-handoff reconciliation, review and acceptance
+remain open. Coordinator review subsequently requested the R1/R2 public-contract
+clarifications recorded in the handoff. Both are now user-agreed and resolved on
+coordinator re-review; scope A has been authorised and dispatched to its dedicated
+chat as recorded below.
 Remaining generic provider/report boundary work is in the
 [Host backlog](../backlog/host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
 
@@ -1282,11 +1288,11 @@ under the agreed admission rule. There is no queued retry or periodic re-audit.
 | Raw CCD path / mode arrays | 8,192 paths and 16,384 mode records per snapshot, checked before allocation. |
 | Mode-list records | 4,096 per DXGI output/format or GDI source list; 32,768 aggregate rows in the candidate, before deduplication. |
 | Cumulative native query/enumeration calls | 65,536 across the entire capture, including failed calls, compatibility attempts, retries and final checks. |
-| Peak capture-owned storage | 64 MiB, including native buffers, translated observations, schema staging/output and scratch; the existing schema-operation sublimits also apply. |
-| Complete published report | 16 MiB, including its document and payloads. |
-| Capture deadline | 5 seconds of eligible awake time from capture admission through publication/handoff, shared by all phases, retries and backpressure. |
+| Platform memory reference figures | 16 MiB transient storage and 2 MiB complete report are qualification/reference figures, not additional failure thresholds; see the [revised memory policy](#platform-capture-memory-limits). |
+| Capture deadline | No mandatory deadline, agreed 2 December for asynchronous service-thread capture; see [timing policy](#platform-capture-timing-policy). |
 
-These ceilings are independent and the first reached governs. They are defensive
+The enforced count/retry/service ceilings are independent and the first reached
+governs; the memory reference figures above are not enforced ceilings. These are defensive
 first-pass defaults, not guaranteed operating-system maxima, expected report size
 or permanent limits of the schema system. Previously published/acquired reports
 are protected separately and cannot be evicted to force a new capture to fit.
@@ -3171,6 +3177,11 @@ native placement/deadline qualification and Rendering remain follow-up work.
 
 ### Platform report handoff paused for Host communications review
 
+2 December status: the user has returned, the current infrastructure has been
+reviewed, and focused worker/handoff design has resumed. The worker agreement below
+updates the execution-placement decision. The earlier Host-orchestration proposal
+remains unsettled; this resumption does not authorise its implementation.
+
 21 November status: the common Host endpoint and direct POD refactors are complete
 in `ca8770d` and `84506a7`. This does not resume or approve the report proposal.
 The dated pause below retains its original rationale; the
@@ -3223,6 +3234,610 @@ The user-confirmed green CI for `0dad3b9` remains the completed CI correction
 checkpoint; it does not qualify the proposed handoff. No implementation, new chat,
 commit or push is authorised by this pause record. Rendering/Vulkan remains with
 the deferred coordinator-owned handoff recorded in the overarching stage plan.
+
+### Platform report worker startup and execution division
+
+Agreed 2 December 2026, after reviewing the common execution facade, child service
+requests and Host worker infrastructure. This selects report execution placement;
+the revised handoff and its implementation remain to be settled separately.
+
+- Platform requests its report worker during module startup through the common
+  asynchronous child-creation mechanism. Both successful creation and worker
+  initialisation/readiness are required before Platform advertises ready. Worker
+  creation or initialisation failure fails Platform startup; retire partial state
+  through the normal lifecycle rather than continuing without this dependency.
+- The worker establishes its own execution/communication context and then parks
+  until capture work arrives. It remains for the Platform installation's lifetime,
+  parks between captures and retires during unload. Host owns its serviced dispatch
+  and wait loop; Platform does not implement a polling or sleeping thread loop.
+- Place eligible native discovery and its query-session resources, canonicalisation,
+  compact-list construction, authored-document creation and report-side validation
+  on the worker. Generic schema composition/baking and heavy schema reclamation
+  remain services performed by Host conditioning, available through the worker's
+  own authenticated endpoint. Preserve the agreed compact report layout and query
+  filter; this placement does not expand the information captured.
+- Host owner-thread responsibilities are bounded generic admission/routing,
+  lifecycle and acquisition/backing bookkeeping, and final lifecycle/deadline and
+  publication checks. The checkpoint's owner-thread copy/adopt and substantive
+  validation are implementation choices to reassess for offloading. Independent
+  report-semantic validation remains required; its exact placement, backing and
+  lifetime contract are still open.
+- No current Windows report query has an identified requirement to execute on the
+  main application/Host thread. This is the current API assessment, not completed
+  native qualification. Start without a pump-side query RPC; introduce one only
+  for demonstrated affinity. Native window/message handling stays on its owner
+  thread, which must not synchronously wait for the DXGI capture worker. Preserve
+  capture limits, original deadlines and stop/quiescence obligations across the
+  execution and schema-service boundaries.
+
+The request/ownership division below is now agreed. Do not infer that worker
+creation redirects the current Host report provider: the checkpoint still binds
+capture and advertised service routes to the module coordinator. Ordinary endpoint
+communication exists, while the generic registration/publication contract remains
+to be settled.
+
+### Platform report request routing and result ownership
+
+Agreed 2 December 2026; implementation remains separate from this design record.
+
+- Consumers request through Host. Current reads acquire the Host-retained published
+  snapshot. Update requests route to the report worker without pump-side relay.
+- The worker owns accepted capture operations: admission, native discovery,
+  construction, generic schema-service requests, cancellation and completion. Its
+  own authenticated endpoint owns the corresponding correlations and acquisitions.
+- Host owns the published immutable result and secures current retention before
+  the worker releases its temporary acquisition. Reader acquisitions are independent
+  of the worker and producer installation's lifetime. No POD forwarding of a token
+  transfers its acquisition authority to another endpoint.
+- The pump owns worker lifecycle: startup creation, readiness/failure observation
+  and shutdown coordination. It does not relay capture payloads or share mutable
+  capture state. No normal pump/worker report-processing protocol is required by
+  this division; any future native affinity requirement remains a separate case.
+- Preserve one active whole-report capture, decline overlapping updates and preserve
+  the previous publication after a failed refresh. Requester departure does not
+  abandon an accepted master-report refresh.
+- Shutdown closes admission, cancels outstanding work and uses the asynchronous
+  lifecycle to establish actual quiescence. Existing reader acquisitions remain
+  valid independently; cancellation or a timeout alone does not retire live state.
+
+The generic facility contract and concrete messages/ownership rules below are now
+agreed, including admission/failure policy. The remaining Platform handoff details
+are still open.
+
+### Generic facility registration and publication contract
+
+Agreed 2 December 2026; not yet implemented. This is the generic boundary for
+routing requests to the report worker and retaining current report data in Host.
+
+- A registered facility has a request endpoint and an optional Host-retained
+  current immutable asset. The public key combines provider module and Framework
+  service-contract identifier; check the contract version explicitly. The worker
+  registers itself through its authenticated endpoint. Host verifies that the
+  contract is declared by its module and returns an opaque registration token bound
+  to the exact module installation and endpoint.
+- Allow one registration per facility initially. Reject duplicates; replacement
+  requires withdrawal and fresh registration. Routes remain bound to their exact
+  provider and never silently redirect to a successor. Registration may occur during
+  startup, but public availability requires both worker and module readiness.
+  Generic activation notification lets Platform initiate its first capture without
+  a report-specific Host startup operation.
+- An absent/withdrawn facility is unavailable; an active facility without current
+  data is not ready for a current read. Consumers reuse existing routed-service
+  machinery and endpoint-scoped correlations, bounded admission and delivery
+  retirement. Host authenticates/routes and protects response obligations; the
+  provider interprets operations and decides semantic admission, including Platform's
+  update-in-progress outcome. Generic current-data acquisition need not wake it.
+- Publication supplies the registration token, an immutable Host asset acquisition
+  owned by the publishing endpoint and the expected current publication revision.
+  Host verifies authority, registration lifetime, asset suitability and revision,
+  secures retention and atomically replaces current. Success returns a new revision;
+  failure leaves prior current data intact. The worker retains its acquisition until
+  the outcome establishes whether Host secured current retention.
+- Readers receive independent acquisitions. Replacing current releases old current
+  retention without invalidating readers. Generic publication neither copies report
+  bytes nor interprets native report facts; required independent report-semantic
+  validation must finish before publication.
+- A small bounded provider-defined status record may accompany publication or be
+  updated separately. Host stores and returns it without interpreting report fields.
+  Failed refreshes can record diagnostics/history without replacing current data.
+- Withdrawal or provider shutdown closes new requests/current acquisitions, removes
+  discoverability and releases current retention. Existing acquisitions survive.
+  Outstanding operations settle through cancellation/quiescence. Late publication
+  using retired tokens is rejected, including after provider replacement.
+- Initially provide one current slot per facility, explicit reads, no publication
+  subscriptions and no automatic provider fallback. This agreement does not select
+  an Input/HID migration or authorise a generic registry implementation chat.
+
+The concrete messages and ownership rules below are now agreed. Subsequent sections
+record the agreed restriction/deadline, memory policy, declaration/payload,
+validation, consumer completion and metadata contracts. Lifecycle/acceptance
+reconciliation and review remain implementation-handoff work.
+
+### Generic facility messages, ownership and counter policy
+
+Agreed 2 December 2026, including the subsequent simpler counter policy. These are
+design agreements, not implemented interfaces or an implementation authorisation.
+New contracts use version 1 and reject unsupported versions explicitly.
+
+Every request has an endpoint-scoped request ID echoed in its result and uses the
+existing correlated reply machinery. Module and handling endpoint come from
+authenticated submission metadata; requests do not supply an endpoint to impersonate
+or redirect. The message fields beyond request ID are:
+
+| Request | Fields | Result |
+| --- | --- | --- |
+| `FacilityRegisterRequest` | Service contract identifier/version; current-data kind or `none`; initial provider status | Status; registration token |
+| `FacilityPublishRequest` | Registration; expected publication revision; source acquisition; optional original eligible-time deadline anchor; provider status; optional routed completion operation | Status; registration; resulting/current publication revision; completion disposition |
+| `FacilityStatusRequest` | Registration; expected publication revision; provider status | Status; registration; current publication revision |
+| `FacilityWithdrawRequest` | Registration | Status; registration |
+
+Provider status is a fixed record with a byte count and up to 20 opaque bytes;
+unused bytes are zero. Its meaning belongs to the service-contract version. The
+current-data kind names a generic supported immutable asset representation. Host
+checks that representation without understanding Platform report fields.
+Registration, status and withdrawal requests use the existing POD lane. Publication
+uses an owning bounded request record because its deadline anchor and metadata
+exceed the POD payload limit; it carries an acquisition identity, not report bytes
+or a borrowed pointer to worker storage. Results are POD.
+
+Registration ownership and activation:
+
+- Host owns the registration record; the worker holds its control token. Successful
+  registration establishes that record, not public activation. Worker and module
+  readiness still gate activation.
+- `FacilityActivated { registration }` notifies the worker of activation. The worker
+  obtains registration success, finishes startup and declares ready before awaiting
+  activation; waiting for activation before readiness would create a cycle.
+- Duplicate registration returns `occupied`; an unsupported declaration returns
+  `unsupported`. Neither modifies an existing registration.
+
+Publication and status ownership:
+
+- Publication does not consume the worker's source acquisition. Host authenticates
+  registration/acquisition, protects the source, checks the original deadline and
+  expected revision, and requires immutable backing. It establishes its own current
+  retention and atomically replaces current data and provider status.
+- Success advances publication revision. Rejection preserves both previous data
+  and status. The worker releases its temporary acquisition after the terminal
+  outcome. Asset disposal remains separate from acquisition release; Host current
+  retention must support later readers independently of the producer's source handle.
+- Revision mismatch returns `revision_conflict` with the actual revision. Status-only
+  updates check the same publication revision but do not advance it. Initially the
+  worker serialises publication/status mutations until each result arrives, without
+  assuming ordering between owning and POD lanes.
+
+Withdrawal and transport ownership:
+
+- Valid withdrawal closes admission and removes public availability immediately.
+  Its result waits until registration-bound requests and provider obligations have
+  settled. The worker continues cancellation/retirement progress in the meantime.
+- Successful withdrawal releases current retention and retires the registration.
+  Independent readers do not delay it. This does not prove retirement of the worker
+  execution or its other service obligations. Provider shutdown performs the same
+  withdrawal automatically.
+- Transport acceptance and semantic success are distinct. Reserve terminal-result
+  capacity before committing mutations. Do not resubmit accepted requests merely
+  because replies are delayed. Endpoint loss uses lifecycle cleanup; uncertain
+  publication follows existing transport-failure rules.
+
+Counter policy, superseding the earlier proposed exhaustion rule:
+
+- Registration tokens and publication revisions use 64-bit values. Zero is invalid
+  for registrations and means nothing published yet for revisions. Skip zero when
+  incrementing; do not add an exhaustion state or recovery protocol.
+- Assume references capable of colliding have retired before a complete 64-bit
+  cycle. The counter alone does not prove retirement; this is an operating assumption.
+  Do not require these tokens to be never reused over the entire Host lifetime or
+  fail solely because of wrap.
+- Exact active-registration lookup and endpoint/installation binding establish
+  validity. Publication conflict checks compare equality, not numerical ordering.
+- A lowest-still-valid counter may support existing retirement bookkeeping or cheap
+  obsolete-range rejection, but is not required solely for this facility mechanism.
+  Holes from out-of-order retirement mean such a watermark does not prove that every
+  higher value remains valid. Exact lookup remains authoritative.
+- This agreement does not redesign counters in unrelated existing services.
+
+Admission limits and failure handling below are now agreed, as are the subsequent
+capture servicing, memory, payload, validation and consumer contracts. Integration
+and acceptance must apply those final agreements rather than earlier proposals.
+
+### Generic facility admission limits and failure handling
+
+Agreed 2 December 2026; not yet implemented.
+
+| Resource | Initial limit |
+| --- | --- |
+| Registrations, including those retiring | 64 across Host; at most 16 per module, matching the existing declaration limit |
+| Registrations per facility key | One |
+| Current publications | One per registration |
+| Publication/status mutations | One outstanding per registration, including retained result delivery |
+| Withdrawal | One retained operation per registration, using reserved registration state |
+| Consumer acquisitions of facility snapshots | 256 across Host, including acquisitions surviving replacement or withdrawal |
+| Published asset size | Existing 16 MiB generic ceiling; no additional Platform-specific report-size rejection |
+| Routed requests | Existing 64-route and 256-operation Host limits |
+
+Worker source acquisitions remain governed by existing asset/schema services.
+Multiple acquisitions of the same backing retain references rather than copying
+bytes. Reserve operation/result capacity and required retention before committing;
+a current read reserves its acquisition before exposing a view. Capacity exhaustion
+returns `busy`, allocation failure returns `allocation_failed`, and neither changes
+registration, current data or status. Before transport acceptance the sender keeps
+the request and can retry when capacity is available; after acceptance it waits for
+the terminal result.
+
+Withdrawal remains possible while ordinary mutation capacity is occupied. Its state
+is reserved in the registration record; closure needs no new publication slot.
+Output pressure retains its result there while lifecycle/cancellation progress
+continues. Platform still admits one whole-report capture and declines overlaps as
+`update_in_progress` rather than queueing them.
+
+- Malformed requests, unsupported contracts, duplicate registrations, stale tokens,
+  foreign acquisitions, unsuitable assets and revision conflicts return explicit
+  ordinary errors. They neither fail the module nor alter prior publication.
+- Capture/processing failure preserves current data. Platform records original
+  stage/reason/native error through opaque status; Host does not interpret or
+  manufacture report diagnostics.
+- Publication checks an optional eligible-time anchor when supplied; retries do not
+  restart it and expiry rejects publication. The mandatory five-second Platform
+  default recorded in the original agreement was removed on 2 December; see the
+  timing policy below.
+- Requester departure settles its response obligation through existing lifecycle
+  handling; an accepted master-report refresh continues.
+- Provider departure closes availability immediately, rejects later publication,
+  cancels registration-bound work and retires after actual quiescence. Existing
+  reader acquisitions remain valid.
+- Worker creation, initialisation or registration failure prevents Platform startup
+  completing. Unexpected worker failure after startup withdraws the facility and
+  follows the existing module-failure policy.
+- Saturation alone is nonfatal. Loss of an accepted obligation or uncertain
+  transport publication follows existing runtime-failure policy. A timeout can stop
+  publication and produce diagnostics but never proves storage/execution retirement.
+
+Platform declaration setup and the authored payload below are now agreed.
+Independent validation/backing lifetime, capture servicing and memory policy below
+are also agreed; implementation-handoff reconciliation and review remain.
+
+### Platform declaration setup and authored payload
+
+Agreed 2 December 2026; not yet implemented. The Platform worker owns declaration
+setup once per installation and supplies a declarations-free values document per
+capture. Host performs generic schema composition/baking, not Platform bootstrap.
+
+- Keep one canonical Framework report declaration source, revised to the agreed
+  compact layout. Use it for generated C++ layouts, validation fixtures and runtime
+  declarations. The current source already contains only `types`. Apply the agreed
+  pre-release version-1 policy and rebuild affected consumers/maintained data during
+  implementation.
+- During startup the worker parses declarations into an owned `CLiveDocument` and
+  submits `SchemaProcessRequest` with `existing` assembly and `schema_document`
+  output. Host conditioning returns a reusable retained declaration asset. Keep
+  its asset identity live across captures; release the result acquisition after
+  finishing descriptor reads. Local type state required by authoring remains
+  independently worker-owned, with no aliases into the transferred document.
+- Successful declaration setup and facility registration precede worker readiness.
+  Activation follows readiness and starts the initial capture. Setup failure
+  prevents Platform startup completing. Host does not bootstrap report declarations.
+- Each capture authors an owned `CLiveDocument` with `instances` containing the
+  single `PlatformReportHeader` instance named `report`, and `data` containing
+  adapters, sources, displays, paths, catalogues, shared mode values, native
+  identities, identity bytes and query outcomes.
+- Use the agreed 52-byte mode-value layout and identical-complete-list sharing,
+  preserving distinct provenance records. Text is authored as logical text; spans
+  use logical collection/range values and explicit absent/present-empty forms.
+  Referenced complete target collections belong to this payload. Do not embed
+  native pointers, temporary string IDs or external collection dependencies.
+
+For each capture the worker submits this explicit generic schema plan:
+
+| Field | Value |
+| --- | --- |
+| Assembly | `compose_roles` |
+| Output | `runtime_data_block` |
+| Input 0 | Retained declaration asset |
+| Input 1 | Owned capture document |
+| Role selectors | `types_source = 0`, `instances_source = 1`, `data_source = 1` |
+
+Transfer through the worker's owning transport with the original capture deadline
+and agreed limits. After transport acceptance Host owns document processing and
+retirement; the worker retains operation state, without document aliases. Generic
+schema Accepted/result/cancellation rules continue to apply. The result is
+self-contained. After required independent report validation the worker publishes
+its acquired result through the facility contract.
+
+Keep the declaration asset live until outstanding schema uses have settled, then
+dispose it during worker shutdown. Published reports/readers do not depend on that
+asset's lifetime. Independent semantic validation placement/lifetime below is agreed.
+
+### Platform independent semantic validation placement and lifetime
+
+Agreed 2 December 2026; not yet implemented. Run a separate semantic-validation
+stage on the Platform report worker using the reusable Framework validator.
+Independence comes from checking the returned self-contained baked report against
+the Framework contract and expected capture identity. The validator does not
+consult native staging structures or trust the author's conclusions; it may run
+on the same worker as authoring.
+
+- After schema processing succeeds, check the descriptor and attach a non-owning
+  `CBakedDataBlock` to its complete byte range. Hold the result acquisition throughout
+  validation. No additional full report copy is required.
+- Adapt the Framework validator to the compact layout: expected types/version,
+  installation/capture identity, collection relationships, references, query
+  provenance, known-field justification, native qualifiers, effective limits and
+  permitted complete-mode-list sharing. Check final text/span representations,
+  rather than only the authored document.
+- Initially validate synchronously on the worker, with bounded traversals/work,
+  normal allocation-failure handling and appropriate loop-boundary checks. Use
+  existing instrumentation for qualification measurements, without a bespoke
+  cross-phase Platform memory budget. Attachments, views and scratch are worker-local; retain the
+  acquisition until every dependent read ends.
+- Successful validation is associated with that exact asset/acquisition and capture.
+  Clear validation views/scratch, then return through normal serviced dispatch before
+  publication so lifecycle controls can progress. Retain the acquisition until the
+  publication outcome. A replaced/modified candidate requires validation again.
+- Failure prevents publication, preserves prior current data and records copied
+  diagnostics through provider status/logging. End reads before releasing acquisition
+  and disposing the candidate. Cancellation prevents further publication; safe
+  retirement still depends on actual access completion.
+- Semantic validation is a Platform provider obligation. Host enforces generic
+  authority, retention, revision and lifecycle/publication checks; it does not invoke
+  a report-specific validator or module callback. Published reports/readers have no
+  ongoing validator-state dependency.
+
+The validation proposal carried forward the original capture deadline. The user
+subsequently removed that mandatory deadline for asynchronous service-thread work
+as recorded below. Restriction handling and cancellation/service cadence are also
+agreed below. The subsequent memory agreement removes bespoke cross-phase accounting.
+
+### Platform capture timing policy
+
+Agreed 2 December 2026: report capture has no mandatory completion deadline. Remove
+the earlier five-second Platform capture/publication default. Duration remains
+available for measurement and diagnostics, with cancellation/shutdown servicing
+the primary timing requirement. Preserve native count checks, finite retries and
+existing generic work/resource limits.
+
+Platform normally supplies no deadline to schema processing or facility publication;
+the all-zero anchor denotes absence. Generic optional deadline mechanisms remain
+available. When an anchor is supplied, carry the same origin through queueing,
+retries, processing and publication rather than restarting it. This selects no new
+public caller-timeout API and does not alter the existing runtime shutdown policy.
+
+Restriction handling, cooperative worker progress and cancellation/shutdown details
+below are also agreed. No mandatory deadline does not authorise blocking serviced
+execution or treating cancellation as quiescence.
+
+### Platform restriction handling and cancellation servicing
+
+Agreed 2 December 2026; not yet implemented. Host restriction describes constrained
+Host execution. Ordinary worker discovery, authoring and validation may continue
+during it. Use the worker's own authenticated context; submit Host services
+asynchronously and park when they cannot progress. Do not invoke Host maintenance
+or enter a restriction scope merely because capture work is running. Remove the
+checkpoint's restriction-based gating of ordinary native discovery.
+
+Use the serviced execution system's supplied invocation budget. Discovery yields
+between native calls; construction/validation yield between bounded batches. Return
+to dispatch when the budget is spent so lifecycle, cancellation and completions
+can progress. Keep synchronous helpers where they fit that cadence; longer owned
+loops need incremental progress. Mark work runnable only when it can progress;
+reply/capacity waits use existing wakes and parking. Keep message servicing active
+throughout capture, declining overlaps without suspending lifecycle/completion intake.
+
+Cancellation is sticky for the capture. Once observed, start no further discovery,
+authoring or publication and enter cleanup. If schema admission is pending, remember
+cancellation and send `SchemaProcessCancel` after `Accepted`; keep receiving its
+terminal outcome. If success raced cancellation, release/dispose the result safely
+rather than publishing. Requester departure retires its delivery obligation while
+an accepted master refresh continues.
+
+Withdrawal closes public admission/availability. The worker cancels outstanding
+work, ends validator reads, releases native resources on its own thread and settles
+schema/publication obligations before reporting cleanup complete. Host's existing
+affine destruction, join and endpoint retirement establish quiescence. Earlier
+reader acquisitions remain independent.
+
+The invocation budget cannot pre-empt an entered native call or synchronous schema
+phase. Cancellation takes effect at a supported return/checkpoint. Qualification
+must measure these delays and exercise startup and every capture phase, output
+pressure and the one-Host-worker configuration. Excessive delays in owned loops
+require smaller batches. Native-call delays follow existing runtime shutdown policy;
+elapsed time never permits freeing live resources.
+
+### Platform capture memory limits
+
+Revised agreement, 2 December 2026, after checking retained reports and discussing
+whether additional memory failures would be useful. Remove the bespoke Platform
+transient-memory budget and cross-phase accounting. Treat 2 MiB for a complete
+report and 16 MiB transient storage as reference/qualification figures, not
+additional Platform failure thresholds. This supersedes their briefly agreed
+use as hard limits and the older Platform-specific 16 MiB/64 MiB allowances.
+
+Keep native count validation, checked allocation arithmetic, finite retries and
+existing generic schema-service/facility limits. Allocation failure preserves the
+previous report and records its failed stage normally. Measure report size and
+peak memory during qualification using existing instrumentation; introduce no
+permanent Platform tracking mechanism for these reference figures. Reconsider a
+targeted budget only if measurements demonstrate a problem and a useful response.
+
+The retained corrected native sample is 148,912 bytes (145.42 KiB), covering three
+displays and 1,580 mode rows. Its Platform staged peak is 6,996,120 bytes (6.67 MiB)
+and Host import peak is 529,936 bytes (0.51 MiB). These are separate peaks, not a
+measured simultaneous total. The [validation record](platform_report_validation.md)
+and retained F1-native artifacts supply this evidence; this is not a fresh capture
+or a measurement of the proposed compact pipeline. Cross-phase memory-budget
+accounting is no longer an open design requirement.
+
+### Facility consumer reads and refresh completion
+
+Agreed 2 December 2026; not yet implemented. Provide a generic Host read operation
+and an optional snapshot result for existing routed requests. Keep report-specific
+interpretation in the Platform public helper and Framework contract.
+
+`FacilityReadRequest` contains request ID, an existing service route bound to the
+exact facility registration, and mode `status_only` or `current_data`. Host handles
+it without waking the worker. Status-only returns availability, publication revision
+and copied provider status. Current-data success grants a new consumer acquisition
+and an immutable snapshot-descriptor pointer. An active facility without data
+returns `not_ready`, an absent provider `unavailable`, and a retired route `stale`.
+Unsuccessful reads grant no acquisition.
+
+The descriptor contains size/version, data kind, provider installation, publication
+revision, provider status and complete byte view. The acquisition protects both
+descriptor and report backing until release, using the existing acquired-descriptor
+pattern and POD-sized reply envelopes. It describes the Host observation at read
+processing; later status changes/publications never mutate it.
+
+Refresh uses the existing routed request with a generic snapshot-on-success flag;
+Platform interprets the opcode. Before dispatch, Host reserves the terminal response
+and potential consumer acquisition, returning `busy` if capacity is unavailable.
+Normal failure completion releases that reservation, including a Platform overlap
+rejection.
+
+Extend `FacilityPublishRequest` with an optional existing routed-operation reference,
+not a caller-supplied recipient. Host verifies that it belongs to this registration/
+provider and requested a snapshot. For a live requester, Host secures the reserved
+acquisition against the candidate, commits current publication and retains a success
+reply identifying that exact revision. Publication and securing the pending result
+occur together; output pressure may delay actual delivery. The normal routed reply
+carries acquisition and snapshot-descriptor pointer. Startup captures omit this
+completion reference. The publication result reports completion disposition
+separately from publication success.
+
+A later refresh may replace current while an earlier pending result retains its
+original backing. Capture/validation/publication failure completes the request with
+an error and no acquisition; previous current remains available by explicit read.
+Requester departure retires the consumer delivery/acquisition reservation while
+accepted master refresh continues. Publication is independent of that delivery
+outcome; retain the routed operation until provider completion settles its obligation.
+Definite non-delivery safely retires reserved acquisition; potentially exposed
+results follow existing quiescence rules. Provider withdrawal closes new reads and
+requests without invalidating acquisitions already granted.
+
+### Platform report and provider-status metadata
+
+Agreed 2 December 2026; not yet implemented. The baked report describes observations,
+provider status describes refresh activity, and the Host descriptor identifies the
+publication.
+
+Retain report kind, schema version, backend, query profile, visibility scope,
+Platform installation and capture ID. Define `capture_begin_ns`/`capture_end_ns` as
+the native observation interval, including capture retries. Schema, validation and
+publication timings remain diagnostic measurements. Retain actual attempts/calls
+and query provenance. Rename header `limits` to `native_limits`, containing the
+operative native count/retry limits; remove its obsolete `owned_bytes`,
+`report_bytes` and `eligible_duration_ns` fields. Keep `schema_limits` as the actual
+generic limits supplied to schema processing. The 2 MiB/16 MiB reference figures
+belong in qualification documentation. Optional deadlines remain operation metadata;
+publication revision, registration and acquisition identities belong to Host metadata.
+
+Provider status defines exactly 20 bytes:
+
+| Field | Bytes |
+| --- | --- |
+| Last completed capture ID | 8 |
+| Native error code | 4 |
+| Last update outcome | 1 |
+| Failure stage | 1 |
+| Failure reason | 1 |
+| Error domain | 1 |
+| Flags: bit 0 is update in progress | 1 |
+| Reserved, zero | 3 |
+
+Framework helpers encode/decode the defined bytes without transmitting C++ padding.
+Reuse Framework failure enums. Outcomes are `none`, `succeeded`, `failed` and
+`cancelled`; zero capture ID means no completed capture. IDs remain scoped to the
+Platform installation. On capture admission set update-in-progress while preserving
+previous completed outcome/diagnostics. Successful publication atomically clears
+the flag, records this ID and `succeeded`, and clears failure fields. Failure or
+cancellation clears the flag and records its ID/outcome/details through status,
+preserving current bytes. Rejection before capture admission leaves completed
+history unchanged.
+
+A current-data result may contain an older successful report with status for a
+newer failed refresh; their capture IDs expose that relationship. Log detailed
+schema paths, rejected fields and phase timings under installation/capture ID.
+If withdrawal already closed status updates, cancellation cleanup does not wait
+to publish final status. Consumer delivery failure does not turn a published
+capture into a failed refresh.
+
+The Host descriptor retains size/version, data kind, provider installation,
+publication revision, copied provider status and complete byte view, frozen for
+its acquisition lifetime. Apply the pre-release version-1 policy with coordinated
+producer, generated layout, validator, consumer and maintained-data rebuilds; the
+version marker alone does not admit obsolete layouts.
+
+### Remaining focused Platform handoff decisions
+
+Reconciled 2 December 2026 after metadata acceptance. The generic facility contract,
+messages/admission/ownership, worker startup, declarations, compact payload,
+validation/lifetimes, timing/cancellation, memory policy, consumer completion and
+metadata are agreed. The initial pass identified no remaining choice; coordinator
+review subsequently found two public-contract gaps: declared facility/coordinator
+dispatch mode and explicit consumer cancellation versus admitted master work.
+The [accepted resolutions](platform_report.md#coordinator-findings-and-accepted-resolutions-2-december-2026)
+are now user-agreed: explicit declared dispatch mode and delivery-only consumer
+cancellation after master admission. Coordinator re-review resolved both with no
+blocking handoff findings.
+
+Implementation may choose private helpers/state representation, checked message
+packing, enum assignments, container/allocator details and measured batch sizes
+within these contracts. Bring back a discovered need to change public behaviour,
+ownership, admission or lifecycle guarantees; do not silently invent a substitute.
+
+On 2 December the user authorised lifecycle/acceptance consolidation, implementation
+scope definition and coordinator review. The
+[implementation scopes and lifecycle checklist](platform_report.md#implementation-handoff-and-order-2-december-2026)
+now select generic Host facilities first, followed by separately authorised Platform
+integration. The [acceptance checklist](platform_report_validation.md#revised-pipeline-acceptance-checklist-2-december-2026)
+covers identity, pressure, exact completion, cancellation at each phase, reader
+survival, larger inventories, native service delays and one Host worker. These are
+reviewable handoff requirements, not completed runtime evidence.
+
+Coordinator review, 2 December, requested changes R1 [P1] and R2 [P2] in the
+[review record](platform_report_review.md#revised-platform-design-and-implementation-handoff-review-2-december-2026).
+The user accepted both resolutions and coordinator re-review cleared the design/
+handoff, with A implementation/acceptance before B authorisation. A focused Host-
+facility chat is recommended for A; the existing "Platform report implementer"
+chat may resume B with a superseding handoff after A acceptance. No new
+implementing chat, implementation, commit or push was authorised by consolidation
+itself. The user subsequently explicitly authorised starting a dedicated scope A
+implementation chat using Astra at Extra-High, after re-review clearance. Scope B
+remains dependent on A acceptance and separate authorisation; commits/pushes are
+not authorised by this instruction.
+
+### Generic Host facility scope A implementation handoff
+
+On 2 December 2026, after user acceptance of R1/R2 and coordinator re-review with no
+blocking handoff findings, the user explicitly approved starting scope A. Chat
+`01a2370f-ee2d-74d3-97f0-defa9f0ce550`, "Implement generic Host facilities", was
+created using `gpt-6.2-astra` at `xhigh`. It starts in the shared main checkout at
+`d5b3bccabafbfd05d77f6e6092035d06be8e72c7` plus this chat's six uncommitted
+design/review records. Those records are preserved; no branch/worktree is selected.
+
+Scope is the reviewed generic facility contract/routing/current-asset retention,
+snapshot completion and lifecycle implementation, including explicit dispatch mode,
+cancellation semantics, portable/public-interface fixtures, affected consumer
+rebuilds, documentation and acceptance evidence. The
+[scope/lifecycle handoff](platform_report.md#implementation-handoff-and-order-2-december-2026)
+and [acceptance checklist](platform_report_validation.md#revised-pipeline-acceptance-checklist-2-december-2026)
+are authoritative alongside the accepted detailed agreements and re-review.
+
+This Platform design chat remains implementation-review coordinator and owns the
+shared design/review status; the implementer owns production and focused usage/
+validation records. It supplies a review-ready result, not self-certified independent
+acceptance. No commit/push, extra implementation chat/subagent, scope B, Input/HID
+migration or Rendering/Vulkan work is authorised. Resume the existing Platform
+implementer for B only after A acceptance and separate user authorisation with a
+superseding handoff. The user performs pushes.
+
+Independent implementation review, 2 December 2026: the manifest-matched uncommitted
+Scope A implementation has no blocking or actionable findings; see the
+[review](platform_report_review.md#scope-a-independent-implementation-review-2-december-2026).
+The user-requested whole-implementation simplification/overdesign assessment produced
+three changes, now implemented and independently cleared by the
+[delta re-review](platform_report_review.md#scope-a-simplification-delta-re-review-2-december-2026).
+Scope A is ready for closeout. Neither review grants commit/push or Scope B permission;
+further material changes require updated evidence/review.
 
 ### Remaining Rendering decisions
 

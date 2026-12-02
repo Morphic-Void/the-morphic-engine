@@ -10,6 +10,7 @@
 
 #include "host/runtime/execution/module_preamble.hpp"
 #include "framework/threading/CEndpointContext.hpp"
+#include "framework/services/facility_messages.hpp"
 
 namespace host
 {
@@ -218,6 +219,10 @@ modules::ESubmission CModulePreamble::submit_owner(const modules::SDestination& 
 {
     using modules::ESubmission;
     if (!valid_destination(destination) || (destination.kind != modules::SDestination::EKind::host))
+    {
+        return ESubmission::invalid;
+    }
+    if (message.is_message_a<services::FacilityPublishRequest>() && !message.owner().payload<services::FacilityPublishRequest>())
     {
         return ESubmission::invalid;
     }

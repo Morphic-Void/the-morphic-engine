@@ -120,7 +120,7 @@ void CAssetService::validate_process(SProcess& process, const SchemaProcessReque
         process.result.failure.input = static_cast<std::int8_t>(i);
         return;
     }
-    process.acquisition = m_next_acquisition ? m_acquisitions.emplace() : -1;
+    process.acquisition = reserve_acquisition();
     process.backing = m_schema_outputs.emplace();
     if ((process.acquisition < 0) || (process.backing < 0))
     {
@@ -129,7 +129,6 @@ void CAssetService::validate_process(SProcess& process, const SchemaProcessReque
     }
     SOutputBacking& backing = *m_schema_outputs.get_object(process.backing);
     SAcquisition& acquisition = *m_acquisitions.get_object(process.acquisition);
-    acquisition.identity = CAssetAcquisitionId{ m_next_acquisition++ };
     backing.references.open = false;
     CAssetBackingLease lease;
     CErasedOwner owner = CErasedOwner::create<SchemaOutputAsset>();
@@ -348,7 +347,7 @@ void CAssetService::publish_process(SProcess& process) noexcept
         backing->descriptor.kind = process.work.plan.output;
         backing->descriptor.bytes = static_cast<const CBakedDocumentBlock&>(backing->block).buffer_bytes();
         result = SchemaProcessResult{ process.id, backing->descriptor.kind,
-            { backing->asset, acquisition->identity, &backing->descriptor } };
+            { backing->asset, *m_acquisitions.key_at_slot(process.acquisition), &backing->descriptor } };
     }
     if ((result.status != Status::success) && !result.failure.reason)
     {

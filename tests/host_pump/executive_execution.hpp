@@ -19,6 +19,7 @@
 #include "platform/threading/awake_clock.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "tests/host_pump/fixture_types.hpp"
+#include "tests/host_pump/facility_execution.hpp"
 #include "tests/host_pump/credit_execution.hpp"
 #include "tests/host_pump/borrow_execution.hpp"
 #include "tests/host_pump/notification_execution.hpp"
@@ -191,7 +192,7 @@ private:
         stale_close, fresh_close, final_unload, self_stop, wait_stop,
         sequence_first, sequence_wrap, sequence_reload, delayed, closing_after_stop, credits, borrow_start, borrow,
         notification_start, notification, modal_start, modal, schema_start, schema, shell_first, shell_second, shell_final,
-        report_start, report, native_start, native
+        report_start, report, native_start, native, facility_reads, facility_releases
     };
     enum class EOperation : unsigned { none, module, open, service, close, self };
     modules::CCommunication m_communication;
@@ -202,6 +203,7 @@ private:
     CSchemaExecution m_schema;
     CReportExecution m_report;
     CNativeExecution m_native;
+    CFacilityConsumerFixture m_facility;
     const bool m_replacement;
     char m_selected[64]{};
     EStage m_stage{ EStage::load };
@@ -246,7 +248,8 @@ private:
     }
     bool supported() const noexcept
     {
-        return rejected() || activation_failure() || pump_failure() || borrow_scenario() || notification_scenario() || modal_scenario() || scenario("normal") || scenario("mixed") ||
+        return scenario("facility") || rejected() || activation_failure() || pump_failure() ||
+            borrow_scenario() || notification_scenario() || modal_scenario() || scenario("normal") || scenario("mixed") ||
             scenario("ordered-unload") || scenario("ordered-shutdown") ||
             scenario("empty-provider") || scenario("cleanup-credits") || scenario("inbox-full") ||
             scenario("stop-timeout") || scenario("deactivate-failed") || scenario("sequence") ||
@@ -424,6 +427,10 @@ private:
     }
     bool receive(const threading::CErasedPodMsg& message) noexcept
     {
+        if ((m_stage == EStage::facility_reads) || (m_stage == EStage::facility_releases))
+        {
+            return m_facility.receive(message);
+        }
         if (m_native.owns(message))
         {
             m_native.receive(message);
@@ -634,6 +641,22 @@ private:
     }
     bool advance() noexcept
     {
+        if ((m_stage == EStage::facility_reads) || (m_stage == EStage::facility_releases))
+        {
+            if (!m_facility.send(m_communication, m_runnable))
+            {
+                return false;
+            }
+            if ((m_stage == EStage::facility_reads) && m_facility.ready_to_unload())
+            {
+                next(EStage::unload);
+            }
+            else if (m_facility.finished())
+            {
+                next(EStage::self_stop);
+            }
+            return true;
+        }
         if (m_stage == EStage::native)
         {
             m_finished = m_native.done();
@@ -808,7 +831,7 @@ private:
                 case EStage::second_close:
                 {
                     MV_LOG(info, "Pump fixture: simultaneous contracts preserved number and version");
-                    next(EStage::provider_probe);
+                    next(scenario("facility") ? EStage::close : EStage::provider_probe);
                     break;
                 }
                 case EStage::provider_probe:
@@ -851,11 +874,28 @@ private:
                 }
                 case EStage::close:
                 {
-                    next(scenario("stop-timeout") ? EStage::self_stop : EStage::unload);
+                    if (scenario("facility"))
+                    {
+                        m_facility.start();
+                        next(EStage::facility_reads);
+                    }
+                    else
+                    {
+                        next(scenario("stop-timeout") ? EStage::self_stop : EStage::unload);
+                    }
                     break;
                 }
                 case EStage::unload:
                 {
+                    if (scenario("facility"))
+                    {
+                        if (!m_facility.after_unload())
+                        {
+                            return false;
+                        }
+                        next(EStage::facility_releases);
+                        break;
+                    }
                     if (scenario("ordered-unload")) MV_LOG(info, "Ordered shutdown: correlated provider unload succeeded");
                     if (scenario("platform-shell")) MV_LOG(info, "Pump fixture: Platform shell loaded on demand, routed and retired without a service thread");
                     if (scenario("deactivate-failed"))

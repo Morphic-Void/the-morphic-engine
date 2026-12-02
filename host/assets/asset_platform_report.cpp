@@ -121,7 +121,7 @@ bool CAssetService::grant_report(SReportDelivery& delivery, SReportBacking& back
         return false;
     }
     delivery.result.status = EStatus::success;
-    delivery.result.acquisition = delivery.token;
+    delivery.result.acquisition = *m_acquisitions.key_at_slot(delivery.acquisition_slot);
     delivery.result.bytes = backing.block.file_bytes();
     return true;
 }
@@ -163,11 +163,10 @@ void CAssetService::request_report(SClientRecord& client, const std::int32_t slo
     delivery.ready = true;
     if (result.status != EStatus::success) return;
 
-    delivery.acquisition_slot = m_next_acquisition ? m_acquisitions.emplace() : -1;
+    delivery.acquisition_slot = reserve_acquisition();
     SFailure failure{ EStage::publication, EReason::allocation_failed };
     if (delivery.acquisition_slot >= 0)
     {
-        delivery.token = CAssetAcquisitionId{ m_next_acquisition++ };
         if (update)
         {
             failure = start_report(index);
@@ -353,7 +352,7 @@ void CAssetService::settle_report() noexcept
         if (delivery->result.status == EStatus::success)
         {
             delivery->result.bytes = bytes;
-            delivery->result.acquisition = delivery->token;
+            delivery->result.acquisition = *m_acquisitions.key_at_slot(delivery->acquisition_slot);
         }
         delivery->ready = true;
         m_capture.delivery = -1;
@@ -409,7 +408,6 @@ void CAssetService::deliver_report(const std::int32_t slot) noexcept
         if ((d.result.status == EStatus::success) && (result == EReplyPublication::queued))
         {
             SAcquisition& record = *m_acquisitions.get_object(d.acquisition_slot);
-            record.identity = d.token;
             record.client = &client;
             d.acquisition_slot = -1;
         }

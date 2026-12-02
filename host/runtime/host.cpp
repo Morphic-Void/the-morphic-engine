@@ -253,6 +253,11 @@ void CHost::receive_request(threading::CErasedOwnerMsg& message, SClientRecord& 
             return;
         }
     }
+    if (message.is_message_a<services::FacilityPublishRequest>())
+    {
+        m_service_router.publish_facility(message, executive);
+        return;
+    }
     if (message.is_message_a<SchemaProcessRequest>())
     {
         m_asset_service.request_process(message, executive, m_work_admission_closed, m_workers_unavailable);

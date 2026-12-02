@@ -32,6 +32,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\threading\messages\CErasedMessageTransports.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\threading\CBatchWork.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\service_protocol.hpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\facility_messages.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\provider_messages.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\provider_client.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\service_notifications.hpp" />

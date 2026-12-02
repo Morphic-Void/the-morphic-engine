@@ -222,11 +222,15 @@ remain available prerequisites. Platform-report prerequisite acceptance remains 
 
 On 19 November the user [paused the revised Platform report handoff](../modules/pso_creation_stage1.md#platform-report-handoff-paused-for-host-communications-review)
 for independent Host communications review and refactoring. Those communication
-increments are complete in `ca8770d` and `84506a7`; the report handoff remains paused.
+increments are complete in `ca8770d` and `84506a7`. On 2 December the user resumed
+focused worker/handoff design against the current infrastructure and agreed
+[startup creation and the report work split](../modules/pso_creation_stage1.md#platform-report-worker-startup-and-execution-division).
 The concern about Host knowledge of module workflow still requires re-evaluation
 against the implemented interfaces. Generic provider/report boundary work is tracked
 in the [Host backlog](host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
-Neither handoff integration nor a replacement orchestration contract is selected.
+Platform-led report orchestration and the generic facility contract below are now
+agreed, including concrete messages/ownership and the simpler counter policy;
+admission/failure policy is also agreed; handoff integration remains open.
 
 Before the pause, the proposed revised capture handoff used the agreed compact
 report layout and generic Host schema services. The proposed flow was
@@ -235,13 +239,63 @@ owning transfer to Host; composition with reusable retained declarations and bak
 on conditioning; independent report-semantic validation on conditioning; then final
 lifecycle/deadline checks and publication on the Host owner thread. This flow is
 still a proposal, not a new implementation authorisation. No new native-capture
-thread, thread owner or lifetime has been selected. Four handoff points await
-re-evaluation after the Host review/refactoring:
+thread was selected by that proposal. The subsequent worker agreement selects a
+Platform child service execution created and made ready during startup, retained
+until unload and parked between captures, with generic schema processing on Host
+conditioning. The user also agreed direct update routing through Host to the worker,
+worker-owned capture operations, pump-owned worker lifecycle and Host-retained
+publication with independent reader acquisitions. The
+[generic registration/publication contract](../modules/pso_creation_stage1.md#generic-facility-registration-and-publication-contract)
+is also agreed: exact worker registration, readiness-gated routing, revision-checked
+Host current retention, opaque provider status and withdrawal preserving readers.
+Concrete messages/ownership and reserved-zero counters without exhaustion machinery
+are now agreed, as are bounded admission, reserved withdrawal and the failure/
+deadline/quiescence policy. Declaration/payload setup is also agreed: worker startup
+creates a retained types asset, and each capture supplies owned instances/data for
+generic Host composition/baking. Independent validation is agreed on the report
+worker through the Framework validator, reading the exact acquired baked result
+and holding that acquisition through validation/publication. Final report/status
+metadata is also agreed, including the exact 20-byte status record, native observation
+timing and removal of obsolete Platform budget/deadline fields. No further unresolved
+Platform choice was identified at the initial pass. On 2 December the user authorised
+the [consolidated lifecycle/implementation handoff](../modules/platform_report.md#implementation-handoff-and-order-2-december-2026)
+and [acceptance plan](../modules/platform_report_validation.md#revised-pipeline-acceptance-checklist-2-december-2026)
+for coordinator review. Implement/review generic Host facilities first, then separately
+authorise Platform integration. These scopes precede later coordinator-owned Rendering
+work; no new implementing chat or implementation is authorised by consolidation.
+Coordinator review requested R1/R2 changes before handoff: explicit declaration
+dispatch mode and consumer cancellation versus admitted master work. Proposed
+resolutions in the handoff are now user-agreed and resolved on coordinator re-review.
+No blocking handoff findings remain. Scope A is ready for implementation authorisation;
+use a focused Host-facility chat first, then reuse the Platform implementing chat for
+B after A acceptance with a superseding handoff. No implementation was dispatched.
+The user subsequently authorised scope A. "Implement generic Host facilities",
+`01a2370f-ee2d-74d3-97f0-defa9f0ce550`, is started using Astra at Extra-High in
+the shared main checkout. This Platform design chat reviews its implementation;
+scope B and commit permission remain separate.
 
-- Declaration bootstrap and the authored payload.
-- Output backing and validation lifetime.
-- Completion, cancellation, retirement and failure mapping.
-- Host-internal schema-client restriction, deadline and memory-budget binding.
+The 2 December [independent Scope A implementation review](../modules/platform_report_review.md#scope-a-independent-implementation-review-2-december-2026)
+found no blocking/actionable findings in the manifest-matched implementation. The
+requested whole-implementation assessment produced three simplifications, now
+implemented and independently cleared in the
+[delta re-review](../modules/platform_report_review.md#scope-a-simplification-delta-re-review-2-december-2026).
+Scope A is ready for closeout; commit permission and Scope B remain separate.
+
+Consumer reads/refresh completion are now agreed: Host-only status/current reads,
+acquired immutable snapshot descriptors and an optional routed-operation binding
+on publication that secures the exact-revision consumer result with current commit.
+Publication and delivery outcomes remain separate; later refreshes preserve earlier
+pending results. See the [agreement](../modules/pso_creation_stage1.md#facility-consumer-reads-and-refresh-completion).
+
+Restriction/cancellation servicing is now agreed: background work continues during
+Host restriction, uses invocation-budget batches and asynchronous waits, and drains
+cancelled schema/publication work through actual quiescence. No mandatory capture
+deadline applies; generic optional deadline support remains. The revised memory
+agreement removes bespoke Platform budgets/cross-phase
+accounting. The 2 MiB report and 16 MiB transient figures are qualification references,
+not extra failure thresholds. Existing generic limits, allocation-failure handling,
+count checks and finite retries remain. See the
+[remaining focused decisions](../modules/pso_creation_stage1.md#remaining-focused-platform-handoff-decisions).
 
 Rendering/Vulkan design and implementation are deferred to a new focused design
 chat to be created later by the overarching shader-system coordinator when selected

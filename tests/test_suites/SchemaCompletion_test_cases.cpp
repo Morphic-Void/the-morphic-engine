@@ -25,6 +25,9 @@
 #include <mutex>
 #include <thread>
 
+void run_facility_case(tests::TTestContext& ctx, host::CAssetService& assets, const SchemaProcessResult& source,
+    const platform::system::CPerfCountConversion& conversion, const char* const name, const SchemaProcessResult* const replacement);
+
 namespace
 {
 using tests::TTestContext;
@@ -474,6 +477,31 @@ SchemaProcessResult success(SFixture& f, const Output kind)
 
 void run_case(SFixture& f, const char* const name)
 {
+    if (std::strncmp(name, "facility-", 9u) == 0)
+    {
+        const SchemaProcessResult source = success(f, Output::schema_document);
+        if (std::strcmp(name, "facility-pressure") == 0)
+        {
+            const SchemaProcessResult runtime = success(f, Output::runtime_data_block);
+            run_facility_case(f.ctx, f.service, source, f.conversion, name, &runtime);
+            f.release(runtime);
+        }
+        else if (std::strstr(name, "committed"))
+        {
+            f.submit(Output::schema_document, R"({"types":{},"instances":{"u32":{"answer":{"declaration":77}}}})");
+            f.execute();
+            f.complete();
+            const SchemaProcessResult second = f.terminal(Status::success);
+            run_facility_case(f.ctx, f.service, source, f.conversion, name, &second);
+            f.release(second);
+        }
+        else
+        {
+            run_facility_case(f.ctx, f.service, source, f.conversion, name, nullptr);
+        }
+        f.release(source);
+        return;
+    }
     if (std::strcmp(name, "acceptance-full") == 0)
     {
         f.fill_output();
@@ -641,7 +669,9 @@ int run_schema_completion_tests(const char* const case_name)
 {
     bool known = false;
     for (const char* const name : { "document", "runtime", "invalid-schema", "limit", "allocation", "cancel-before",
-        "cancel-after", "full-output", "lost-before", "lost-after", "acceptance-full", "departure-before", "departure-after" })
+        "cancel-after", "full-output", "lost-before", "lost-after", "acceptance-full", "departure-before", "departure-after",
+        "facility-pressure", "facility-cancel-early", "facility-cancel-admitted", "facility-cancel-committed",
+        "facility-exit-early", "facility-exit-admitted", "facility-exit-committed" })
     {
         known |= std::strcmp(case_name, name) == 0;
     }

@@ -620,13 +620,14 @@ void CHost::start_pending_module() noexcept
             return;
         }
         client.endpoint->batch_client = &*client.endpoint->batch_owner;
+        const modules::SServiceProviderV1& advertisement = m_module_service.pending_service_provider();
+        module.provider = { &client, advertisement.contracts, advertisement.contract_count, false };
         module.pump->activate();
     }
     SModuleEndpoints& module = *m_modules[index];
     if (module.pump->ready())
     {
-        const modules::SServiceProviderV1& advertisement = m_module_service.pending_service_provider();
-        module.provider = { &*module.coordinator, advertisement.contracts, advertisement.contract_count };
+        module.provider.installed = true;
         module.ready = true;
         m_module_service.complete_thread_start(true);
         if (identity == module_ids::platform) m_asset_service.install_report_provider(*module.coordinator);
@@ -719,6 +720,31 @@ bool CHost::receive_endpoint_message(const threading::CErasedPodMsg& message, SC
 {
     using services::EServiceStatus;
     const std::int32_t slot = message.query_async_slot();
+    services::FacilityRegisterRequest registration;
+    services::FacilityReadRequest read;
+    services::FacilityStatusRequest status;
+    services::FacilityWithdrawRequest withdraw;
+    if (message.copy_payload_to(registration))
+    {
+        const SModuleEndpoints* const module = module_endpoints(client.module);
+        m_service_router.register_facility(registration, slot, client, (module ? &module->provider : nullptr), m_asset_service);
+        return true;
+    }
+    if (message.copy_payload_to(read))
+    {
+        m_service_router.read_facility(read, slot, client);
+        return true;
+    }
+    if (message.copy_payload_to(status))
+    {
+        m_service_router.update_status(status, slot, client);
+        return true;
+    }
+    if (message.copy_payload_to(withdraw))
+    {
+        m_service_router.withdraw_facility(withdraw, slot, client);
+        return true;
+    }
     services::CompleteServiceRequest complete;
     services::CommitServiceResource commit;
     services::PrepareServiceBorrow prepare;

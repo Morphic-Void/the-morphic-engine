@@ -265,7 +265,8 @@ struct SFixture
         execution.maintain_host = &maintain;
         context.execution = &execution;
         TEST_EXPECT(tests, (runtime.emplace(context, adapter, clock.source()) && runtime->initialise()));
-        host::SServiceProvider advertisement{ &provider, &k_window_contract, 1u };
+        const modules::SDeclaredService declaration{ k_window_contract, modules::EServiceDispatch::coordinator };
+        host::SServiceProvider advertisement{ &provider, &declaration, 1u };
         for (auto* recipient : { &client, &other })
         {
             host::CRetainedReplies::CDispatch dispatch{ *recipient->pending_replies, 1u };

@@ -126,9 +126,11 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
 MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_service_provider_v1(const std::uint32_t capacity, modules::SServiceProviderV1* const value) noexcept
 {
     if (!value || (capacity != sizeof(*value))) return modules::EBindingResult::invalid_argument;
-    static constexpr services::SServiceContract contracts[]{ platform::windows::k_window_contract, platform::input::k_input_contract
+    static constexpr modules::SDeclaredService contracts[]{
+        { platform::windows::k_window_contract, modules::EServiceDispatch::coordinator },
+        { platform::input::k_input_contract, modules::EServiceDispatch::coordinator }
 #if defined(MV_INPUT_ACCEPTANCE)
-        , platform::acceptance::k_contract
+        , { platform::acceptance::k_contract, modules::EServiceDispatch::coordinator }
 #endif
     };
     *value = { sizeof(*value), 1u, 0u, static_cast<std::uint32_t>(sizeof(contracts) / sizeof(contracts[0])), contracts };

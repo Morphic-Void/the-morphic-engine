@@ -20,7 +20,9 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     cases = ['document', 'runtime', 'invalid-schema', 'limit', 'allocation', 'cancel-before',
              'cancel-after', 'full-output', 'lost-before', 'lost-after',
-             'acceptance-full', 'departure-before', 'departure-after']
+             'acceptance-full', 'departure-before', 'departure-after',
+             'facility-pressure', 'facility-cancel-early', 'facility-cancel-admitted', 'facility-cancel-committed',
+             'facility-exit-early', 'facility-exit-admitted', 'facility-exit-committed']
     results = []
     for case in cases:
         started = time.monotonic()

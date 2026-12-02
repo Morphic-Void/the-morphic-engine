@@ -102,6 +102,7 @@
     <ClCompile Include="..\tests\test_suites\ConnectionEstablishment_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\CommunicationFacade_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\ConnectionRequests_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
+    <ClCompile Include="..\tests\test_suites\Facility_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\SchemaCompletion_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\SchemaPrepare_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\AsyncState_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
@@ -133,6 +134,7 @@
     <ClCompile Include="..\host\runtime\workers\host_worker_thread.cpp"><Filter>Host\src\runtime\workers</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\execution\client_record.cpp"><Filter>Host\src\runtime\execution</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\host_endpoints.cpp"><Filter>Host\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\host\runtime\services\service_facilities.cpp"><Filter>Host\src\runtime\services</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\services\service_router.cpp"><Filter>Host\src\runtime\services</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\services\service_borrows.cpp"><Filter>Host\src\runtime\services</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\execution\direct_connections.cpp"><Filter>Host\src\runtime\execution</Filter></ClCompile>
@@ -150,6 +152,7 @@
     <ClCompile Include="..\host\system\system_id_definitions.cpp"><Filter>Host\src\system</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_service.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_schema.cpp"><Filter>Host\src\assets</Filter></ClCompile>
+    <ClCompile Include="..\host\assets\asset_facility.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_schema_process.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_platform_report.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\BakedDocument_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>

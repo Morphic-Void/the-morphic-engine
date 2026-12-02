@@ -26,7 +26,7 @@ enum class EServiceStatus : std::uint16_t
 {
     success = 0u, invalid_request, unavailable, unsupported, busy, occupied,
     already_connected, closing, stale, timed_out, cancelled, allocation_failed,
-    native_failure, protocol_failure, delivery_failed
+    native_failure, protocol_failure, delivery_failed, not_ready, foreign, unsuitable_asset, revision_conflict
 };
 enum class EServiceNotice : std::uint16_t { acknowledged = 0u, prepared, completed, event };
 

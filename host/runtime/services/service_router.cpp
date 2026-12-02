@@ -44,37 +44,66 @@ void CServiceRouter::open(const services::OpenServiceRequest& request, const std
     result.request = request.request;
     result.status = EServiceStatus::unavailable;
     if ((slot < 0) || (request.request.value == 0u) || (request.contract == 0u) || (request.version == 0u))
+    {
         result.status = EServiceStatus::invalid_request;
-    else if ((provider != nullptr) && provider->available() && (provider->client != &client) &&
+    }
+    else if ((provider != nullptr) && provider->module_ready() &&
         (provider->client->module_id() == request.module) && !client.terminal() && !client.stop_requested && m_accepting)
     {
         result.status = EServiceStatus::unsupported;
-        for (std::uint32_t index = 0u; index < provider->contract_count; ++index)
+        const modules::SDeclaredService* const declaration = provider->find_contract({ request.contract, request.version });
+        if (declaration)
         {
-            const auto& contract = provider->contracts[index];
-            if ((contract.number != request.contract) || (contract.version != request.version)) continue;
+            SClientRecord* handler = nullptr;
+            services::SFacilityRegistration registration;
+            if (declaration->dispatch == modules::EServiceDispatch::coordinator)
+            {
+                handler = provider->client;
+            }
+            else if (declaration->dispatch == modules::EServiceDispatch::registered_facility)
+            {
+                for (const SFacility& record : m_facilities)
+                {
+                    if ((record.declaration == provider) && (record.contract.number == request.contract) && active(record))
+                    {
+                        handler = record.worker;
+                        registration = record.token;
+                        break;
+                    }
+                }
+            }
             result.status = EServiceStatus::busy;
-            if (m_next_route != 0u)
+            if (!handler || handler->provider_closed || (handler == &client))
+            {
+                result.status = EServiceStatus::unavailable;
+            }
+            else if (m_next_route != 0u)
             {
                 for (auto& route : m_routes)
                 {
-                    if (route.client != nullptr) continue;
+                    if (route.client != nullptr)
+                    {
+                        continue;
+                    }
                     route.token.value = m_next_route++;
                     route.client = &client;
-                    route.provider = provider->client;
-                    route.contract = contract;
+                    route.provider = handler;
+                    route.registration = registration;
+                    route.contract = declaration->contract;
                     result.route = route.token;
                     result.provider = provider->client->instance;
                     result.status = EServiceStatus::success;
                     break;
                 }
             }
-            break;
         }
     }
     if (!client.reply(threading::make_pod_message(slot, result)))
     {
-        if (auto* const route = find_route(result.route)) *route = {};
+        if (auto* const route = find_route(result.route))
+        {
+            *route = {};
+        }
         m_failed = true;
     }
 }
@@ -114,16 +143,29 @@ void CServiceRouter::request(const services::ServiceRequest& request, const std:
     auto* const route = find_route(request.route);
     bool padding_valid = request.payload_size <= sizeof(request.payload);
     if (padding_valid)
+    {
         for (std::uint32_t index = request.payload_size; index < sizeof(request.payload); ++index)
+        {
             padding_valid = padding_valid && (request.payload[index] == 0u);
+        }
+    }
     if ((slot >= 0) && (request.request.value != 0u) && (request.opcode != 0u) &&
-        (request.flags == 0u) && (request.reserved == 0u) && padding_valid)
+        ((request.flags & ~services::k_snapshot_on_success) == 0u) && (request.reserved == 0u) && padding_valid)
     {
         result.status = EServiceStatus::stale;
         if ((route != nullptr) && (route->client == &client) && (request.request.value > route->last_request))
         {
             result.status = EServiceStatus::closing;
-            if (!route->closing && !route->provider->provider_closed && !route->provider->terminal() && !client.terminal() &&
+            SFacility* const record = facility(route->registration);
+            if (route->registration.value && (!record || !m_accepting || !active(*record)))
+            {
+                result.status = EServiceStatus::stale;
+            }
+            else if (request.flags && (!record || (record->current.descriptor.kind == schema::ESchemaOutput::none)))
+            {
+                result.status = EServiceStatus::unsupported;
+            }
+            else if (!route->closing && !route->provider->provider_closed && !route->provider->terminal() && !client.terminal() &&
                 (!client.seal_pending || (client.accounted_pods < client.seal_boundary.pods)))
             {
                 result.status = EServiceStatus::busy;
@@ -131,7 +173,19 @@ void CServiceRouter::request(const services::ServiceRequest& request, const std:
                 {
                     for (auto& operation : m_operations)
                     {
-                        if (operation.route != nullptr) continue;
+                        if (operation.route != nullptr)
+                        {
+                            continue;
+                        }
+                        if (request.flags)
+                        {
+                            result.status = record->assets->reserve_snapshot(operation.snapshot);
+                            if (result.status != EServiceStatus::success)
+                            {
+                                break;
+                            }
+                            operation.assets = record->assets;
+                        }
                         operation.route = route;
                         operation.request = request;
                         operation.slot = slot;
@@ -144,7 +198,10 @@ void CServiceRouter::request(const services::ServiceRequest& request, const std:
             }
         }
     }
-    if (!client.reply(threading::make_pod_message(slot, result))) m_failed = true;
+    if (!client.reply(threading::make_pod_message(slot, result)))
+    {
+        m_failed = true;
+    }
 }
 
 services::EServiceStatus CServiceRouter::commit_resource(const SClientRecord& provider, const services::ServiceReply& reply) noexcept
@@ -173,19 +230,43 @@ services::EServiceStatus CServiceRouter::commit_resource(const SClientRecord& pr
 services::EServiceStatus CServiceRouter::complete(const SClientRecord& provider, const services::ServiceReply& reply) noexcept
 {
     auto* const route = find_route(reply.route);
-    if ((route == nullptr) || (route->provider != &provider)) return EServiceStatus::stale;
+    if ((route == nullptr) || (route->provider != &provider))
+    {
+        return EServiceStatus::stale;
+    }
     auto* const operation = find_operation(*route, reply.request);
     if ((operation == nullptr) || operation->completed || !operation->delivered)
     {
         return EServiceStatus::stale;
     }
+    const EServiceStatus max_status = operation->route->registration.value ?
+        EServiceStatus::revision_conflict : EServiceStatus::delivery_failed;
     if ((reply.notice != EServiceNotice::completed) || (reply.opcode != operation->request.opcode) ||
-        (reply.status > EServiceStatus::delivery_failed) || (reply.payload_size > sizeof(reply.payload))) return EServiceStatus::invalid_request;
+        (reply.status > max_status) || (reply.payload_size > sizeof(reply.payload)))
+    {
+        return EServiceStatus::invalid_request;
+    }
     for (std::uint32_t index = reply.payload_size; index < sizeof(reply.payload); ++index)
-        if (reply.payload[index] != 0u) return EServiceStatus::invalid_request;
+    {
+        if (reply.payload[index] != 0u)
+        {
+            return EServiceStatus::invalid_request;
+        }
+    }
+    if (operation->request.flags && (reply.status == EServiceStatus::success))
+    {
+        return EServiceStatus::invalid_request;
+    }
+    if (operation->assets)
+    {
+        operation->assets->settle_snapshot(operation->snapshot, nullptr);
+    }
     operation->reply = reply;
     operation->completed = true;
-    if (reply.status != EServiceStatus::success) m_borrows.cancel(operation->borrow);
+    if (reply.status != EServiceStatus::success)
+    {
+        m_borrows.cancel(operation->borrow);
+    }
     return EServiceStatus::success;
 }
 
@@ -193,17 +274,33 @@ EServiceStatus CServiceRouter::prepare_borrow(SClientRecord& provider, const ser
 {
     borrow = {};
     auto* const route = find_route(offer.route);
-    if ((route == nullptr) || (route->provider != &provider)) return EServiceStatus::stale;
+    if ((route == nullptr) || (route->provider != &provider))
+    {
+        return EServiceStatus::stale;
+    }
     auto* const operation = find_operation(*route, offer.request);
     if ((operation == nullptr) || !operation->delivered)
     {
         return EServiceStatus::stale;
     }
-    if (operation->cancelled || route->closing || route->client->terminal()) return EServiceStatus::closing;
-    if (operation->completed || (operation->borrow.value != 0u)) return EServiceStatus::invalid_request;
+    if (operation->request.flags)
+    {
+        return EServiceStatus::invalid_request;
+    }
+    if (operation->cancelled || route->closing || route->client->terminal())
+    {
+        return EServiceStatus::closing;
+    }
+    if (operation->completed || (operation->borrow.value != 0u))
+    {
+        return EServiceStatus::invalid_request;
+    }
     const auto status = m_borrows.prepare(provider, *route->client, offer, operation->slot,
         operation->request.opcode, operation->delivered, borrow);
-    if (status == EServiceStatus::success) operation->borrow = borrow;
+    if (status == EServiceStatus::success)
+    {
+        operation->borrow = borrow;
+    }
     return status;
 }
 
@@ -269,6 +366,10 @@ void CServiceRouter::close_provider_admission(SClientRecord& provider) noexcept
 
 void CServiceRouter::fail(SOperation& operation, const EServiceStatus status) noexcept
 {
+    if (operation.assets)
+    {
+        operation.assets->settle_snapshot(operation.snapshot, nullptr);
+    }
     operation.reply = {};
     operation.reply.route = operation.request.route;
     operation.reply.request = operation.request.request;
@@ -280,6 +381,7 @@ void CServiceRouter::fail(SOperation& operation, const EServiceStatus status) no
 
 void CServiceRouter::progress() noexcept
 {
+    progress_facilities();
     //  Closed providers settle undispatched work locally. Publication remains
     //  exclusively in the bounded per-recipient output turn.
     for (SOperation& operation : m_operations)
@@ -299,11 +401,17 @@ void CServiceRouter::progress() noexcept
             continue;
         }
         //  A cancelled wait can finish before its accepted provider work drains.
-        if (operation.terminal_sent && operation.completed) operation = {};
+        if (operation.terminal_sent && operation.completed)
+        {
+            operation = {};
+        }
     }
     for (SRoute& route : m_routes)
     {
-        if ((route.client != nullptr) && route.closing && route_idle(route)) route = {};
+        if ((route.client != nullptr) && route.closing && route_idle(route))
+        {
+            route = {};
+        }
     }
 }
 
@@ -377,8 +485,16 @@ void CServiceRouter::retry_output(SClientRecord& client) noexcept
                 reply.opcode = operation.request.opcode;
                 reply.status = EServiceStatus::cancelled;
             }
-            operation.terminal_sent = client.retry_reply(threading::make_pod_message(operation.slot, reply));
-            if (operation.terminal_sent && operation.completed) operation = {};
+            const EReplyPublication outcome = client.publish_reply(threading::make_pod_message(operation.slot, reply));
+            operation.terminal_sent = outcome != EReplyPublication::busy;
+            if (operation.terminal_sent && operation.assets)
+            {
+                operation.assets->settle_snapshot(operation.snapshot, ((outcome == EReplyPublication::queued) ? &client : nullptr));
+            }
+            if (operation.terminal_sent && operation.completed)
+            {
+                operation = {};
+            }
         }
         return;
     }
@@ -386,10 +502,20 @@ void CServiceRouter::retry_output(SClientRecord& client) noexcept
 
 void CServiceRouter::cancel(SOperation& operation) noexcept
 {
-    if (operation.completed && operation.delivered) return;
+    if (operation.completed && operation.delivered)
+    {
+        return;
+    }
+    if (operation.assets)
+    {
+        operation.assets->settle_snapshot(operation.snapshot, nullptr);
+    }
     operation.cancelled = true;
     m_borrows.cancel(operation.borrow);
-    if (!operation.delivered) fail(operation, EServiceStatus::cancelled);
+    if (!operation.delivered)
+    {
+        fail(operation, EServiceStatus::cancelled);
+    }
 }
 
 void CServiceRouter::stop_provider(SClientRecord& provider, const bool quiescent) noexcept
@@ -417,8 +543,17 @@ void CServiceRouter::retire_client(SClientRecord& client) noexcept
 
 bool CServiceRouter::client_idle(const SClientRecord& client) const noexcept
 {
+    for (const SFacility& record : m_facilities)
+    {
+        if (record.worker == &client) return false;
+    }
     for (const auto& route : m_routes)
-        if ((route.client == &client) || (route.provider == &client)) return false;
+    {
+        if ((route.client == &client) || (route.provider == &client))
+        {
+            return false;
+        }
+    }
     return true;
 }
 

@@ -117,7 +117,7 @@ fault sensitivity and the distinction from full Host registry/DLL replacement.
 
 ## Schema service failure and completion tests
 
-Run the thirteen bounded service cases with:
+The harness runs thirteen schema cases and seven registered-facility cases.
 
 ```powershell
 python tests/schema_completion/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/schema-completion
@@ -128,7 +128,10 @@ Both CI matrices run the harness separately from ordinary tests. The diagnostic
 selector `--schema-completion=<case>` accepts `document`, `runtime`, `invalid-schema`,
 `limit`, `allocation`, `cancel-before`, `cancel-after`, `full-output`, `lost-before`,
 `lost-after`, `acceptance-full`, `departure-before` and `departure-after`.
-Each process has a 20-second watchdog and log/JSON results.
+The facility selectors are `facility-pressure`, `facility-cancel-{early,admitted,committed}`
+and `facility-exit-{early,admitted,committed}`. The real-module `facility` pump case
+covers worker activation, both dispatch modes, cancellation, source disposal and unload.
+Each process in the schema harness has a 20-second watchdog and log/JSON results.
 The existing `--schema-process` shared-budget selector is unchanged. See the
 [coverage record](runtime_test_coverage.md#schema-service) for native worker gates,
 fault sensitivity, the worker queue probe, controlled successor isolation and

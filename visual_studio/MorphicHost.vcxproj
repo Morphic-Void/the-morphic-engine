@@ -249,6 +249,7 @@
     <ClCompile Include="..\host\runtime\workers\batch_pool.cpp" />
     <ClCompile Include="..\host\runtime\execution\client_record.cpp" />
     <ClCompile Include="..\host\runtime\host_endpoints.cpp" />
+    <ClCompile Include="..\host\runtime\services\service_facilities.cpp" />
     <ClCompile Include="..\host\runtime\services\service_router.cpp" />
     <ClCompile Include="..\host\runtime\services\service_borrows.cpp" />
     <ClCompile Include="..\host\runtime\execution\direct_connections.cpp" />
@@ -261,6 +262,7 @@
     <ClCompile Include="..\host\runtime\host_maintenance.cpp" />
     <ClCompile Include="..\host\assets\asset_service.cpp" />
     <ClCompile Include="..\host\assets\asset_schema.cpp" />
+    <ClCompile Include="..\host\assets\asset_facility.cpp" />
     <ClCompile Include="..\host\assets\asset_schema_process.cpp" />
     <ClCompile Include="..\host\assets\asset_platform_report.cpp" />
     <ClCompile Include="..\host\module\module_service.cpp" />

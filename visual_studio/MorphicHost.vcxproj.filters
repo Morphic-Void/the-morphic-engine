@@ -92,6 +92,7 @@
     <ClCompile Include="..\host\runtime\host.cpp"><Filter>Host\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\execution\client_record.cpp"><Filter>Host\src\runtime\execution</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\host_endpoints.cpp"><Filter>Host\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\host\runtime\services\service_facilities.cpp"><Filter>Host\src\runtime\services</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\services\service_router.cpp"><Filter>Host\src\runtime\services</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\services\service_borrows.cpp"><Filter>Host\src\runtime\services</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\execution\direct_connections.cpp"><Filter>Host\src\runtime\execution</Filter></ClCompile>
@@ -104,6 +105,7 @@
     <ClCompile Include="..\host\runtime\host_maintenance.cpp"><Filter>Host\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_service.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_schema.cpp"><Filter>Host\src\assets</Filter></ClCompile>
+    <ClCompile Include="..\host\assets\asset_facility.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_schema_process.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_platform_report.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\module\module_service.cpp"><Filter>Host\src\module</Filter></ClCompile>

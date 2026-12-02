@@ -11,6 +11,7 @@
 #pragma once
 
 #include "framework/services/provider_messages.hpp"
+#include "host/assets/asset_service.hpp"
 #include "runtime/services/service_provider.hpp"
 #include "runtime/services/service_borrows.hpp"
 
@@ -20,6 +21,16 @@ namespace host
 class CServiceRouter
 {
 public:
+    void register_facility(const services::FacilityRegisterRequest& request, const std::int32_t slot,
+        SClientRecord& client, const SServiceProvider* const declaration, CAssetService& assets) noexcept;
+    void publish_facility(threading::CErasedOwnerMsg& message, SClientRecord& client) noexcept;
+    void update_status(const services::FacilityStatusRequest& request, const std::int32_t slot, SClientRecord& client) noexcept;
+    void withdraw_facility(const services::FacilityWithdrawRequest& request, const std::int32_t slot, SClientRecord& client) noexcept;
+    void read_facility(const services::FacilityReadRequest& request, const std::int32_t slot, SClientRecord& client) noexcept;
+    [[nodiscard]] bool reserved_withdrawal(const threading::CErasedPodMsg& message, const SClientRecord& client) const noexcept;
+    [[nodiscard]] bool facility_output_ready(const SClientRecord& client) const noexcept;
+    void retry_facility_output(SClientRecord& client) noexcept;
+
     void close_admission() noexcept { m_accepting = false; }
     void open(const services::OpenServiceRequest& request, const std::int32_t slot, SClientRecord& client, const SServiceProvider* const provider) noexcept;
     void close(const services::CloseServiceRequest& request, const std::int32_t slot, SClientRecord& client) noexcept;
@@ -49,12 +60,37 @@ public:
     [[nodiscard]] bool failed() const noexcept { return m_failed; }
 
 private:
+    struct SFacility
+    {
+        services::SFacilityRegistration token;
+        services::SServiceContract contract;
+        SClientRecord* worker{};
+        const SServiceProvider* declaration{};
+        CAssetService* assets{};
+        CAssetService::SFacilityBacking current;
+        std::uint64_t mutation_frontier{};
+        services::SServiceRequestId withdrawal;
+        std::int32_t withdrawal_slot{ -1 };
+        bool activated{}, closing{}, detached{};
+    };
+    [[nodiscard]] SFacility* facility(const services::SFacilityRegistration token) noexcept;
+    [[nodiscard]] static bool active(const SFacility& facility) noexcept;
+    void retire_facility(SFacility& facility) noexcept;
+    [[nodiscard]] bool facility_settled(const SFacility& facility) const noexcept;
+    [[nodiscard]] bool facility_output_ready(const SFacility& facility) const noexcept;
+    void progress_facilities() noexcept;
+    [[nodiscard]] services::EServiceStatus mutation(const SFacility* const facility, const SClientRecord& client,
+        const std::uint64_t expected_revision) const noexcept;
+    [[nodiscard]] services::EServiceStatus publish(SFacility& facility, const services::FacilityPublishRequest& request,
+        services::EFacilityCompletion& completion) noexcept;
+
     struct SRoute
     {
         services::SServiceRoute token;
         SClientRecord* client{ nullptr };
         SClientRecord* provider{ nullptr };
         services::SServiceContract contract;
+        services::SFacilityRegistration registration;
         std::uint64_t last_request{ 0u };
         bool closing{ false };
     };
@@ -71,6 +107,8 @@ private:
         bool cancelled{ false };
         bool cancellation_notified{ false };
         bool terminal_sent{ false };
+        CAssetService* assets{};
+        std::int32_t snapshot{ -1 };
         services::SServiceBorrow borrow;
     };
 
@@ -81,6 +119,8 @@ private:
     void cancel(SOperation& operation) noexcept;
     [[nodiscard]] bool output_ready(const SOperation& operation, const SClientRecord& client) const noexcept;
 
+    SFacility m_facilities[64];
+    std::uint64_t m_last_registration{};
     SRoute m_routes[64];
     SOperation m_operations[256];
     CServiceBorrows m_borrows;

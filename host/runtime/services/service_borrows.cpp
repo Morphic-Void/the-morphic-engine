@@ -200,6 +200,18 @@ void CServiceBorrows::retire_client(SClientRecord& client, const bool execution_
     }
 }
 
+void CServiceBorrows::close_route(const services::SServiceRoute route) noexcept
+{
+    for (std::int32_t slot = m_records.first_live(); slot >= 0; slot = m_records.next_live(slot))
+    {
+        SRecord& record = *m_records.get_object(slot);
+        if (record.offer.route.value == route.value)
+        {
+            close(record);
+        }
+    }
+}
+
 void CServiceBorrows::stop_provider(SClientRecord& provider) noexcept
 {
     for (auto slot = m_records.first_live(); slot >= 0; slot = m_records.next_live(slot))

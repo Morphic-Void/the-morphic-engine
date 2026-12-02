@@ -10,6 +10,7 @@
 
 #include "framework/threading/CEndpointContext.hpp"
 #include "framework/services/provider_messages.hpp"
+#include "framework/services/facility_messages.hpp"
 #include "framework/assets/asset_messages.hpp"
 #include "framework/assets/schema_messages.hpp"
 #include "framework/module/module_messages.hpp"
@@ -29,6 +30,7 @@ bool endpoint_settlement(const CErasedPodMsg& message) noexcept
         message.is_payload_a<services::ServiceBorrowQuiescent>() ||
         message.is_payload_a<services::CancelServiceRequest>() ||
         message.is_payload_a<services::CloseServiceRequest>() ||
+        message.is_payload_a<services::FacilityWithdrawRequest>() ||
         message.is_payload_a<AssetReleaseRequest>() || message.is_payload_a<AssetDisposeRequest>() ||
         message.is_payload_a<SchemaProcessCancel>() ||
         message.is_payload_a<platform::reports::PlatformReportCaptureFailed>();

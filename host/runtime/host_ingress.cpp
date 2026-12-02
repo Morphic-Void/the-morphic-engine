@@ -31,7 +31,7 @@ bool CHost::module_pod_runnable(const SClientRecord& client) const noexcept
         return false;
     }
     const std::uint32_t replies = client_reply_count(client.pod_head);
-    return !replies || client.terminal() ||
+    return !replies || client.terminal() || m_service_router.reserved_withdrawal(client.pod_head, client) ||
         (client.output_turn.admission_allowed() && client.pending_replies->available(replies));
 }
 
@@ -54,15 +54,46 @@ void CHost::progress_module_output(SClientRecord& client) noexcept
     for (std::uint32_t count = 0u; count < COutputRetryTurn::k_allowance; ++count)
     {
         std::uint32_t ready = 0u;
-        if (m_service_router.output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::service);
-        if (m_service_router.borrow_output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::borrow);
-        if (m_asset_service.output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::asset);
-        if (m_asset_service.schema_output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::schema);
-        if (m_asset_service.process_output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::process);
-        if (m_asset_service.report_output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::report);
-        if (m_asset_service.bundle_output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::bundle);
-        if (m_module_service.output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::module);
-        if (refresh_output_ready(client)) ready |= COutputRetryTurn::mask(EOutputProducer::filesystem);
+        if (m_service_router.output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::service);
+        }
+        if (m_service_router.facility_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::facility);
+        }
+        if (m_service_router.borrow_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::borrow);
+        }
+        if (m_asset_service.output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::asset);
+        }
+        if (m_asset_service.schema_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::schema);
+        }
+        if (m_asset_service.process_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::process);
+        }
+        if (m_asset_service.report_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::report);
+        }
+        if (m_asset_service.bundle_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::bundle);
+        }
+        if (m_module_service.output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::module);
+        }
+        if (refresh_output_ready(client))
+        {
+            ready |= COutputRetryTurn::mask(EOutputProducer::filesystem);
+        }
         const EOutputProducer selected = client.output_turn.next(ready);
         if ((selected == EOutputProducer::count) || !client.output_ready())
         {
@@ -73,6 +104,11 @@ void CHost::progress_module_output(SClientRecord& client) noexcept
             case EOutputProducer::service:
             {
                 m_service_router.retry_output(client);
+                break;
+            }
+            case EOutputProducer::facility:
+            {
+                m_service_router.retry_facility_output(client);
                 break;
             }
             case EOutputProducer::asset:
@@ -186,7 +222,8 @@ void CHost::drain_module_inputs() noexcept
             if (!drain_module_controls(controls)) break;
             if (!module_pod_runnable(client)) break;
             const std::uint32_t replies = client_reply_count(client.pod_head);
-            CRetainedReplies::CDispatch dispatch{ *client.pending_replies, (client.terminal() ? 0u : replies),
+            const bool reserved = client.terminal() || m_service_router.reserved_withdrawal(client.pod_head, client);
+            CRetainedReplies::CDispatch dispatch{ *client.pending_replies, (reserved ? 0u : replies),
                 client.output_turn.admission_allowed() };
             if (!dispatch || !client.reserve_replies(replies))
             {
@@ -289,8 +326,9 @@ void CHost::schedule_module_work() noexcept
         }
         if (controls || runnable_pod || runnable_owner || (!client->terminal() && client->pending_replies->size() &&
                 client->channel->to_module.writable_count()) || (client->output_ready() &&
-            (m_service_router.output_ready(*client) || m_service_router.borrow_output_ready(*client) ||
-                m_asset_service.output_ready(*client) || m_asset_service.schema_output_ready(*client) ||
+            (m_service_router.output_ready(*client) || m_service_router.facility_output_ready(*client) ||
+                m_service_router.borrow_output_ready(*client) || m_asset_service.output_ready(*client) ||
+                m_asset_service.schema_output_ready(*client) ||
                 m_asset_service.process_output_ready(*client) || m_asset_service.report_output_ready(*client) ||
                 m_asset_service.bundle_output_ready(*client) || m_module_service.output_ready(*client) || refresh_output_ready(*client))))
         {

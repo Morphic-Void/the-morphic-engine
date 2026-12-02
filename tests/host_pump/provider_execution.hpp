@@ -26,6 +26,7 @@
 #include "containers/TInstance.hpp"
 #include "platform/threading/processor_relax.hpp"
 #include "tests/host_pump/fixture_types.hpp"
+#include "tests/host_pump/facility_execution.hpp"
 #include "tests/host_pump/ordered_shutdown.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -56,7 +57,7 @@ public:
         return m_stop && m_admission_closed && !m_count && m_services.idle() && !m_borrow.value &&
             !m_test_asset && !m_test_acquisition && (m_released == m_created) && (m_disposed == m_created) &&
             (!m_credits || m_credit_creation_complete) && !m_test_unsafe && !m_credit_unsafe &&
-            (!scenario("mixed") || ((m_extra_retired + m_extra_refused) == m_extra_posted)) &&
+            (!(scenario("mixed") || scenario("facility")) || ((m_extra_retired + m_extra_refused) == m_extra_posted)) &&
             (!ordered_scenario() || m_ordered.complete()) && m_stop_delay_complete;
     }
     modules::EExecutionStatus handle(const modules::SInvocation& invocation, modules::SExecutionProgress& progress) noexcept
@@ -128,12 +129,18 @@ public:
         m_runnable = false;
         m_next_wake = UINT64_MAX;
         if (!m_stop && !m_ready && !scenario("activation-timeout") &&
-            (!ordered_scenario() || m_ordered.ready()) && (++m_starting >= 3u))
+            (!ordered_scenario() || m_ordered.ready()) && (!scenario("facility") || m_extra[0].ready) && (++m_starting >= 3u))
         {
             m_ready = true;
         }
-        if (scenario("mixed")) m_failed |= !advance_children();
-        if (ordered_scenario()) m_failed |= !m_ordered.advance(m_stop, m_runnable);
+        if (scenario("mixed") || scenario("facility"))
+        {
+            m_failed |= !advance_children();
+        }
+        if (ordered_scenario())
+        {
+            m_failed |= !m_ordered.advance(m_stop, m_runnable);
+        }
         if (m_stop && !m_admission_requested)
         {
             modules::SExecutionIntent close;
@@ -200,6 +207,8 @@ private:
     };
     struct SExtra
     {
+        bool facility{};
+        TInstance<CFacilityWorkerFixture> facility_worker;
         services::SClientToken endpoint;
         platform::threading::CPlatformThreadId created_on, destroyed_on;
         unsigned destroyed{ 0u };
@@ -1236,14 +1245,26 @@ private:
             return modules::EExecutionStatus::invalid_argument;
         }
         *runtime = context->creation_context;
-        static_cast<SExtra*>(*runtime)->created_on = platform::threading::query_current_thread_id();
+        SExtra& child = *static_cast<SExtra*>(*runtime);
+        child.created_on = platform::threading::query_current_thread_id();
+        if (child.facility && !child.facility_worker.emplace(*context->communication))
+        {
+            return modules::EExecutionStatus::failed;
+        }
         return modules::EExecutionStatus::success;
     }
     static modules::EExecutionStatus MV_STD_ABI_CALL child_handle(void* const runtime, const modules::SInvocation* const invocation,
         modules::SExecutionProgress* const progress) noexcept
     {
         SExtra& child = *static_cast<SExtra*>(runtime);
-        if (invocation->event == modules::EExecutionEvent::stop) child.stopping = true;
+        if (invocation->event == modules::EExecutionEvent::stop)
+        {
+            child.stopping = true;
+        }
+        if (child.facility_worker)
+        {
+            return child.facility_worker->handle(*invocation, *progress) ? modules::EExecutionStatus::success : modules::EExecutionStatus::failed;
+        }
         *progress = {};
         progress->ready = true;
         progress->work_complete = child.stopping;
@@ -1253,6 +1274,7 @@ private:
     {
         SExtra& child = *static_cast<SExtra*>(runtime);
         child.destroyed_on = platform::threading::query_current_thread_id();
+        child.facility_worker.reset();
         ++child.destroyed;
         return (child.stopping && (child.created_on == child.destroyed_on) && (child.destroyed == 1u)) ?
             modules::EExecutionStatus::success : modules::EExecutionStatus::failed;
@@ -1337,11 +1359,13 @@ private:
         static const modules::SExecutionV1 descriptor{ sizeof(modules::SExecutionV1), 1u, 0u,
             &child_create, &child_handle, &child_destroy };
         static constexpr thread_ids::id_type threads[]{ thread_ids::rendering, thread_ids::audio };
-        while (!m_stop && (m_extra_posted != 2u))
+        const bool facility = scenario("facility");
+        while (!m_stop && (m_extra_posted != (facility ? 1u : 2u)))
         {
             modules::SExecutionIntent create;
             create.kind = modules::SExecutionIntent::EKind::create_child;
             create.correlation = 40 + static_cast<std::int32_t>(m_extra_posted);
+            m_extra[m_extra_posted].facility = facility;
             create.child = { &descriptor, &m_extra[m_extra_posted], threads[m_extra_posted] };
             const modules::ESubmission result = m_communication.submit(create);
             if (result == modules::ESubmission::busy)

@@ -249,13 +249,31 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_service_
     {
         return EBindingResult::invalid_argument;
     }
-    static const SServiceContract contracts[]{ {1u, 1u}, {2u, 3u} };
-    static const SServiceContract invalid[]{ {1u, 0u} };
-    static const SServiceContract duplicate[]{ {1u, 1u}, {1u, 2u} };
+    static const modules::SDeclaredService contracts[]{
+        { { 1u, 1u }, modules::EServiceDispatch::coordinator }, { { 2u, 3u }, modules::EServiceDispatch::coordinator } };
+    static const modules::SDeclaredService mixed[]{ contracts[0], contracts[1],
+        { k_fixture_facility, modules::EServiceDispatch::registered_facility } };
+    static const modules::SDeclaredService invalid[]{ { { 1u, 0u }, modules::EServiceDispatch::coordinator } };
+    static const modules::SDeclaredService duplicate[]{ contracts[0], { { 1u, 2u }, modules::EServiceDispatch::coordinator } };
     *value = {sizeof(*value), 1u, 0u, 2u, contracts};
+    if (scenario("facility"))
+    {
+        value->contract_count = 3u;
+        value->contracts = mixed;
+    }
     if (scenario("bad-provider-size")) --value->size;
     if (scenario("bad-provider-version")) ++value->version;
     if (scenario("bad-provider-flags")) value->flags = 1u;
+    if (scenario("bad-provider-stride"))
+    {
+        value->declaration_size = sizeof(services::SServiceContract);
+    }
+    if (scenario("bad-provider-mode"))
+    {
+        static const modules::SDeclaredService missing_mode[]{ { { 1u, 1u }, {} } };
+        value->contracts = missing_mode;
+        value->contract_count = 1u;
+    }
     if (scenario("bad-provider-count"))
     {
         value->contract_count = 17u;

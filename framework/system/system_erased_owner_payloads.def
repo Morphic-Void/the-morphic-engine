@@ -4,6 +4,7 @@
 
 #include "framework/assets/asset_owner_payloads.def"
 MV_ERASED_OWNER_PAYLOAD_WITH_STORAGE(SchemaProcessRequest, inputs)
+MV_ERASED_OWNER_PAYLOAD(services::FacilityPublishRequest)
 #include "framework/platform/report_owner_payloads.def"
 #include "framework/module/module_owner_payloads.def"
 #include "framework/filesystem/filesystem_owner_payloads.def"

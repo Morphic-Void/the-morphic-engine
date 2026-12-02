@@ -114,6 +114,7 @@
     <ClInclude Include="..\tests\host_pump\borrow_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\notification_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\modal_execution.hpp" />
+    <ClInclude Include="..\tests\host_pump\facility_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\schema_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\report_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\native_execution.hpp" />

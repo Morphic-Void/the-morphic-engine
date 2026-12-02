@@ -172,6 +172,10 @@ public:
     explicit constexpr CAssetAcquisitionId(const std::uint64_t value) noexcept : m_value{ value } {}
     [[nodiscard]] constexpr std::uint64_t query_value() const noexcept { return m_value; }
     [[nodiscard]] explicit constexpr operator bool() const noexcept { return m_value != 0u; }
+    [[nodiscard]] constexpr std::int32_t relationship(const CAssetAcquisitionId other) const noexcept
+    {
+        return (m_value < other.m_value) ? -1 : ((m_value > other.m_value) ? 1 : 0);
+    }
     [[nodiscard]] constexpr bool operator==(const CAssetAcquisitionId other) const noexcept { return m_value == other.m_value; }
     [[nodiscard]] constexpr bool operator!=(const CAssetAcquisitionId other) const noexcept { return !(*this == other); }
 private:

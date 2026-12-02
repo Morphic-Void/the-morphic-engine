@@ -16,6 +16,7 @@
 #include <local_type_ids.hpp>
 
 #include "host/assets/asset_repository.hpp"
+#include "framework/services/facility_messages.hpp"
 #include "containers/TUnorderedCollection.hpp"
 #include "framework/assets/asset_messages.hpp"
 #include "runtime/host_payloads.hpp"
@@ -30,6 +31,20 @@ class CPumpedClient;
 class CAssetService
 {
 public:
+    struct SFacilityBacking
+    {
+        CAssetBackingLease lease;
+        services::SFacilitySnapshotV1 descriptor;
+    };
+
+    // Reservations stay private until the exact recipient's reply enters transport.
+    [[nodiscard]] services::EServiceStatus retain_facility_source(const SClientRecord& publisher,
+        const CAssetAcquisitionId source, SFacilityBacking& candidate) const noexcept;
+    [[nodiscard]] services::EServiceStatus reserve_snapshot(std::int32_t& slot) noexcept;
+    [[nodiscard]] bool bind_snapshot(const std::int32_t slot, const SFacilityBacking& backing,
+        services::SFacilityGrant& grant) noexcept;
+    void settle_snapshot(std::int32_t& slot, SClientRecord* const exposed_to) noexcept;
+
     //  Host-thread operation protection, never a client reference. The service
     //  must outlive the guard; workers borrow its immutable bytes, not the guard.
     class CBundleOperation
@@ -292,9 +307,17 @@ private:
         CAssetBackingLease backing;
         SClientRecord* client{ nullptr };
         CAssetId source{};
-        CAssetAcquisitionId identity{};
         bool requires_quiescence{};
     };
+
+    struct SSnapshot
+    {
+        SFacilityBacking backing;
+        CAssetAcquisitionId identity;
+        SClientRecord* reader{};
+        std::uint64_t reply_ordinal{};
+    };
+    SSnapshot m_snapshots[256];
 
     struct SReportBacking
     {
@@ -305,7 +328,6 @@ private:
     {
         SClientRecord* client{};
         std::int32_t slot{ -1 }, acquisition_slot{ -1 };
-        CAssetAcquisitionId token;
         platform::reports::PlatformReportResult result;
         bool ready{};
     };
@@ -350,7 +372,9 @@ private:
     //  Stable control addresses outlive repository records and accepted work.
     TUnorderedCollection<SBundleControl> m_bundles;
     CAssetRepository m_assets;
-    TUnorderedCollection<SAcquisition> m_acquisitions;
+    [[nodiscard]] std::int32_t reserve_acquisition() noexcept;
+    [[nodiscard]] bool release_acquisition(const CAssetAcquisitionId id, SClientRecord& client) noexcept;
+    TOrderedCollection<SAcquisition, CAssetAcquisitionId> m_acquisitions;
     std::uint64_t m_next_acquisition{ 1u };
     filesystem_image::CImage* m_filesystem{ nullptr };
     threading::CThreadPackage* m_file_io{ nullptr };

@@ -595,3 +595,400 @@ Host client/pumped transport; it does not select their replacement. Documentatio
 whitespace, LF/final-newline and the new pause/handoff cross-references were checked.
 No source changes, builds, runtime tests, new chats or refactoring were performed
 for this review.
+
+## Revised Platform design and implementation handoff review, 2 December 2026
+
+Reviewed the five uncommitted design/handoff files against main HEAD
+`d5b3bccabafbfd05d77f6e6092035d06be8e72c7`, including the implementation order and
+lifecycle checklist in [the report design](platform_report.md), the
+[acceptance plan](platform_report_validation.md), the detailed 2 December
+agreements in [the stage-1 design](pso_creation_stage1.md), and both backlog
+pointers. Production code is unchanged by this handoff. This review edits only
+this record; it authorises no implementation, implementing chat, commit or push.
+
+**Verdict: changes requested before implementation handoff.** Generic Host scope A
+followed by separately authorised Platform scope B is feasible, but R1 and R2 below
+need explicit public-contract decisions. They are gaps in the proposed handoff,
+not defects claimed in the currently implemented checkpoint. Historical validation
+does not accept the proposed pipeline.
+
+### R1 [P1]: distinguish registered facilities from coordinator services
+
+The proposed public key is the same module/contract/version used by existing
+`OpenServiceRequest`. Registration is checked against a module declaration, an
+absent facility must be unavailable, and coordinator fallback is forbidden. The
+handoff also preserves existing independent services and excludes Input/HID
+migration. It does not yet specify how Host identifies which advertised contracts
+require registration before the first registration exists.
+
+Currently [the advertisement](../../framework/module/service_provider.hpp) contains
+only contract numbers/versions, and
+[module activation](../../host/runtime/host_endpoints.cpp) binds that entire list
+to the coordinator (`module.provider` at line 629).
+[Open dispatch](../../host/runtime/host.cpp) passes this provider to
+[`CServiceRouter::open`](../../host/runtime/services/service_router.cpp), which
+selects by number/version and binds the route to its client. Platform already
+advertises window and Input contracts through that path. Simply selecting a
+registered endpoint when present and otherwise using this lookup would route an
+unregistered/withdrawn facility to the coordinator. Requiring registration for all
+advertised services would instead change the independent services excluded here.
+
+Define the generic distinction and open/admission rule before scope A: for example,
+an explicit per-contract declaration mode or an explicitly distinct facility-open
+operation. The choice belongs to the public contract; no particular encoding is
+required by this finding. Specify initial absence, pending readiness, withdrawal,
+fresh registration and exact old-route rejection. Define how declarations are
+available for authenticated startup registration before module readiness. Preserve
+coordinator services as a deliberate supported mode, without Platform-specific
+dispatch or an automatic compatibility fallback. Scope A must update affected
+declarations/consumers to its final version-1 contract and test a module exposing
+both kinds, including opens before first registration and after withdrawal.
+
+### R2 [P2]: define explicit routed cancellation versus master cancellation
+
+The handoff clearly makes requester departure/abandonment affect delivery while an
+accepted master refresh continues. It also makes capture cancellation sticky and
+reuses existing routed cancellation/retirement machinery. It does not explicitly
+say what a live consumer's `CancelServiceRequest` means for a snapshot-on-success
+refresh, or how the worker distinguishes delivery abandonment from cancellation of
+the capture itself.
+
+In [the current router](../../host/runtime/services/service_router.cpp), both
+`cancel_request` and `retire_client` reach `cancel`; a delivered incomplete operation
+receives the same `ServiceRequestCancelled { route, request }` notification, with
+no cause field. `commit_resource` rejects a cancelled operation. Consequently the
+existing cancellation notification cannot by itself mean sticky master cancellation
+for departure, and the existing resource-commit gate cannot be reused unchanged
+for publication that must survive abandonment.
+
+Specify whether explicit cancellation of the consumer wait also affects delivery
+only, or can cancel accepted master work. Distinguish that policy from provider
+withdrawal/stop, worker-observed capture cancellation and an optional capture
+deadline. State the mapping to provider notifications and publication completion
+dispositions; add a cause or separate state only if the selected semantics need it.
+Keep ordinary independent-service cancellation unchanged. Extend scope A/B
+acceptance with a live requester explicitly cancelling before provider admission,
+after master admission and after publication under blocked output, alongside the
+already planned requester-exit cases. Verify exactly one consumer terminal outcome,
+the selected master outcome, retirement of its routed obligation, and safe handling
+of any potentially exposed acquisition.
+
+### Assessed boundaries and implementation obligations
+
+The required child and readiness/activation sequence fit the current common
+execution contract. The standard coordinator already waits for its required
+initial child, and serviced progress supplies the invocation budget and parking
+controls. Registration/setup before child readiness, then activation after both
+child/module readiness, avoids a startup cycle. Native placement still needs the
+planned Windows qualification; neither an entered call nor synchronous schema
+processing becomes pre-emptible through that budget.
+
+The declaration/payload split fits the existing schema service: retained
+schema-document declarations plus an owned instances/data document, explicit
+`compose_roles`, and a self-contained runtime result. Conditioning retires the
+owning envelope/source reads before acknowledgement; its independent result
+allocation belongs to Host. Worker validation can therefore retain the exact
+returned acquisition, clear its views, service controls, then publish without
+retaining Platform staging or declaration storage in readers.
+
+Current retention requires the generic asset change already assigned to scope A;
+it is not provided by saving a source asset ID and calling ordinary acquire later.
+Current `request_disposal` closes the schema backing's admission and ordinary
+`request_acquire` rejects a disposing source. Existing backing leases can protect
+storage independently, and schema reclamation waits for its records/operations.
+The new facility retention and frozen read descriptors must use that independent
+lifetime, so producer release/disposal cannot close future facility reads. Reader
+acquisitions must protect descriptor and bytes through replacement, withdrawal and
+producer unload without retaining provider execution or callbacks. Qualification
+must also show disposal/cleanup makes progress while historical readers remain.
+
+Atomic current publication plus the exact reserved consumer result, separate
+publication/delivery disposition, and operation retention until provider completion
+are appropriate requirements. Implement them as one Host transaction with no
+fallible acquisition step after commit. Definite non-delivery and possible exposure
+must retain their different cleanup rules. Withdrawal must close availability and
+reject late publication while registration-bound obligations settle; it cannot
+wait for independent readers or replace affine destroy, serviced return/join,
+queue/batch drain and code/allocation-context pins with a timeout.
+
+Scope A can finish as a generic supported facility service with public non-Platform
+fixtures. The existing report checkpoint remains outside that increment until B
+replaces it; it must not become a fallback branch of the new facility API. Scope B
+must then remove the superseded Host report orchestration and checkpoint messages,
+regenerate affected data/layouts, and complete the coordinated version-1 reset and
+validation. No broader Host refactoring or Input migration is required by this
+order. The revised no-mandatory-deadline policy, 20 status bytes, and qualification
+reference figures instead of bespoke Platform memory thresholds are consistent
+with the selected asynchronous worker arrangement.
+
+### Review validation
+
+Inspected the concrete execution/provider/router, schema-processing, backing-lease,
+asset disposal/acquisition and endpoint retirement sources referenced above. The
+review checks the proposed boundaries against those sources; it is not acceptance
+of unimplemented behavior. Documentation whitespace and repository line endings
+were checked. No builds, runtime tests or passing historical matrices were repeated
+for this documentation-only review.
+
+## R1/R2 accepted-resolution re-review, 2 December 2026
+
+Re-reviewed the user-accepted resolutions in
+[the handoff](platform_report.md#coordinator-findings-and-accepted-resolutions-2-december-2026),
+the corresponding R1/R2 acceptance rows, and the updated detailed-design/backlog
+pointers against unchanged HEAD `d5b3bccabafbfd05d77f6e6092035d06be8e72c7`.
+Compared them with the current advertisement, coordinator binding, router
+cancellation, provider notification and resource-commit contracts inspected above.
+
+**Verdict: R1 and R2 are resolved. No blocking design/handoff findings remain;
+the revised handoff is ready for scope A implementation authorisation.** This
+supersedes the earlier changes-requested disposition for these two findings.
+It accepts the design and implementation order, not an implementation or runtime
+result, and does not itself dispatch work or grant commit/push permission.
+
+- **R1 [P1], resolved:** explicit per-contract `coordinator` or
+  `registered_facility` mode determines dispatch through the existing open key.
+  Pinned declarations are available for authenticated startup registration without
+  making the service public. Registration and worker/module readiness gate facility
+  availability; absence/withdrawal cannot select the coordinator. Existing window
+  and Input services remain explicitly coordinator-handled. Fresh registration
+  cannot retarget an old route. Scope A owns affected declaration/consumer rebuilds,
+  final version-1 layout checks and mixed-mode public qualification, without a
+  legacy/default-mode path. This resolves the first-registration ambiguity without
+  requiring Input migration or report knowledge in Host.
+- **R2 [P2], resolved:** explicit consumer cancellation and requester departure
+  abandon the Platform refresh delivery. Worker-observed abandonment before master
+  admission prevents capture; after admission it does not cancel master work.
+  Provider stop/withdrawal, capture cancellation/failure and optional deadline
+  remain distinct master termination conditions. Existing cancellation notification
+  can carry the operation-specific abandonment meaning without a cause extension
+  or changes to independent-service semantics. Facility publication may settle a
+  matching retained cancelled snapshot operation while publishing current data;
+  the ordinary `commit_resource` rejection remains separate. The Host-serialised
+  race now has explicit outcomes: cancellation first yields one cancelled reply
+  without a view; publication/result commitment first preserves one success despite
+  blocked output. Exposed acquisitions remain protected, and provider obligation
+  retirement is independent of consumer delivery.
+
+The new acceptance rows cover mixed dispatch modes, startup/withdrawal/replacement,
+explicit cancellation before/after admission and commitment, blocked output,
+independent master publication and provider-obligation retirement. These are the
+targeted implementation checks required by the findings; they are not claimed as
+executed evidence. The prior retention, immutable-descriptor, schema ownership,
+actual-quiescence and final version-1 implementation obligations still apply.
+
+Proceed in the agreed order: implement and independently accept generic Host scope A
+before separately authorising Platform scope B. A focused Host-facility implementing
+chat is appropriate for A. The existing Platform report implementing chat may be
+reused for B after A acceptance, with a superseding handoff identifying the accepted
+Host interfaces, current checkout and outstanding Platform migration/qualification.
+Reusing that chat does not reactivate its former Host-specific orchestration plan.
+No new chat or implementation was started by this re-review.
+
+Only this review record was edited. Documentation whitespace and repository
+line-ending checks pass. No production code, builds, runtime tests, commits or
+pushes were performed; no historical passing matrix was repeated.
+
+## Scope A independent implementation review, 2 December 2026
+
+Reviewed the uncommitted generic Host facility implementation on shared main
+against `d5b3bccabafbfd05d77f6e6092035d06be8e72c7`, the agreed Increment A checklist
+and accepted R1/R2 resolutions. The implementer supplied
+[usage](host_facilities.md), [implementation/validation evidence](host_facilities_validation.md),
+`build/facility-validation/source-manifest.json` and `review-evidence.json`.
+
+**Verdict: no blocking or actionable findings in the reviewed Scope A implementation.**
+The current implementation is cleared by this independent contract/correctness
+review. This is not commit permission, Scope B authorisation or completion of the
+user-requested follow-up assessment for simplification/overdesign. Any resulting
+material source/contract changes require refreshed applicable evidence and review.
+
+### Contract and ownership assessment
+
+- R1 is implemented through explicit `SDeclaredService` dispatch, advertisement
+  size/version/stride checks, startup declaration availability and both readiness
+  gates. Registered-facility lookup has no coordinator fallback; existing window/
+  Input declarations remain explicitly coordinator-handled. Withdrawal/replacement
+  preserve exact registration/route identity.
+- Publication authenticates the worker, declaration, registration, expected revision,
+  immutable source acquisition/representation and optional deadline. It leases the
+  candidate and binds a pre-reserved exact-recipient snapshot before the non-fallible
+  current/result commit. Rejection preserves prior current/status; mutation output
+  frontiers and preallocated withdrawal state retain obligations under pressure.
+- R2 is implemented separately from ordinary resource commit. Cancel-before-commit
+  abandons the private consumer reservation and selects one cancelled terminal;
+  the matching dispatched provider obligation can still publish current with an
+  abandoned disposition. Commit-before-cancel preserves the committed success and
+  its backing despite blocked output or later current replacement.
+- Current and reader retention use independent backing leases, not later ordinary
+  acquisition by a disposed source identity. Snapshot slots hold frozen descriptors
+  and copied status. Definite non-delivery can discard a private slot; exposed views
+  remain protected through explicit release or actual endpoint/queue/batch quiescence.
+  Producer disposal can complete while those independent leases survive, and final
+  schema backing reclamation stays on existing Host conditioning.
+- Withdrawal closes admission/read routes, retires current and settles provider
+  obligations/route borrows before detachment. Independent readers and committed
+  Host-only result delivery do not retain provider execution/callbacks or block its
+  retirement. Affine destruction, serviced return/join and existing cleanup barriers
+  remain required. No timeout-based freeing or mandatory report deadline was added.
+- Scope boundaries are preserved: generic routing/assets contain no report validator
+  callback or native capture policy. The old report checkpoint remains independent
+  until B migrates it. Affected declarations/fixtures use final version-1 layouts,
+  with explicit rejection of obsolete/unsupported advertisements and message layouts.
+
+### Evidence inspected and limits
+
+All 46 source-manifest entries matched current SHA-256 values at review. Inspected
+the new facility protocol/router/asset implementation, endpoint ingress/output,
+declaration activation, acquisition/disposal/reclamation integration, controlled
+transactions, real serviced provider/consumer fixture and harness changes.
+
+Inspected all six supplied schema harness result sets: 20 cases per configuration,
+120 total, each passed with exit zero and no timeout. The six ordinary logs end
+`ALL TESTS PASSED`. The 12 indexed real facility process records (one and two Host
+workers per configuration) completed with exit zero. Configurations are Windows
+MSVC Debug/Release on Win32/x64, Linux GCC Debug and Linux Clang Release. Evidence
+includes R1 mixed-mode/readiness/withdrawal cases, R2 explicit cancellation and exit
+boundaries, output pressure, historical reader survival and worker reclamation.
+
+These records validate the manifest-matched implementation; they are not Platform
+native qualification. Genuine OS wake failure, process-wide exhaustion, an entire
+64-bit counter cycle and native provider crash remain explicitly unexercised as
+the implementer records. No passing build/runtime matrix was repeated for this
+review, and no production code or test implementation was edited by the reviewer.
+Documentation checks are recorded with the review closeout. The user performs pushes.
+
+## Scope A simplification delta re-review, 2 December 2026
+
+Reviewed the three implemented assessment findings against the previously cleared
+46-file manifest. The follow-up is identified by
+`build/facility-validation/simplification/{reviewed-manifest.json,source-manifest.json,changes.patch,review-evidence.json}`
+and the [follow-up validation record](host_facilities_validation.md#simplification-follow-up-2-december-2026).
+The saved reviewed manifest matches the original review baseline; all 46 current
+source hashes match the follow-up manifest. Exactly eight source/fixture files differ.
+
+**Verdict: no blocking or actionable findings; the simplification delta is cleared.**
+Together with the initial implementation review, this clears the reviewed Scope A
+implementation and its user-requested simplification follow-up. It grants no commit/
+push permission or Scope B authorisation. Further material changes require updated
+evidence and applicable re-review.
+
+- Ordinary acquisition identity now comes from its ordered collection key throughout
+  reservation and ordinary/schema-output/checkpoint-report grants. These reads use
+  live reserved slots. The release helper finds that key, checks the recipient and
+  erases exactly one matching acquisition. Snapshot reply-frontier protection and
+  the prepared-schema fallback remain intact; all three namespaces retain the
+  shared acquisition allocator, so foreign/duplicate/stale tokens cannot fall through
+  to release an unrelated resource. No public layout or asset contract changes.
+- Detached facility registrations now bypass repeated owner progress while their
+  reserved withdrawal result awaits output. The existing retry path retains the
+  registration/credit and clears it only after result publication or terminal
+  settlement. The strengthened pressure fixture keeps output full across another
+  post-detachment turn, checks capacity remains occupied, then asserts the exact
+  withdrawal token/correlation and absence of another pending withdrawal result.
+- Startup registration and public open now share exact contract number/version
+  lookup. Their authentication, explicit dispatch and distinct readiness gates are
+  preserved. Registration may use pinned startup declarations; public open still
+  requires readiness and cannot fall back from a missing registered facility.
+
+Inspected the eight-file patch and current surrounding grant/release, provider
+lookup, route and withdrawal paths. Checked all six configuration command records:
+build/focused-test commands have exit zero; each schema/facility result set has 20
+passing cases without timeout (120 total). The indexed 26 real Host subprocess
+records all completed with exit zero. Focused evidence also covers BundleService,
+HostServices and nine prepared-schema cases on each primary Debug configuration.
+This validates the selected delta without repeating the initial passing matrix.
+
+No production or fixture code was edited by the reviewer. Documentation diff and
+repository line-ending checks were run at closeout. The initial review's explicitly
+unexercised native failure boundaries remain qualification limits; this follow-up
+does not claim new Platform native evidence. The implementation remains uncommitted.
+
+## Scope A readability and commit-readiness review, 2 December 2026
+
+Independently reviewed the current shared-main change set against the cleared
+simplification manifest and the follow-up artifacts under
+`build/facility-validation/readability/`. This includes Ritchie's intervening
+formatting edits, not only the implementer's subsequent patch.
+
+**Verdict: ready to commit from independent review; no remaining blocking findings.**
+The readability pass preserves the reviewed behaviour. One nonblocking documentation
+cleanup is noted below. This is a readiness decision only: no commit, staging, push
+or Scope B work is authorised or performed by this review.
+
+### Readability and evidence assessment
+
+The tested manifest matches all 46 current source/fixture/build/policy paths. Exactly
+13 differ from the cleared simplification state. The captured pre-pass sources
+identify Ritchie's intervening edits solely in `service_facilities.cpp`: joining
+two function signatures without changing their tokens. His formatting is preserved.
+
+Inspected the full readability delta: expanded guards/actions/loop scopes preserve
+their conditions and execution order. The named reply-status ceiling and fixture
+completion value preserve the original expressions. The explicit acquisition-owner
+check still rejects foreign release before erasing; grouping requester-exit actions
+preserves their common condition and sequence. No protocol/layout, retention,
+cancellation, withdrawal or final-version guarantees change. Prior full and
+simplification reviews remain applicable.
+
+Checked focused Windows x64 Debug evidence against the current manifest: Host/tests
+and all three fixture DLLs rebuilt, 20 schema/facility case records passed without
+timeouts, HostServices reported 5,683 passing assertions and BundleService 760.
+The five Host runs completed successfully: facility with one/two workers, mixed,
+bad-provider-contract and bad-provider-stride. Build/test command outcomes for the
+two focused suites and harness were also inspected in the implementing chat. Earlier
+failed build-wrapper invocations were superseded by the successful recorded builds.
+No broad passing runtime matrix was rerun by the reviewer for these readability
+changes; documentation whitespace/line-ending checks ran at closeout.
+
+### Nonblocking documentation finding
+
+**D1 [P3]: duplicated facility selector paragraph under prepared-schema tests.**
+In [building/testing](../project/building_and_testing.md:152), the paragraph after
+the nine `--schema-prepare` selectors repeats facility selectors and schema-harness
+wording from the separate SchemaProcess completion section. Those facility cases
+belong to `tests/schema_completion/run_tests.py`, not the prepared-schema harness.
+Remove the duplicate or replace it with an explicit cross-reference to avoid
+misdirecting readers. The correct schema-completion instructions already exist;
+this does not block commit readiness or require another runtime matrix.
+
+### Reviewed commit boundary
+
+The working tree has 57 reviewed paths: the 46 manifest-listed implementation,
+fixture, policy and project files, plus these 11 documentation files:
+
+- `docs/backlog/host_endpoint_follow_on.md`
+- `docs/backlog/shader_system_stages.md`
+- `docs/modules/platform_contracts_v1.md`
+- `docs/modules/platform_report.md`
+- `docs/modules/platform_report_review.md`
+- `docs/modules/platform_report_validation.md`
+- `docs/modules/pso_creation_stage1.md`
+- `docs/project/building_and_testing.md`
+- `docs/project/runtime_test_coverage.md`
+- `docs/modules/host_facilities.md`
+- `docs/modules/host_facilities_validation.md`
+
+No unexpected non-documentation path was found outside the manifest, and nothing
+was staged. The boundary includes the reviewed accumulated design/review records
+and Ritchie's formatting. Local `build/facility-validation` artifacts are evidence,
+not additions to the commit boundary. Further material implementation changes need
+applicable updated evidence/review. Actual commit permission remains with Ritchie;
+the user performs pushes. Scope B remains separately authorised after A closeout.
+
+## D1 resolution and corrected-checkout readiness, 2 December 2026
+
+Verified the documentation correction in `docs/project/building_and_testing.md`.
+The prepared-schema section is restored to its HEAD text and lists the nine cases
+implemented by `tests/schema_prepare/run_tests.py`. The schema-completion section
+still documents all seven facility cases. **D1 is resolved.**
+
+**Verdict: the corrected 57-file Scope A change set is ready to commit from
+independent review, with no outstanding findings or blockers.** All 46 tested source
+hashes still match the readability manifest; no unexpected non-documentation path
+lies outside that manifest, and nothing is staged. The existing 46-source/11-document
+commit boundary remains the same. This documentation-only correction requires no
+runtime matrix repetition. Diff and repository line-ending checks pass.
+
+This confirms readiness only. No staging, commit, push or Scope B permission is
+granted or actioned by this review. Further material changes require applicable
+evidence/review; actual commit permission remains with Ritchie.
