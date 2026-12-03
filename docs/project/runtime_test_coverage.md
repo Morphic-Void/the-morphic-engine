@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime tests: current restored coverage
 
-Updated 03 Dec 2026 through SchemaPrepare joined missing-completion tests. This is the maintained coverage
+Updated 03 Dec 2026 through SchemaProcess retained-input tests. This is the maintained coverage
 reference for completed restoration work. The [audit](runtime_test_instrumentation_audit.md)
 lists outstanding requirements and review decisions. The historical
 [inventory](runtime_test_instrumentation_inventory.md) maps each original family
@@ -137,7 +137,7 @@ not prove fatal no-unwind behavior or injected/native clock failures.
 
 ## Schema service
 
-Thirteen [schema cases](../../tests/test_suites/SchemaCompletion_test_cases.cpp)
+Twenty-three [schema cases](../../tests/test_suites/SchemaCompletion_test_cases.cpp)
 use a real worker, production conditioning and public service/channel operations:
 
 - `document` / `runtime`: readable owned-input output, correlated acceptance and
@@ -152,6 +152,31 @@ use a real worker, production conditioning and public service/channel operations
 - `departure-before` / `departure-after`: the stopped original endpoint retains
   its pending obligation; a separate successor gets no reply or operation. Private
   output and credit retire before teardown, with no late result.
+- `retained-document` / `retained-runtime`: source production and acquisition
+  release settle before retained admission. Disposal stays unpublishable before
+  execution and between execution and completion. After completion the source
+  disposes and reclaims, while the independent derived output remains readable.
+- `retained-compose`: three distinct source assets/backings supply types,
+  instances and data. Every source must remain protected, then reclaim. Reusing
+  one asset in several slots would allow a surviving pin to mask an omitted pin.
+- `retained-acceptance-full` / `retained-full-output`: source protection starts
+  before acceptance/dispatch and ends at worker completion even if the derived
+  terminal result cannot yet publish. The disposal endpoint remains unblocked.
+- `retained-cancel-before` / `retained-cancel-after`: cancellation must preserve
+  source protection until completion, then release it and reclaim private output.
+- `retained-lost-before` / `retained-lost-after`: an acknowledged native return
+  gate retains the source and worker obligation before actual return, join and
+  output drain. Joined failure cancels deferred disposal with `delivery_failed`.
+  Schema output admission remains closed, so a fresh disposal is not a valid
+  retry; `close_schema_outputs()` drops its asset record during shutdown instead.
+  Source reclamation must then finish while the failed terminal reply is blocked,
+  preventing eventual operation destruction from masking a missing settlement
+  unpin. The reply reports transport failure; private storage and credits settle
+  once, and repeated failure settlement must neither free nor publish twice.
+- `retained-rejection`: a valid first retained source followed by an invalid
+  second asset produces no acceptance and an admission/retained-source diagnostic
+  for input one. Worker cleanup, source disposal and reclamation must settle any
+  partial pin; immediate validation-time rollback is not required.
 
 Worker gates establish stable boundaries. The acceptance probe samples its request
 before reading the queue, distinguishing no dispatch from delayed scheduling.
@@ -163,9 +188,41 @@ Fault evidence covers lost/duplicate replies, wrong outcomes, cancelled-result
 override, leaked credits, dispatch before acceptance, retry allocation, skipped
 failure settlement/reclamation and premature storage release. A delayed queue probe
 passes. The successor stray-reply check is a fixture negative control, not a real
-Host-routing fault. Retained-input/pin and broader assembly,
-admission/pressure/deadline matrices remain; document output is not semantic type
-resolution. Existing shared-budget and real Host schema-process tests remain intact.
+Host-routing fault. Broader assembly, admission/pressure/deadline matrices remain;
+document output is not semantic type resolution. Existing shared-budget and real
+Host schema-process tests remain intact.
+
+Retained-input checks retain only asset IDs and non-owning allocation markers
+after acquisition release. The source producers have no outstanding work or
+acquisitions, and no concurrent users provide another pin. Checking both disposal
+readiness and replies is essential: the asset record or reclamation queued behind
+the gated worker can keep bytes alive despite a missing pin. Allocation liveness
+alone, successful processing, or a full disposal reply channel would be weaker
+evidence. No released source descriptor or byte view is dereferenced.
+
+These cases preserve the ordinary Core build and use public service/channel
+operations, production conditioning, test-local native worker gates and the
+existing quarantining allocator. They do not restore owning-ingress full/retry,
+internal submission, wrong-client release, duplicate-source aliasing, mixed
+owned/retained input, the full assembly/alignment matrix, multiple acquisitions
+or acquired-output abandonment. Full CHost join/drain ordering and native join
+failure remain separate from the fixture-supplied ordering.
+
+The thirty-case harness (including seven facility cases) passes across Windows
+x64/Win32 Debug/Release and Linux GCC/Clang Debug/Release: 240 matrix executions.
+On Windows x64 Debug and Linux GCC Debug, twelve isolated service mutations are
+rejected in 25 case/fault pairs per platform: omitted pins (all or each input
+slot), ignored operation borrows, early dispatch/cancellation/acceptance unpin,
+omitted completion/joined unpin, partial-rejection cleanup loss and unpin deferred
+until terminal publication. The partial-rejection fault removes both completion
+unpin and eventual operation destruction; either correct cleanup path suffices.
+Two premature-settlement fixture controls also fail; they test the oracle, not
+CHost ordering. Each rejection requires exit code 1 and its intended assertion,
+not a crash or subprocess watchdog timeout. Ten isolated baselines and all ten
+cases with 250 ms delays at native readiness, receipt, execution, return-gate and
+queue observations pass on each platform. Exact evidence and source hashes are
+in the local `2026-12-03-schema-process-retained-inputs` archive. Earlier archives
+and the still-partial original SchemaService references are unchanged.
 
 ## Registered facilities
 
@@ -313,6 +370,7 @@ All paths below are beneath `not_for_redistribution/runtime-test-archive/`:
 | SchemaPrepare completion/retirement | `2026-11-30-schema-prepare-restoration` |
 | SchemaPrepare worker-input ring pressure | `2026-12-03-schema-prepare-ring-pressure` |
 | SchemaPrepare joined missing-completion settlement | `2026-12-03-schema-prepare-missing-completion` |
+| SchemaProcess retained-input lifetime | `2026-12-03-schema-process-retained-inputs` |
 
 Thirteen superseded design/restoration documents were retired from maintained
 documentation after their current coverage and unresolved requirements were
@@ -345,8 +403,9 @@ Following the fixed-ring worker conversion, `worker_poison` and the growth-poiso
 subcase of `process_worker_failure` are historical reference only, not outstanding
 replacement requirements. This audit update does not alter the archive or its hashes.
 Keep `process_full_output` for already-published SchemaProcess acquisition
-abandonment, and the retained-input, pressure/deadline, Host/provider and platform
-cases. Partial restoration is not
+abandonment, and the partially replaced assembly/acquisition/transport,
+pressure/deadline, Host/provider and platform cases. Retained-input lifetime
+restoration does not replace every assertion in its original families. Partial restoration is not
 permission to discard the remaining original requirements.
 
 The baseline directory's current `manifest.json` hashes the curated artifacts;

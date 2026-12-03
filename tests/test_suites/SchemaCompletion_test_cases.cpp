@@ -151,6 +151,18 @@ struct SWorker
     std::atomic<unsigned> probe_requested{ 0u }, probe_observed{ 0u };
     const void* output_bytes{}; // Published by the executed handshake.
     std::atomic<unsigned> drop_before{ 0u }, drop_after{ 0u }, reclaimed{ 0u };
+    std::atomic<unsigned> drop_observed{ 0u };
+    std::atomic<bool> return_allowed{ true };
+
+    static std::uint32_t abandon(SWorker& self, const unsigned sequence) noexcept
+    {
+        self.drop_observed.store(sequence, std::memory_order_release);
+        while (!self.return_allowed.load(std::memory_order_acquire))
+        {
+            std::this_thread::yield();
+        }
+        return 6u;
+    }
 
     static std::uint32_t MV_STD_ABI_CALL run(void* const data) noexcept
     {
@@ -185,22 +197,25 @@ struct SWorker
                     self.probe_observed.store(self.probe_requested.load(std::memory_order_acquire), std::memory_order_release);
                     std::this_thread::yield();
                 }
-                if (context.exit_requested() || (self.drop_before.load(std::memory_order_acquire) == sequence))
+                if (context.exit_requested()) return 0u;
+                if (self.drop_before.load(std::memory_order_acquire) == sequence)
                 {
-                    return 0u;
+                    return abandon(self, sequence);
                 }
                 SAllocations::conditioning = true;
                 work.process->execute();
                 SAllocations::conditioning = false;
-                self.output_bytes = static_cast<const CBakedDocumentBlock&>(*work.process->output).buffer_bytes().data();
+                self.output_bytes = work.process->output ?
+                    static_cast<const CBakedDocumentBlock&>(*work.process->output).buffer_bytes().data() : nullptr;
                 self.executed.store(sequence, std::memory_order_release);
                 while ((self.publish_until.load(std::memory_order_acquire) < sequence) && !context.exit_requested())
                 {
                     std::this_thread::yield();
                 }
-                if (context.exit_requested() || (self.drop_after.load(std::memory_order_acquire) == sequence))
+                if (context.exit_requested()) return 0u;
+                if (self.drop_after.load(std::memory_order_acquire) == sequence)
                 {
-                    return 0u;
+                    return abandon(self, sequence);
                 }
             }
             else
@@ -418,18 +433,22 @@ struct SFixture
             require(ctx, (number == 42u), "runtime output preserves value");
         }
     }
+    void release_acquisition(const CAssetAcquisitionId acquisition)
+    {
+        {
+            host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
+            require(ctx, (dispatch && client.reserve_replies(1u)), "reserve acquisition release result");
+            service.request_release({ acquisition }, 101, client);
+        }
+        const AssetReleaseResult released = read<AssetReleaseResult>(101);
+        require(ctx, ((released.status == EAssetStatus::success) && (released.acquisition == acquisition)),
+            "acquisition release succeeds once");
+    }
     void release(const SchemaProcessResult& result)
     {
         require(ctx, allocations.live(result.success.descriptor), "descriptor live before release");
         const void* const bytes = result.success.descriptor->bytes.data();
-        {
-            host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
-            require(ctx, (dispatch && client.reserve_replies(1u)), "reserve acquisition release result");
-            service.request_release({ result.success.acquisition }, 101, client);
-        }
-        const AssetReleaseResult released = read<AssetReleaseResult>(101);
-        require(ctx, ((released.status == EAssetStatus::success) && (released.acquisition == result.success.acquisition)),
-            "acquisition release succeeds once");
+        release_acquisition(result.success.acquisition);
         {
             host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
             require(ctx, (dispatch && client.reserve_replies(1u)), "reserve disposal result");
@@ -446,6 +465,8 @@ struct SFixture
         require(ctx, worker.join_terminated_execution(), "native worker joined before failure settlement");
         joined = true;
         drain_worker();
+        threading::CErasedOwnerMsg owner;
+        require(ctx, !worker.capture(owner), "joined schema worker has no undrained owning completion");
     }
     void finish()
     {
@@ -463,9 +484,9 @@ struct SFixture
 
 constexpr char k_document[] = R"({"types":{},"instances":{"u32":{"answer":{"declaration":42}}}})";
 
-SchemaProcessResult success(SFixture& f, const Output kind)
+SchemaProcessResult success(SFixture& f, const Output kind, const char* const text = k_document)
 {
-    f.submit(kind, k_document);
+    f.submit(kind, text);
     f.execute();
     f.complete();
     const SchemaProcessResult result = f.terminal(Status::success);
@@ -475,8 +496,280 @@ SchemaProcessResult success(SFixture& f, const Output kind)
     return result;
 }
 
+// Source IDs and allocation markers are deliberately non-owning. No acquired
+// view survives setup, and disposal has an independent, unblocked reply channel.
+struct SRetainedInputs
+{
+    SFixture& f;
+    tests::SCommonEndpointFixture disposal{ module_ids::executive, 20u, 32u };
+    CAssetId assets[3];
+    const void* bytes[3]{};
+    const unsigned count;
+
+    SRetainedInputs(SFixture& fixture, const unsigned sources) : f{ fixture }, count{ sources }
+    {
+        disposal.phase = host::EClientPhase::ready;
+        for (unsigned i = 0u; i < count; ++i)
+        {
+            const SchemaProcessResult source = success(f, Output::schema_document,
+                R"({"types":{},"instances":{"u32":{"answer":{"declaration":42}}},"data":{}})");
+            assets[i] = source.success.asset;
+            bytes[i] = source.success.descriptor->bytes.data();
+            f.release_acquisition(source.success.acquisition);
+            for (unsigned prior = 0u; prior < i; ++prior)
+            {
+                require(f.ctx, ((assets[i] != assets[prior]) && (bytes[i] != bytes[prior])),
+                    "retained inputs have distinct assets and backing allocations");
+            }
+        }
+        f.work_idle();
+        require(f.ctx, f.service.is_idle(), "source producers and acquisitions settle before retained admission");
+    }
+    void enqueue(const Output output, const bool reject)
+    {
+        ++f.sequence;
+        threading::CErasedOwnerMsg message = threading::make_owner_message<SchemaProcessRequest>(SFixture::k_slot);
+        SchemaProcessRequest* const request = message.owner().payload<SchemaProcessRequest>();
+        require(f.ctx, (request != nullptr), "allocate retained process envelope");
+        f.envelope = request;
+        request->request_id.value = f.sequence;
+        request->output_kind = output;
+        request->input_count = reject ? 2u : count;
+        for (unsigned i = 0u; i < count; ++i)
+        {
+            request->inputs.slots[i].kind = ESchemaInput::retained_document;
+            request->inputs.slots[i].asset = assets[i];
+        }
+        if (count == 3u)
+        {
+            request->operation = schema::ESchemaAssembly::compose_roles;
+            request->types_source = 0;
+            request->instances_source = 1;
+            request->data_source = 2;
+        }
+        if (reject)
+        {
+            request->operation = schema::ESchemaAssembly::merge_two;
+            request->inputs.slots[1].kind = ESchemaInput::retained_document;
+            request->inputs.slots[1].asset = CAssetId{ UINT64_MAX };
+        }
+        host::CRetainedReplies::CDispatch dispatch{ *f.client.pending_replies, 2u };
+        require(f.ctx, (dispatch && f.client.reserve_replies(2u)), "reserve retained acceptance and terminal replies");
+        f.service.request_process(message, f.client, false, false);
+        require(f.ctx, !message.has_owner(), "service consumes retained process envelope");
+    }
+    void request_disposals()
+    {
+        for (unsigned i = 0u; i < count; ++i)
+        {
+            host::CRetainedReplies::CDispatch dispatch{ *disposal.pending_replies, 1u };
+            require(f.ctx, (dispatch && disposal.reserve_replies(1u)), "reserve independent source disposal reply");
+            f.service.request_disposal({ assets[i] }, static_cast<std::int32_t>(i), disposal);
+        }
+    }
+    void retained()
+    {
+        // Progress before checking readiness: deferred worker reclamation alone
+        // can keep bytes alive even when a missing pin has allowed disposal.
+        f.progress();
+        disposal.flush_replies();
+        threading::CErasedPodMsg message;
+        require(f.ctx, (!f.service.output_ready(disposal) && !disposal.channel->read_preamble_pod(message) &&
+            (disposal.reserved_replies == count)), "retained operation keeps every source disposal pending");
+        for (unsigned i = 0u; i < count; ++i)
+        {
+            require(f.ctx, f.allocations.live(bytes[i]), "retained source backing stays live until settlement");
+        }
+    }
+    void collect_disposals(const EAssetStatus expected)
+    {
+        bool seen[3]{};
+        for (unsigned i = 0u; i < count; ++i)
+        {
+            threading::CErasedPodMsg message;
+            require(f.ctx, await([&]
+            {
+                f.progress();
+                disposal.flush_replies();
+                if (f.service.output_ready(disposal)) f.service.retry_output(disposal);
+                return disposal.channel->read_preamble_pod(message);
+            }), "source disposal settles after retained operation");
+            const std::int32_t slot = message.query_async_slot();
+            AssetDisposeResult result;
+            require(f.ctx, ((slot >= 0) && (static_cast<unsigned>(slot) < count) && !seen[slot] &&
+                message.copy_payload_to(result) && (result.asset == assets[slot]) && (result.status == expected)),
+                "source disposal has exact identity status and no duplicate");
+            seen[slot] = true;
+        }
+        threading::CErasedPodMsg message;
+        require(f.ctx, (disposal.replies_idle() && !f.service.output_ready(disposal) &&
+            !disposal.channel->read_preamble_pod(message)), "source disposal replies and credits settle exactly once");
+    }
+    void reclaimed()
+    {
+        require(f.ctx, await([&]
+        {
+            f.drain_worker();
+            f.progress();
+            for (unsigned i = 0u; i < count; ++i)
+            {
+                if (f.allocations.live(bytes[i])) return false;
+            }
+            return true;
+        }), "all retained source backing reclaimed before fixture teardown");
+    }
+};
+
+void run_retained_case(SFixture& f, const char* const name)
+{
+    const bool compose = std::strcmp(name, "retained-compose") == 0;
+    const bool runtime = std::strcmp(name, "retained-runtime") == 0;
+    const bool acceptance = std::strcmp(name, "retained-acceptance-full") == 0;
+    const bool full = std::strcmp(name, "retained-full-output") == 0;
+    const bool cancel_before = std::strcmp(name, "retained-cancel-before") == 0;
+    const bool cancel_after = std::strcmp(name, "retained-cancel-after") == 0;
+    const bool lost_before = std::strcmp(name, "retained-lost-before") == 0;
+    const bool lost_after = std::strcmp(name, "retained-lost-after") == 0;
+    const bool reject = std::strcmp(name, "retained-rejection") == 0;
+    const Output output = runtime ? Output::runtime_data_block : Output::schema_document;
+    SRetainedInputs inputs{ f, compose ? 3u : 1u };
+    if (acceptance) f.fill_output();
+    inputs.enqueue(output, reject);
+    if (acceptance)
+    {
+        inputs.request_disposals();
+        for (unsigned retry = 0u; retry < 3u; ++retry) inputs.retained();
+        f.probe_worker();
+        require(f.ctx, ((f.state.received.load(std::memory_order_acquire) == (f.sequence - 1u)) &&
+            (f.client.reserved_replies == 2u) && f.service.process_output_ready(f.client)),
+            "retained acceptance pressure protects inputs without worker dispatch");
+        f.drain_fillers();
+    }
+    if (reject)
+    {
+        require(f.ctx, await([&]
+        {
+            f.progress();
+            return f.state.received.load(std::memory_order_acquire) == f.sequence;
+        }), "rejected retained request reaches worker cleanup");
+        f.no_reply();
+        require(f.ctx, (f.client.reserved_replies == 1u), "partial rejection cancels acceptance credit");
+    }
+    else
+    {
+        f.accepted();
+    }
+    if (!acceptance) inputs.request_disposals();
+    if (!reject) inputs.retained();
+    if (lost_before || lost_after)
+    {
+        f.state.return_allowed.store(false, std::memory_order_release);
+        if (lost_before)
+        {
+            f.state.drop_before.store(f.sequence, std::memory_order_release);
+            f.state.execute_until.store(f.sequence, std::memory_order_release);
+        }
+        else
+        {
+            f.execute();
+            f.state.drop_after.store(f.sequence, std::memory_order_release);
+            f.state.publish_until.store(f.sequence, std::memory_order_release);
+        }
+        require(f.ctx, await([&] { return f.state.drop_observed.load(std::memory_order_acquire) == f.sequence; }),
+            "retained worker acknowledged missing-completion return gate");
+        const void* const private_bytes = lost_after ? f.state.output_bytes : nullptr;
+        for (unsigned retry = 0u; retry < 3u; ++retry)
+        {
+            inputs.retained();
+            f.no_reply();
+            require(f.ctx, (!f.worker.execution_ended() && !f.service.work_idle() &&
+                (f.client.reserved_replies == 1u)), "missing retained completion preserves live worker obligation");
+            require(f.ctx, (lost_after ? (private_bytes && f.allocations.live(private_bytes)) : f.allocations.live(f.envelope)),
+                "missing retained completion preserves private worker storage");
+        }
+        f.state.return_allowed.store(true, std::memory_order_release);
+        f.join();
+        require(f.ctx, ((f.worker.query_state() == threading::EThreadRunState::Failed) &&
+            (f.worker.resources().host_to_worker_msgs.readable_count() == 0u)), "retained worker returned failure with no queued work");
+        inputs.retained();
+        f.fill_output();
+        f.service.fail_pending();
+        require(f.ctx, !f.allocations.live(f.envelope), "joined retained settlement releases abandoned envelope");
+        inputs.collect_disposals(EAssetStatus::delivery_failed);
+        // Failed disposal leaves schema output admission closed. The public
+        // shutdown path drops its asset record; leaked operation pins must still
+        // prevent reclamation, so this does not mask a missing settlement reset.
+        f.service.close_schema_outputs();
+        inputs.reclaimed();
+        require(f.ctx, (f.service.process_output_ready(f.client) && (f.client.reserved_replies == 1u)),
+            "joined settlement releases source pins before failed terminal publication");
+        f.drain_fillers();
+        const SchemaProcessResult result = f.terminal(Status::delivery_failed);
+        require(f.ctx, ((result.failure.stage == ESchemaProcessStage::publication) &&
+            (result.failure.reason == static_cast<std::uint16_t>(ESchemaAdmissionReason::transport)) &&
+            (!private_bytes || !f.allocations.live(private_bytes))),
+            "joined retained failure reports transport loss and reclaims private storage");
+        f.work_idle();
+        const std::size_t releases = f.allocations.releases;
+        f.service.fail_pending();
+        f.no_reply();
+        require(f.ctx, (f.service.is_idle() && (f.allocations.releases == releases)),
+            "repeated retained failure settlement neither leaks nor frees twice");
+        return;
+    }
+    if (cancel_before) f.service.cancel_process({ { f.sequence } }, f.client);
+    if (!reject) inputs.retained();
+    f.execute();
+    if (cancel_after) f.service.cancel_process({ { f.sequence } }, f.client);
+    if (!reject) inputs.retained();
+    if (full) f.fill_output();
+    f.complete();
+    if (full)
+    {
+        inputs.collect_disposals(EAssetStatus::success);
+        inputs.reclaimed();
+        require(f.ctx, (f.service.process_output_ready(f.client) && (f.client.reserved_replies == 1u)),
+            "source reclamation precedes blocked retained terminal publication");
+        f.drain_fillers();
+    }
+    const Status expected = reject ? Status::invalid_source :
+        ((cancel_before || cancel_after) ? Status::cancelled : Status::success);
+    const SchemaProcessResult result = f.terminal(expected);
+    if (reject)
+    {
+        require(f.ctx, ((result.failure.stage == ESchemaProcessStage::admission) && (result.failure.input == 1) &&
+            (result.failure.reason == static_cast<std::uint16_t>(ESchemaAdmissionReason::retained_source))),
+            "partial retained rejection identifies second source without acceptance");
+    }
+    if (cancel_before || cancel_after)
+    {
+        require(f.ctx, ((result.failure.stage == ESchemaProcessStage::publication) &&
+            (result.failure.reason == static_cast<std::uint16_t>(ESchemaAdmissionReason::cancellation))),
+            "retained cancellation wins over worker outcome");
+    }
+    if (!full)
+    {
+        inputs.collect_disposals(EAssetStatus::success);
+        inputs.reclaimed();
+    }
+    if (expected == Status::success)
+    {
+        f.validate_output(result, output);
+        f.release(result);
+    }
+    else
+    {
+        f.work_idle();
+    }
+}
+
 void run_case(SFixture& f, const char* const name)
 {
+    if (std::strncmp(name, "retained-", 9u) == 0)
+    {
+        run_retained_case(f, name);
+        return;
+    }
     if (std::strncmp(name, "facility-", 9u) == 0)
     {
         const SchemaProcessResult source = success(f, Output::schema_document);
@@ -671,7 +964,9 @@ int run_schema_completion_tests(const char* const case_name)
     for (const char* const name : { "document", "runtime", "invalid-schema", "limit", "allocation", "cancel-before",
         "cancel-after", "full-output", "lost-before", "lost-after", "acceptance-full", "departure-before", "departure-after",
         "facility-pressure", "facility-cancel-early", "facility-cancel-admitted", "facility-cancel-committed",
-        "facility-exit-early", "facility-exit-admitted", "facility-exit-committed" })
+        "facility-exit-early", "facility-exit-admitted", "facility-exit-committed",
+        "retained-document", "retained-runtime", "retained-compose", "retained-acceptance-full", "retained-full-output",
+        "retained-cancel-before", "retained-cancel-after", "retained-lost-before", "retained-lost-after", "retained-rejection" })
     {
         known |= std::strcmp(case_name, name) == 0;
     }

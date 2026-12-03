@@ -22,7 +22,9 @@ def main():
              'cancel-after', 'full-output', 'lost-before', 'lost-after',
              'acceptance-full', 'departure-before', 'departure-after',
              'facility-pressure', 'facility-cancel-early', 'facility-cancel-admitted', 'facility-cancel-committed',
-             'facility-exit-early', 'facility-exit-admitted', 'facility-exit-committed']
+             'facility-exit-early', 'facility-exit-admitted', 'facility-exit-committed',
+             'retained-document', 'retained-runtime', 'retained-compose', 'retained-acceptance-full', 'retained-full-output',
+             'retained-cancel-before', 'retained-cancel-after', 'retained-lost-before', 'retained-lost-after', 'retained-rejection']
     results = []
     for case in cases:
         started = time.monotonic()

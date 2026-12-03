@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime testing audit: completed work and remaining coverage
 
-Updated 03 Dec 2026 through SchemaPrepare joined missing-completion settlement.
+Updated 03 Dec 2026 through SchemaProcess retained-input lifetime coverage.
 Completed batches are checked below;
 remaining requirements are unchecked. The [current coverage reference](runtime_test_coverage.md)
 defines what the tests actually establish. The [historical inventory](runtime_test_instrumentation_inventory.md)
@@ -37,6 +37,9 @@ must not be counted as complete replacement of every assertion in those families
 - [x] SchemaPrepare missing completion before/after preparation and retirement
   clear: live-worker retention, actual native return/join and empty output drain,
   failure/credit settlement, abandoned storage cleanup and repeated settlement.
+- [x] SchemaProcess retained inputs: distinct-source pins, independent derived
+  outputs, acceptance/terminal pressure, cancellation, joined missing completion
+  and partial-admission cleanup, using the ordinary shared Core library.
 
 ## Reading the remaining work
 
@@ -105,8 +108,11 @@ reimplement every archived test or introduce production fault hooks.
 ## Schema, provider and platform integration
 
 - [ ] Schema processing still needs the full assembly/output and admission-rejection
-  matrices, retained-input ownership/pins, multiple acquisitions and explicit
-  alignment checks beyond the two owned-input completion baselines.
+  matrices, multiple acquisitions and explicit alignment checks. Retained-input
+  lifetime is restored for single-source outputs and three distinct composed
+  sources; duplicate-source aliasing and mixed owned/retained inputs remain.
+  The old owning-ingress full/retry and internal-submission/wrong-client-release
+  assertions are not restored by the new retained-input cases.
 - [ ] Recipient departure/replacement through the real Host registry and DLL lifecycle,
   abandonment of already-published SchemaProcess acquisitions, pressure/deadline boundaries,
   and native backend failure remain.
@@ -135,8 +141,8 @@ reimplement every archived test or introduce production fault hooks.
 
 ## Suggested next reviews
 
-1. Schema retained-input pins, multiple acquisitions and abandonment of already
-   published output, followed by the most valuable admission/budget boundaries.
+1. Schema multiple acquisitions and abandonment of already-published output,
+   followed by the most valuable assembly/admission/budget boundaries.
 2. The independent Host provider-borrow destruction gate and global failure with
    acknowledged outstanding obligations. Keep normal ordering and emergency policy
    separate, and establish fault sensitivity before claiming restoration.
