@@ -238,11 +238,10 @@ namespace PlatformModeFields
 {
 inline constexpr std::uint32_t extent = 0x00000001u;
 inline constexpr std::uint32_t refresh = 0x00000002u;
-inline constexpr std::uint32_t format = 0x00000004u;
-inline constexpr std::uint32_t depth = 0x00000008u;
-inline constexpr std::uint32_t scan = 0x00000010u;
-inline constexpr std::uint32_t scaling = 0x00000020u;
-inline constexpr std::uint32_t rotation = 0x00000040u;
+inline constexpr std::uint32_t depth = 0x00000004u;
+inline constexpr std::uint32_t scan = 0x00000008u;
+inline constexpr std::uint32_t scaling = 0x00000010u;
+inline constexpr std::uint32_t rotation = 0x00000020u;
 }
 
 namespace PlatformCatalogueFilters
@@ -255,7 +254,7 @@ inline constexpr std::uint32_t stereo_excluded = 0x00000010u;
 inline constexpr std::uint32_t explicit_format = 0x00000020u;
 }
 
-struct PlatformCaptureLimits
+struct PlatformNativeLimits
 {
     std::uint32_t capture_attempts;
     std::uint32_t query_passes;
@@ -270,9 +269,6 @@ struct PlatformCaptureLimits
     std::uint32_t modes_per_scope;
     std::uint32_t total_mode_rows;
     std::uint32_t native_calls;
-    std::uint64_t owned_bytes;
-    std::uint64_t report_bytes;
-    std::uint64_t eligible_duration_ns;
 };
 
 struct PlatformSchemaLimits
@@ -435,14 +431,11 @@ struct PlatformDisplayPath
     std::uint32_t query_id;
 };
 
-struct PlatformDisplayMode
+struct PlatformDisplayModeValue
 {
-    std::uint32_t id;
-    std::uint32_t catalogue_id;
     std::uint32_t known_fields;
     PlatformExtent extent;
     PlatformRefresh refresh;
-    PlatformFormatValue format;
     std::uint32_t bits_per_pixel;
     PlatformScanValue scan;
     PlatformScalingValue scaling;
@@ -502,7 +495,7 @@ struct PlatformReportHeader
     std::uint32_t native_calls;
     std::uint32_t inventory_query_id;
     std::uint32_t consistency_query_id;
-    PlatformCaptureLimits limits;
+    PlatformNativeLimits native_limits;
     PlatformSchemaLimits schema_limits;
     ::schema::SSpanReference adapters;
     ::schema::SSpanReference sources;
@@ -519,24 +512,21 @@ struct PlatformReportHeader
 
 namespace platform_report_v1
 {
-static_assert(sizeof(PlatformCaptureLimits) == 80u);
-static_assert(alignof(PlatformCaptureLimits) == 8u);
-static_assert(offsetof(PlatformCaptureLimits, capture_attempts) == 0u);
-static_assert(offsetof(PlatformCaptureLimits, query_passes) == 4u);
-static_assert(offsetof(PlatformCaptureLimits, flag_profiles) == 8u);
-static_assert(offsetof(PlatformCaptureLimits, adapters_per_backend) == 12u);
-static_assert(offsetof(PlatformCaptureLimits, sources) == 16u);
-static_assert(offsetof(PlatformCaptureLimits, displays) == 20u);
-static_assert(offsetof(PlatformCaptureLimits, outputs) == 24u);
-static_assert(offsetof(PlatformCaptureLimits, monitor_records) == 28u);
-static_assert(offsetof(PlatformCaptureLimits, ccd_paths) == 32u);
-static_assert(offsetof(PlatformCaptureLimits, ccd_modes) == 36u);
-static_assert(offsetof(PlatformCaptureLimits, modes_per_scope) == 40u);
-static_assert(offsetof(PlatformCaptureLimits, total_mode_rows) == 44u);
-static_assert(offsetof(PlatformCaptureLimits, native_calls) == 48u);
-static_assert(offsetof(PlatformCaptureLimits, owned_bytes) == 56u);
-static_assert(offsetof(PlatformCaptureLimits, report_bytes) == 64u);
-static_assert(offsetof(PlatformCaptureLimits, eligible_duration_ns) == 72u);
+static_assert(sizeof(PlatformNativeLimits) == 52u);
+static_assert(alignof(PlatformNativeLimits) == 4u);
+static_assert(offsetof(PlatformNativeLimits, capture_attempts) == 0u);
+static_assert(offsetof(PlatformNativeLimits, query_passes) == 4u);
+static_assert(offsetof(PlatformNativeLimits, flag_profiles) == 8u);
+static_assert(offsetof(PlatformNativeLimits, adapters_per_backend) == 12u);
+static_assert(offsetof(PlatformNativeLimits, sources) == 16u);
+static_assert(offsetof(PlatformNativeLimits, displays) == 20u);
+static_assert(offsetof(PlatformNativeLimits, outputs) == 24u);
+static_assert(offsetof(PlatformNativeLimits, monitor_records) == 28u);
+static_assert(offsetof(PlatformNativeLimits, ccd_paths) == 32u);
+static_assert(offsetof(PlatformNativeLimits, ccd_modes) == 36u);
+static_assert(offsetof(PlatformNativeLimits, modes_per_scope) == 40u);
+static_assert(offsetof(PlatformNativeLimits, total_mode_rows) == 44u);
+static_assert(offsetof(PlatformNativeLimits, native_calls) == 48u);
 static_assert(sizeof(PlatformSchemaLimits) == 48u);
 static_assert(alignof(PlatformSchemaLimits) == 8u);
 static_assert(offsetof(PlatformSchemaLimits, inspected_source_bytes) == 0u);
@@ -661,18 +651,15 @@ static_assert(offsetof(PlatformDisplayPath, signal) == 12u);
 static_assert(offsetof(PlatformDisplayPath, desktop_image) == 88u);
 static_assert(offsetof(PlatformDisplayPath, native_flags) == 136u);
 static_assert(offsetof(PlatformDisplayPath, query_id) == 140u);
-static_assert(sizeof(PlatformDisplayMode) == 68u);
-static_assert(alignof(PlatformDisplayMode) == 4u);
-static_assert(offsetof(PlatformDisplayMode, id) == 0u);
-static_assert(offsetof(PlatformDisplayMode, catalogue_id) == 4u);
-static_assert(offsetof(PlatformDisplayMode, known_fields) == 8u);
-static_assert(offsetof(PlatformDisplayMode, extent) == 12u);
-static_assert(offsetof(PlatformDisplayMode, refresh) == 20u);
-static_assert(offsetof(PlatformDisplayMode, format) == 32u);
-static_assert(offsetof(PlatformDisplayMode, bits_per_pixel) == 40u);
-static_assert(offsetof(PlatformDisplayMode, scan) == 44u);
-static_assert(offsetof(PlatformDisplayMode, scaling) == 52u);
-static_assert(offsetof(PlatformDisplayMode, rotation) == 60u);
+static_assert(sizeof(PlatformDisplayModeValue) == 52u);
+static_assert(alignof(PlatformDisplayModeValue) == 4u);
+static_assert(offsetof(PlatformDisplayModeValue, known_fields) == 0u);
+static_assert(offsetof(PlatformDisplayModeValue, extent) == 4u);
+static_assert(offsetof(PlatformDisplayModeValue, refresh) == 12u);
+static_assert(offsetof(PlatformDisplayModeValue, bits_per_pixel) == 24u);
+static_assert(offsetof(PlatformDisplayModeValue, scan) == 28u);
+static_assert(offsetof(PlatformDisplayModeValue, scaling) == 36u);
+static_assert(offsetof(PlatformDisplayModeValue, rotation) == 44u);
 static_assert(sizeof(PlatformModeCatalogue) == 68u);
 static_assert(alignof(PlatformModeCatalogue) == 4u);
 static_assert(offsetof(PlatformModeCatalogue, id) == 0u);
@@ -704,7 +691,7 @@ static_assert(offsetof(PlatformQueryResult, call_count) == 48u);
 static_assert(offsetof(PlatformQueryResult, elapsed_ns) == 56u);
 static_assert(offsetof(PlatformQueryResult, blocked_by_query_id) == 64u);
 static_assert(offsetof(PlatformQueryResult, diagnostic) == 68u);
-static_assert(sizeof(PlatformReportHeader) == 296u);
+static_assert(sizeof(PlatformReportHeader) == 272u);
 static_assert(alignof(PlatformReportHeader) == 8u);
 static_assert(offsetof(PlatformReportHeader, kind) == 0u);
 static_assert(offsetof(PlatformReportHeader, schema_version) == 4u);
@@ -722,13 +709,13 @@ static_assert(offsetof(PlatformReportHeader, capture_attempts) == 64u);
 static_assert(offsetof(PlatformReportHeader, native_calls) == 68u);
 static_assert(offsetof(PlatformReportHeader, inventory_query_id) == 72u);
 static_assert(offsetof(PlatformReportHeader, consistency_query_id) == 76u);
-static_assert(offsetof(PlatformReportHeader, limits) == 80u);
-static_assert(offsetof(PlatformReportHeader, schema_limits) == 160u);
-static_assert(offsetof(PlatformReportHeader, adapters) == 208u);
-static_assert(offsetof(PlatformReportHeader, sources) == 220u);
-static_assert(offsetof(PlatformReportHeader, displays) == 232u);
-static_assert(offsetof(PlatformReportHeader, paths) == 244u);
-static_assert(offsetof(PlatformReportHeader, mode_catalogues) == 256u);
-static_assert(offsetof(PlatformReportHeader, native_identities) == 268u);
-static_assert(offsetof(PlatformReportHeader, queries) == 280u);
+static_assert(offsetof(PlatformReportHeader, native_limits) == 80u);
+static_assert(offsetof(PlatformReportHeader, schema_limits) == 136u);
+static_assert(offsetof(PlatformReportHeader, adapters) == 184u);
+static_assert(offsetof(PlatformReportHeader, sources) == 196u);
+static_assert(offsetof(PlatformReportHeader, displays) == 208u);
+static_assert(offsetof(PlatformReportHeader, paths) == 220u);
+static_assert(offsetof(PlatformReportHeader, mode_catalogues) == 232u);
+static_assert(offsetof(PlatformReportHeader, native_identities) == 244u);
+static_assert(offsetof(PlatformReportHeader, queries) == 256u);
 }

@@ -68,8 +68,7 @@ static bool matches_load_format(const EAssetKind kind, const EAssetFileFormat fo
 bool CAssetService::initialise() noexcept
 {
     return m_bundles.initialise() && m_assets.initialise() && m_acquisitions.initialise() &&
-        m_operations.initialise() && m_schemas.initialise() && m_schema_outputs.initialise() &&
-        m_report_backings.initialise() && m_report_deliveries.initialise();
+        m_operations.initialise() && m_schemas.initialise() && m_schema_outputs.initialise();
 }
 
 EAssetStatus CAssetService::reserve_bundle(const CStringView root, std::uint64_t& binding) noexcept
@@ -93,8 +92,7 @@ bool CAssetService::is_idle() const noexcept
     {
         if (snapshot.identity) return false;
     }
-    return m_operations.is_empty() && m_acquisitions.is_empty() && m_schemas.is_empty() &&
-        m_report_deliveries.is_empty() && !m_capture.identity.capture_id && work_idle();
+    return m_operations.is_empty() && m_acquisitions.is_empty() && m_schemas.is_empty() && work_idle();
 }
 
 bool CAssetService::work_idle() const noexcept
@@ -288,11 +286,6 @@ bool CAssetService::client_idle(const SClientRecord& client) const noexcept
     for (const auto& process : m_processes)
     {
         if (process.client == &client) return false;
-    }
-    if ((m_report_provider == &client) && m_capture.identity.capture_id) return false;
-    for (std::int32_t i = m_report_deliveries.first_live(); i >= 0; i = m_report_deliveries.next_live(i))
-    {
-        if (m_report_deliveries.get_object(i)->client == &client) return false;
     }
     for (std::int32_t slot = m_schemas.first_live(); slot >= 0; slot = m_schemas.next_live(slot))
     {
@@ -586,8 +579,6 @@ void CAssetService::deallocate() noexcept
     m_schemas.deallocate();
     for (SSnapshot& snapshot : m_snapshots) snapshot = {};
     m_acquisitions.deallocate();
-    m_report_deliveries.deallocate();
-    m_report_backings.deallocate();
     m_assets.deallocate();
     m_schema_outputs.deallocate();
     for (std::int32_t slot = m_bundles.first_live(); slot >= 0; slot = m_bundles.next_live(slot))

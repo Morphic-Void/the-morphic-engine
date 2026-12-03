@@ -14,7 +14,6 @@
 #include "runtime/execution/pumped_client.hpp"
 #include "system/system_id_registry.hpp"
 #include "framework/assets/asset_messages.hpp"
-#include "framework/platform/report_messages.hpp"
 #include "framework/assets/schema_messages.hpp"
 
 namespace host

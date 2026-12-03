@@ -166,8 +166,9 @@ def main():
             expected_platform = 2 if case in ("platform-report", "platform-report-injected") else 1
             if events.count("Module unloaded on Host worker, mount platform") != expected_platform:
                 raise RuntimeError(f"{case}: missing Platform retirement; inspect {runtime}")
-            if "Host: Module platform service thread started" in events:
-                raise RuntimeError(f"{case}: unexpected Platform service thread; inspect {runtime}")
+            for marker in ("Host: Module platform service thread started", "Host: Module platform service thread joined"):
+                if events.count(marker) != expected_platform:
+                    raise RuntimeError(f"{case}: expected {expected_platform} {marker}; inspect {runtime}")
         if case == "shutdown-pending" and "cleanup reply received after Executive exit request" not in events:
             raise RuntimeError(f"Shutdown progress missing; inspect {runtime}")
         if case == "threaded-credits":
@@ -200,14 +201,12 @@ def main():
             raise RuntimeError(f"Backpressure not reached; inspect {runtime}")
         required = {
             "schema-process": ("Replacement composed retained declarations and read remapped text and span",),
-            "platform-report-cancel": ("Platform consumed the pending-capture interruption receipt",),
-            "platform-report-shutdown": ("Platform consumed the pending-capture interruption receipt",),
-            "platform-report-departure": ("Host published maintenance capture across requester departure",
+            "platform-report-departure": ("consumer disposition 2",
                                           "Replacement Executive acquired current after requester departure"),
-            "platform-report-injected": ("Platform independently acquired and released the Host report",),
+            "platform-report-injected": ("capture 4 published revision 2",),
             "sequence": ("shared sequence pointer, wrap and reload passed",),
             "platform-shell": ("Platform unsupported service commands completed and route remained usable",
-                               "Platform shell loaded on demand, routed and retired without a service thread"),
+                               "Platform shell loaded on demand, routed and retired"),
             "cleanup-credits": ("512 disposal credits retained by live acquisitions",
                                 "zero-reply cancellation admitted with 512 reserved replies",
                                 "512 retained disposals completed through common FIFO settlement"),
@@ -219,8 +218,8 @@ def main():
             if marker not in events:
                 raise RuntimeError(f"{case}: missing {marker}; inspect {runtime}")
         if case == "platform-shell":
-            if "Host: Module platform service thread started" in events:
-                raise RuntimeError(f"Platform shell unexpectedly started a service thread; inspect {runtime}")
+            if events.count("Host: Module platform service thread joined") != 1:
+                raise RuntimeError(f"Platform report child did not join; inspect {runtime}")
             for marker in ("Host: Module platform execution activated", "Module unloaded on Host worker, mount platform"):
                 if events.count(marker) != 1:
                     raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")

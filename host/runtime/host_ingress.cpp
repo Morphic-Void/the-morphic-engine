@@ -10,17 +10,12 @@
 
 #include "host/runtime/host.hpp"
 #include "framework/assets/schema_messages.hpp"
-#include "framework/platform/report_messages.hpp"
 
 namespace host
 {
 
 static std::uint32_t owner_reply_count(const threading::CErasedOwnerMsg& message) noexcept
 {
-    if (message.is_message_a<platform::reports::PlatformReportCaptured>())
-    {
-        return 0u;
-    }
     return (message.is_message_a<modules::ModuleRequest>() || message.is_message_a<SchemaProcessRequest>()) ? 2u : 1u;
 }
 
@@ -77,10 +72,6 @@ void CHost::progress_module_output(SClientRecord& client) noexcept
         if (m_asset_service.process_output_ready(client))
         {
             ready |= COutputRetryTurn::mask(EOutputProducer::process);
-        }
-        if (m_asset_service.report_output_ready(client))
-        {
-            ready |= COutputRetryTurn::mask(EOutputProducer::report);
         }
         if (m_asset_service.bundle_output_ready(client))
         {
@@ -139,11 +130,6 @@ void CHost::progress_module_output(SClientRecord& client) noexcept
             case EOutputProducer::filesystem:
             {
                 retry_refresh_output();
-                break;
-            }
-            case EOutputProducer::report:
-            {
-                m_asset_service.retry_report_output(client);
                 break;
             }
             case EOutputProducer::bundle:
@@ -329,7 +315,7 @@ void CHost::schedule_module_work() noexcept
             (m_service_router.output_ready(*client) || m_service_router.facility_output_ready(*client) ||
                 m_service_router.borrow_output_ready(*client) || m_asset_service.output_ready(*client) ||
                 m_asset_service.schema_output_ready(*client) ||
-                m_asset_service.process_output_ready(*client) || m_asset_service.report_output_ready(*client) ||
+                m_asset_service.process_output_ready(*client) ||
                 m_asset_service.bundle_output_ready(*client) || m_module_service.output_ready(*client) || refresh_output_ready(*client))))
         {
             m_turn_pending = true;

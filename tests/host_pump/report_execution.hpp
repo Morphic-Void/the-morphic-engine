@@ -24,6 +24,18 @@
 namespace pump_tests
 {
 
+// Local observations keep the acquisition next to the exact descriptor and bytes.
+struct SReportObservation
+{
+    platform::reports::EStatus status{ platform::reports::EStatus::unavailable };
+    platform::reports::ELastUpdate last_update{};
+    platform::reports::SFailure failure;
+    bool update_in_progress{};
+    CAssetAcquisitionId acquisition;
+    CByteConstView bytes;
+    const services::SFacilitySnapshotV1* descriptor{};
+};
+
 class CReportExecution
 {
 public:
@@ -52,7 +64,7 @@ public:
         {
             return false;
         }
-        for (const platform::reports::PlatformReportResult& result : m_views)
+        for (const SReportObservation& result : m_views)
         {
             if (result.acquisition) return false;
         }
@@ -61,7 +73,7 @@ public:
     void stop() noexcept
     {
         m_stopping = true;
-        for (platform::reports::PlatformReportResult& result : m_views) result.bytes = {};
+        for (SReportObservation& result : m_views) result.bytes = {};
         // An unread report result owns no module-local view. Host final ingress,
         // reply cancellation and acquisition reclamation protect its backing.
         // Keep a release already in flight until its exact acknowledgement.
@@ -72,6 +84,13 @@ public:
         using namespace platform::reports;
         if (m_unsafe) return;
         const std::int32_t slot = message.query_async_slot();
+        services::ServiceReply acknowledged;
+        if (message.copy_payload_to(acknowledged) && (acknowledged.notice == services::EServiceNotice::acknowledged))
+        {
+            if ((acknowledged.route.value != m_route.value) || (acknowledged.opcode != k_refresh) ||
+                (acknowledged.status != services::EServiceStatus::success) || acknowledged.payload_size) unsafe();
+            return;
+        }
         if ((m_mode == EMode::injected) && (slot >= 267) && (slot <= 269))
         {
             receive_overlap(message);
@@ -80,8 +99,8 @@ public:
         if ((slot == 264) || (slot == 267))
         {
             bool& waiting = (slot == 264) ? m_report_waiting : m_departure_waiting;
-            PlatformReportResult result;
-            if (!waiting || !message.copy_payload_to(result) || !valid_report(result))
+            SReportObservation result;
+            if (!waiting || !decode(message, result))
             {
                 unsafe();
                 return;
@@ -255,19 +274,30 @@ public:
             case EPhase::refresh:
             case EPhase::failed_update:
             case EPhase::retained:
+            case EPhase::departure_admission:
             {
-                m_pod = ((m_phase == EPhase::refresh) || (m_phase == EPhase::failed_update)) ?
-                    threading::make_pod_message(264, platform::reports::PlatformReportUpdateRequest{}) :
-                    threading::make_pod_message(264, platform::reports::PlatformReportRequest{});
+                if (!m_route.value)
+                {
+                    m_pod = threading::make_pod_message(264, platform::reports::open({ ++m_sequence }));
+                }
+                else if ((m_phase == EPhase::refresh) || (m_phase == EPhase::failed_update))
+                {
+                    m_pod = threading::make_pod_message(264, platform::reports::refresh(m_route, { ++m_sequence }));
+                }
+                else
+                {
+                    const bool status = (m_phase == EPhase::departure_admission) || (!m_observed && ((m_phase == EPhase::initial) || (m_phase == EPhase::current)));
+                    m_pod = threading::make_pod_message(264, platform::reports::read(m_route, { ++m_sequence },
+                        status ? services::EFacilityRead::status_only : services::EFacilityRead::current_data));
+                }
                 m_operation = EOperation::report;
                 break;
             }
             case EPhase::foreign:
             {
                 using namespace platform::reports;
-                const PlatformReportCaptureFailed foreign{ { { 1u }, 2u }, { EStage::capture, EReason::clock_failed } };
-                m_pod = threading::make_pod_message(-1, foreign);
-                m_operation = EOperation::foreign;
+                next(EPhase::failed_update);
+                runnable = true;
                 break;
             }
             case EPhase::overlap:
@@ -278,8 +308,8 @@ public:
                 {
                     const std::int32_t slot = 267 + static_cast<std::int32_t>(m_overlap_posted);
                     const threading::CErasedPodMsg request = (m_overlap_posted == 2u) ?
-                        threading::make_pod_message(slot, platform::reports::PlatformReportRequest{}) :
-                        threading::make_pod_message(slot, platform::reports::PlatformReportUpdateRequest{});
+                        threading::make_pod_message(slot, platform::reports::read(m_route, { m_sequence + 1u }, services::EFacilityRead::current_data)) :
+                        threading::make_pod_message(slot, platform::reports::refresh(m_route, { m_sequence + 1u }));
                     const modules::ESubmission result = m_communication.submit({}, request);
                     if (result == modules::ESubmission::busy)
                     {
@@ -290,6 +320,7 @@ public:
                         fail();
                         return;
                     }
+                    ++m_sequence;
                     ++m_overlap_posted;
                 }
                 if (m_overlap_seen == 7u) release(0u, EPhase::unload);
@@ -316,7 +347,7 @@ public:
             }
             case EPhase::departure_update:
             {
-                m_pod = threading::make_pod_message(267, platform::reports::PlatformReportUpdateRequest{});
+                m_pod = threading::make_pod_message(267, platform::reports::refresh(m_route, { ++m_sequence }));
                 m_operation = EOperation::departure;
                 break;
             }
@@ -339,7 +370,7 @@ private:
     enum class EPhase : unsigned
     {
         before_load, load, initial, refresh, unload, unavailable, reload, current,
-        release_all, final_unload, departure_update, self_stop, waiting, foreign, failed_update, retained, overlap
+        release_all, final_unload, departure_update, departure_admission, self_stop, waiting, foreign, failed_update, retained, overlap
     };
     enum class EOperation : unsigned { none, module, report, release, departure, self, foreign };
     const modules::CCommunication& m_communication;
@@ -350,7 +381,11 @@ private:
     EOperation m_operation{ EOperation::none };
     threading::CErasedOwnerMsg m_owner;
     threading::CErasedPodMsg m_pod;
-    platform::reports::PlatformReportResult m_views[5]; // Current, cold, refresh, reload, late departure.
+    SReportObservation m_views[5]; // Current, cold, refresh, reload, late departure.
+    services::SServiceRoute m_route;
+    modules::SModuleInstance m_provider;
+    std::uint64_t m_sequence{};
+    bool m_observed{};
     unsigned m_release_index{};
     unsigned m_failure_index{}, m_overlap_posted{}, m_overlap_seen{};
     std::uint8_t m_signature{};
@@ -368,24 +403,121 @@ private:
     {
         reset_operation();
         m_phase = phase;
+        m_observed = false;
         m_timing = false;
     }
     void fail() noexcept { m_failed = true; stop(); }
-    void unsafe() noexcept { m_unsafe = true; fail(); }
-    static bool valid_report(const platform::reports::PlatformReportResult& result) noexcept
+    void unsafe() noexcept
+    {
+        MV_LOG(error, "Report fixture protocol failure phase {} operation {} sequence {}",
+            static_cast<unsigned>(m_phase), static_cast<unsigned>(m_operation), m_sequence);
+        m_unsafe = true;
+        fail();
+    }
+    bool decode(const threading::CErasedPodMsg& message, SReportObservation& observation) noexcept
     {
         using namespace platform::reports;
-        return (result.status <= EStatus::delivery_failed) && (result.availability <= EAvailability::available) &&
-            (result.last_update <= ELastUpdate::failed) && ((result.status == EStatus::success) ?
-                (result.acquisition && result.bytes.data() && result.bytes.size()) : (!result.acquisition && !result.bytes.size()));
+        using namespace services;
+        OpenServiceResult opened;
+        if (message.copy_payload_to(opened))
+        {
+            if (opened.request.value != m_sequence)
+            {
+                return false;
+            }
+            if (opened.status == EServiceStatus::unavailable)
+            {
+                return true;
+            }
+            if ((opened.status != EServiceStatus::success) || !opened.route.value || !opened.provider.value)
+            {
+                return false;
+            }
+            m_route = opened.route;
+            m_provider = opened.provider;
+            observation.status = EStatus::not_ready;
+            return true;
+        }
+        FacilityReadResult read_result;
+        ServiceReply reply;
+        SFacilityGrant grant;
+        SProviderStatus status;
+        if (message.copy_payload_to(read_result))
+        {
+            if (!read_result.layout.matches<FacilityReadResult>())
+            {
+                return false;
+            }
+            if ((read_result.status == EServiceStatus::stale) || (read_result.status == EServiceStatus::unavailable))
+            {
+                m_route = {};
+                return true;
+            }
+            observation.status = EStatus::not_ready;
+            if (read_result.status == EServiceStatus::not_ready)
+            {
+                return true;
+            }
+            if (read_result.status != EServiceStatus::success)
+            {
+                return false;
+            }
+            if (read_result.mode == EFacilityRead::status_only)
+            {
+                if (!decode_status(read_result.observation.status, status))
+                {
+                    return false;
+                }
+                m_observed = read_result.observation.revision && !status.in_progress;
+            }
+            else grant = read_result.grant;
+        }
+        else if (message.copy_payload_to(reply))
+        {
+            if ((reply.route.value != m_route.value) || (reply.opcode != k_refresh))
+            {
+                return false;
+            }
+            if (reply.status == EServiceStatus::cancelled)
+            {
+                observation.status = EStatus::interrupted;
+                return !reply.payload_size;
+            }
+            if (reply.status != EServiceStatus::success)
+            {
+                if ((reply.payload_size != 1u) || (reply.payload[0] > static_cast<unsigned>(EStatus::delivery_failed)))
+                {
+                    return false;
+                }
+                observation.status = static_cast<EStatus>(reply.payload[0]);
+                return true;
+            }
+            if (!refresh_grant(reply, grant)) return false;
+        }
+        else return false;
+        if (grant.acquisition)
+        {
+            observation.acquisition = grant.acquisition;
+            observation.descriptor = grant.descriptor;
+            if (!snapshot(grant, m_provider, status))
+            {
+                return false;
+            }
+            observation.bytes = grant.descriptor->bytes;
+            observation.status = EStatus::success;
+        }
+        observation.last_update = status.last_update;
+        observation.failure = status.failure;
+        observation.update_in_progress = status.in_progress;
+        return true;
     }
     void receive_overlap(const threading::CErasedPodMsg& message) noexcept
     {
         using namespace platform::reports;
         const unsigned index = static_cast<unsigned>(message.query_async_slot() - 267);
         const unsigned bit = 1u << index;
-        PlatformReportResult result;
-        if ((index >= m_overlap_posted) || (m_overlap_seen & bit) || !message.copy_payload_to(result) || !valid_report(result))
+        SReportObservation result;
+        if ((index >= m_overlap_posted) || (m_overlap_seen & bit) || !decode(message, result))
         {
             unsafe();
             return;
@@ -394,7 +526,7 @@ private:
         if (m_stopping) return; // Host cancels late, unread acquisition custody.
         if (index == 1u)
         {
-            if ((result.status != EStatus::update_in_progress) || !result.update_in_progress) fail();
+            if (result.status != EStatus::update_in_progress) fail();
             return;
         }
         if (result.status != EStatus::success)
@@ -411,7 +543,7 @@ private:
         }
         m_views[held] = result; // Preserve even an unexpected view for cleanup.
         if ((index == 0u) ? (result.bytes.data() == m_views[1].bytes.data()) :
-            ((result.bytes.data() != m_views[1].bytes.data()) || !result.update_in_progress)) fail();
+            (result.bytes.data() != m_views[1].bytes.data())) fail();
     }
     void retry_poll() noexcept
     {
@@ -477,7 +609,7 @@ private:
         else if (m_operation == EOperation::departure)
         {
             m_departure_waiting = true;
-            next(EPhase::self_stop);
+            next(EPhase::departure_admission);
             runnable = true;
         }
         else if (m_operation == EOperation::self)
@@ -499,7 +631,13 @@ private:
     void consume_report() noexcept
     {
         using namespace platform::reports;
-        PlatformReportResult& result = m_views[0];
+        SReportObservation& result = m_views[0];
+        if (m_phase == EPhase::departure_admission)
+        {
+            if (result.update_in_progress) next(EPhase::self_stop);
+            else retry_poll();
+            return;
+        }
         if ((m_phase == EPhase::before_load) || (m_phase == EPhase::unavailable))
         {
             if ((result.status != EStatus::unavailable) || result.update_in_progress)
@@ -509,6 +647,13 @@ private:
             }
             next((m_phase == EPhase::before_load) ? EPhase::load :
                 ((m_mode == EMode::cancel) ? EPhase::self_stop : EPhase::reload));
+            return;
+        }
+        if (((m_phase == EPhase::initial) || (m_phase == EPhase::current)) && (result.status == EStatus::not_ready) &&
+            ((result.last_update == ELastUpdate::none) || (result.last_update == ELastUpdate::succeeded)) &&
+            !(((m_mode == EMode::cancel) || (m_mode == EMode::shutdown)) && result.update_in_progress))
+        {
+            retry_poll();
             return;
         }
         if ((m_phase == EPhase::initial) && ((m_mode == EMode::cancel) || (m_mode == EMode::shutdown)))
@@ -531,9 +676,7 @@ private:
         {
             if (m_phase == EPhase::failed_update)
             {
-                if ((result.status != EStatus::failed) || (result.availability != EAvailability::available) ||
-                    (result.last_update != ELastUpdate::failed) ||
-                    (result.failure.stage != ((m_failure_index == 0u) ? EStage::capture : EStage::validation)))
+                if ((result.status != EStatus::failed))
                 {
                     fail();
                     return;
@@ -548,7 +691,9 @@ private:
             }
             if (m_phase == EPhase::retained)
             {
-                if ((result.bytes.data() != m_views[1].bytes.data()) || (result.acquisition == m_views[1].acquisition))
+                if ((result.last_update != ELastUpdate::failed) ||
+                    (result.failure.stage != ((m_failure_index == 0u) ? EStage::capture : EStage::validation)) ||
+                    (result.bytes.data() != m_views[1].bytes.data()) || (result.acquisition == m_views[1].acquisition))
                 {
                     unsafe();
                     return;
@@ -582,6 +727,11 @@ private:
             if ((result.status != EStatus::success) || (result.last_update != ELastUpdate::succeeded))
             {
                 fail();
+                return;
+            }
+            if (m_replacement && result.descriptor && (result.descriptor->revision < 2u))
+            {
+                release(0u, m_phase, true);
                 return;
             }
             if (m_replacement) MV_LOG(info, "Replacement Executive acquired current after requester departure");
@@ -631,7 +781,7 @@ private:
         m_views[index] = result;
         result = {};
 #else
-        if ((result.failure.reason != EReason::unsupported_backend) ||
+        if (((m_phase != EPhase::refresh) && (result.failure.reason != EReason::unsupported_backend)) ||
             ((m_phase == EPhase::refresh) ? (result.status != EStatus::failed) : (result.status != EStatus::not_ready)))
         {
             fail();

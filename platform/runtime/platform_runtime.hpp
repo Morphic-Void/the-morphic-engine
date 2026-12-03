@@ -128,7 +128,11 @@ private:
     std::uint32_t m_command_head{ 0u }, m_command_count{ 0u };
     const native::SWindowAdapter& m_adapter;
     platform::threading::SAwakeClock m_clock;
-    CReportCapture m_report;
+    void service_report_child() noexcept;
+    void report_child_notice(const modules::SInvocation& invocation) noexcept;
+    SReportWorkerConfig m_report_config;
+    services::SClientToken m_report_child;
+    bool m_started{}, m_report_requested{}, m_report_ready{}, m_report_stop_sent{}, m_report_retired{}, m_report_stop_result{};
     SWindowRecord m_window;
     TUnorderedCollection<SWindowUse> m_uses;
     static constexpr std::uint32_t k_input_slots = 1u + input::k_controller_capacity;

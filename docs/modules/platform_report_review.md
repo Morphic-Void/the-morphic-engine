@@ -7,6 +7,12 @@ Date:    18 Nov 26
 
 # Platform report coordinator review
 
+**Current verdict, 2 December 2026: scope B is independently cleared for commit,
+with no blocking or actionable findings.** Commit permission remains with the user;
+the [scope B review](#scope-b-independent-implementation-review-2-december-2026)
+identifies the reviewed source, evidence and qualification boundaries. Earlier
+checkpoint verdicts below are historical.
+
 The focused stage-1 coordinator reviewed the uncommitted first pass based on
 `fc3c95737d30d2abebedb712d50a0056e2f37854`. This record distinguishes correctness
 findings, the existing placement acceptance gate and proposed design changes.
@@ -992,3 +998,114 @@ runtime matrix repetition. Diff and repository line-ending checks pass.
 This confirms readiness only. No staging, commit, push or Scope B permission is
 granted or actioned by this review. Further material changes require applicable
 evidence/review; actual commit permission remains with Ritchie.
+
+## Scope B independent implementation review, 2 December 2026
+
+Reviewed the uncommitted Platform integration in shared main, based on
+`d46d496bbcbc4d6fd175fd25fcfe10f2f60e8033`, against the agreed increment B
+handoff, lifecycle/ownership checklist, R1/R2 resolutions and revised acceptance
+plan. The design coordinator changed documentation only during review.
+
+**Verdict: cleared for commit from independent review; no blocking or actionable
+findings.** This is implementation clearance, not user permission to commit.
+Nothing was staged, committed or pushed. Further material changes require
+applicable updated evidence/review.
+
+### Source and contract assessment
+
+All 48 changed/deleted non-documentation paths match
+`build/platform-report-scope-b/sources.json`, including the untracked
+`tests/support/report_fixture.hpp`. Independently recomputed fingerprint:
+`51187ccdf370157cedf9052fb82e8da9a74a34cc074ff45a21c49b789c1728e3`.
+No unexpected non-documentation change lies outside that manifest. The five
+design/backlog edits present at handoff were preserved.
+
+- Platform startup creates the required report child through common execution
+  intents. Creation/setup/registration gate readiness; facility activation starts
+  capture after readiness without a dependency cycle. Parent lifetime covers the
+  retained configuration, and child return/retirement remains required for unload.
+  Unsupported native capture fails a capture after startup, preserving installation.
+- The worker owns native resources, declaration bootstrap, capture, compaction,
+  bounded authoring and independent validation. Host remains responsible for generic
+  schema processing, routing and immutable retention. The old Host report state,
+  orchestration, owning messages, receipts and memory tracker are removed.
+- Schema transport refusal preserves the owning envelope; acceptance transfers it
+  once. Stop before Accepted retains cancellation intent. Accepted/terminal handling,
+  late success, acquisition release and separate asset disposal preserve accesses.
+  Declaration identity remains retained across captures after its view releases.
+- Validation reads the exact acquired output, compares canonical declarations and
+  installation/capture identity, checks rooted collections, query dependencies,
+  provenance, topology and qualifiers, and checks complete canonical mode-list
+  sharing. Validation views clear before a separate publication turn; the source
+  acquisition remains live through publication outcome. The narrow placement-policy
+  entry constructs private resumable state in allocator-owned aligned storage.
+- R2 is preserved: worker-observed pre-admission cancellation starts no capture;
+  admitted master work continues after consumer cancellation/departure. Publication
+  uses the exact routed operation. Existing generic facility arbitration retains
+  committed success under output pressure and distinguishes abandoned delivery.
+  Status mutations and publication are serialised by their outcomes/revisions.
+- Withdrawal closes availability while cancellation, late results and cleanup
+  continue. Pending mutation results retain their correlation/registration identity.
+  Native resource destruction occurs on the worker, acquired views end before
+  release, and actual child retirement gates parent completion. Independent Host
+  reader acquisitions do not pin the Platform implementation.
+- Windows uses one RGBA8 filtered catalogue per output and restricted GDI fallback,
+  preserving successful-empty versus failed results and native error evidence.
+  Canonical 52-byte values remove per-mode IDs/format/back-references; exact complete
+  lists share only compatible contexts. Raw counts remain bounded before deduplication.
+  Version markers remain 1 with full declaration checks rejecting historical v1
+  layouts. Maintained generated layout and affected consumers are rebuilt together.
+- The defined 20-byte status and native observation interval implement the agreed
+  metadata. No mandatory capture deadline, Platform byte-budget thresholds or
+  cross-phase accounting remain. Current generic schema limits remain operative.
+
+### Evidence inspected
+
+Inspected the submitted commands, focused logs and process manifests under
+`build/platform-report-scope-b`, alongside the maintained validation record and
+the public-interface fixtures. Windows x64/Win32 Debug/Release and Linux evidence
+covers the affected producer/consumer and ABI paths. Focused final Windows report
+logs record 1,478 checks per ordinary configuration; opt-in x64 Release records
+1,573, and Linux records 327 portable checks. Standard regression logs end with
+`ALL TESTS PASSED`, including the direct successful Win32 Debug rerun after its
+earlier wrapper cutoff. Lifecycle/facade CTest evidence records two passing cases.
+
+Native subprocess evidence covers cold capture, refresh, retained historical views,
+unload/reload, one-worker and normal service placement. The current desktop report
+is 83,712 bytes, with 790 modes across three lists and 66 native calls. Independently
+hashed the later final x64 Release cold/refresh files and their post-reload copies:
+each pair is identical. These are later captures than the earlier hashes in the
+validation record; observation timestamps legitimately differ between runs.
+
+Inspected controlled worker and SDK fixtures for schema/publication refusal,
+bootstrap/registration failures, cancellation before and after admission, pre-Accepted
+stop, authoring/validation/publication shutdown, late grants, metadata failure and
+native fallback/filter/count limits. Existing generic facility pressure evidence
+supports the unchanged arbitration boundary; report tests do not claim a second
+Host-specific implementation. The six-second controlled observation demonstrates
+removal of the old deadline and ordinary worker progress during Host restriction.
+
+No passing runtime matrix was repeated by the reviewer without a changed path or
+unresolved concern. Review independently checked source coverage/hashes, fingerprint,
+selected retained-byte hashes, logs/manifests and the diff/line-ending checks.
+
+### Qualification boundaries and commit scope
+
+The 1,024-distinct-mode replay produces a validated 90,336-byte report. The 4,096-mode
+replay reaches the existing generic schema work-credit limit (4,194,305 requested,
+4,194,304 allowed). This is an explicitly reported current capacity boundary, not a
+new Platform budget or silent truncation. The native inventory limits do not promise
+that every maximum-sized combination fits the separate generic processing limits.
+
+The reported 19,013,632-byte Host working-set peak and 29,097,984-byte larger-replay
+test-process peak include whole-process activity; they do not establish per-capture
+heap peaks. Native qualification covered the unchanged three-display desktop.
+Removal/driver faults, OS-wide allocation exhaustion and forced native-call
+interruption were not exercised. Larger inventories/errors/races use the labelled
+controlled fixtures. No Linux native display backend is introduced.
+
+The reviewed change set comprises the 48 manifest-listed source/fixture/project/policy
+paths and six documentation paths: the five handoff/design/backlog records plus
+this review record. Include the new report fixture and removed files when a commit
+is authorised; local build evidence is not part of that source boundary. Input/HID
+migration, Rendering, HDR/VRR and additional native backends remain separately scoped.

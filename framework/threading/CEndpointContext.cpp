@@ -14,7 +14,6 @@
 #include "framework/assets/asset_messages.hpp"
 #include "framework/assets/schema_messages.hpp"
 #include "framework/module/module_messages.hpp"
-#include "framework/platform/report_messages.hpp"
 #include "foundation/system/erased_transport_admission.hpp"
 
 namespace threading
@@ -32,15 +31,13 @@ bool endpoint_settlement(const CErasedPodMsg& message) noexcept
         message.is_payload_a<services::CloseServiceRequest>() ||
         message.is_payload_a<services::FacilityWithdrawRequest>() ||
         message.is_payload_a<AssetReleaseRequest>() || message.is_payload_a<AssetDisposeRequest>() ||
-        message.is_payload_a<SchemaProcessCancel>() ||
-        message.is_payload_a<platform::reports::PlatformReportCaptureFailed>();
+        message.is_payload_a<SchemaProcessCancel>();
 }
 
 bool endpoint_settlement(const CErasedOwnerMsg& message) noexcept
 {
     const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
-    return message.is_message_a<platform::reports::PlatformReportCaptured>() ||
-        (message.is_message_a<modules::ModuleRequest>() && request && (request->action == modules::EModuleAction::unload));
+    return message.is_message_a<modules::ModuleRequest>() && request && (request->action == modules::EModuleAction::unload);
 }
 
 SEndpointPost CEndpointContext::publish(const CErasedPodMsg& message) noexcept

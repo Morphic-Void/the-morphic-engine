@@ -1,10 +1,13 @@
 # Host-owned Platform report
 
-**Revised design/handoff cleared 2 December 2026; implementation and acceptance remain open.**
+**Scope A accepted and pushed; scope B independently cleared for commit, 2 December 2026.**
 The user accepted both coordinator clarifications, R1 and R2; coordinator re-review
-resolved both with no blocking handoff findings. Scope A is authorised and its
-dedicated implementation chat is started; Platform scope B follows A acceptance
-and separate authorisation. The independent Host communication refactor is complete
+resolved both with no blocking handoff findings. Scope A is accepted and pushed in
+`d46d496b`. The user has now authorised Platform scope B, reusing "Platform report
+implementer" with a superseding handoff. Its implementation and evidence are now
+[independently reviewed](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026)
+with no blocking or actionable findings. Commit permission remains with the user.
+The independent Host communication refactor is complete
 in `ca8770d` and `84506a7`.
 The user has agreed the revised report handoff against the current common
 execution and service-thread interfaces; it was not implemented by that refactor.
@@ -384,8 +387,27 @@ independently cleared in the delta re-review. Scope A is ready for closeout; com
 permission and Scope B remain separate. See the
 [Scope A review](platform_report_review.md#scope-a-independent-implementation-review-2-december-2026).
 
-Deliver and independently review the generic Host increment before authorising
-Platform integration. Separate implementation scopes are:
+Closeout and scope B authorisation, 2 December 2026: the simplification and
+readability re-reviews, including the final documentation correction, cleared
+scope A for commit. It is now committed and pushed as
+`d46d496bbcbc4d6fd175fd25fcfe10f2f60e8033`; the shared checkout matched
+`origin/main` and was clean before this handoff record. The user authorised
+"scope 2", meaning the agreed increment B below. Resume the existing "Platform
+report implementer", `01a1ee5c-4046-7da3-bf87-14bc68702fdd`, using
+`gpt-6.2-astra` at `xhigh`. Its new handoff supersedes the earlier checkpoint
+instructions. This Platform design chat remains the implementation-review
+coordinator and owns the high-level design/review records; the implementer owns
+production, affected fixtures and focused usage/validation evidence. Scope B
+does not authorise a commit or push. Input/HID migration and Rendering remain
+outside this scope.
+
+Scope B review closeout, 2 December 2026: the 48-path source manifest matches the
+working implementation, including the new report fixture and removed legacy paths.
+Independent review clears this increment for commit, subject to separate user
+permission. The [review record](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026)
+records the evidence and qualification limits. No commit or push was performed.
+
+Separate implementation scopes are:
 
 | Increment | Deliverables | Boundary |
 | --- | --- | --- |
@@ -498,17 +520,47 @@ the existing "Platform report implementer" chat
 handoff identifying the accepted Host APIs and current checkout. Its old checkpoint
 instructions do not govern the revised worker/generic-facility integration.
 
-## Implemented checkpoint
+## Reading the registered report facility
+
+Use the helpers in `framework/platform/report_messages.hpp` with the caller's
+authenticated `modules::CCommunication`.
+
+1. Submit `platform::reports::open(request_id)` to Host. Retain the route and the
+   provider installation from the matching successful `OpenServiceResult`.
+2. Submit `platform::reports::read(route, request_id, mode)`. With
+   `status_only`, decode the observation with `decode_status`. With
+   `current_data`, success returns an `SFacilityGrant`. Check the read result's
+   layout, request and mode, then call `snapshot(grant, provider, status)` and use
+   `grant.descriptor->bytes`. The grant already acquires the full block.
+3. For a fresh capture, submit `platform::reports::refresh(route, request_id)`.
+   It sets `k_snapshot_on_success`. Wait for the correlated terminal
+   `ServiceReply` after routing. On success, `refresh_grant` extracts the exact
+   publication acquired for this operation. A concurrent refresh can complete
+   with service status `busy` and report result `update_in_progress`.
+4. Release every granted acquisition through `AssetReleaseRequest` on the
+   acquiring endpoint after its last descriptor or byte access. An exposed
+   grant remains the caller's responsibility even when the original waiter
+   no longer needs it. Open a fresh route after Platform reload.
+
+`not_ready` on a data read means this installation has no published snapshot.
+A failed refresh preserves previous bytes. The next read can return those bytes
+with a newer completed capture ID and failure details in its frozen status.
+The baked header identifies the observation that actually produced the bytes.
+Status-only and current reads leave an idle worker parked.
+
+## Historical November checkpoint
+
+The following usage and format describe the November checkpoint.
 
 Platform activation schedules one whole desktop discovery after the installation handshake. The Host records availability and update history. Executive, Platform and other authenticated modules use the same Framework messages. The Platform window and input services have independent lifetimes.
 
-## Reading and updating
+### Reading and updating
 
 Include `framework/platform/report_messages.hpp`. Post an empty `platform::reports::PlatformReportRequest` or `PlatformReportUpdateRequest` to Host with a reply slot. Both return `PlatformReportResult`. A current read observes the existing snapshot. An update requests one capture. Overlapping updates receive `update_in_progress`. With no Platform installed, the result is `unavailable`. With an installed provider and no published snapshot, a current read returns `not_ready`.
 
 On success, the acquisition and complete immutable byte view arrive together. For typed offline inspection, copy the complete aligned range into a local `CBakedDocumentBlock`, adopt it with `schema::CBakedDataBlock::adopt_local`, then bind `schema::CDataBlockView`. The inspector demonstrates that sequence. Quiesce all users of that range before releasing the token through `AssetReleaseRequest` on the same authenticated client. The schema report header's `capture_id` and `platform_instance` identify the observations. The byte address and all capture-local IDs are scoped to that snapshot. An unsuccessful update returns no acquisition. Read current to acquire the previous publication. Host can distribute a new current snapshot or unload the producer while readers retain their earlier bytes.
 
-## Format and provenance
+### Format and provenance
 
 `framework/platform/report_types.inl` is the schema source. `MorphicSchemaFixture platform-layout <output.inl>` resolves it using the shared schema generator and emits the layout and ABI assertions. `framework/platform/report.hpp` declares the version-1 limits and collection names. The typed `PlatformReportHeader` instance is named `report`. Positive ranges identify records within named collections. Present-empty and absent have distinct meanings. Use the collection/query associations when interpreting labels, tagged identity payloads, catalogue filters, known-field masks and refresh precision.
 
@@ -518,12 +570,12 @@ A malformed initial virtual-aware CCD inventory can restart once with plain `QDC
 
 Read each known optional fact alongside its supporting query. Host checks the query kind, subject and successful outcome for present labels, GDI current fields, primary/attachment annotations and native identity evidence. A successful query may supply a subset of its fields. A failed or blocked query can explain an absent label, unknown annotation or empty known-field mask. DXGI output description and output-interface acquisition have separate outcomes so a mode-list failure can coexist with an observed output name.
 
-## Transport and retirement
+### Transport and retirement
 
 The Host reserves a backing slot, outcome capacity, the producer request slot and two control slots before dispatching the installation-specific `PlatformReportCaptureRequest`. For a public update it also retains the reply obligation, delivery record and acquisition slot. Platform advances capture on its ordinary outer pump. An eligible-time anchor carries the Host admission instant across the boundary. Platform transfers a complete `CBakedDocumentBlock` in `PlatformReportCaptured` or posts a fixed `PlatformReportCaptureFailed`. The owning offer uses `buffer_bytes()`, including the appended schema payloads. A busy offer keeps the same frozen owner until transport accepts it.
 
 Host authenticates the installation and capture ID, copies the complete range to its aligned storage and checks its schema, references, query outcomes, relationships and effective limits. Publication changes current on the Host owner thread after the lifecycle/deadline recheck. The update reply acquires that same backing. Host releases incoming ownership and sends `PlatformReportCaptureReceipt`. Definite receipt publication to a live endpoint or a proved quiescent final drain retires Host capture bookkeeping. Platform retains its private capture until it consumes the matching receipt. Request, cancel, receipt and later requests share one FIFO; Host may queue cancel before Platform consumes the request. Only an authenticated outcome proves request consumption. Maintenance replays receipt before the next request, and uncertain receipt publication remains retained during fatal shutdown. A departing requester leaves capture with Host. An ambiguous public delivery holds the exposed backing through recipient quiescence and drain.
 
-## Qualification
+### Qualification
 
 This checkpoint implements the initial two-format, 68-byte mode rows and synchronous Platform bake. The agreed single-RGBA8 profile, 52-byte values, sharing of identical mode lists and generic Host schema composition/baking on conditioning are follow-up work. Owner-thread placement and the Win32 Debug native deadline remain open. [Implementation and validation record](platform_report_validation.md) · [Staged design](pso_creation_stage1.md)

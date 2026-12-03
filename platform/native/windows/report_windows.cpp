@@ -25,7 +25,7 @@ using reports::EReason;
 
 static constexpr UINT32 k_profiles[] = { QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE | QDC_VIRTUAL_REFRESH_RATE_AWARE,
     QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, QDC_ALL_PATHS };
-static constexpr DXGI_FORMAT k_formats[] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM };
+static constexpr DXGI_FORMAT k_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 static constexpr UINT k_mode_flags = DXGI_ENUM_MODES_INTERLACED | DXGI_ENUM_MODES_SCALING;
 static constexpr schema::SSpanReference k_absent{ -1, 0, 0u };
 
@@ -191,7 +191,7 @@ class CWindowsQueries
 {
 public:
     CWindowsQueries(SReportSession& session, SWindowsReport& state) noexcept :
-        s{ session }, w{ state }, r{ session.candidate }, limits{ r.header.limits } {}
+        s{ session }, w{ state }, r{ session.candidate }, limits{ r.header.native_limits } {}
     EReportStep step() noexcept;
 
 private:
@@ -234,11 +234,11 @@ private:
     EReportStep finalise() noexcept;
     void begin_final() noexcept;
     std::uint32_t catalogue(const bool dxgi) noexcept;
-    void next_format(const bool failed) noexcept;
+    void finish_output(const bool failed) noexcept;
     SReportSession& s;
     SWindowsReport& w;
     runtime::SReportCandidate& r;
-    const PlatformCaptureLimits& limits;
+    const PlatformNativeLimits& limits;
 };
 
 std::uint32_t CWindowsQueries::query(const PlatformQueryKind kind, const PlatformQueryApi api,
@@ -294,11 +294,6 @@ LONG CWindowsQueries::call(const std::uint32_t id, const F& f) noexcept
     {
         (void)failure(s, EReason::clock_failed);
         return ERROR_GEN_FAILURE;
-    }
-    const modules::EBudgetStatus time = s.budget->observe().status;
-    if ((time == modules::EBudgetStatus::failed) || (time == modules::EBudgetStatus::expired))
-    {
-        (void)failure(s, (time == modules::EBudgetStatus::failed) ? EReason::clock_failed : EReason::deadline_exceeded);
     }
     if ((result == E_OUTOFMEMORY) || (result == ERROR_NOT_ENOUGH_MEMORY) || (result == ERROR_OUTOFMEMORY))
     {
@@ -895,6 +890,12 @@ static PlatformRotationValue gdi_rotation(const DWORD value) noexcept
     return { (value < 4u) ? map[value] : PlatformRotation::other, value };
 }
 
+static PlatformScalingValue gdi_scaling(const DWORD value) noexcept
+{
+    static constexpr PlatformScaling map[]{ PlatformScaling::preferred, PlatformScaling::stretched, PlatformScaling::centered };
+    return { (value < 3u) ? map[value] : PlatformScaling::other, value };
+}
+
 static PlatformRefresh gdi_refresh(const DWORD hz) noexcept
 {
     return (hz <= 1u) ? PlatformRefresh{ PlatformRefreshPrecision::unspecified, 0u, 0u } :
@@ -1061,9 +1062,7 @@ EReportStep CWindowsQueries::gdi() noexcept
         if (mode.dmFields & DM_DISPLAYFIXEDOUTPUT)
         {
             desktop.known_fields |= PlatformDesktopFields::scaling;
-            static constexpr PlatformScaling map[]{ PlatformScaling::preferred, PlatformScaling::stretched, PlatformScaling::centered };
-            desktop.scaling = { (mode.dmDisplayFixedOutput < 3u) ? map[mode.dmDisplayFixedOutput] : PlatformScaling::other,
-                mode.dmDisplayFixedOutput };
+            desktop.scaling = gdi_scaling(mode.dmDisplayFixedOutput);
         }
         constexpr UINT32 expected = PlatformDesktopFields::rectangle | PlatformDesktopFields::depth | PlatformDesktopFields::refresh |
             PlatformDesktopFields::rotation | PlatformDesktopFields::scaling;
@@ -1117,9 +1116,7 @@ EReportStep CWindowsQueries::gdi() noexcept
     ++s.raw_modes;
     ++w.mode_index;
     q(list.query_id).returned_count = w.mode_index;
-    PlatformDisplayMode row{};
-    row.id = static_cast<UINT32>(r.modes.size() + 1u);
-    row.catalogue_id = list.id;
+    PlatformDisplayModeValue row{};
     if ((mode.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT))
     {
         row.known_fields |= PlatformModeFields::extent;
@@ -1145,6 +1142,11 @@ EReportStep CWindowsQueries::gdi() noexcept
         row.known_fields |= PlatformModeFields::rotation;
         row.rotation = gdi_rotation(mode.dmDisplayOrientation);
     }
+    if (mode.dmFields & DM_DISPLAYFIXEDOUTPUT)
+    {
+        row.known_fields |= PlatformModeFields::scaling;
+        row.scaling = gdi_scaling(mode.dmDisplayFixedOutput);
+    }
     constexpr UINT32 expected = PlatformModeFields::extent | PlatformModeFields::depth | PlatformModeFields::refresh |
         PlatformModeFields::scan | PlatformModeFields::rotation;
     if ((row.known_fields & expected) != expected)
@@ -1165,8 +1167,7 @@ std::uint32_t CWindowsQueries::catalogue(const bool dxgi) noexcept
     row.filter_flags = dxgi ? (PlatformCatalogueFilters::interlaced | PlatformCatalogueFilters::scaled |
         PlatformCatalogueFilters::stereo_excluded | PlatformCatalogueFilters::explicit_format) :
         (PlatformCatalogueFilters::monitor_compatible | PlatformCatalogueFilters::current_orientation);
-    if (dxgi) row.format_filter = { w.format_index ? PlatformFormat::bgra8_unorm : PlatformFormat::rgba8_unorm,
-        static_cast<UINT32>(k_formats[w.format_index]) };
+    if (dxgi) row.format_filter = { PlatformFormat::rgba8_unorm, static_cast<UINT32>(k_format) };
     row.query_id = query(PlatformQueryKind::mode_catalogue, dxgi ? PlatformQueryApi::windows_dxgi : PlatformQueryApi::windows_gdi_settings,
         PlatformSubjectKind::mode_catalogue, row.id);
     if (!row.query_id) return 0u;
@@ -1181,21 +1182,15 @@ std::uint32_t CWindowsQueries::catalogue(const bool dxgi) noexcept
     return row.id;
 }
 
-void CWindowsQueries::next_format(const bool failed) noexcept
+void CWindowsQueries::finish_output(const bool failed) noexcept
 {
-    w.list_failed |= failed;
     w.catalogue_id = w.pass = w.mode_index = 0u;
     w.mode_buffer.deallocate();
-    if (++w.format_index < 2u)
-    {
-        w.phase = EQueryPhase::mode_count;
-        return;
-    }
     if (w.source_id)
     {
         SReportSubject& source = w.sources[w.source_id - 1u];
-        source.dxgi_complete |= !w.list_failed;
-        source.fallback_needed |= w.list_failed;
+        source.dxgi_complete |= !failed;
+        source.fallback_needed |= failed;
     }
     release(*w.api, w.output1);
     release(*w.api, w.output);
@@ -1338,8 +1333,7 @@ EReportStep CWindowsQueries::dxgi() noexcept
             }
             DXGI_OUTPUT_DESC desc{};
             w.output_name[0] = L'\0';
-            w.source_id = w.format_index = 0u;
-            w.list_failed = false;
+            w.source_id = 0u;
             const HRESULT hr = call(w.output_description, [&]() noexcept { return w.api->output_desc(w.output, &desc); });
             if (s.failure.reason != EReason::none)
             {
@@ -1395,10 +1389,10 @@ EReportStep CWindowsQueries::modes() noexcept
     {
         missing(list.query_id, PlatformQueryStatus::blocked, PlatformQueryReason::dependency_missing);
         q(list.query_id).blocked_by_query_id = w.output_interface_query;
-        next_format(true);
+        finish_output(true);
         return EReportStep::more;
     }
-    const DXGI_FORMAT format = k_formats[w.format_index];
+    const DXGI_FORMAT format = k_format;
     if (w.phase != EQueryPhase::mode_rows)
     {
         const bool sizing = w.phase == EQueryPhase::mode_count;
@@ -1423,18 +1417,18 @@ EReportStep CWindowsQueries::modes() noexcept
             {
                 missing(list.query_id, PlatformQueryStatus::failed, PlatformQueryReason::buffer_retry_exhausted,
                     PlatformErrorDomain::hresult, static_cast<UINT32>(hr));
-                next_format(true);
+                finish_output(true);
             }
         }
         else if (FAILED(hr))
         {
             missing(list.query_id, PlatformQueryStatus::failed, PlatformQueryReason::native_failure, PlatformErrorDomain::hresult, static_cast<UINT32>(hr));
-            next_format(true);
+            finish_output(true);
         }
         else if (!w.mode_count)
         {
             list.modes = {};
-            next_format(false);
+            finish_output(false);
         }
         else if (sizing)
         {
@@ -1469,18 +1463,15 @@ EReportStep CWindowsQueries::modes() noexcept
         {
             return reject("mode.Stereo", mode.Stereo, FALSE);
         }
-        PlatformDisplayMode row{};
-        row.id = static_cast<UINT32>(r.modes.size() + 1u);
-        row.catalogue_id = list.id;
+        PlatformDisplayModeValue row{};
         row.extent = { mode.Width, mode.Height };
         row.refresh = rational(mode.RefreshRate.Numerator, mode.RefreshRate.Denominator);
-        row.format = list.format_filter;
         row.scan = scan(mode.ScanlineOrdering);
         row.scaling = { (mode.Scaling == DXGI_MODE_SCALING_CENTERED) ? PlatformScaling::centered :
             ((mode.Scaling == DXGI_MODE_SCALING_STRETCHED) ? PlatformScaling::stretched :
                 ((mode.Scaling == DXGI_MODE_SCALING_UNSPECIFIED) ? PlatformScaling::unspecified : PlatformScaling::other)),
             static_cast<UINT32>(mode.Scaling) };
-        row.known_fields = PlatformModeFields::extent | PlatformModeFields::refresh | PlatformModeFields::format |
+        row.known_fields = PlatformModeFields::extent | PlatformModeFields::refresh |
             PlatformModeFields::scan | PlatformModeFields::scaling;
         if (!r.modes.push_back(row))
         {
@@ -1494,7 +1485,7 @@ EReportStep CWindowsQueries::modes() noexcept
         if (now >= s.slice_end_ns) return EReportStep::more;
     }
     list.modes = { 1, static_cast<std::int32_t>(w.mode_first), w.mode_count };
-    next_format(false);
+    finish_output(false);
     return EReportStep::more;
 }
 
@@ -1754,7 +1745,7 @@ static bool retry_legacy_inventory(SReportSession& session, const SWindowsReport
     constexpr std::uint32_t k_legacy_profile = 2u;
     if ((session.failure.reason != EReason::invalid_data) || previous.snapshot ||
         ((previous.phase != EQueryPhase::ccd_fetch) && (previous.phase != EQueryPhase::translate)) ||
-        (previous.profile >= k_legacy_profile) || (candidate.header.limits.flag_profiles <= k_legacy_profile) ||
+        (previous.profile >= k_legacy_profile) || (candidate.header.native_limits.flag_profiles <= k_legacy_profile) ||
         !previous.query || !previous.rejected_field[0])
     {
         return false;
@@ -1802,7 +1793,7 @@ static bool retry_legacy_inventory(SReportSession& session, const SWindowsReport
     session.windows->api = &api;
     session.windows->profile = k_legacy_profile;
     session.failure = {};
-    //  The existing session retains cumulative native-call counts and its original eligible-time budget.
+    //  The existing session retains cumulative native-call counts.
     return true;
 }
 

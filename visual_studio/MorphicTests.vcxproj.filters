@@ -154,7 +154,6 @@
     <ClCompile Include="..\host\assets\asset_schema.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_facility.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_schema_process.cpp"><Filter>Host\src\assets</Filter></ClCompile>
-    <ClCompile Include="..\host\assets\asset_platform_report.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\BakedDocument_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\BakedDocumentTransfer_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\DocumentParser_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
@@ -234,6 +233,7 @@
     <ClInclude Include="..\tests\environment\test_environment.hpp"><Filter>Tests\environment</Filter></ClInclude>
     <ClInclude Include="..\tests\environment\test_paths.hpp"><Filter>Tests\environment</Filter></ClInclude>
     <ClInclude Include="..\tests\support\document_helpers.hpp"><Filter>Tests\support</Filter></ClInclude>
+    <ClInclude Include="..\tests\support\report_fixture.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\schema_fixtures.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\file_helpers.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_allocator.hpp"><Filter>Tests\support</Filter></ClInclude>

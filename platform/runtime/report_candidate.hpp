@@ -16,16 +16,9 @@
 #include "containers/StringBuffers.hpp"
 #include "containers/TPodVector.hpp"
 
+
 namespace platform::runtime
 {
-
-struct SReportBakeTiming
-{
-    platform::threading::SAwakeClock clock;
-    std::uint64_t prepared{}, authored{}, baked{};
-    bool clock_failed{};
-    bool stamp(std::uint64_t& value) noexcept;
-};
 
 struct SReportCandidate
 {
@@ -35,14 +28,29 @@ struct SReportCandidate
     TPodVector<platform_report_v1::PlatformDisplay> displays;
     TPodVector<platform_report_v1::PlatformDisplayPath> paths;
     TPodVector<platform_report_v1::PlatformModeCatalogue> catalogues;
-    TPodVector<platform_report_v1::PlatformDisplayMode> modes;
+    TPodVector<platform_report_v1::PlatformDisplayModeValue> modes;
     TPodVector<platform_report_v1::PlatformNativeIdentity> identities;
     TPodVector<platform_report_v1::PlatformByte> bytes;
     TPodVector<platform_report_v1::PlatformQueryResult> queries;
     CStableStrings text;
 
-    [[nodiscard]] bool bake(CBakedDocumentBlock& result, const schema::SDataOperationLimits limits,
-        schema::SSchemaDiagnostic& diagnostic, SReportBakeTiming* const timing = nullptr) const noexcept;
+    // Native rows are still counted before any canonicalisation.
+    [[nodiscard]] bool compact_list(const std::size_t catalogue,
+        TPodVector<platform_report_v1::PlatformDisplayModeValue>& values) noexcept;
+};
+
+class CReportAuthor
+{
+public:
+    [[nodiscard]] bool begin(const SReportCandidate& candidate, const schema::CResolvedTypes& types) noexcept;
+    [[nodiscard]] bool append_batch(const SReportCandidate& candidate, const schema::CResolvedTypes& types) noexcept;
+    [[nodiscard]] bool finished() const noexcept { return m_table == std::extent_v<decltype(reports::k_collections)>; }
+    [[nodiscard]] CLiveDocument take() noexcept { return std::move(m_document); }
+
+private:
+    CLiveDocument m_document;
+    CNodeKey m_data, m_array;
+    std::size_t m_table{}, m_ordinal{};
 };
 
 }   //  namespace platform::runtime

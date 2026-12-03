@@ -14,6 +14,7 @@
 #include "platform/native/report.hpp"
 #include "platform/native/windows/report_api.hpp"
 #include "framework/platform/report_validation.hpp"
+#include "tests/support/report_fixture.hpp"
 #include "debug/service.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "tests/support/test_context.hpp"
@@ -33,10 +34,10 @@ enum class ECase
     ordinary, flag_fallback, buffer_retry, ccd_exhaustion, unavailable, unsupported, unexpected,
     bad_index, wrong_identity, topology_changed, ambiguous, zero_modes, more_data, more_exhausted,
     dxgi_denied, api_failure, mode_cap, aggregate_cap, adapter_cap, path_cap, memory_failure,
-    native_call_cap, deadline, missing_names, desktop_image, unknown_codes, missing_fields,
+    native_call_cap, slow_native_call, missing_names, desktop_image, unknown_codes, missing_fields,
     exact_limits, display_cap, source_cap, monitor_cap, output_cap, ccd_mode_cap, interface_failure,
     bad_target_index, bad_desktop_index, legacy_target_index,
-    legacy_retry, legacy_retry_failure, legacy_retry_cap, legacy_retry_deadline
+    legacy_retry, legacy_retry_failure, legacy_retry_cap, legacy_retry_slow, medium_list, large_list
 };
 
 struct SReplay
@@ -50,7 +51,7 @@ struct SReplay
     bool retries_legacy() const noexcept
     {
         return (scenario == ECase::legacy_retry) || (scenario == ECase::legacy_retry_failure) ||
-            (scenario == ECase::legacy_retry_cap) || (scenario == ECase::legacy_retry_deadline);
+            (scenario == ECase::legacy_retry_cap) || (scenario == ECase::legacy_retry_slow);
     }
 
     static platform::threading::WaitError clock(void* const data, std::uint64_t& value) noexcept
@@ -88,10 +89,10 @@ struct SReplay
         }
         *paths = 4u;
         *modes = (s.scenario == ECase::desktop_image) ? 5u : 3u;
-        if (s.scenario == ECase::deadline) s.now += platform::reports::k_capture_limits.eligible_duration_ns;
-        if ((s.scenario == ECase::legacy_retry_deadline) && (flags == QDC_ALL_PATHS))
+        if (s.scenario == ECase::slow_native_call) s.now += UINT64_C(6000000000);
+        if ((s.scenario == ECase::legacy_retry_slow) && (flags == QDC_ALL_PATHS))
         {
-            s.now += platform::reports::k_capture_limits.eligible_duration_ns;
+            s.now += UINT64_C(6000000000);
         }
         return ERROR_SUCCESS;
     }
@@ -251,6 +252,11 @@ struct SReplay
         }
         mode->dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_BITSPERPEL;
         if (active->scenario == ECase::missing_fields) mode->dmFields = DM_BITSPERPEL;
+        if (active->scenario == ECase::interface_failure)
+        {
+            mode->dmFields |= DM_DISPLAYFIXEDOUTPUT;
+            mode->dmDisplayFixedOutput = DMDFO_CENTER;
+        }
         mode->dmPosition = { -1600, -90 };
         mode->dmPelsWidth = 1600u;
         mode->dmPelsHeight = 900u;
@@ -271,7 +277,7 @@ struct SReplay
         SReplay& s = *active;
         ++s.mode_calls;
         s.flags_valid &= (flags == (DXGI_ENUM_MODES_INTERLACED | DXGI_ENUM_MODES_SCALING)) &&
-            ((format == DXGI_FORMAT_R8G8B8A8_UNORM) || (format == DXGI_FORMAT_B8G8R8A8_UNORM));
+            (format == DXGI_FORMAT_R8G8B8A8_UNORM);
         if (s.scenario == ECase::api_failure) return E_FAIL;
         if (s.scenario == ECase::zero_modes)
         {
@@ -279,6 +285,8 @@ struct SReplay
             return S_OK;
         }
         *count = 2u;
+        if (s.scenario == ECase::medium_list) *count = 1024u;
+        if (s.scenario == ECase::large_list) *count = platform::reports::k_native_limits.modes_per_scope;
         if (!buffer) return S_OK;
         if ((s.scenario == ECase::more_exhausted) || ((s.scenario == ECase::more_data) && (s.mode_calls <= 4u)))
         {
@@ -288,7 +296,7 @@ struct SReplay
         {
             buffer[i] = {};
             buffer[i].Format = format;
-            buffer[i].Width = 1600u;
+            buffer[i].Width = 1600u + (((s.scenario == ECase::large_list) || (s.scenario == ECase::medium_list)) ? i : 0u);
             buffer[i].Height = 900u;
             buffer[i].RefreshRate = { i ? 60000u : 60u, i ? 1001u : 1u };
             buffer[i].Scaling = DXGI_MODE_SCALING_CENTERED;
@@ -323,26 +331,66 @@ struct SReplay
 };
 thread_local SReplay* SReplay::active{};
 
+static void check_baked_modes(tests::TTestContext& tests, platform::runtime::SReportCandidate& rows,
+    const platform::reports::SCaptureIdentity capture)
+{
+    using namespace platform::reports;
+    auto verify = [&](const EReason expected)
+    {
+        CBakedDocumentBlock file;
+        schema::CBakedDataBlock block;
+        schema::SDataBlockDiagnostic storage;
+        const bool encoded = tests::compose_report(rows, file);
+        TEST_EXPECT(tests, (encoded && block.attach_asset(CAssetId{ 1u }, file.buffer_bytes().const_view(), storage)));
+        TEST_EXPECT(tests, (validate_report(block, capture, {}).reason == expected));
+    };
+    if ((rows.catalogues.size() != 1u) || (rows.modes.size() != 2u))
+    {
+        TEST_EXPECT(tests, false);
+        return;
+    }
+    const PlatformDisplayModeValue first = rows.modes[0], second = rows.modes[1];
+    rows.modes[0].known_fields |= PlatformModeFields::rotation;
+    verify(EReason::invalid_data);
+    rows.modes[0] = first;
+    rows.modes[0].scan.value = PlatformScan::unspecified;
+    verify(EReason::invalid_data);
+    rows.modes[0] = second;
+    verify(EReason::invalid_data);
+    rows.modes[0] = first;
+    auto copy = rows.catalogues[0];
+    auto outcome = rows.queries[copy.query_id - 1u];
+    copy.id += 1u;
+    copy.query_id = outcome.id = static_cast<std::uint32_t>(rows.queries.size()) + 1u;
+    outcome.subject_id = copy.id;
+    TEST_EXPECT(tests, (rows.catalogues.push_back(copy) && rows.queries.push_back(outcome)));
+    ++rows.header.mode_catalogues.count;
+    ++rows.header.queries.count;
+    rows.header.native_calls += outcome.call_count;
+    verify(EReason::none);
+    auto& range = rows.catalogues[1].modes;
+    range.first = 1;
+    range.count = 1u;
+    verify(EReason::invalid_data);
+    range.first = 2;
+    range.count = 2u;
+    TEST_EXPECT(tests, (rows.modes.push_back(first) && rows.modes.push_back(second)));
+    verify(EReason::invalid_data);
+}
+
 static void run(tests::TTestContext& tests, const ECase scenario)
 {
     using namespace platform::reports;
     SReplay replay{ scenario };
     SReplay::active = &replay;
-    modules::CHostRestrictionPublication restrictions;
-    modules::SHostRestrictionSnapshot state;
-    state.generation = 1u;
-    TEST_EXPECT(tests, restrictions.publish(state));
     {
         SReportSession session;
         session.clock = { &replay, &SReplay::clock };
-        modules::CHostEligibleBudget budget{ session.clock };
-        TEST_EXPECT(tests, (budget.start(restrictions.reader(), k_capture_limits.eligible_duration_ns) == modules::EBudgetStatus::running));
-        session.budget = &budget;
         session.slice_end_ns = UINT64_MAX;
-        auto& limits = session.candidate.header.limits;
-        limits = k_capture_limits;
+        auto& limits = session.candidate.header.native_limits;
+        limits = k_native_limits;
         if (scenario == ECase::mode_cap) limits.modes_per_scope = 1u;
-        if (scenario == ECase::aggregate_cap) limits.total_mode_rows = 3u;
+        if (scenario == ECase::aggregate_cap) limits.total_mode_rows = 1u;
         if (scenario == ECase::path_cap) limits.ccd_paths = 3u;
         if (scenario == ECase::adapter_cap) limits.adapters_per_backend = 0u;
         if (scenario == ECase::native_call_cap) limits.native_calls = 1u;
@@ -366,7 +414,7 @@ static void run(tests::TTestContext& tests, const ECase scenario)
             step = windows_report_step(session, SReplay::api());
             TEST_EXPECT(tests, ((session.native_calls - before) <= 1u));
         }
-        const auto& rows = session.candidate;
+        auto& rows = session.candidate;
         EReason failure = EReason::none;
         switch (scenario)
         {
@@ -408,12 +456,6 @@ static void run(tests::TTestContext& tests, const ECase scenario)
             case ECase::memory_failure:
             {
                 failure = EReason::allocation_failed;
-                break;
-            }
-            case ECase::deadline:
-            case ECase::legacy_retry_deadline:
-            {
-                failure = EReason::deadline_exceeded;
                 break;
             }
             default:
@@ -479,7 +521,7 @@ static void run(tests::TTestContext& tests, const ECase scenario)
             }
             if (scenario == ECase::zero_modes)
             {
-                TEST_EXPECT(tests, (!replay.gdi_indexed && (rows.catalogues.size() == 2u) && !rows.modes.size()));
+                TEST_EXPECT(tests, (!replay.gdi_indexed && (rows.catalogues.size() == 1u) && !rows.modes.size()));
             }
             if ((scenario == ECase::more_exhausted) || (scenario == ECase::dxgi_denied) ||
                 (scenario == ECase::interface_failure) || (scenario == ECase::api_failure))
@@ -487,10 +529,15 @@ static void run(tests::TTestContext& tests, const ECase scenario)
                 TEST_EXPECT(tests, ((replay.gdi_indexed == 2u) && (rows.modes.size() == 1u) &&
                     (rows.modes[0].refresh.precision == PlatformRefreshPrecision::integer_hz)));
             }
+            if (scenario == ECase::interface_failure)
+            {
+                TEST_EXPECT(tests, (rows.modes.size() && (rows.modes[0].known_fields & PlatformModeFields::scaling) &&
+                    (rows.modes[0].scaling.value == PlatformScaling::centered)));
+            }
             if (scenario == ECase::buffer_retry) TEST_EXPECT(tests, (replay.fetch_calls == 4u));
             if (scenario == ECase::flag_fallback) TEST_EXPECT(tests, (rows.header.coverage == PlatformCoverage::limited));
             if (scenario == ECase::ambiguous) TEST_EXPECT(tests, (rows.catalogues.size() && !rows.catalogues[0].source_id));
-            if ((scenario == ECase::missing_names) || (scenario == ECase::missing_fields) ||
+            if ((scenario == ECase::medium_list) || (scenario == ECase::large_list) || (scenario == ECase::ordinary) || (scenario == ECase::missing_names) || (scenario == ECase::missing_fields) ||
                 (scenario == ECase::interface_failure) || (scenario == ECase::legacy_retry))
             {
                 PlatformReportHeader& header = session.candidate.header;
@@ -507,11 +554,33 @@ static void run(tests::TTestContext& tests, const ECase scenario)
                 header.capture_attempts = 1u;
                 header.schema_limits = schema_limits({});
                 CBakedDocumentBlock complete;
-                schema::SSchemaDiagnostic bake;
+                TPodVector<PlatformDisplayModeValue> values;
+                for (std::size_t i = 0u; i < rows.catalogues.size(); ++i)
+                {
+                    TEST_EXPECT(tests, rows.compact_list(i, values));
+                }
+                rows.modes = std::move(values);
                 schema::CBakedDataBlock block;
                 schema::SDataBlockDiagnostic storage;
-                TEST_EXPECT(tests, (rows.bake(complete, {}, bake) && block.adopt_local(std::move(complete), storage)));
-                TEST_EXPECT(tests, (validate_report(block, capture, {}).reason == EReason::none));
+                schema::SSchemaProcessingDiagnostic diagnostic;
+                if (tests::compose_report(rows, complete, schema_source(), &diagnostic))
+                {
+                    TEST_EXPECT(tests, block.adopt_local(std::move(complete), storage));
+                    TEST_EXPECT(tests, (validate_report(block, capture, {}).reason == EReason::none));
+                    if (scenario == ECase::ordinary) check_baked_modes(tests, rows, capture);
+                    if ((scenario == ECase::medium_list) || (scenario == ECase::large_list))
+                    {
+                        MV_LOG(info, "Report SDK replay modes {} baked bytes {}", rows.modes.size(), block.file_bytes().size());
+                    }
+                }
+                else
+                {
+                    const auto& rejected = diagnostic.operation;
+                    TEST_EXPECT(tests, ((scenario == ECase::large_list) && (rejected.limit == schema::EDataOperationLimit::work_credits) &&
+                        (rejected.requested > rejected.allowed) && (rejected.allowed == header.schema_limits.work_credits)));
+                }
+                if (scenario == ECase::medium_list) TEST_EXPECT(tests, (rows.modes.size() == 1024u));
+                if (scenario == ECase::large_list) TEST_EXPECT(tests, (rows.modes.size() == k_native_limits.modes_per_scope));
             }
         }
         TEST_EXPECT(tests, replay.flags_valid);
@@ -542,9 +611,15 @@ void run_platform_report_windows_tests(tests::TTestContext& tests)
         TEST_EXPECT(tests, debug_system::uninstall_service(service.operator->()));
         return;
     }
-    for (unsigned n = 0u; n <= static_cast<unsigned>(ECase::legacy_retry_deadline); ++n)
+    for (unsigned n = 0u; n <= static_cast<unsigned>(ECase::legacy_retry_slow); ++n)
     {
         run(tests, static_cast<ECase>(n));
+    }
+    char large[2]{};
+    if ((GetEnvironmentVariableA("MORPHIC_REPORT_LARGE_REPLAY", large, sizeof(large)) == 1u) && (large[0] == '1'))
+    {
+        run(tests, ECase::medium_list);
+        run(tests, ECase::large_list);
     }
     TEST_EXPECT(tests, service->stop());
     TEST_EXPECT(tests, debug_system::uninstall_service(service.operator->()));

@@ -630,7 +630,6 @@ void CHost::start_pending_module() noexcept
         module.provider.installed = true;
         module.ready = true;
         m_module_service.complete_thread_start(true);
-        if (identity == module_ids::platform) m_asset_service.install_report_provider(*module.coordinator);
         MV_LOG_RICH(info, "Host: Module %s execution activated", system_id_registry::lookup_module_name(identity));
     }
     else if (module.pump->failed() || module.coordinator->stop_requested || module.pump->stopped())
@@ -663,7 +662,6 @@ bool CHost::stop_module_thread(const mount_point_ids::id_type mount) noexcept
             m_module_service.fail_retained(modules::EModuleStatus::busy);
             return false;
         }
-        m_asset_service.close_report_provider(client);
         stop_module(module, (m_module_service.pending_action() == modules::EModuleAction::replace) ?
             modules::EExecutionStop::replacement : modules::EExecutionStop::shutdown);
         if (module.threads.is_empty() && client.process_retention_eligible())
@@ -707,7 +705,7 @@ bool CHost::stop_module_thread(const mount_point_ids::id_type mount) noexcept
 
 std::uint32_t client_reply_count(const threading::CErasedPodMsg& message) noexcept
 {
-    if (message.is_payload_a<SchemaProcessCancel>() || message.is_payload_a<platform::reports::PlatformReportCaptureFailed>() ||
+    if (message.is_payload_a<SchemaProcessCancel>() ||
         message.is_payload_a<services::ReleaseServiceBorrow>() ||
         message.is_payload_a<services::ServiceBorrowQuiescent>() || message.is_payload_a<services::CancelServiceRequest>())
     {

@@ -6,61 +6,100 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    18 Nov 26
 //
-//  Single owner-pump capture with a retained outcome and exact receipt retirement.
+//  Installation-scoped serviced report worker. Native resources and submitted assets
+//  are retired on their own lifecycle boundaries.
 
 #pragma once
 
 #include "native/report.hpp"
-#include "framework/platform/report_memory.hpp"
+#include "framework/platform/report_validation.hpp"
 #include "framework/module/module_execution.hpp"
-#include "framework/threading/messages/CErasedOwnerMsg.hpp"
+#include "framework/assets/schema_messages.hpp"
+#include "framework/services/provider_messages.hpp"
+#include "framework/threading/messages/message_helpers.hpp"
 
 namespace platform::runtime
 {
 
+struct SReportWorkerConfig
+{
+    const native::SReportAdapter& adapter;
+    platform::threading::SAwakeClock clock;
+};
+
 class CReportCapture
 {
 public:
-    CReportCapture(const modules::SExecutionContext& context, const platform::threading::SAwakeClock clock,
-        const native::SReportAdapter& adapter) noexcept : m_instance{ context.instance }, m_execution{ context.execution },
-        m_communication{ *context.communication }, m_clock{ clock }, m_adapter{ adapter }, m_budget{ clock } {}
-    void message(const ::threading::CErasedPodMsg& message) noexcept;
-    void observe_pump(const std::uint64_t start) noexcept;
-    void progress(const bool stopping, const std::uint64_t share_ns) noexcept;
-    [[nodiscard]] bool active() const noexcept { return m_phase != EPhase::idle; }
-    [[nodiscard]] bool runnable() const noexcept
-    {
-        return active() && (m_phase != EPhase::receipt) && !m_output_wait;
-    }
+    CReportCapture(const modules::SExecutionContext& context, const SReportWorkerConfig& config) noexcept;
+    [[nodiscard]] static const modules::SExecutionV1& descriptor() noexcept;
+    [[nodiscard]] modules::EExecutionStatus handle(const modules::SInvocation& invocation,
+        modules::SExecutionProgress& progress) noexcept;
+    [[nodiscard]] bool retired() const noexcept;
 
 private:
-    enum class EPhase { idle, start, native, schema, post, receipt };
-    void fail(const reports::SFailure failure) noexcept;
-    bool eligible(const bool stopping) noexcept;
-    void build() noexcept;
-    [[nodiscard]] modules::SModuleInstance instance() const noexcept
+    enum class EPhase
     {
-        return m_instance;
-    }
-    [[nodiscard]] const modules::SHostExecutionContext* execution() const noexcept
+        bootstrap, send_schema, await_schema, release_declaration_view, await_declaration_release,
+        register_service, await_registration, idle, admission_status, await_admission, start_native, discover,
+        compact, author, compose, validate, publish, await_publication, failure_status, await_failure,
+        release_result, await_release, dispose_result, await_disposal, dispose_declaration, await_declaration_disposal
+    };
+
+    struct SCompletion
     {
-        return m_execution;
+        services::ServiceReply reply;
+        bool sent{};
+    };
+
+    [[nodiscard]] bool receive(const ::threading::CErasedPodMsg& message) noexcept;
+    [[nodiscard]] bool command(const services::ServiceCommand& command) noexcept;
+    [[nodiscard]] bool complete(const services::ServiceRequest& command, const services::EServiceStatus status,
+        const reports::EStatus result) noexcept;
+    [[nodiscard]] bool accept_schema(const SchemaProcessResult& result) noexcept;
+    [[nodiscard]] bool submit(const modules::ESubmission result) noexcept;
+    template<typename T> bool post(const std::int32_t slot, const T& value) noexcept
+    {
+        return submit(m_communication.submit({}, ::threading::make_pod_message(slot, value)));
     }
-    const modules::SModuleInstance m_instance;
-    const modules::SHostExecutionContext* const m_execution{ nullptr };
+    void service(const std::uint64_t budget_ns) noexcept;
+    void advance(const std::uint64_t budget_ns) noexcept;
+    void begin_capture() noexcept;
+    [[nodiscard]] std::uint64_t diagnostic_time() const noexcept;
+    void native_step(const std::uint64_t budget_ns) noexcept;
+    void prepare_schema(const bool declarations) noexcept;
+    void set_status(const bool admission) noexcept;
+    void publish() noexcept;
+    void fail_capture(const reports::SFailure failure) noexcept;
+    void settle_capture() noexcept;
+    void stop() noexcept;
+    [[nodiscard]] bool runnable() const noexcept;
+
     const modules::CCommunication m_communication;
-    const platform::threading::SAwakeClock m_clock;
-    const native::SReportAdapter& m_adapter;
-    modules::CHostEligibleBudget m_budget;
-    reports::SCaptureIdentity m_identity;
-    TInstance<reports::CReportMemory> m_memory;
-    TInstance<native::SReportSession> m_session;
+    const modules::SModuleInstance m_instance;
+    const SReportWorkerConfig m_config;
+    CLiveDocument m_type_source; // CResolvedTypes borrows its query source.
+    schema::CResolvedTypes m_types;
+    CAssetId m_declaration;
+    CAssetAcquisitionId m_declaration_view;
+    SSchemaProcessSuccess m_result;
+    schema::CBakedDataBlock m_block;
+    reports::CReportValidation m_validation;
     ::threading::CErasedOwnerMsg m_envelope;
-    reports::SFailure m_failure;
-    std::uint64_t m_last_id{}, m_begin{}, m_max_call{}, m_schema_ns{}, m_max_pump{};
+    TInstance<native::SReportSession> m_session;
+    TInstance<CReportAuthor> m_author;
+    TPodVector<platform_report_v1::PlatformDisplayModeValue> m_values;
+    std::size_t m_catalogue{};
+    std::uint64_t m_request{}, m_revision{}, m_capture{}, m_begin{}, m_operation{};
+    std::uint64_t m_native_end{}, m_schema_start{}, m_validation_start{}, m_longest_call{}, m_longest_turn{};
     std::uint32_t m_attempts{}, m_calls{}, m_raw_modes{};
-    EPhase m_phase{ EPhase::idle };
-    bool m_output_wait{ false };
+    services::SFacilityRegistration m_registration;
+    services::ServiceRequest m_command;
+    reports::SProviderStatus m_status;
+    SCompletion m_completions[256]{};
+    std::uint32_t m_completion_count{};
+    EPhase m_phase{ EPhase::bootstrap };
+    bool m_bootstrap{}, m_schema_accepted{}, m_cancel_sent{}, m_ready{}, m_active{}, m_admitted{},
+        m_initial{}, m_withdrawing{}, m_withdrawn{}, m_host_stop{}, m_stopping{}, m_fatal{}, m_failure_reported{}, m_busy{};
 };
 
 }   //  namespace platform::runtime

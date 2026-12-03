@@ -1360,425 +1360,110 @@ void pump_platform_shell(tests::TTestContext& ctx)
 
 namespace
 {
-void pump_report_snapshots(tests::TTestContext& ctx)
-{
-#if MV_PLATFORM_WINDOWS
-    using namespace platform::reports;
-    static const modules::SCommunicationV1 functions{ &SPlatformShellFacade::pod, &SPlatformShellFacade::owner };
-    const std::string prefix = test_environment::test_output_path("pump-report-snapshot-");
-    for (const bool stopped : { false, true })
-    {
-        SPlatformShellFacade facade;
-        const modules::CCommunication communication{ functions, &facade };
-        pump_tests::CReportExecution execution{ communication, false, prefix.c_str() };
-        TEST_EXPECT(ctx, execution.start(pump_tests::CReportExecution::EMode::snapshot));
-        const auto step = [&]
-        {
-            bool runnable = false;
-            std::uint64_t wake = UINT64_MAX;
-            const unsigned attempts = facade.modules.attempts + facade.pod_attempts;
-            execution.advance(runnable, wake);
-            TEST_EXPECT(ctx, (!execution.failed() && facade.modules.valid &&
-                ((facade.modules.attempts + facade.pod_attempts) <= (attempts + 1u))));
-            return runnable;
-        };
-        const auto post = [&]
-        {
-            facade.modules.result = modules::ESubmission::busy;
-            const unsigned count = facade.modules.accepted + facade.pods;
-            for (unsigned turn = 0u; turn < 3u; ++turn) (void)step();
-            TEST_EXPECT(ctx, ((facade.modules.accepted + facade.pods) == count));
-            facade.modules.result = modules::ESubmission::published_wake_failed;
-            (void)step();
-            TEST_EXPECT(ctx, ((facade.modules.accepted + facade.pods) == (count + 1u)));
-            facade.modules.result = modules::ESubmission::busy;
-        };
-        const auto deliver = [&](const std::int32_t slot, const auto& payload)
-        {
-            execution.receive(threading::make_pod_message(slot, payload));
-            (void)step();
-        };
-        const auto module_result = [&]
-        {
-            TEST_EXPECT(ctx, (facade.modules.module == module_ids::platform));
-            modules::ModuleResult result;
-            result.module = module_ids::platform;
-            result.notice = modules::EModuleNotice::acknowledged;
-            result.status = modules::EModuleStatus::success;
-            deliver(10, result);
-            result.notice = modules::EModuleNotice::completed;
-            deliver(10, result);
-        };
-        post();
-        deliver(264, PlatformReportResult{});
-        post();
-        module_result();
-        std::uint8_t bytes[3][8]{ { 1u }, { 2u }, { 3u } };
-        for (unsigned index = 0u; index < 3u; ++index)
-        {
-            post();
-            TEST_EXPECT(ctx, ((index == 1u) ? facade.last.is_payload_a<PlatformReportUpdateRequest>() :
-                facade.last.is_payload_a<PlatformReportRequest>()));
-            PlatformReportResult result;
-            result.status = EStatus::success;
-            result.availability = EAvailability::available;
-            result.last_update = ELastUpdate::succeeded;
-            result.acquisition = CAssetAcquisitionId{ 100u + index };
-            result.bytes = CByteConstView{ bytes[index], sizeof(bytes[index]) };
-            deliver(264, result);
-            if (index == 1u)
-            {
-                post();
-                TEST_EXPECT(ctx, (facade.modules.action == modules::EModuleAction::unload));
-                module_result();
-                post();
-                deliver(264, PlatformReportResult{});
-                post();
-                TEST_EXPECT(ctx, (facade.modules.action == modules::EModuleAction::load));
-                module_result();
-            }
-        }
-        for (unsigned index = 0u; index < 2u; ++index)
-        {
-            const std::string path = prefix + (index ? "historical-refresh.bsd" : "historical.bsd");
-            const CByteBuffer saved = platform::filesystem::loadFile(path.c_str());
-            TEST_EXPECT(ctx, ((saved.size() == sizeof(bytes[index])) &&
-                (std::memcmp(saved.data(), bytes[index], sizeof(bytes[index])) == 0)));
-        }
-        if (stopped) execution.stop();
-        const unsigned modules_before = facade.modules.accepted;
-        for (unsigned index = 0u; index < 3u; ++index)
-        {
-            post();
-            AssetReleaseRequest release;
-            TEST_EXPECT(ctx, (facade.last.copy_payload_to(release) && (release.acquisition == CAssetAcquisitionId{ 100u + index })));
-            const unsigned attempts = facade.pod_attempts;
-            for (unsigned turn = 0u; turn < 3u; ++turn)
-            {
-                TEST_EXPECT(ctx, (!step() && !execution.domain_complete() && (facade.pod_attempts == attempts)));
-            }
-            bytes[index][0] = 255u; // A released view may no longer be inspected.
-            deliver(265, AssetReleaseResult{ release.acquisition, EAssetStatus::success });
-            TEST_EXPECT(ctx, (execution.domain_complete() == (stopped && (index == 2u))));
-        }
-        if (!stopped)
-        {
-            post();
-            module_result();
-            post();
-            TEST_EXPECT(ctx, ((facade.modules.module == module_ids::executive) && !execution.domain_complete()));
-            execution.stop();
-        }
-        else TEST_EXPECT(ctx, (facade.modules.accepted == modules_before));
-        TEST_EXPECT(ctx, (execution.domain_complete() && !step()));
-    }
-#else
-    (void)ctx; // Actual unsupported-backend behavior is qualified on its platform.
-#endif
-}
-
+// Drive the real consumer through endpoint busy, route opening, status polling,
+// an acquired read and an exact refresh completion. Both grants must be released.
 void pump_report_custody(tests::TTestContext& ctx)
 {
     using namespace platform::reports;
+    using namespace services;
     static const modules::SCommunicationV1 functions{ &SPlatformShellFacade::pod, &SPlatformShellFacade::owner };
+    SPlatformShellFacade facade;
+    const modules::CCommunication communication{ functions, &facade };
     const std::string prefix = test_environment::test_output_path("pump-report-");
-    // Actual Executive integration: stop before report submission, unread result
-    // cancellation, known acquisition release, and unaccepted replacement stop.
-    for (unsigned scenario = 0u; scenario < 7u; ++scenario)
+    pump_tests::CReportExecution execution{ communication, false, prefix.c_str() };
+    facade.modules.result = modules::ESubmission::published_wake_failed;
+    TEST_EXPECT(ctx, execution.start(pump_tests::CReportExecution::EMode::live));
+    const auto post = [&]
     {
-        SPlatformShellFacade facade;
-        const modules::CCommunication communication{ functions, &facade };
-        modules::SExecutionContext context;
-        context.communication = &communication;
-        const bool departure = scenario >= 3u;
-        const char* const selected = departure ? "platform-report-departure" : "platform-report-shutdown";
-        pump_tests::CExecutiveExecution execution{ context, selected, false, "unused", prefix.c_str() };
-        modules::SInvocation invocation;
-        modules::SExecutionProgress progress;
-        bool failed = false;
-        const auto invoke = [&](const modules::EExecutionEvent event, const threading::CErasedPodMsg* const message = nullptr)
+        const unsigned before = facade.pods;
+        for (unsigned turn = 0u; (turn < 8u) && (before == facade.pods); ++turn)
         {
-            invocation.event = event;
-            invocation.message = message;
-            const modules::EExecutionStatus status = execution.handle(invocation, progress);
-            if (status != modules::EExecutionStatus::success)
-            {
-                TEST_EXPECT(ctx, ((scenario == 6u) && !failed));
-                failed = true;
-            }
-            TEST_EXPECT(ctx, facade.modules.valid);
-        };
-        const auto post = [&]
-        {
-            facade.modules.result = modules::ESubmission::busy;
-            const unsigned count = facade.modules.accepted + facade.pods;
-            for (unsigned turn = 0u; turn < 3u; ++turn) invoke(modules::EExecutionEvent::service_async);
-            TEST_EXPECT(ctx, (((facade.modules.accepted + facade.pods) == count) && !progress.work_pending));
-            facade.modules.result = modules::ESubmission::published_wake_failed;
-            for (unsigned turn = 0u; (turn < 4u) && ((facade.modules.accepted + facade.pods) == count); ++turn)
-            {
-                invoke(modules::EExecutionEvent::service_async);
-            }
-            TEST_EXPECT(ctx, ((facade.modules.accepted + facade.pods) == (count + 1u)));
-            facade.modules.result = modules::ESubmission::busy;
-        };
-        const auto deliver = [&](const std::int32_t slot, const auto& payload)
-        {
-            facade.modules.result = modules::ESubmission::busy;
-            const threading::CErasedPodMsg message = threading::make_pod_message(slot, payload);
-            invoke(modules::EExecutionEvent::message, &message);
-        };
-        invoke(modules::EExecutionEvent::start);
-        if (scenario == 0u)
-        {
-            invoke(modules::EExecutionEvent::stop);
-            TEST_EXPECT(ctx, (progress.work_complete && !facade.modules.accepted && !facade.pods));
-            continue;
+            (void)pump_tests::SReportExecutionTestAccess::expire_poll(execution);
+            bool pending{};
+            std::uint64_t wake = UINT64_MAX;
+            execution.advance(pending, wake);
         }
-        post();
-        TEST_EXPECT(ctx, ((facade.modules.module == module_ids::platform) && (facade.modules.action == modules::EModuleAction::load)));
-        modules::ModuleResult loaded;
-        loaded.module = module_ids::platform;
-        loaded.notice = modules::EModuleNotice::acknowledged;
-        loaded.status = modules::EModuleStatus::success;
-        deliver(10, loaded);
-        loaded.notice = modules::EModuleNotice::completed;
-        deliver(10, loaded);
-        post();
-        TEST_EXPECT(ctx, (facade.last.is_payload_a<PlatformReportRequest>() && (facade.last.query_async_slot() == 264)));
-        if (scenario == 1u)
-        {
-            invoke(modules::EExecutionEvent::stop);
-            TEST_EXPECT(ctx, progress.work_complete);
-            std::uint8_t bytes[8]{};
-            PlatformReportResult late;
-            late.status = EStatus::success;
-            late.acquisition = CAssetAcquisitionId{ 91u };
-            late.bytes = CByteConstView{ bytes, sizeof(bytes) };
-            deliver(264, late); // Unread acquisition remains Host-owned until quiescence.
-            TEST_EXPECT(ctx, (progress.work_complete && !progress.work_pending && (facade.pods == 1u)));
-            continue;
-        }
-        if (scenario == 2u)
-        {
-            PlatformReportResult pending;
-            pending.status = EStatus::not_ready;
-            pending.availability = EAvailability::not_ready;
-            pending.update_in_progress = true;
-            deliver(264, pending);
-            post();
-            TEST_EXPECT(ctx, ((facade.modules.module == module_ids::executive) &&
-                (facade.modules.action == modules::EModuleAction::unload) && !progress.work_complete));
-            invoke(modules::EExecutionEvent::stop);
-            TEST_EXPECT(ctx, (progress.work_complete && !progress.work_pending));
-            continue;
-        }
-        std::uint8_t bytes[8]{ 17u };
-        PlatformReportResult current;
-        current.status = EStatus::success;
-        current.availability = EAvailability::available;
-        current.last_update = ELastUpdate::succeeded;
-        current.acquisition = CAssetAcquisitionId{ 92u };
-        current.bytes = CByteConstView{ bytes, sizeof(bytes) };
-        current.update_in_progress = scenario == 5u;
-        deliver(264, current);
-        post();
-        AssetReleaseRequest release;
-        TEST_EXPECT(ctx, (facade.last.copy_payload_to(release) && (release.acquisition == current.acquisition)));
-        if ((scenario == 4u) || (scenario == 6u)) invoke(modules::EExecutionEvent::stop);
-        const unsigned attempts = facade.pod_attempts;
-        for (unsigned turn = 0u; turn < 3u; ++turn)
-        {
-            invoke(modules::EExecutionEvent::service_async);
-            TEST_EXPECT(ctx, (!progress.work_complete && !progress.work_pending && (facade.pod_attempts == attempts)));
-        }
-        deliver(265, AssetReleaseResult{ release.acquisition,
-            (scenario == 6u) ? EAssetStatus::invalid_request : EAssetStatus::success });
-        if ((scenario == 4u) || (scenario == 6u))
-        {
-            TEST_EXPECT(ctx, (progress.work_complete == (scenario == 4u)));
-            for (unsigned turn = 0u; turn < 3u; ++turn) invoke(modules::EExecutionEvent::service_async);
-            TEST_EXPECT(ctx, ((facade.pod_attempts == attempts) && !progress.work_pending && (failed == (scenario == 6u))));
-            continue;
-        }
-        if (scenario == 5u)
-        {
-            TEST_EXPECT(ctx, pump_tests::SExecutiveExecutionTestAccess::expire_report_poll(execution));
-            post();
-            TEST_EXPECT(ctx, facade.last.is_payload_a<PlatformReportRequest>());
-            current.update_in_progress = false;
-            current.acquisition = CAssetAcquisitionId{ 93u };
-            deliver(264, current);
-            post();
-            TEST_EXPECT(ctx, (facade.last.copy_payload_to(release) && (release.acquisition == current.acquisition)));
-            deliver(265, AssetReleaseResult{ release.acquisition, EAssetStatus::success });
-        }
-        post();
-        TEST_EXPECT(ctx, (facade.last.is_payload_a<PlatformReportUpdateRequest>() && (facade.last.query_async_slot() == 267)));
-        // Stop in the empty self-stop stage or after its busy owner exists.
-        if (scenario == 5u) invoke(modules::EExecutionEvent::service_async);
-        const unsigned module_attempts = facade.modules.attempts;
-        facade.modules.result = modules::ESubmission::published_wake_failed;
-        invoke(modules::EExecutionEvent::stop);
-        TEST_EXPECT(ctx, (progress.work_complete && !progress.work_pending && (facade.modules.accepted == 1u)));
-        current.acquisition = CAssetAcquisitionId{ 94u };
-        deliver(267, current);
-        for (unsigned turn = 0u; turn < 3u; ++turn) invoke(modules::EExecutionEvent::service_async);
-        TEST_EXPECT(ctx, (progress.work_complete && (facade.modules.attempts == module_attempts) && !failed));
+        TEST_EXPECT(ctx, (facade.pods == (before + 1u)));
+    };
+    post();
+    OpenServiceRequest opening;
+    TEST_EXPECT(ctx, facade.last.copy_payload_to(opening));
+    const auto deliver = [&](const auto& payload) { execution.receive(threading::make_pod_message(264, payload)); };
+    deliver(OpenServiceResult{ opening.request, { 6u }, { 7u }, EServiceStatus::success });
+    post();
+    FacilityReadRequest request;
+    TEST_EXPECT(ctx, (facade.last.copy_payload_to(request) && (request.mode == EFacilityRead::status_only)));
+    FacilityReadResult status;
+    status.request = request.request;
+    status.status = EServiceStatus::success;
+    status.observation = { 1u, encode_status({ 1u, {}, ELastUpdate::succeeded }) };
+    deliver(status);
+    post();
+    TEST_EXPECT(ctx, (facade.last.copy_payload_to(request) && (request.mode == EFacilityRead::current_data)));
+    std::uint8_t bytes[2]{ 12u, 13u };
+    SFacilitySnapshotV1 descriptors[2];
+    for (unsigned index = 0u; index < 2u; ++index)
+    {
+        auto& descriptor = descriptors[index];
+        descriptor.kind = schema::ESchemaOutput::runtime_data_block;
+        descriptor.provider = { 7u };
+        descriptor.status = encode_status({ index + 1u, {}, ELastUpdate::succeeded });
+        descriptor.bytes = { &bytes[index], 1u };
+        descriptor.revision = index + 1u;
     }
-    pump_report_snapshots(ctx);
-}
+    FacilityReadResult read{ SFacilityGrant{ CAssetAcquisitionId{ 100u }, &descriptors[0] } };
+    read.request = request.request;
+    read.status = EServiceStatus::success;
+    deliver(read);
+    post();
+    ServiceRequest update;
+    TEST_EXPECT(ctx, (facade.last.copy_payload_to(update) && (update.flags == k_snapshot_on_success)));
+    const SFacilityGrant exact{ CAssetAcquisitionId{ 101u }, &descriptors[1] };
+    ServiceReply reply{ update.route, update.request, update.opcode, EServiceNotice::completed, EServiceStatus::success };
+    reply.payload_size = sizeof(exact);
+    std::memcpy(reply.payload, &exact, sizeof(exact));
+    deliver(reply);
+    post();
+    for (unsigned index = 0u; index < 2u; ++index)
+    {
+        AssetReleaseRequest release;
+        TEST_EXPECT(ctx, (facade.last.copy_payload_to(release) && (release.acquisition == CAssetAcquisitionId{ 100u + index })));
+        execution.receive(threading::make_pod_message(265, AssetReleaseResult{ release.acquisition, EAssetStatus::success }));
+        bytes[index] = 255u;
+        if (!index) post();
+    }
+    bool runnable{};
+    std::uint64_t wake = UINT64_MAX;
+    execution.advance(runnable, wake);
+    TEST_EXPECT(ctx, (execution.live_ready() && execution.domain_complete()));
 }
 
-namespace
-{
 void pump_report_injected(tests::TTestContext& ctx)
 {
+    using namespace services;
     using namespace platform::reports;
-    static const modules::SCommunicationV1 functions{ &SPlatformShellFacade::pod, &SPlatformShellFacade::owner };
-    for (unsigned scenario = 0u; scenario < 4u; ++scenario)
-    {
-        SPlatformShellFacade facade;
-        const modules::CCommunication communication{ functions, &facade };
-        pump_tests::CReportExecution execution{ communication, false };
-        TEST_EXPECT(ctx, execution.start(pump_tests::CReportExecution::EMode::injected));
-        const auto step = [&]
-        {
-            bool runnable = false;
-            std::uint64_t wake = UINT64_MAX;
-            const unsigned attempts = facade.modules.attempts + facade.pod_attempts;
-            execution.advance(runnable, wake);
-            TEST_EXPECT(ctx, (facade.modules.valid && ((facade.modules.attempts + facade.pod_attempts) <= (attempts + 3u))));
-            return runnable;
-        };
-        const auto post = [&]
-        {
-            facade.modules.result = modules::ESubmission::busy;
-            const unsigned count = facade.modules.accepted + facade.pods;
-            for (unsigned turn = 0u; turn < 3u; ++turn) (void)step();
-            TEST_EXPECT(ctx, ((facade.modules.accepted + facade.pods) == count));
-            facade.modules.result = modules::ESubmission::published_wake_failed;
-            (void)step();
-            TEST_EXPECT(ctx, ((facade.modules.accepted + facade.pods) == (count + 1u)));
-            facade.modules.result = modules::ESubmission::busy;
-        };
-        const auto deliver = [&](const std::int32_t slot, const auto& payload)
-        {
-            execution.receive(threading::make_pod_message(slot, payload));
-            (void)step();
-        };
-        const auto module_result = [&]
-        {
-            modules::ModuleResult result;
-            result.module = module_ids::platform;
-            result.notice = modules::EModuleNotice::acknowledged;
-            result.status = modules::EModuleStatus::success;
-            deliver(10, result);
-            result.notice = modules::EModuleNotice::completed;
-            deliver(10, result);
-        };
-        const auto release_result = [&](const std::uint64_t token)
-        {
-            post();
-            AssetReleaseRequest request;
-            TEST_EXPECT(ctx, (facade.last.copy_payload_to(request) && (request.acquisition == CAssetAcquisitionId{ token })));
-            const unsigned count = facade.pod_attempts;
-            for (unsigned turn = 0u; turn < 3u; ++turn)
-            {
-                TEST_EXPECT(ctx, (!step() && !execution.domain_complete() && (facade.pod_attempts == count)));
-            }
-            deliver(265, AssetReleaseResult{ request.acquisition, EAssetStatus::success });
-        };
-        std::uint8_t initial[8]{ 17u }, updated[8]{ 18u }, reloaded[8]{ 19u };
-        PlatformReportResult current;
-        current.status = EStatus::success;
-        current.availability = EAvailability::available;
-        current.last_update = ELastUpdate::succeeded;
-        current.acquisition = CAssetAcquisitionId{ 100u };
-        current.bytes = CByteConstView{ initial, sizeof(initial) };
-        post();
-        module_result();
-        post();
-        deliver(264, current);
-        for (unsigned failure = 0u; failure < 2u; ++failure)
-        {
-            post();
-            TEST_EXPECT(ctx, (facade.last.is_payload_a<PlatformReportCaptureFailed>() && (facade.last.query_async_slot() == -1)));
-            post();
-            TEST_EXPECT(ctx, facade.last.is_payload_a<PlatformReportUpdateRequest>());
-            PlatformReportResult refused;
-            refused.status = EStatus::failed;
-            refused.availability = EAvailability::available;
-            refused.last_update = ELastUpdate::failed;
-            refused.failure.stage = failure ? EStage::validation : EStage::capture;
-            deliver(264, refused);
-            post();
-            TEST_EXPECT(ctx, facade.last.is_payload_a<PlatformReportRequest>());
-            current.acquisition = CAssetAcquisitionId{ 110u + failure };
-            deliver(264, current);
-            release_result(110u + failure);
-        }
-        facade.modules.result = modules::ESubmission::published_wake_failed;
-        for (unsigned index = 0u; index < 3u; ++index)
-        {
-            facade.pod_allowance = 1u;
-            const unsigned count = facade.pods;
-            TEST_EXPECT(ctx, !step());
-            TEST_EXPECT(ctx, ((facade.pods == (count + 1u)) && (facade.last.query_async_slot() == (267 + static_cast<std::int32_t>(index)))));
-            TEST_EXPECT(ctx, ((index == 2u) ? facade.last.is_payload_a<PlatformReportRequest>() :
-                facade.last.is_payload_a<PlatformReportUpdateRequest>()));
-            for (unsigned turn = 0u; turn < 3u; ++turn) TEST_EXPECT(ctx, (!step() && (facade.pods == (count + 1u))));
-        }
-        facade.pod_allowance = UINT32_MAX;
-        facade.modules.result = modules::ESubmission::busy;
-        PlatformReportResult update = current;
-        update.acquisition = CAssetAcquisitionId{ 120u };
-        update.bytes = CByteConstView{ updated, sizeof(updated) };
-        current.acquisition = CAssetAcquisitionId{ 112u };
-        current.update_in_progress = true;
-        PlatformReportResult pending;
-        pending.status = EStatus::update_in_progress;
-        pending.availability = EAvailability::available;
-        pending.update_in_progress = true;
-        if (scenario >= 2u) deliver(267, update);
-        if (scenario == 3u)
-        {
-            deliver(267, update); // Duplicate successful custody is never re-adopted.
-            execution.stop();
-            TEST_EXPECT(ctx, (execution.failed() && !execution.domain_complete() && !step()));
-            continue; // Synthetic identities: deliberately unsafe retention.
-        }
-        if (scenario) execution.stop();
-        deliver(269, current);
-        deliver(268, pending);
-        if (scenario < 2u) deliver(267, update);
-        if (!scenario)
-        {
-            release_result(112u);
-            post();
-            module_result();
-            post();
-            deliver(264, PlatformReportResult{});
-            post();
-            module_result();
-            post();
-            current.acquisition = CAssetAcquisitionId{ 130u };
-            current.bytes = CByteConstView{ reloaded, sizeof(reloaded) };
-            current.update_in_progress = false;
-            deliver(264, current);
-        }
-        release_result(100u);
-        if (scenario != 1u) release_result(120u);
-        if (!scenario)
-        {
-            release_result(130u);
-            post();
-            module_result();
-            post();
-            execution.stop();
-        }
-        TEST_EXPECT(ctx, (execution.domain_complete() && !execution.failed() && !step()));
-    }
+    const ServiceRequest update = refresh({ 2u }, { 3u });
+    ServiceReply reply{ update.route, update.request, update.opcode, EServiceNotice::completed, EServiceStatus::busy };
+    reply.payload_size = 1u;
+    reply.payload[0] = static_cast<unsigned char>(EStatus::update_in_progress);
+    SFacilityGrant grant;
+    TEST_EXPECT(ctx, !refresh_grant(reply, grant));
+    reply.status = EServiceStatus::success;
+    TEST_EXPECT(ctx, !refresh_grant(reply, grant));
+    SFacilitySnapshotV1 descriptor;
+    descriptor.provider = { 4u };
+    descriptor.kind = schema::ESchemaOutput::runtime_data_block;
+    descriptor.revision = 9u;
+    std::uint8_t byte{};
+    descriptor.bytes = { &byte, 1u };
+    descriptor.status = encode_status({ 12u, { EStage::validation, EReason::invalid_data }, ELastUpdate::failed });
+    grant = { CAssetAcquisitionId{ 33u }, &descriptor };
+    SProviderStatus status;
+    TEST_EXPECT(ctx, snapshot(grant, { 4u }, status));
+    TEST_EXPECT(ctx, ((status.completed_capture == 12u) && (status.last_update == ELastUpdate::failed)));
+    TEST_EXPECT(ctx, !snapshot(grant, { 5u }, status));
+    --descriptor.size;
+    TEST_EXPECT(ctx, !snapshot(grant, { 4u }, status));
 }
 }
 
@@ -1921,52 +1606,7 @@ void pump_native_custody(tests::TTestContext& ctx)
         TEST_EXPECT(ctx, (!fixture.step() && fixture.execution.done() && fixture.execution.domain_complete() &&
             (fixture.execution.failed() == (boundary == 5u)) && fixture.valid && fixture.output.valid));
     }
-    // The live-report helper owns two independent acquisitions while the native
-    // context supplies OS sampling. No native window is involved in this proof.
-    static const modules::SCommunicationV1 functions{ &SPlatformShellFacade::pod, &SPlatformShellFacade::owner };
-    const std::string prefix = test_environment::test_output_path("pump-live-");
-    SPlatformShellFacade facade;
-    const modules::CCommunication communication{ functions, &facade };
-    pump_tests::CReportExecution report{ communication, false, prefix.c_str() };
-    TEST_EXPECT(ctx, report.start(pump_tests::CReportExecution::EMode::live));
-    const auto step = [&]
-    {
-        bool runnable = false;
-        std::uint64_t wake = UINT64_MAX;
-        report.advance(runnable, wake);
-        TEST_EXPECT(ctx, (!report.failed() && facade.modules.valid));
-        return runnable;
-    };
-    std::uint8_t bytes[8]{ 17u };
-    for (unsigned index = 0u; index < 2u; ++index)
-    {
-        facade.modules.result = modules::ESubmission::busy;
-        TEST_EXPECT(ctx, (!step() && !step() && !report.live_ready()));
-        facade.modules.result = modules::ESubmission::published_wake_failed;
-        (void)step();
-        TEST_EXPECT(ctx, (report.live_update_pending() == (index == 1u)));
-        platform::reports::PlatformReportResult result;
-        result.status = platform::reports::EStatus::success;
-        result.acquisition = CAssetAcquisitionId{ 31u + index };
-        result.bytes = CByteConstView{ bytes, sizeof(bytes) };
-        report.receive(threading::make_pod_message(264, result));
-        facade.modules.result = modules::ESubmission::busy;
-        (void)step();
-    }
-    for (unsigned index = 0u; index < 2u; ++index)
-    {
-        facade.modules.result = modules::ESubmission::busy;
-        TEST_EXPECT(ctx, (!step() && !step() && !report.domain_complete()));
-        facade.modules.result = modules::ESubmission::published_wake_failed;
-        (void)step();
-        AssetReleaseRequest release;
-        TEST_EXPECT(ctx, (facade.last.copy_payload_to(release) && (release.acquisition == CAssetAcquisitionId{ 31u + index })));
-        TEST_EXPECT(ctx, (!step() && !report.live_ready()));
-        report.receive(threading::make_pod_message(265, AssetReleaseResult{ release.acquisition, EAssetStatus::success }));
-        facade.modules.result = modules::ESubmission::busy;
-    }
-    (void)step();
-    TEST_EXPECT(ctx, (report.live_ready() && report.domain_complete() && !facade.modules.accepted && (facade.pods == 4u)));
+    pump_report_custody(ctx);
 #else
     (void)ctx;
 #endif

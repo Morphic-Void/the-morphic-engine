@@ -897,7 +897,7 @@ private:
                         break;
                     }
                     if (scenario("ordered-unload")) MV_LOG(info, "Ordered shutdown: correlated provider unload succeeded");
-                    if (scenario("platform-shell")) MV_LOG(info, "Pump fixture: Platform shell loaded on demand, routed and retired without a service thread");
+                    if (scenario("platform-shell")) MV_LOG(info, "Pump fixture: Platform shell loaded on demand, routed and retired");
                     if (scenario("deactivate-failed"))
                     {
                         MV_LOG(info, "Pump fixture: destroy refusal unload_failed received");

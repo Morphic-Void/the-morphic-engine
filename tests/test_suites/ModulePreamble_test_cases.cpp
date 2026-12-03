@@ -1325,33 +1325,25 @@ void executive_dll_retries(tests::TTestContext& ctx)
 
 struct SReportFixtureFacade
 {
-    modules::ESubmission read_status{ modules::ESubmission::busy }, release_status{ modules::ESubmission::busy };
-    unsigned reads{}, releases{}, failures{}, read_attempts{}, release_attempts{};
-    static modules::ESubmission MV_STD_ABI_CALL pod(void* const cookie, const modules::SDestination& destination,
-        const threading::CErasedPodMsg& message) noexcept
+    modules::ESubmission admission{ modules::ESubmission::busy };
+    unsigned creates{}, stops{};
+    static modules::ESubmission MV_STD_ABI_CALL intent(void* const cookie, const modules::SExecutionIntent& request) noexcept
     {
-        SReportFixtureFacade& self = *static_cast<SReportFixtureFacade*>(cookie);
-        if (destination.kind != modules::SDestination::EKind::host)
+        auto& self = *static_cast<SReportFixtureFacade*>(cookie);
+        if (request.kind == modules::SExecutionIntent::EKind::create_child)
         {
-            return modules::ESubmission::invalid;
+            if (!request.child.context || !request.child.descriptor || !request.child.descriptor->is_valid() ||
+                (request.child.thread != thread_ids::platform_report))
+            {
+                return modules::ESubmission::invalid;
+            }
+            ++self.creates;
+            return self.admission;
         }
-        if (message.is_payload_a<platform::reports::PlatformReportCaptureFailed>())
+        if ((request.kind == modules::SExecutionIntent::EKind::stop_child) && (request.endpoint.value == 17u))
         {
-            ++self.failures;
+            ++self.stops;
             return modules::ESubmission::accepted;
-        }
-        if (message.is_payload_a<platform::reports::PlatformReportRequest>())
-        {
-            ++self.read_attempts;
-            if (modules::accepted(self.read_status)) ++self.reads;
-            return self.read_status;
-        }
-        AssetReleaseRequest release;
-        if (message.copy_payload_to(release) && (release.acquisition.query_value() == 91u))
-        {
-            ++self.release_attempts;
-            if (modules::accepted(self.release_status)) ++self.releases;
-            return self.release_status;
         }
         return modules::ESubmission::invalid;
     }
@@ -1391,7 +1383,7 @@ void platform_fixture_report_stop(tests::TTestContext& ctx)
     {
         modules::SExecutionV1 execution;
         TEST_EXPECT(ctx, (binding.query_execution(execution) == modules::EBindingResult::success));
-        static const modules::SCommunicationV1 functions{ &SReportFixtureFacade::pod };
+        static const modules::SCommunicationV1 functions{ nullptr, nullptr, &SReportFixtureFacade::intent };
         for (const modules::ESubmission accepted : { modules::ESubmission::busy,
             modules::ESubmission::accepted, modules::ESubmission::published_wake_failed })
         {
@@ -1409,58 +1401,41 @@ void platform_fixture_report_stop(tests::TTestContext& ctx)
             TEST_EXPECT(ctx, (execution.create(&context, &runtime) == modules::EExecutionStatus::success));
             if (!runtime) continue;
             modules::SExecutionProgress progress;
-            const auto invoke = [&](const modules::EExecutionEvent event, const threading::CErasedPodMsg* const message = nullptr)
+            const auto invoke = [&](const modules::EExecutionEvent event, const std::int32_t correlation = 0)
             {
                 modules::SInvocation invocation;
                 invocation.event = event;
-                invocation.message = message;
                 invocation.time_budget_ns = 2000000u;
+                invocation.notification.correlation = correlation;
+                invocation.notification.status = services::EServiceStatus::success;
+                invocation.notification.first = { 17u };
                 TEST_EXPECT(ctx, binding.prepare_host_call(thread_ids::host, &context));
                 TEST_EXPECT(ctx, (execution.handle(runtime, &invocation, &progress) == modules::EExecutionStatus::success));
             };
-            invoke(modules::EExecutionEvent::start);
-            //  An invalid capture deadline yields a deterministic failure outcome.
-            //  The supplied published receipt drives the fixture's independent read.
-            const platform::reports::SCaptureIdentity identity{ context.instance, 1u };
-            const auto capture = threading::make_pod_message(-1, platform::reports::PlatformReportCaptureRequest{ identity, {} });
-            invoke(modules::EExecutionEvent::message, &capture);
-            invoke(modules::EExecutionEvent::service_async);
-            TEST_EXPECT(ctx, (state.failures == 1u));
-            const auto receipt = threading::make_pod_message(-1,
-                platform::reports::PlatformReportCaptureReceipt{ identity, platform::reports::EDisposition::published });
-            invoke(modules::EExecutionEvent::message, &receipt);
-            for (unsigned attempt = 0u; attempt < 3u; ++attempt) invoke(modules::EExecutionEvent::service_async);
-            TEST_EXPECT(ctx, ((state.read_attempts == 3u) && !state.reads && !progress.work_pending));
-            state.read_status = accepted;
-            invoke(modules::EExecutionEvent::service_async);
-            invoke(modules::EExecutionEvent::stop);
-            const unsigned stopped_attempts = state.read_attempts;
-            for (unsigned attempt = 0u; attempt < 3u; ++attempt) invoke(modules::EExecutionEvent::service_async);
-            TEST_EXPECT(ctx, (state.read_attempts == stopped_attempts));
+            using Event = modules::EExecutionEvent;
+            invoke(Event::start);
+            TEST_EXPECT(ctx, ((state.creates == 1u) && !progress.ready));
+            state.admission = accepted;
+            invoke(Event::service_async);
+            TEST_EXPECT(ctx, ((state.creates == 2u) && !progress.ready));
             if (accepted == modules::ESubmission::busy)
             {
-                TEST_EXPECT(ctx, (progress.work_complete && !state.reads && !state.releases));
+                invoke(Event::stop);
             }
             else
             {
-                TEST_EXPECT(ctx, ((state.reads == 1u) && !progress.work_complete && !progress.work_pending));
-                const std::uint8_t byte = 1u;
-                platform::reports::PlatformReportResult result;
-                result.status = platform::reports::EStatus::success;
-                result.acquisition = CAssetAcquisitionId{ 91u };
-                result.bytes = { &byte, 1u };
-                const auto acquired = threading::make_pod_message(710, result);
-                invoke(modules::EExecutionEvent::message, &acquired);
-                for (unsigned attempt = 0u; attempt < 3u; ++attempt) invoke(modules::EExecutionEvent::service_async);
-                TEST_EXPECT(ctx, ((state.release_attempts == 3u) && !state.releases && !progress.work_complete && !progress.work_pending));
-                state.release_status = accepted;
-                for (unsigned attempt = 0u; attempt < 3u; ++attempt) invoke(modules::EExecutionEvent::service_async);
-                TEST_EXPECT(ctx, ((state.releases == 1u) && !progress.work_complete && !progress.work_pending));
-                const auto released = threading::make_pod_message(711, AssetReleaseResult{ result.acquisition, EAssetStatus::success });
-                invoke(modules::EExecutionEvent::message, &released);
-                invoke(modules::EExecutionEvent::service_async);
-                TEST_EXPECT(ctx, (progress.work_complete && (state.reads == 1u) && (state.releases == 1u)));
+                invoke(Event::child_created);
+                TEST_EXPECT(ctx, !progress.ready);
+                invoke(Event::child_ready);
+                TEST_EXPECT(ctx, progress.ready);
+                invoke(Event::stop);
+                TEST_EXPECT(ctx, ((state.stops == 1u) && !progress.work_complete));
+                invoke(Event::child_stop_result, 1);
+                invoke(Event::child_ended);
+                TEST_EXPECT(ctx, !progress.work_complete);
+                invoke(Event::child_retired);
             }
+            TEST_EXPECT(ctx, progress.work_complete);
             TEST_EXPECT(ctx, binding.prepare_host_call(thread_ids::host, &context));
             TEST_EXPECT(ctx, (execution.destroy(runtime) == modules::EExecutionStatus::success));
             TEST_EXPECT(ctx, module_memory.is_attribution_empty());

@@ -128,7 +128,8 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_service_
     if (!value || (capacity != sizeof(*value))) return modules::EBindingResult::invalid_argument;
     static constexpr modules::SDeclaredService contracts[]{
         { platform::windows::k_window_contract, modules::EServiceDispatch::coordinator },
-        { platform::input::k_input_contract, modules::EServiceDispatch::coordinator }
+        { platform::input::k_input_contract, modules::EServiceDispatch::coordinator },
+        { platform::reports::k_report_contract, modules::EServiceDispatch::registered_facility }
 #if defined(MV_INPUT_ACCEPTANCE)
         , { platform::acceptance::k_contract, modules::EServiceDispatch::coordinator }
 #endif

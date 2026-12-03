@@ -17,7 +17,6 @@
 #include "framework/assets/asset_messages.hpp"
 #include "framework/assets/schema_messages.hpp"
 #include "framework/services/facility_messages.hpp"
-#include "framework/platform/report_messages.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/filesystem/filesystem_messages.hpp"
 #include "framework/system/storage_type_bindings.hpp"

@@ -81,6 +81,18 @@ The user subsequently authorised the dedicated scope A implementing chat.
 "Implement generic Host facilities", `01a2370f-ee2d-74d3-97f0-defa9f0ce550`, is
 started using Astra at Extra-High in shared main. This does not authorise scope B
 or a commit/push; implementation acceptance remains separate.
+
+Subsequent closeout, 2 December 2026: scope A passed independent implementation,
+simplification and readability/final documentation reviews and is committed and
+pushed in `d46d496b`. The user now authorises scope 2, the agreed Platform
+increment B, in the existing "Platform report implementer" chat
+`01a1ee5c-4046-7da3-bf87-14bc68702fdd`, using Astra at Extra-High. Its current
+handoff supersedes the checkpoint instructions. Scope B subsequently passed
+[independent implementation review](../modules/platform_report_review.md#scope-b-independent-implementation-review-2-december-2026)
+with no blocking or actionable findings and is cleared for commit, subject to
+separate user permission. No commit/push or Input/HID migration is authorised by
+this review.
+
 No mandatory capture deadline is agreed for asynchronous
 work; remove the five-second default and retain generic optional deadline support.
 Bespoke Platform memory budgets/cross-phase accounting are

@@ -32,8 +32,10 @@ the newer infrastructure. The revised Platform/facility contract is now agreed,
 including metadata; implementation-handoff reconciliation, review and acceptance
 remain open. Coordinator review subsequently requested the R1/R2 public-contract
 clarifications recorded in the handoff. Both are now user-agreed and resolved on
-coordinator re-review; scope A has been authorised and dispatched to its dedicated
-chat as recorded below.
+coordinator re-review. Scope A is now independently accepted and pushed in
+`d46d496b`; the user authorised scope B in the existing Platform implementing chat
+with a superseding handoff, as recorded below. Scope B implementation and evidence
+are now independently cleared for commit; user commit permission remains separate.
 Remaining generic provider/report boundary work is in the
 [Host backlog](../backlog/host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
 
@@ -3838,6 +3840,38 @@ three changes, now implemented and independently cleared by the
 [delta re-review](platform_report_review.md#scope-a-simplification-delta-re-review-2-december-2026).
 Scope A is ready for closeout. Neither review grants commit/push or Scope B permission;
 further material changes require updated evidence/review.
+
+### Platform integration scope B implementation handoff
+
+Authorised 2 December 2026 after the user confirmed the Host facilities change
+was pushed. Scope A is independently cleared and committed as
+`d46d496bbcbc4d6fd175fd25fcfe10f2f60e8033`, matching `origin/main`. The shared
+checkout was clean before recording this handoff. "Scope 2" is the agreed
+increment B, not a new design scope.
+
+Resume "Platform report implementer", `01a1ee5c-4046-7da3-bf87-14bc68702fdd`,
+using Astra at Extra-High. The current [Platform handoff](platform_report.md#implementation-handoff-and-order-2-december-2026),
+R1/R2 resolutions and [increment B acceptance checklist](platform_report_validation.md#revised-pipeline-acceptance-checklist-2-december-2026)
+supersede its earlier checkpoint instructions. Use the delivered
+[generic Host facilities](host_facilities.md) and current schema/execution services.
+Implement worker-owned capture and payload construction, generic schema handoff,
+independent semantic validation, publication, metadata and consumer helpers; retire
+the superseded report-specific Host orchestration and checkpoint messages.
+
+This design chat remains the implementation-review coordinator and owns the
+high-level design/review records. The implementer owns production, affected
+fixtures and focused usage/validation records, preserving historical evidence.
+Deliver review-ready source and evidence. No commit/push, extra implementing chat,
+Rendering work, additional native backend, Input/HID migration or unrelated Host
+refactor is authorised. Substantive contract deviations return for discussion;
+routine implementation choices remain with the implementer.
+
+Scope B independent review, 2 December 2026: the 48-path submitted source manifest
+matches the implementation; no blocking or actionable findings remain. The
+[review record](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026)
+records the lifecycle/ownership assessment, inspected evidence and qualification
+boundaries. This clears the implementation for commit from independent review;
+no commit or push is authorised or performed by the review.
 
 ### Remaining Rendering decisions
 

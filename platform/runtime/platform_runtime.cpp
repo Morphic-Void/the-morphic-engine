@@ -67,7 +67,7 @@ CPlatformRuntime::CPlatformRuntime(const modules::SExecutionContext& context,
     const native::SWindowAdapter& adapter, const platform::threading::SAwakeClock clock,
     const native::SControllerAdapter& controllers, const native::SReportAdapter& reports) noexcept
     : m_context{ context }, m_communication{ *context.communication }, m_services{ m_communication },
-      m_adapter{ adapter }, m_clock{ clock }, m_report{ context, clock, reports },
+      m_adapter{ adapter }, m_clock{ clock }, m_report_config{ reports, clock },
       m_controller_adapter{ controllers }, m_preparation{ clock }
 {
     m_window.native.runtime = this;
@@ -442,7 +442,6 @@ bool CPlatformRuntime::message(const ::threading::CErasedPodMsg& message) noexce
     acceptance::message(message);
 #endif
     configuration_message(message);
-    m_report.message(message);
     input_message(message);
     services::ServiceBorrowControl control;
     services::ServiceRequestCancelled cancelled;
@@ -728,7 +727,10 @@ bool CPlatformRuntime::stopped() const noexcept
     {
         return false;
     }
-    if (m_report.active()) return false;
+    if (m_report_requested && (!m_report_retired || (m_report_stop_sent && !m_report_stop_result)))
+    {
+        return false;
+    }
 #if defined(MV_INPUT_ACCEPTANCE)
     if (!acceptance::retired()) return false;
 #endif
@@ -763,11 +765,10 @@ bool CPlatformRuntime::stopped() const noexcept
 void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noexcept
 {
     progress = {};
-    progress.ready = (!m_stopping && !m_failed) ? 1u : 0u;
+    progress.ready = (m_report_ready && !m_stopping && !m_failed) ? 1u : 0u;
     progress.work_complete = stopped() ? 1u : 0u;
     progress.work_pending = (m_window.native.handle && m_window.native.work_pending && !m_window.destruction_failed) ? 1u : 0u;
     if (m_configuration_runnable) progress.work_pending = 1u;
-    if (m_report.runnable()) progress.work_pending = 1u;
     if (m_desktop.runnable()) progress.work_pending = 1u;
     if (m_controllers.work_pending) progress.work_pending = 1u;
     for (const TInstance<CInputConnection>& connection : m_inputs)
@@ -784,9 +785,76 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noe
     progress.error_code = m_failed ? 1u : 0u;
 }
 
+static constexpr std::int32_t k_create_report_child = 0;
+static constexpr std::int32_t k_stop_report_child = 1;
+
+void CPlatformRuntime::service_report_child() noexcept
+{
+    modules::SExecutionIntent intent;
+    if (m_started && !m_stopping && !m_report_requested)
+    {
+        intent.kind = modules::SExecutionIntent::EKind::create_child;
+        intent.correlation = k_create_report_child;
+        intent.child = { &CReportCapture::descriptor(), &m_report_config, thread_ids::platform_report };
+    }
+    else if (m_stopping && m_report_child.value && !m_report_retired && !m_report_stop_sent)
+    {
+        intent.kind = modules::SExecutionIntent::EKind::stop_child;
+        intent.correlation = k_stop_report_child;
+        intent.endpoint = m_report_child;
+    }
+    else return;
+    const modules::ESubmission status = m_communication.submit(intent);
+    if (status == modules::ESubmission::busy) return;
+    if (!modules::accepted(status)) m_failed = true;
+    else if (m_stopping) m_report_stop_sent = true;
+    else m_report_requested = true;
+}
+
+void CPlatformRuntime::report_child_notice(const modules::SInvocation& invocation) noexcept
+{
+    using modules::EExecutionEvent;
+    const auto& notice = invocation.notification;
+    if (invocation.event == EExecutionEvent::child_created)
+    {
+        if ((notice.correlation != k_create_report_child) || !m_report_requested || m_report_child.value)
+        {
+            m_failed = true;
+            return;
+        }
+        if (notice.status != EServiceStatus::success)
+        {
+            m_report_retired = true;
+            if (!m_stopping) m_failed = true;
+        }
+        else m_report_child = notice.first;
+        return;
+    }
+    if (!m_report_child.value || (notice.first.value != m_report_child.value))
+    {
+        m_failed = true;
+        return;
+    }
+    if (invocation.event == EExecutionEvent::child_stop_result)
+    {
+        m_report_stop_result = true;
+        if ((notice.correlation != k_stop_report_child) || !m_report_stop_sent ||
+            ((notice.status != EServiceStatus::success) && (notice.status != EServiceStatus::stale)))
+        {
+            m_failed = true;
+        }
+        return;
+    }
+    if ((notice.correlation != k_create_report_child) || (notice.status != EServiceStatus::success)) m_failed = true;
+    if (invocation.event == EExecutionEvent::child_ready) m_report_ready = true;
+    if ((invocation.event == EExecutionEvent::child_ended) && !m_stopping) m_failed = true;
+    if (invocation.event == EExecutionEvent::child_retired) m_report_retired = true;
+}
+
 void CPlatformRuntime::begin_stop(modules::SExecutionProgress& result) noexcept
 {
     m_stopping = true;
+    service_report_child();
 #if defined(MV_INPUT_ACCEPTANCE)
     acceptance::progress(*this, true);
 #endif
@@ -872,7 +940,7 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
     progress_inputs();
     progress_window();
     progress_configurations(remaining());
-    m_report.progress((m_stopping || m_host_stop), std::min(remaining(), UINT64_C(500000)));
+    service_report_child();
     progress_catalogues();
     progress(result);
     if (m_command_count && !command_blocked)
@@ -883,7 +951,6 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
     acceptance::progress(*this, m_stopping);
     acceptance::pump_end();
 #endif
-    if (clock_valid) m_report.observe_pump(start);
 }
 
 void CPlatformRuntime::receive(const ::threading::CErasedPodMsg& incoming) noexcept
@@ -912,6 +979,7 @@ modules::EExecutionStatus CPlatformRuntime::handle(const modules::SInvocation& i
         case modules::EExecutionEvent::start:
         case modules::EExecutionEvent::service_async:
         {
+            if (invocation.event == modules::EExecutionEvent::start) m_started = true;
             service_async(invocation.time_budget_ns, result);
             break;
         }
@@ -926,6 +994,17 @@ modules::EExecutionStatus CPlatformRuntime::handle(const modules::SInvocation& i
         case modules::EExecutionEvent::stop:
         {
             begin_stop(result);
+            result.work_pending = 1u;
+            break;
+        }
+        case modules::EExecutionEvent::child_created:
+        case modules::EExecutionEvent::child_ready:
+        case modules::EExecutionEvent::child_ended:
+        case modules::EExecutionEvent::child_retired:
+        case modules::EExecutionEvent::child_stop_result:
+        {
+            report_child_notice(invocation);
+            progress(result);
             result.work_pending = 1u;
             break;
         }

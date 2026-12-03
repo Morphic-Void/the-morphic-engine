@@ -6,13 +6,12 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    18 Nov 26
 //
-//  Authenticated Host report acquisition and exact-installation capture handoff.
+//  Public Platform report facility operations, acquired snapshots and provider status bytes.
 
 #pragma once
 
-#include "framework/assets/asset_messages.hpp"
-#include "framework/module/host_eligible_budget.hpp"
-#include "framework/threading/messages/CErasedPodMsg.hpp"
+#include "framework/services/facility_messages.hpp"
+#include <cstring>
 
 namespace platform::reports
 {
@@ -22,16 +21,14 @@ enum class EStatus : std::uint8_t
     success, unavailable, not_ready, update_in_progress, invalid_request, failed,
     allocation_failed, interrupted, delivery_failed
 };
-enum class EAvailability : std::uint8_t { unavailable, not_ready, available };
-enum class ELastUpdate : std::uint8_t { none, succeeded, failed };
-enum class EStage : std::uint8_t { none, capture, validation, transfer, publication, lifecycle };
+enum class ELastUpdate : std::uint8_t { none, succeeded, failed, cancelled };
+enum class EStage : std::uint8_t { none, capture, validation, schema, publication, lifecycle, authoring };
 enum class EReason : std::uint8_t
 {
     none, native_failure, invalid_data, retry_exhausted, limit_exceeded, deadline_exceeded,
     allocation_failed, transport_failed, closing, clock_failed, unsupported_backend
 };
 enum class EErrorDomain : std::uint8_t { none, win32, hresult };
-enum class EDisposition : std::uint8_t { published, rejected, interrupted };
 
 struct SFailure
 {
@@ -41,57 +38,116 @@ struct SFailure
     std::uint32_t native_error{};
 };
 
-struct PlatformReportRequest {};
-struct PlatformReportUpdateRequest {};
-struct PlatformReportResult
-{
-    EStatus status{ EStatus::unavailable };
-    EAvailability availability{};
-    bool update_in_progress{};
-    ELastUpdate last_update{};
-    SFailure failure;
-    CAssetAcquisitionId acquisition;
-    CByteConstView bytes;
-};
-
 struct SCaptureIdentity
 {
     modules::SModuleInstance platform_instance;
     std::uint64_t capture_id{};
 };
-struct PlatformReportCaptureRequest
+
+struct SProviderStatus
 {
-    SCaptureIdentity capture;
-    modules::SEligibleBudgetAnchor deadline;
+    std::uint64_t completed_capture{};
+    SFailure failure;
+    ELastUpdate last_update{};
+    bool in_progress{};
 };
-struct PlatformReportCaptured
+
+inline constexpr services::SServiceContract k_report_contract{ 3u, 1u };
+inline constexpr std::uint16_t k_refresh = 1u;
+
+[[nodiscard]] inline services::SFacilityStatus encode_status(const SProviderStatus& status) noexcept
 {
-    SCaptureIdentity capture;
-    CBakedDocumentBlock storage;
-};
-struct PlatformReportCaptureFailed { SCaptureIdentity capture; SFailure failure; };
-struct PlatformReportCaptureCancel { SCaptureIdentity capture; EReason reason; };
-struct PlatformReportCaptureReceipt { SCaptureIdentity capture; EDisposition disposition; SFailure failure; };
+    services::SFacilityStatus result;
+    result.count = sizeof(result.bytes);
+    for (unsigned i = 0u; i < 8u; ++i)
+    {
+        result.bytes[i] = static_cast<std::uint8_t>(status.completed_capture >> (i << 3u));
+    }
+    for (unsigned i = 0u; i < 4u; ++i)
+    {
+        result.bytes[8u + i] = static_cast<std::uint8_t>(status.failure.native_error >> (i << 3u));
+    }
+    result.bytes[12] = static_cast<std::uint8_t>(status.last_update);
+    result.bytes[13] = static_cast<std::uint8_t>(status.failure.stage);
+    result.bytes[14] = static_cast<std::uint8_t>(status.failure.reason);
+    result.bytes[15] = static_cast<std::uint8_t>(status.failure.domain);
+    result.bytes[16] = status.in_progress ? 1u : 0u;
+    return result;
+}
+
+[[nodiscard]] inline bool decode_status(const services::SFacilityStatus& source, SProviderStatus& status) noexcept
+{
+    if ((source.count != sizeof(source.bytes)) || (source.bytes[12] > static_cast<unsigned>(ELastUpdate::cancelled)) ||
+        (source.bytes[13] > static_cast<unsigned>(EStage::authoring)) || (source.bytes[14] > static_cast<unsigned>(EReason::unsupported_backend)) ||
+        (source.bytes[15] > static_cast<unsigned>(EErrorDomain::hresult)) || (source.bytes[16] > 1u) ||
+        source.bytes[17] || source.bytes[18] || source.bytes[19])
+    {
+        return false;
+    }
+    SProviderStatus result;
+    for (unsigned i = 0u; i < 8u; ++i)
+    {
+        result.completed_capture |= static_cast<std::uint64_t>(source.bytes[i]) << (i << 3u);
+    }
+    for (unsigned i = 0u; i < 4u; ++i)
+    {
+        result.failure.native_error |= static_cast<std::uint32_t>(source.bytes[8u + i]) << (i << 3u);
+    }
+    result.last_update = static_cast<ELastUpdate>(source.bytes[12]);
+    result.failure.stage = static_cast<EStage>(source.bytes[13]);
+    result.failure.reason = static_cast<EReason>(source.bytes[14]);
+    result.failure.domain = static_cast<EErrorDomain>(source.bytes[15]);
+    result.in_progress = source.bytes[16] != 0u;
+    const bool failed = (result.last_update == ELastUpdate::failed) || (result.last_update == ELastUpdate::cancelled);
+    if (((result.last_update == ELastUpdate::none) != !result.completed_capture) ||
+        (failed != (result.failure.stage != EStage::none)) || (failed != (result.failure.reason != EReason::none)) ||
+        (!failed && (result.failure.domain != EErrorDomain::none)) || ((result.failure.domain == EErrorDomain::none) && result.failure.native_error))
+    {
+        return false;
+    }
+    status = result;
+    return true;
+}
+
+[[nodiscard]] inline services::OpenServiceRequest open(const services::SServiceRequestId request) noexcept
+{
+    return { module_ids::platform, k_report_contract.number, k_report_contract.version, request };
+}
+
+[[nodiscard]] inline services::FacilityReadRequest read(const services::SServiceRoute route,
+    const services::SServiceRequestId request, const services::EFacilityRead mode) noexcept
+{
+    return { request, route, mode };
+}
+
+[[nodiscard]] inline services::ServiceRequest refresh(const services::SServiceRoute route,
+    const services::SServiceRequestId request) noexcept
+{
+    return { route, request, k_refresh, services::k_snapshot_on_success };
+}
+
+// The grant owns descriptor and bytes together until AssetReleaseRequest.
+[[nodiscard]] inline bool snapshot(const services::SFacilityGrant grant, const modules::SModuleInstance provider,
+    SProviderStatus& status) noexcept
+{
+    const auto* const descriptor = grant.descriptor;
+    return grant.acquisition && descriptor && (descriptor->size == sizeof(*descriptor)) && (descriptor->version == 1u) &&
+        (descriptor->kind == schema::ESchemaOutput::runtime_data_block) && provider.value &&
+        (descriptor->provider.value == provider.value) && descriptor->revision && descriptor->bytes.data() &&
+        descriptor->bytes.size() && decode_status(descriptor->status, status);
+}
+
+// Decode only a successful routed refresh. Once the caller receives a grant,
+// it must release it even if a subsequent semantic check rejects the bytes.
+[[nodiscard]] inline bool refresh_grant(const services::ServiceReply& reply, services::SFacilityGrant& grant) noexcept
+{
+    if ((reply.opcode != k_refresh) || (reply.notice != services::EServiceNotice::completed) ||
+        (reply.status != services::EServiceStatus::success) || (reply.payload_size != sizeof(grant)))
+    {
+        return false;
+    }
+    std::memcpy(&grant, reply.payload, sizeof(grant));
+    return grant.acquisition && grant.descriptor;
+}
 
 }   //  namespace platform::reports
-
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportRequest, system_type_ids::platform_report_request);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportUpdateRequest, system_type_ids::platform_report_update_request);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportResult, system_type_ids::platform_report_result);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportCaptureRequest, system_type_ids::platform_report_capture_request);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportCaptured, system_type_ids::platform_report_captured);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportCaptureFailed, system_type_ids::platform_report_capture_failed);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportCaptureCancel, system_type_ids::platform_report_capture_cancel);
-MV_REGISTER_SYSTEM_TYPE(platform::reports::PlatformReportCaptureReceipt, system_type_ids::platform_report_capture_receipt);
-
-#define MV_ERASED_OWNER_PAYLOAD_WITH_STORAGE(type, member) MV_REGISTER_ERASED_OWNER_PAYLOAD(type);
-#include "framework/platform/report_owner_payloads.def"
-#undef MV_ERASED_OWNER_PAYLOAD_WITH_STORAGE
-
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportRequest>());
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportUpdateRequest>());
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportResult>());
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportCaptureRequest>());
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportCaptureFailed>());
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportCaptureCancel>());
-static_assert(threading::CErasedPodMsg::is_payload_compatible_with<platform::reports::PlatformReportCaptureReceipt>());

@@ -1,11 +1,14 @@
 # Platform report implementation and validation
 
 **Current design status, 2 December 2026:** the revised worker/facility/payload,
-validation, consumer completion and metadata contracts are agreed. Implementation
-and prerequisite acceptance remain open. The evidence below is historical checkpoint
-evidence, not validation of the revised pipeline. In particular the former five-second
+validation, consumer completion and metadata contracts are agreed. Scope A is
+independently accepted and pushed in `d46d496b`; scope B is now authorised in the
+existing Platform implementing chat. The scope B implementation evidence below is
+now [independently cleared](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026),
+with no blocking or actionable findings. Commit permission remains separate.
+The November checkpoint evidence is retained separately. In particular the former five-second
 deadline is not a requirement of the new no-mandatory-deadline design. Reconcile
-the acceptance plan and obtain handoff review using the
+the acceptance evidence against the cleared handoff using the
 [current design status](pso_creation_stage1.md#remaining-focused-platform-handoff-decisions).
 
 ## Revised pipeline acceptance checklist, 2 December 2026
@@ -63,6 +66,171 @@ inventory was observed, and any unexercised failure or servicing boundary. Histo
 checkpoint figures below do not satisfy this checklist. Independent review is
 required before each scope's acceptance; no implementation or commit is authorised
 by this plan itself.
+
+## Scope B implementation evidence, 2 December 2026
+
+The shared checkout is based on `d46d496bbcbc4d6fd175fd25fcfe10f2f60e8033`.
+This record covers the implementation submitted for coordinator review. Local
+logs, reconstructed reports and subprocess manifests are under
+`build/platform-report-scope-b/`. Each integration case records its actual
+worker count request, process exit and watchdog in `process-result.json`.
+The Windows configurations used Visual Studio MSBuild. Linux used GCC/CMake
+under WSL in `build/linux-identity`.
+
+### Native Windows observations
+
+On the RTX 4080 SUPER desktop, all four Windows configurations captured three
+sources, three displays and three paths. Each report occupied 83,712 bytes. The
+three RGBA8 catalogues contained 67, 75 and 648 modes. The native observation
+used 66 calls in one attempt. The x64 Release inspection contained 22 native
+identities, 96 identity bytes and 40 query outcomes. A Win32 inspector decoded
+the x64 report, an x64 inspector decoded the Win32 Debug report, and Linux
+reconstructed the x64 report for byte comparison with the Win32 inspector's JSON.
+
+| Binary and I/O/conditioning workers | Capture, refresh, unload, reload evidence |
+| --- | --- |
+| x64 Release, one | `final-release-readers/platform-report-1-j22sxu_o` |
+| x64 Debug, two | `final-win64-debug/platform-report-2-u01nppmm` |
+| Win32 Release, two | `final-win32-Release/platform-report-2-r32i1iw2` |
+| Win32 Debug, two | `final-win32-Debug/platform-report-2-swpkgsg4` |
+
+The x64 Release cold and refresh files have SHA-256 hashes
+`d90e6b2e3da2024e27a94e2bf5d503e2c2b2eb2c615f969b8c1529b0ab9ff77a` and
+`43b2768a08be5d5c487c9ee713d250d2050115e21cb35daeb42f29b82d60ad2b`.
+Copies made through their still-held acquisitions after reload have the same
+respective hashes. Reload produced a new installation, a new revision-one
+descriptor and a distinct report. The desktop comparison confirmed a primary
+3840×1600 screen, a rotated 1080×2560 screen at (3840, −445), and a 3840×2160
+screen at (−3840, −294).
+
+Elapsed times below cover initial capture / first refresh in the listed runs.
+The schema round trip includes service scheduling, composition and result return.
+The native interval ends with the final topology observation.
+
+| Configuration | Native interval | Compact and author | Schema round trip | Independent validation |
+| --- | ---: | ---: | ---: | ---: |
+| x64 Release | 15.26 / 5.50 ms | 16.39 / 14.25 ms | 80.65 / 80.74 ms | 1.42 / 1.40 ms |
+| x64 Debug | 17.05 / 7.97 ms | 246.72 / 242.99 ms | 1,877.64 / 1,833.66 ms | 18.73 / 17.62 ms |
+| Win32 Release | 16.51 / 6.95 ms | 18.03 / 19.14 ms | 94.14 / 97.09 ms | 1.82 / 1.72 ms |
+| Win32 Debug | 18.68 / 9.08 ms | 611.67 / 595.51 ms | 4,318.02 / 4,275.69 ms | 41.32 / 41.89 ms |
+
+The one-worker x64 Release live-window case recorded 1,132 replies during refresh,
+with a longest `WM_NULL` response of 1.4204 ms. The two-worker Win32 Debug case
+recorded 1,663 replies, longest 5.4917 ms. Both posted `WM_MOUSEMOVE` and
+completed the native modal and window-destruction lifecycle. A separate 60-second
+x64 Release native Input lifecycle passed with zero reported feed and history
+loss (`final-release-input/lifecycle-2-ux0xvkej/report.json`). These are
+observations on this desktop. No display modes or topology were changed.
+
+### Controlled worker, schema and facility checks
+
+- The execution-descriptor fixture holds public transport and service replies
+  across turns. Busy schema and publication attempts retain the same payload
+  pointer. The bootstrap relinquishes its acquisition and keeps its declaration
+  identity. Capture composition uses retained declarations and owned
+  instances/data with selectors 0/1/1. Bootstrap schema failure and registration
+  failure unwind without discovery. Registration permits readiness before
+  activation. A ready worker with no activation reports no runnable work.
+- Shutdown was exercised before schema acceptance, before activation, during
+  authoring and validation, on an admitted schema operation, after publication
+  submission, and during discovery in a real Host subprocess. A stop before
+  `SchemaProcessAccepted` sends no premature cancellation. A raced grant is
+  released and its asset disposed separately. Withdrawal and outstanding
+  publication results are processed before destruction. Real subprocesses
+  require worker return/join and module retirement.
+- Explicit cancellation delivered before master admission leaves the native
+  call count unchanged. Cancellation after admission and real requester
+  replacement both preserve master publication. The requester-departure log
+  records capture 2, revision 2, completion abandoned. A controlled six-second
+  native observation completed while the worker's execution context exposed a
+  Host restriction. The fixture deferred schema service replies until the
+  restriction cleared.
+- Public reads cover no provider, no current, in-progress and failed status,
+  overlap, exact successful refresh, and a later failed attempt with the prior
+  bytes. Acquisition identities stay distinct. The independent generic
+  `facility` case covers blocked delivery and commit/cancellation ordering.
+  Controlled report tests inspect all 20 status bytes and the completed ID
+  on success and failure, including a schema allocation failure.
+- Schema-valid negative blocks cover installation/capture identity, changed
+  version-one declarations, noncanonical masks and qualifiers, query
+  provenance, topology links, unrooted data, partial mode overlap, copied
+  identical ranges and effective limits. The SDK replay checks the single
+  RGBA8 filter, successful-empty versus failed DXGI results, field-qualified
+  GDI fallback, bounded count/fetch/profile retries, original-error retention
+  during malformed virtual-aware fallback, and mode limits before compaction.
+
+### Size and memory qualification
+
+With `MORPHIC_REPORT_LARGE_REPLAY=1`, the x64 Release SDK fixture produced 1,024
+distinct modes in a 90,336-byte validated block. The 4,096-distinct-mode case
+passed native collection and authoring and reached the generic work-credit
+limit during schema processing (4,194,305 requested, 4,194,304 allowed).
+The fixture tests the reported limit. Platform adds no independent report-size
+or transient-memory threshold.
+
+The Release Host process peaked at 19,013,632 bytes working set and 11,198,464
+bytes pagefile usage across cold capture, refresh and reload
+(`native-peak/platform-report-1-otcx3j0k/process-memory.json`). The complete
+Release test process running both larger replays peaked at 29,097,984 bytes
+working set and 22,360,064 bytes pagefile usage (`large-sdk-release.json`).
+These OS process counters include the rest of the engine or test harness.
+Per-capture heap attribution was not measured.
+
+### Build and regression record
+
+The solution, Platform, Host, Framework, consumer tests, layout generator and
+standalone pump, Input and DLL lifecycle fixtures were rebuilt on Windows x64
+and Win32 in Debug and Release. Linux built the default CMake target set.
+The source fingerprint for the 48 changed or removed non-documentation files is
+`51187ccdf370157cedf9052fb82e8da9a74a34cc074ff45a21c49b789c1728e3`.
+`sources.json` contains the base, per-file hashes and deletion entries. The
+fingerprint is SHA-256 over sorted UTF-8 path, NUL, hex digest or `deleted`, NUL.
+
+| Check | Passing evidence |
+| --- | --- |
+| Final report semantics, capture and retirement | `MorphicTests --platform-report` passed 1,478 checks in each Windows Debug configuration and Win32 Release. The x64 Release opt-in larger suite passed 1,573. Linux Debug passed 327 portable checks. |
+| Final strict qualifier check on the physical desktop | The `review-x64-Release`, `review-x64-Debug`, `review-Win32-Release` and `review-Win32-Debug` subprocess directories contain fresh cold, refresh, retained and reload files. Both Debug and Release readers accepted the final native values. |
+| Standard regression suite | `MorphicTests -t1` completed with `ALL TESTS PASSED` on Windows x64 and Win32, Debug and Release, and Linux Debug. The first Win32 Debug wrapper imposed a 300-second subprocess cutoff. The direct rerun completed successfully (`w32d-tier-final.log`). The existing x86 Debug CI pressure exclusions were preserved. |
+| Public consumer, owner and Input regressions | `--pump-report` 14, `--pump-report-injected` 6, `--platform-execution` 80, `--platform-window` 6,402 and `--platform-input` 37,413 passed in x64 Debug. Linux window and Input passed 6,402 and 37,301. |
+| Shared endpoint and schema paths | `--host-endpoints` passed 84,655 checks on Windows and 83,345 on Linux. Both `--schema-process` runs passed 17. The bounded `schema-process`, `facility` and `platform-shell` subprocesses passed on both systems. |
+| Linux unsupported, one-worker and normal placement | `linux-one`, `linux-two`, `final-linux-two` and `review-linux` contain the corresponding case manifests. Unsupported native capture left Platform installed. Injected capture and publication succeeded on the portable path. |
+| Actual return/join, retention and communication | Windows Debug/x64 DLL cases `service-lifecycle`, `service-start-failure` and `acquire-render-replace` passed under `build/lifecycle-runtime-4d95c5b7`. Linux CTest cases `MorphicLifecycleRetention` and `MorphicCommunicationFacade` both passed. |
+| Repository checks | The policy validator reported zero errors and warnings with its existing negative-test suppression. The tracked line-ending check passed and the source diff passed the Git whitespace check. |
+
+### Reproduction and coverage boundaries
+
+Use `tests/host_pump/run_tests.py --engine <binary> --output-directory <dir>
+--host-workers <1|2> --cases <cases>`. Windows real capture uses
+`platform-report`. The controlled cases are `platform-report-injected`,
+`platform-report-cancel`, `platform-report-shutdown` and
+`platform-report-departure`. Add `--native --cases platform-native-report`
+for the visible-window run. Linux uses its supported installation with
+unsupported native discovery and the same controlled worker cases. Runtime
+logs identify `platform:platform_report` for native discovery, authoring and
+validation, and Host conditioning for schema processing. Idle and capacity
+parking were checked through execution progress and message flow. No CPU
+utilisation threshold is inferred from those checks.
+
+For cross-ABI inspection run `MorphicSchemaFixture inspect-platform <input.bsd>
+<output.json>`, then `tests/host_pump/check_report_desktop.ps1 -ReportJson
+<output.json>` on the capturing desktop. Regenerating the maintained
+`framework/platform/report_layout.inl` with `MorphicSchemaFixture platform-layout`
+gave SHA-256 `99d55b4ee6263684e10b8706b1e7a85b510fb402adeffee0d86402a5fdf66aab`.
+The checkout contains no tracked baked Platform snapshot. The standalone byte
+comparison used the current Linux Framework and read each file's own installation
+and capture IDs before checking it. The November Release file
+`build/platform-report/windows-x64-Release/platform-report-2-37e9qsjm/cold.bsd`
+(version 1, installation 2, capture 1, 148,696 bytes) was rejected as
+`validation/invalid_data`. The current Release file (version 1, installation 4,
+capture 1, 83,712 bytes) passed. Both files bound successfully to the generic
+schema view. The exact paths and results are in `compare_versions.log`.
+Earlier diagnostic archives were preserved.
+
+The physical run covered the current three-screen topology. SDK replay supplied
+API errors, fallback and count extremes. Startup failures, transport pressure,
+pre-acceptance stop and late grants were exercised deterministically. No physical
+adapter removal, driver fault, OS-wide memory exhaustion or forced native-call
+interruption was attempted. No Linux native display backend is part of this work.
 
 ## Historical checkpoint evidence
 

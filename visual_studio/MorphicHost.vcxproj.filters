@@ -107,7 +107,6 @@
     <ClCompile Include="..\host\assets\asset_schema.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_facility.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\assets\asset_schema_process.cpp"><Filter>Host\src\assets</Filter></ClCompile>
-    <ClCompile Include="..\host\assets\asset_platform_report.cpp"><Filter>Host\src\assets</Filter></ClCompile>
     <ClCompile Include="..\host\module\module_service.cpp"><Filter>Host\src\module</Filter></ClCompile>
     <ClCompile Include="..\host\system\host_context.cpp"><Filter>Host\src\system</Filter></ClCompile>
     <ClCompile Include="..\host\system\system_id_definitions.cpp"><Filter>Host\src\system</Filter></ClCompile>

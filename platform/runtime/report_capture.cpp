@@ -4,13 +4,14 @@
 //
 //  File:    report_capture.cpp
 //  Authors: Ritchie Brannan / OpenAI Codex
-//  Date:    18 Nov 26
+//  Date:    02 Dec 26
 //
-//  Runs bounded native steps between ordinary pumps, freezes one outcome and waits for Host retirement.
+//  Services the installation's report facility from declaration bootstrap through retirement.
 
 #include "runtime/report_capture.hpp"
-#include "framework/services/provider_client.hpp"
-#include "framework/threading/messages/message_helpers.hpp"
+#include "framework/module/TExecutionInstance.hpp"
+#include "framework/platform/report_validation.hpp"
+#include "data_model/document_parser.hpp"
 
 #include <algorithm>
 
@@ -18,266 +19,885 @@ namespace platform::runtime
 {
 
 using namespace reports;
-using namespace platform_report_v1;
+using services::EServiceStatus;
+using modules::EExecutionStatus;
+using platform::threading::EWaitError;
 
-void CReportCapture::fail(const SFailure failure) noexcept
+enum EReportSlot : std::int32_t
 {
-    m_failure = failure;
-    m_envelope = {};
-    m_session.reset();
-    m_phase = EPhase::post;
-    m_output_wait = false; //  The new failure POD may use a different writable pipe.
+    schema_slot, registration_slot, status_slot, publication_slot, withdrawal_slot,
+    release_slot, disposal_slot, declaration_release_slot, declaration_disposal_slot, completion_base
+};
+
+static std::uint64_t elapsed(const std::uint64_t start, const std::uint64_t end) noexcept
+{
+    return (start && (end >= start)) ? (end - start) : 0u;
 }
 
-void CReportCapture::message(const ::threading::CErasedPodMsg& message) noexcept
+CReportCapture::CReportCapture(const modules::SExecutionContext& context, const SReportWorkerConfig& config) noexcept
+    : m_communication{ *context.communication }, m_instance{ context.instance }, m_config{ config }
 {
-    PlatformReportCaptureRequest request;
-    PlatformReportCaptureCancel cancel;
-    PlatformReportCaptureReceipt receipt;
-    if (message.copy_payload_to(request))
-    {
-        if (active() || (request.capture.platform_instance.value != instance().value) ||
-            (request.capture.capture_id <= m_last_id))
-        {
-            return;
-        }
-        m_identity = request.capture;
-        m_last_id = m_identity.capture_id;
-        m_attempts = m_calls = m_raw_modes = 0u;
-        m_begin = m_max_call = m_schema_ns = m_max_pump = 0u;
-        m_failure = {};
-        m_phase = EPhase::start;
-        m_output_wait = false;
-        if ((request.deadline.duration_ns != k_capture_limits.eligible_duration_ns) ||
-            (m_budget.resume(execution()->restriction, request.deadline) == modules::EBudgetStatus::failed))
-        {
-            fail({ EStage::capture, EReason::clock_failed });
-        }
-    }
-    else if (message.copy_payload_to(cancel) && active() && (m_phase != EPhase::receipt) &&
-        (cancel.capture.platform_instance.value == instance().value) &&
-        (cancel.capture.capture_id == m_identity.capture_id))
-    {
-        fail({ EStage::lifecycle, cancel.reason });
-    }
-    else if (message.copy_payload_to(receipt) && (m_phase == EPhase::receipt) &&
-        (receipt.capture.platform_instance.value == instance().value) && (receipt.capture.capture_id == m_identity.capture_id))
-    {
-        MV_LOG(info, "Platform report {} receipt {}, calls {}, max native ns {}, schema ns {}, max Platform pump ns {}, peak staged bytes {}",
-            m_last_id, static_cast<unsigned>(receipt.disposition), m_calls, m_max_call, m_schema_ns, m_max_pump, m_memory ? m_memory->peak() : 0u);
-        m_memory.reset();
-        m_identity = {};
-        m_phase = EPhase::idle;
-    }
 }
 
-bool CReportCapture::eligible(const bool stopping) noexcept
+static EExecutionStatus MV_STD_ABI_CALL create_worker(const modules::SExecutionContext* const context,
+    void** const handle) noexcept
 {
-    if (stopping)
+    if (!context || !handle || (context->size != sizeof(*context)) || (context->version != 1u) ||
+        !context->communication || !context->execution || !context->creation_context || !context->instance.value)
     {
-        fail({ EStage::lifecycle, EReason::closing });
+        return EExecutionStatus::invalid_argument;
+    }
+    const auto& config = *static_cast<const SReportWorkerConfig*>(context->creation_context);
+    *handle = modules::TExecutionInstance<CReportCapture>::create(*context, config);
+    return *handle ? EExecutionStatus::success : EExecutionStatus::failed;
+}
+
+static EExecutionStatus MV_STD_ABI_CALL handle_worker(void* const handle, const modules::SInvocation* const invocation,
+    modules::SExecutionProgress* const progress) noexcept
+{
+    if (!handle || !invocation || !progress)
+    {
+        return EExecutionStatus::invalid_argument;
+    }
+    return modules::TExecutionInstance<CReportCapture>::get(handle)->handle(*invocation, *progress);
+}
+
+static EExecutionStatus MV_STD_ABI_CALL destroy_worker(void* const handle) noexcept
+{
+    if (!handle || !modules::TExecutionInstance<CReportCapture>::get(handle)->retired())
+    {
+        return EExecutionStatus::failed;
+    }
+    modules::TExecutionInstance<CReportCapture>::destroy(handle);
+    return EExecutionStatus::success;
+}
+
+const modules::SExecutionV1& CReportCapture::descriptor() noexcept
+{
+    static constexpr modules::SExecutionV1 execution{ sizeof(modules::SExecutionV1), 1u, 0u,
+        &create_worker, &handle_worker, &destroy_worker };
+    return execution;
+}
+
+bool CReportCapture::submit(const modules::ESubmission result) noexcept
+{
+    if (modules::accepted(result)) return true;
+    if (result == modules::ESubmission::busy) m_busy = true;
+    else m_fatal = true;
+    return false;
+}
+
+bool CReportCapture::complete(const services::ServiceRequest& command, const EServiceStatus status,
+    const EStatus result) noexcept
+{
+    for (SCompletion& slot : m_completions)
+    {
+        if (slot.reply.request.value) continue;
+        slot.reply = { command.route, command.request, command.opcode, services::EServiceNotice::completed, status };
+        slot.reply.payload_size = 1u;
+        slot.reply.payload[0] = static_cast<std::uint8_t>(result);
+        ++m_completion_count;
+        return true;
+    }
+    return false;
+}
+
+bool CReportCapture::command(const services::ServiceCommand& dispatched) noexcept
+{
+    if (!dispatched.operation || !dispatched.descriptor)
+    {
         return false;
     }
-    const modules::EBudgetStatus time = m_budget.observe().status;
-    if (time == modules::EBudgetStatus::expired) fail({ EStage::capture, EReason::deadline_exceeded });
-    if (time == modules::EBudgetStatus::failed) fail({ EStage::capture, EReason::clock_failed });
-    return time == modules::EBudgetStatus::running;
+    const auto& descriptor = *dispatched.descriptor;
+    const auto& request = descriptor.command;
+    if ((descriptor.contract.number != k_report_contract.number) || (descriptor.contract.version != k_report_contract.version) ||
+        (request.opcode != k_refresh) || (request.flags != services::k_snapshot_on_success) || request.payload_size)
+    {
+        return complete(request, EServiceStatus::invalid_request, EStatus::invalid_request);
+    }
+    if (m_stopping || !m_active)
+    {
+        return complete(request, EServiceStatus::closing, EStatus::unavailable);
+    }
+    if (m_operation || m_admitted || m_initial)
+    {
+        return complete(request, EServiceStatus::busy, EStatus::update_in_progress);
+    }
+    // Admission occurs only on a later serviced turn. A cancellation observed
+    // before that point retires the waiter without starting discovery.
+    m_operation = dispatched.operation;
+    m_command = request;
+    return true;
 }
 
-void CReportCapture::build() noexcept
+void CReportCapture::prepare_schema(const bool declarations) noexcept
 {
-    CBakedDocumentBlock frozen;
-    schema::SSchemaDiagnostic diagnostic;
-    SReportBakeTiming timing{ m_clock };
-    std::uint64_t begin{}, end{};
-    if (m_clock.read(begin).code != platform::threading::EWaitError::none)
+    m_bootstrap = declarations;
+    m_schema_accepted = m_cancel_sent = false;
+    m_envelope = ::threading::make_owner_message<SchemaProcessRequest>(schema_slot);
+    auto* const request = m_envelope.owner().payload<SchemaProcessRequest>();
+    if (!request)
     {
-        fail({ EStage::capture, EReason::clock_failed });
+        if (declarations) m_fatal = true;
+        else fail_capture({ EStage::schema, EReason::allocation_failed });
         return;
     }
+    request->request_id = { ++m_request };
+    if (declarations)
     {
-        CReportMemoryScope scope{ m_memory->context() };
-        //  Create the block owner inside the capture allocation domain as well.
-        CBakedDocumentBlock candidate;
-        if (!m_session->candidate.bake(candidate, {}, diagnostic, &timing))
+        auto& input = request->inputs.slots[0];
+        input.kind = ESchemaInput::owned_document;
+        schema::SDiagnostic diagnostic;
+        if (!document_parser::parse(schema_source(), m_type_source).accepted() || !m_types.resolve(m_type_source, diagnostic) ||
+            !m_types.prepare_output(input.document, diagnostic))
         {
-            if (timing.clock_failed)
-            {
-                fail({ EStage::capture, EReason::clock_failed });
-                return;
-            }
-            MV_LOG(info, "Platform report {} bake rejected, stage {}, reason {}, instance {}, collection {}, operation {}",
-                m_last_id, static_cast<unsigned>(diagnostic.stage), static_cast<unsigned>(diagnostic.reason),
-                static_cast<unsigned>(diagnostic.instances.reason), static_cast<unsigned>(diagnostic.bulk_data.reason),
-                static_cast<unsigned>(diagnostic.operation.reason));
-            fail({ EStage::capture, (m_memory->limited() || (diagnostic.operation.reason == schema::EDataOperationReason::limit_exceeded)) ?
-                EReason::limit_exceeded : ((m_memory->allocation_failed() || (diagnostic.operation.reason == schema::EDataOperationReason::allocation_failed)) ?
-                    EReason::allocation_failed : EReason::invalid_data) });
+            m_fatal = true;
             return;
         }
-        frozen = std::move(candidate);
-    }
-    m_session.reset();
-    if ((m_clock.read(end).code != platform::threading::EWaitError::none) || (end < begin))
-    {
-        fail({ EStage::capture, EReason::clock_failed });
-        return;
-    }
-    if ((timing.prepared < begin) || (timing.authored < timing.prepared) || (timing.baked < timing.authored) || (end < timing.baked))
-    {
-        fail({ EStage::capture, EReason::clock_failed });
-        return;
-    }
-    m_schema_ns = end - begin;
-    MV_LOG(info, "Platform report {} schema ns, declarations {}, logical records {}, bake {}, retire staging {}",
-        m_last_id, (timing.prepared - begin), (timing.authored - timing.prepared), (timing.baked - timing.authored), (end - timing.baked));
-    const CByteConstView bytes = frozen.buffer_bytes().const_view();
-    const memory::CMemoryContext* const parent = memory::get_ambient_memory_context();
-    const std::size_t copy_size = parent->condition_bytes(bytes.align(), bytes.size());
-    const std::size_t envelope_size = parent->condition_bytes(alignof(PlatformReportCaptured), sizeof(PlatformReportCaptured));
-    if ((bytes.size() > k_capture_limits.report_bytes) || !copy_size || !envelope_size ||
-        !m_memory->reserve(copy_size) || !m_memory->reserve(envelope_size))
-    {
-        fail({ EStage::transfer, EReason::limit_exceeded });
-        return;
-    }
-    //  The private counting allocator cannot escape to Host. Freeze the exact
-    //  range in ordinary module storage compatible with the owning transport.
-    m_envelope = ::threading::make_owner_message<PlatformReportCaptured>(-1);
-    auto* const offer = m_envelope.owner().payload<PlatformReportCaptured>();
-    CByteBuffer transfer;
-    if (!offer || !transfer.construct_and_copy_from(bytes) || !offer->storage.adopt_buffer(std::move(transfer)))
-    {
-        fail({ EStage::transfer, EReason::allocation_failed });
-        return;
-    }
-    offer->capture = m_identity;
-    m_phase = EPhase::post;
-}
-
-void CReportCapture::observe_pump(const std::uint64_t start) noexcept
-{
-    if (!active()) return;
-    std::uint64_t end{};
-    if ((m_clock.read(end).code == platform::threading::EWaitError::none) && (end >= start))
-    {
-        m_max_pump = std::max(m_max_pump, (end - start));
-    }
-}
-
-void CReportCapture::progress(const bool stopping, const std::uint64_t share_ns) noexcept
-{
-    //  runnable() controls scheduling while capacity is unavailable. An async
-    //  service invocation after a capacity wake must still retry retained output.
-    if (!active() || (m_phase == EPhase::receipt))
-    {
-        return;
-    }
-    if ((m_failure.reason == EReason::none) && (!eligible(stopping) || !share_ns))
-    {
-        return;
-    }
-    if (m_phase == EPhase::start)
-    {
-        if (!m_memory) m_memory = TInstance<CReportMemory>::create(k_capture_limits.owned_bytes - sizeof(CReportMemory));
-        if (!m_memory)
-        {
-            fail({ EStage::capture, EReason::allocation_failed });
-            return;
-        }
-        CReportMemoryScope scope{ m_memory->context() };
-        m_session = TInstance<native::SReportSession>::create();
-        if (!m_session)
-        {
-            fail({ EStage::capture, EReason::allocation_failed });
-            return;
-        }
-        m_session->clock = m_clock;
-        m_session->native_calls = m_calls;
-        m_session->raw_modes = m_raw_modes;
-        m_session->budget = &m_budget;
-        m_session->candidate.header.limits = k_capture_limits;
-        m_session->candidate.header.schema_limits = schema_limits({});
-        ++m_attempts;
-        m_phase = EPhase::native;
-        return;
-    }
-    if (m_phase == EPhase::native)
-    {
-        std::uint64_t before{}, after{};
-        if (m_clock.read(before).code != platform::threading::EWaitError::none)
-        {
-            fail({ EStage::capture, EReason::clock_failed });
-            return;
-        }
-        if (!m_calls) m_begin = before;
-        m_session->slice_end_ns = before + std::min(share_ns, UINT64_C(500000));
-        native::EReportStep step;
-        {
-            CReportMemoryScope scope{ m_memory->context() };
-            step = m_adapter.step(*m_session);
-        }
-        m_calls = m_session->native_calls;
-        m_raw_modes = m_session->raw_modes;
-        m_max_call = std::max(m_max_call, m_session->maximum_call_ns);
-        if (!eligible(stopping)) return;
-        if ((m_clock.read(after).code != platform::threading::EWaitError::none) || (after < before))
-        {
-            fail({ EStage::capture, EReason::clock_failed });
-            return;
-        }
-        if (m_memory->limited()) fail({ EStage::capture, EReason::limit_exceeded });
-        else if (step == native::EReportStep::failed) fail(m_session->failure);
-        else if (step == native::EReportStep::topology_changed)
-        {
-            m_session.reset();
-            if (m_attempts == k_capture_limits.capture_attempts) fail({ EStage::capture, EReason::retry_exhausted });
-            else m_phase = EPhase::start;
-        }
-        else if (step == native::EReportStep::finished)
-        {
-            PlatformReportHeader& header = m_session->candidate.header;
-            header.kind = PlatformReportKind::platform_report;
-            header.schema_version = k_report_version;
-            header.platform = PlatformBackend::windows;
-            header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
-            header.clock = PlatformClock::system_awake_ns;
-            header.visibility_scope = PlatformVisibilityScope::calling_session;
-            header.platform_instance = m_identity.platform_instance.value;
-            header.capture_id = m_identity.capture_id;
-            header.capture_begin_ns = m_begin;
-            header.capture_attempts = m_attempts;
-            header.native_calls = m_calls;
-            m_phase = EPhase::schema;
-        }
-        return;
-    }
-    if (m_phase == EPhase::schema)
-    {
-        build();
-        if (m_failure.reason == EReason::none) (void)eligible(stopping);
-        return;
-    }
-    services::EServiceStatus status;
-    if (m_failure.reason != EReason::none)
-    {
-        const auto message = ::threading::make_pod_message(-1, PlatformReportCaptureFailed{ m_identity, m_failure });
-        status = services::submission_status(m_communication.submit({}, message));
+        request->input_count = 1u;
+        request->operation = schema::ESchemaAssembly::existing;
+        request->output_kind = schema::ESchemaOutput::schema_document;
     }
     else
     {
-        status = services::submission_status(m_communication.submit({}, std::move(m_envelope)));
-        if ((status == services::EServiceStatus::invalid_request) && m_envelope.has_owner())
+        request->operation = schema::ESchemaAssembly::compose_roles;
+        request->output_kind = schema::ESchemaOutput::runtime_data_block;
+        request->input_count = 2u;
+        request->inputs.slots[0].kind = ESchemaInput::retained_document;
+        request->inputs.slots[0].asset = m_declaration;
+        request->inputs.slots[1].kind = ESchemaInput::owned_document;
+        request->inputs.slots[1].document = m_author->take();
+        m_schema_start = diagnostic_time();
+        MV_LOG(info, "Platform report instance {} capture {} compact and author elapsed ns {}", m_instance.value, m_capture,
+            elapsed(m_native_end, m_schema_start));
+        request->types_source = 0;
+        request->instances_source = request->data_source = 1;
+        m_author.reset();
+        m_session.reset();
+    }
+    m_phase = EPhase::send_schema;
+}
+
+bool CReportCapture::accept_schema(const SchemaProcessResult& result) noexcept
+{
+    if ((m_phase != EPhase::await_schema) || (result.contract_version != 1u) || (result.request_id.value != m_request))
+    {
+        return false;
+    }
+    if (result.status != ESchemaProcessStatus::success)
+    {
+        MV_LOG(info, "Platform report instance {} capture {} schema status {} stage {} reason {} location {} {}",
+            m_instance.value, m_capture, static_cast<unsigned>(result.status), static_cast<unsigned>(result.failure.stage),
+            static_cast<unsigned>(result.failure.reason), result.failure.first, result.failure.second);
+        if (m_bootstrap)
         {
-            fail({ EStage::transfer, EReason::transport_failed });
+            m_fatal = !m_stopping;
+            m_phase = EPhase::idle;
+        }
+        else
+        {
+            EReason reason = EReason::invalid_data;
+            if (result.status == ESchemaProcessStatus::limit_exceeded) reason = EReason::limit_exceeded;
+            if (result.status == ESchemaProcessStatus::allocation_failed) reason = EReason::allocation_failed;
+            if (result.status == ESchemaProcessStatus::delivery_failed) reason = EReason::transport_failed;
+            if (result.status == ESchemaProcessStatus::cancelled) reason = EReason::closing;
+            fail_capture({ EStage::schema, reason });
+        }
+        return true;
+    }
+    m_result = result.success;
+    const auto kind = m_bootstrap ? schema::ESchemaOutput::schema_document : schema::ESchemaOutput::runtime_data_block;
+    const auto* const view = m_result.descriptor;
+    if (!m_schema_accepted || !m_result.asset || !m_result.acquisition || !view || (result.output_kind != kind) ||
+        (view->kind != kind) || (view->size != sizeof(*view)) || (view->version != 1u) || view->reserved ||
+        !view->bytes.size() || !view->bytes.data())
+    {
+        if (m_bootstrap)
+        {
+            m_phase = EPhase::release_result;
+            m_fatal = true;
+        }
+        else fail_capture({ EStage::validation, EReason::invalid_data });
+        return true;
+    }
+    if (m_bootstrap)
+    {
+        m_declaration = m_result.asset;
+        m_declaration_view = m_result.acquisition;
+        m_result = {};
+        m_phase = EPhase::release_declaration_view;
+    }
+    else
+    {
+        m_validation_start = diagnostic_time();
+        MV_LOG(info, "Platform report instance {} capture {} schema round trip ns {}", m_instance.value, m_capture,
+            elapsed(m_schema_start, m_validation_start));
+        m_phase = m_stopping ? EPhase::release_result : EPhase::validate;
+    }
+    return true;
+}
+
+void CReportCapture::begin_capture() noexcept
+{
+    m_initial = false;
+    m_admitted = true;
+    if (!++m_capture) ++m_capture;
+    m_begin = m_native_end = m_schema_start = m_validation_start = m_longest_call = m_longest_turn = 0u;
+    m_calls = m_raw_modes = m_attempts = 0u;
+    m_catalogue = 0u;
+    m_status.in_progress = true;
+    m_phase = EPhase::admission_status;
+}
+
+void CReportCapture::fail_capture(const SFailure failure) noexcept
+{
+    MV_LOG(info, "Platform report instance {} capture {} failed at stage {} reason {} native domain {} error {}",
+        m_instance.value, m_capture, static_cast<unsigned>(failure.stage), static_cast<unsigned>(failure.reason),
+        static_cast<unsigned>(failure.domain), failure.native_error);
+    m_validation.clear();
+    m_block.clear();
+    m_envelope = {};
+    m_author.reset();
+    m_session.reset();
+    m_values.deallocate();
+    m_status = { m_capture, failure, (failure.reason == EReason::closing) ? ELastUpdate::cancelled : ELastUpdate::failed, false };
+    m_phase = m_stopping ? EPhase::release_result : EPhase::failure_status;
+}
+
+void CReportCapture::settle_capture() noexcept
+{
+    if (m_operation)
+    {
+        const bool closing = m_stopping || (m_status.last_update == ELastUpdate::cancelled);
+        m_fatal |= !complete(m_command, closing ? EServiceStatus::cancelled : EServiceStatus::native_failure,
+            closing ? EStatus::interrupted : EStatus::failed);
+    }
+    m_operation = 0u;
+    m_command = {};
+    m_admitted = false;
+}
+
+std::uint64_t CReportCapture::diagnostic_time() const noexcept
+{
+    std::uint64_t now{};
+    return (m_config.clock.read(now).code == EWaitError::none) ? now : 0u;
+}
+
+void CReportCapture::native_step(const std::uint64_t budget_ns) noexcept
+{
+    using namespace platform_report_v1;
+    std::uint64_t now{};
+    if (m_config.clock.read(now).code != EWaitError::none)
+    {
+        fail_capture({ EStage::capture, EReason::clock_failed });
+        return;
+    }
+    auto& session = *m_session;
+    session.slice_end_ns = now + std::min({ budget_ns, UINT64_C(500000), (UINT64_MAX - now) });
+    const native::EReportStep step = m_config.adapter.step(session);
+    m_longest_call = std::max(m_longest_call, session.maximum_call_ns);
+    m_calls = session.native_calls;
+    m_raw_modes = session.raw_modes;
+    if (step == native::EReportStep::failed) fail_capture(session.failure);
+    else if (step == native::EReportStep::topology_changed)
+    {
+        m_session.reset();
+        if (m_attempts == k_native_limits.capture_attempts) fail_capture({ EStage::capture, EReason::retry_exhausted });
+        else m_phase = EPhase::start_native;
+    }
+    else if (step == native::EReportStep::finished)
+    {
+        auto& header = session.candidate.header;
+        header.kind = PlatformReportKind::platform_report;
+        header.schema_version = k_report_version;
+        header.platform = PlatformBackend::windows;
+        header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
+        header.clock = PlatformClock::system_awake_ns;
+        header.visibility_scope = PlatformVisibilityScope::calling_session;
+        header.platform_instance = m_instance.value;
+        header.capture_id = m_capture;
+        header.capture_begin_ns = m_begin;
+        header.capture_attempts = m_attempts;
+        header.native_calls = m_calls;
+        m_native_end = header.capture_end_ns;
+        MV_LOG(info, "Platform report instance {} capture {} native begin {} end {} calls {} attempts {} longest call ns {} raw modes {}",
+            m_instance.value, m_capture, m_begin, header.capture_end_ns, m_calls, m_attempts, m_longest_call, m_raw_modes);
+        m_phase = EPhase::compact;
+    }
+}
+
+void CReportCapture::set_status(const bool admission) noexcept
+{
+    services::FacilityStatusRequest update;
+    update.request = { m_request + 1u };
+    update.registration = m_registration;
+    update.expected_revision = m_revision;
+    update.status = encode_status(m_status);
+    if (post(status_slot, update))
+    {
+        ++m_request;
+        m_phase = admission ? EPhase::await_admission : EPhase::await_failure;
+    }
+}
+
+void CReportCapture::publish() noexcept
+{
+    if (!m_envelope.has_owner())
+    {
+        m_envelope = ::threading::make_owner_message<services::FacilityPublishRequest>(publication_slot);
+        auto* const request = m_envelope.owner().payload<services::FacilityPublishRequest>();
+        if (!request)
+        {
+            fail_capture({ EStage::publication, EReason::allocation_failed });
+            return;
+        }
+        request->request = { ++m_request };
+        request->registration = m_registration;
+        request->expected_revision = m_revision;
+        request->source = m_result.acquisition;
+        request->operation = m_operation;
+        request->status = encode_status({ m_capture, {}, ELastUpdate::succeeded, false });
+    }
+    if (submit(m_communication.submit({}, std::move(m_envelope))))
+    {
+        m_phase = EPhase::await_publication;
+    }
+}
+
+void CReportCapture::advance(const std::uint64_t budget_ns) noexcept
+{
+    switch (m_phase)
+    {
+        case EPhase::bootstrap:
+        {
+            prepare_schema(true);
+            break;
+        }
+        case EPhase::send_schema:
+        {
+            if (submit(m_communication.submit({}, std::move(m_envelope))))
+            {
+                m_phase = EPhase::await_schema;
+            }
+            break;
+        }
+        case EPhase::release_declaration_view:
+        {
+            if (post(declaration_release_slot, AssetReleaseRequest{ m_declaration_view }))
+            {
+                m_phase = EPhase::await_declaration_release;
+            }
+            break;
+        }
+        case EPhase::register_service:
+        {
+            services::FacilityRegisterRequest request;
+            request.request = { m_request + 1u };
+            request.contract = k_report_contract;
+            request.status = encode_status(m_status);
+            request.kind = schema::ESchemaOutput::runtime_data_block;
+            if (post(registration_slot, request))
+            {
+                ++m_request;
+                m_phase = EPhase::await_registration;
+            }
+            break;
+        }
+        case EPhase::idle:
+        {
+            if (!m_stopping && m_active && (m_initial || m_operation))
+            {
+                begin_capture();
+            }
+            else if (m_stopping && m_declaration) m_phase = EPhase::dispose_declaration;
+            break;
+        }
+        case EPhase::admission_status:
+        case EPhase::failure_status:
+        {
+            set_status(m_phase == EPhase::admission_status);
+            break;
+        }
+        case EPhase::start_native:
+        {
+            if (!m_session.emplace())
+            {
+                fail_capture({ EStage::capture, EReason::allocation_failed });
+                break;
+            }
+            if (!m_attempts && (m_config.clock.read(m_begin).code != EWaitError::none))
+            {
+                fail_capture({ EStage::capture, EReason::clock_failed });
+                break;
+            }
+            ++m_attempts;
+            m_session->clock = m_config.clock;
+            m_session->native_calls = m_calls;
+            m_session->raw_modes = m_raw_modes;
+            m_session->candidate.header.capture_id = m_capture;
+            m_session->candidate.header.platform_instance = m_instance.value;
+            m_session->candidate.header.native_limits = k_native_limits;
+            m_session->candidate.header.schema_limits = schema_limits({});
+            m_phase = EPhase::discover;
+            break;
+        }
+        case EPhase::discover:
+        {
+            native_step(budget_ns);
+            break;
+        }
+        case EPhase::compact:
+        {
+            SReportCandidate& candidate = m_session->candidate;
+            if (m_catalogue < candidate.catalogues.size())
+            {
+                if (!candidate.compact_list(m_catalogue, m_values))
+                {
+                    fail_capture({ EStage::authoring, EReason::allocation_failed });
+                    break;
+                }
+                ++m_catalogue;
+            }
+            else
+            {
+                candidate.modes = std::move(m_values);
+                if (!m_author.emplace() || !m_author->begin(candidate, m_types))
+                {
+                    fail_capture({ EStage::authoring, EReason::allocation_failed });
+                    break;
+                }
+                m_phase = EPhase::author;
+            }
+            break;
+        }
+        case EPhase::author:
+        {
+            if (!m_author->append_batch(m_session->candidate, m_types))
+            {
+                fail_capture({ EStage::authoring, EReason::allocation_failed });
+            }
+            else if (m_author->finished()) m_phase = EPhase::compose;
+            break;
+        }
+        case EPhase::compose:
+        {
+            prepare_schema(false);
+            break;
+        }
+        case EPhase::validate:
+        {
+            SFailure failure;
+            bool complete{};
+            if (!m_block.loaded_ready())
+            {
+                schema::SDataBlockDiagnostic error;
+                failure = m_block.attach_asset(m_result.asset, m_result.descriptor->bytes, error) ?
+                    m_validation.begin(m_block, { m_instance, m_capture }, {}, m_types) : SFailure{ EStage::validation, EReason::invalid_data };
+            }
+            else failure = m_validation.advance(complete);
+            if (failure.reason != EReason::none) fail_capture(failure);
+            else if (complete)
+            {
+                m_validation.clear();
+                m_block.clear();
+                MV_LOG(info, "Platform report instance {} capture {} validation elapsed ns {}", m_instance.value, m_capture,
+                    elapsed(m_validation_start, diagnostic_time()));
+                m_phase = EPhase::publish;
+            }
+            break;
+        }
+        case EPhase::publish:
+        {
+            publish();
+            break;
+        }
+        case EPhase::release_result:
+        {
+            if (m_admitted) settle_capture();
+            if (!m_result.acquisition) m_phase = EPhase::dispose_result;
+            else if (post(release_slot, AssetReleaseRequest{ m_result.acquisition }))
+            {
+                m_result.descriptor = nullptr;
+                m_phase = EPhase::await_release;
+            }
+            break;
+        }
+        case EPhase::dispose_result:
+        {
+            if (!m_result.asset) m_phase = EPhase::idle;
+            else if (post(disposal_slot, AssetDisposeRequest{ m_result.asset }))
+            {
+                m_phase = EPhase::await_disposal;
+            }
+            break;
+        }
+        case EPhase::dispose_declaration:
+        {
+            if (post(declaration_disposal_slot, AssetDisposeRequest{ m_declaration }))
+            {
+                m_phase = EPhase::await_declaration_disposal;
+            }
+            break;
+        }
+        default:
+        {
+            break;
+        }
+    }
+}
+
+bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
+{
+    using namespace services;
+    const std::int32_t slot = msg.query_async_slot();
+    ServiceCommand dispatched;
+    ServiceRequestCancelled cancelled;
+    FacilityActivated activated;
+    if (msg.copy_payload_to(dispatched))
+    {
+        return command(dispatched);
+    }
+    if (msg.copy_payload_to(cancelled))
+    {
+        if (m_operation && !m_admitted && (m_command.route.value == cancelled.route.value) &&
+            (m_command.request.value == cancelled.request.value))
+        {
+            if (!complete(m_command, EServiceStatus::cancelled, EStatus::interrupted))
+            {
+                return false;
+            }
+            m_operation = 0u;
+            m_command = {};
+        }
+        return true;
+    }
+    if (msg.copy_payload_to(activated))
+    {
+        if (!activated.layout.matches<FacilityActivated>() || !m_ready || m_active ||
+            (activated.registration.value != m_registration.value))
+        {
+            return false;
+        }
+        m_active = !m_stopping;
+        m_initial = m_active;
+        return true;
+    }
+    if ((slot >= completion_base) && (slot < (completion_base + static_cast<std::int32_t>(std::extent_v<decltype(m_completions)>))))
+    {
+        ProviderOperationResult result;
+        SCompletion& entry = m_completions[slot - completion_base];
+        if (!entry.sent || !msg.copy_payload_to(result) || (result.status != EServiceStatus::success))
+        {
+            return false;
+        }
+        entry = {};
+        --m_completion_count;
+        return true;
+    }
+    switch (slot)
+    {
+        case schema_slot:
+        {
+            SchemaProcessAccepted accepted;
+            if (msg.copy_payload_to(accepted))
+            {
+                if ((m_phase != EPhase::await_schema) || m_schema_accepted || (accepted.contract_version != 1u) ||
+                    (accepted.request_id.value != m_request))
+                {
+                    return false;
+                }
+                m_schema_accepted = true;
+                return true;
+            }
+            SchemaProcessResult result;
+            return msg.copy_payload_to(result) && accept_schema(result);
+        }
+        case registration_slot:
+        {
+            FacilityRegisterResult result;
+            if ((m_phase != EPhase::await_registration) || !msg.copy_payload_to(result) ||
+                !result.layout.matches<FacilityRegisterResult>() || (result.request.value != m_request))
+            {
+                return false;
+            }
+            m_phase = EPhase::idle;
+            if ((result.status != EServiceStatus::success) || !result.registration.value)
+            {
+                return m_stopping;
+            }
+            m_registration = result.registration;
+            m_ready = !m_stopping;
+            return true;
+        }
+        case status_slot:
+        {
+            FacilityStatusResult result;
+            if (!msg.copy_payload_to(result) || !result.layout.matches<FacilityStatusResult>() ||
+                (result.request.value != m_request) || (result.registration.value != m_registration.value) ||
+                ((m_phase != EPhase::await_admission) && (m_phase != EPhase::await_failure)))
+            {
+                return false;
+            }
+            const bool admission = m_phase == EPhase::await_admission;
+            if (m_stopping || (result.status == EServiceStatus::stale) || (result.status == EServiceStatus::closing) ||
+                (result.status == EServiceStatus::unavailable))
+            {
+                stop();
+                m_phase = EPhase::release_result;
+                return true;
+            }
+            if (result.status == EServiceStatus::busy)
+            {
+                m_phase = admission ? EPhase::admission_status : EPhase::failure_status;
+                return true;
+            }
+            if ((result.status != EServiceStatus::success) || (result.revision != m_revision))
+            {
+                return false;
+            }
+            if (!admission) settle_capture();
+            m_phase = admission ? EPhase::start_native : EPhase::release_result;
+            return true;
+        }
+        case publication_slot:
+        {
+            FacilityPublishResult result;
+            if ((m_phase != EPhase::await_publication) || !msg.copy_payload_to(result) ||
+                !result.layout.matches<FacilityPublishResult>() || (result.request.value != m_request) ||
+                (result.registration.value != m_registration.value))
+            {
+                return false;
+            }
+            if (result.status == EServiceStatus::success)
+            {
+                if (!result.revision || (result.revision == m_revision) ||
+                    (m_operation ? (result.completion == EFacilityCompletion::none) : (result.completion != EFacilityCompletion::none)))
+                {
+                    return false;
+                }
+                m_status = { m_capture, {}, ELastUpdate::succeeded, false };
+                m_revision = result.revision;
+                m_operation = 0u;
+                m_command = {};
+                m_admitted = false;
+                m_phase = EPhase::release_result;
+                MV_LOG(info, "Platform report instance {} capture {} published revision {} bytes {} consumer disposition {} longest worker turn ns {}",
+                    m_instance.value, m_capture, m_revision, m_result.descriptor->bytes.size(), static_cast<unsigned>(result.completion), m_longest_turn);
+            }
+            else if ((result.status == EServiceStatus::busy) && !m_stopping) m_phase = EPhase::publish;
+            else fail_capture({ EStage::publication, m_stopping ? EReason::closing : EReason::transport_failed });
+            return true;
+        }
+        case withdrawal_slot:
+        {
+            FacilityWithdrawResult result;
+            if (!m_withdrawing || !msg.copy_payload_to(result) || !result.layout.matches<FacilityWithdrawResult>() ||
+                (result.registration.value != m_registration.value) || (result.request.value != UINT64_MAX) ||
+                ((result.status != EServiceStatus::success) && (result.status != EServiceStatus::stale)))
+            {
+                return false;
+            }
+            m_withdrawing = false;
+            // Other accepted mutations may still carry the old registration identity.
+            m_withdrawn = true;
+            return true;
+        }
+        case release_slot:
+        case declaration_release_slot:
+        {
+            AssetReleaseResult result;
+            const bool declaration = slot == declaration_release_slot;
+            auto& acquisition = declaration ? m_declaration_view : m_result.acquisition;
+            if ((m_phase != (declaration ? EPhase::await_declaration_release : EPhase::await_release)) ||
+                !msg.copy_payload_to(result) || (result.acquisition != acquisition) || (result.status != EAssetStatus::success))
+            {
+                return false;
+            }
+            acquisition = {};
+            m_phase = declaration ? (m_stopping ? EPhase::idle : EPhase::register_service) : EPhase::dispose_result;
+            return true;
+        }
+        case disposal_slot:
+        case declaration_disposal_slot:
+        {
+            AssetDisposeResult result;
+            const bool declaration = slot == declaration_disposal_slot;
+            auto& asset = declaration ? m_declaration : m_result.asset;
+            if ((m_phase != (declaration ? EPhase::await_declaration_disposal : EPhase::await_disposal)) ||
+                !msg.copy_payload_to(result) || (result.asset != asset))
+            {
+                return false;
+            }
+            if (result.status == EAssetStatus::allocation_failed)
+            {
+                m_phase = declaration ? EPhase::dispose_declaration : EPhase::dispose_result;
+                return true;
+            }
+            if (result.status != EAssetStatus::success)
+            {
+                return false;
+            }
+            asset = {};
+            m_phase = EPhase::idle;
+            return true;
+        }
+        default:
+        {
+            return false;
+        }
+    }
+}
+
+void CReportCapture::stop() noexcept
+{
+    m_stopping = true;
+    m_initial = false;
+    m_envelope = {};
+    switch (m_phase)
+    {
+        case EPhase::bootstrap:
+        case EPhase::register_service:
+        {
+            m_phase = EPhase::idle;
+            break;
+        }
+        case EPhase::send_schema:
+        case EPhase::start_native:
+        case EPhase::discover:
+        case EPhase::compact:
+        case EPhase::author:
+        case EPhase::compose:
+        case EPhase::validate:
+        case EPhase::publish:
+        case EPhase::admission_status:
+        case EPhase::failure_status:
+        {
+            fail_capture({ EStage::lifecycle, EReason::closing });
+            break;
+        }
+        default:
+        {
+            break;
+        }
+    }
+    if (m_operation && !m_admitted) settle_capture();
+}
+
+bool CReportCapture::retired() const noexcept
+{
+    return m_stopping && (m_phase == EPhase::idle) && (!m_registration.value || m_withdrawn) &&
+        !m_operation && !m_completion_count && !m_declaration && !m_declaration_view && !m_result.asset &&
+        !m_result.acquisition && !m_envelope.has_owner() && !m_session && !m_author;
+}
+
+bool CReportCapture::runnable() const noexcept
+{
+    if (m_busy) return false;
+    if (m_completion_count)
+    {
+        for (const SCompletion& completion : m_completions)
+        {
+            if (completion.reply.request.value && !completion.sent)
+            {
+                return true;
+            }
+        }
+    }
+    if (m_stopping && m_registration.value && !m_withdrawn && !m_withdrawing)
+    {
+        return true;
+    }
+    switch (m_phase)
+    {
+        case EPhase::idle:
+        {
+            return m_stopping ? static_cast<bool>(m_declaration) : (m_active && (m_initial || m_operation));
+        }
+        case EPhase::await_schema:
+        {
+            return m_stopping && m_schema_accepted && !m_cancel_sent;
+        }
+        case EPhase::await_registration:
+        case EPhase::await_admission:
+        case EPhase::await_failure:
+        case EPhase::await_publication:
+        case EPhase::await_release:
+        case EPhase::await_disposal:
+        case EPhase::await_declaration_release:
+        case EPhase::await_declaration_disposal:
+        {
+            return false;
+        }
+        default:
+        {
+            return true;
+        }
+    }
+}
+
+void CReportCapture::service(const std::uint64_t budget_ns) noexcept
+{
+    m_busy = false;
+    if (m_stopping && m_registration.value && !m_withdrawn && !m_withdrawing)
+    {
+        // Independent correlation keeps outstanding publication/status results usable.
+        services::FacilityWithdrawRequest request;
+        request.request = { UINT64_MAX };
+        request.registration = m_registration;
+        m_withdrawing = post(withdrawal_slot, request);
+        if (!m_withdrawing) return;
+    }
+    if (m_stopping && (m_phase == EPhase::await_schema) && m_schema_accepted && !m_cancel_sent)
+    {
+        m_cancel_sent = post(schema_slot, SchemaProcessCancel{ { m_request } });
+        if (!m_cancel_sent) return;
+    }
+    if (m_completion_count)
+    {
+        for (std::size_t index = 0u; index < std::extent_v<decltype(m_completions)>; ++index)
+        {
+            SCompletion& entry = m_completions[index];
+            if (!entry.reply.request.value || entry.sent)
+            {
+                continue;
+            }
+            entry.sent = post((completion_base + static_cast<std::int32_t>(index)), services::CompleteServiceRequest{ entry.reply });
             return;
         }
     }
-    m_output_wait = status == services::EServiceStatus::busy;
-    if (m_output_wait) return;
-    //  Ambiguous delivery retains bookkeeping. Only a matching receipt or
-    //  exceptional Host lifetime retention can settle a potentially exposed offer.
-    m_phase = EPhase::receipt;
+    advance(budget_ns);
+}
+
+modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& invocation,
+    modules::SExecutionProgress& progress) noexcept
+{
+    using modules::EExecutionEvent;
+    if (invocation.event == EExecutionEvent::stop)
+    {
+        m_host_stop = true;
+        stop();
+    }
+    else if (invocation.event == EExecutionEvent::message)
+    {
+        if (!invocation.source.is_host() || !invocation.message || !receive(*invocation.message)) m_fatal = true;
+    }
+    else if ((invocation.event == EExecutionEvent::start) || (invocation.event == EExecutionEvent::service_async))
+    {
+        const std::uint64_t start = m_admitted ? diagnostic_time() : 0u;
+        service(invocation.time_budget_ns);
+        if (start) m_longest_turn = std::max(m_longest_turn, elapsed(start, diagnostic_time()));
+    }
+    if (m_fatal && !m_stopping) stop();
+    progress = {};
+    progress.ready = m_ready && !m_stopping;
+    progress.work_pending = runnable();
+    progress.work_complete = m_host_stop && retired();
+    if (m_fatal && !m_failure_reported && retired())
+    {
+        m_failure_reported = true;
+        return modules::EExecutionStatus::failed;
+    }
+    return modules::EExecutionStatus::success;
 }
 
 }   //  namespace platform::runtime

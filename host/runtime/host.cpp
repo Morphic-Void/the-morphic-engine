@@ -263,11 +263,6 @@ void CHost::receive_request(threading::CErasedOwnerMsg& message, SClientRecord& 
         m_asset_service.request_process(message, executive, m_work_admission_closed, m_workers_unavailable);
         return;
     }
-    if (message.is_message_a<platform::reports::PlatformReportCaptured>())
-    {
-        m_asset_service.report_candidate(executive, message);
-        return;
-    }
     if (message.is_message_a<filesystem::FilesystemRefreshRequest>())
     {
         request_refresh(message, executive);
@@ -360,21 +355,9 @@ void CHost::receive_message(const threading::CErasedPodMsg& message, SClientReco
     services::CancelServiceRequest cancel;
     services::RegisterServiceNotification notification;
     const auto slot = message.query_async_slot();
-    platform::reports::PlatformReportCaptureFailed outcome;
     if (message.copy_payload_to(cancel_schema))
     {
         m_asset_service.cancel_process(cancel_schema, client);
-        return;
-    }
-    if (message.copy_payload_to(outcome))
-    {
-        m_asset_service.report_failed(client, outcome);
-        return;
-    }
-    const bool update = message.is_payload_a<platform::reports::PlatformReportUpdateRequest>();
-    if (update || message.is_payload_a<platform::reports::PlatformReportRequest>())
-    {
-        m_asset_service.request_report(client, slot, update, m_work_admission_closed);
         return;
     }
     if (message.copy_payload_to(open))
@@ -830,7 +813,6 @@ void CHost::run_turn() noexcept
     pump_clients();
     m_maintenance.poll_stop();
     apply_host_stop();
-    m_asset_service.progress_reports(m_work_admission_closed || (m_phase == EPhase::shutting_down));
     m_service_router.progress();
     m_direct_connections.progress();
     if (m_direct_connections.failed())

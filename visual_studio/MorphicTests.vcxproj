@@ -194,7 +194,6 @@
     <ClCompile Include="..\host\assets\asset_schema.cpp" />
     <ClCompile Include="..\host\assets\asset_facility.cpp" />
     <ClCompile Include="..\host\assets\asset_schema_process.cpp" />
-    <ClCompile Include="..\host\assets\asset_platform_report.cpp" />
     <ClCompile Include="..\tests\test_suites\BakedDocument_test_suite.cpp" />
     <ClCompile Include="..\tests\test_suites\BakedDocumentTransfer_test_suite.cpp" />
     <ClCompile Include="..\tests\test_suites\DocumentParser_test_suite.cpp" />
@@ -255,6 +254,7 @@
     <ClInclude Include="..\tests\environment\test_environment.hpp" />
     <ClInclude Include="..\tests\environment\test_paths.hpp" />
     <ClInclude Include="..\tests\support\document_helpers.hpp" />
+    <ClInclude Include="..\tests\support\report_fixture.hpp" />
     <ClInclude Include="..\tests\support\schema_fixtures.hpp" />
     <ClInclude Include="..\tests\support\file_helpers.hpp" />
     <ClInclude Include="..\tests\support\test_allocator.hpp" />

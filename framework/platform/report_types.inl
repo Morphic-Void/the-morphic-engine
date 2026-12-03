@@ -52,11 +52,10 @@ R"schema(
       "PlatformModeFields": { "storage": "u32", "members": [
         {"extent": {"mask": 1, "type": "b8"}},
         {"refresh": {"mask": 2, "type": "b8"}},
-        {"format": {"mask": 4, "type": "b8"}},
-        {"depth": {"mask": 8, "type": "b8"}},
-        {"scan": {"mask": 16, "type": "b8"}},
-        {"scaling": {"mask": 32, "type": "b8"}},
-        {"rotation": {"mask": 64, "type": "b8"}}
+        {"depth": {"mask": 4, "type": "b8"}},
+        {"scan": {"mask": 8, "type": "b8"}},
+        {"scaling": {"mask": 16, "type": "b8"}},
+        {"rotation": {"mask": 32, "type": "b8"}}
       ] },
       "PlatformCatalogueFilters": { "storage": "u32", "members": [
         {"monitor_compatible": {"mask": 1, "type": "b8"}},
@@ -68,7 +67,7 @@ R"schema(
       ] }
     },
     "structures": {
-      "PlatformCaptureLimits": { "members": [
+      "PlatformNativeLimits": { "members": [
         {"capture_attempts": {"type": "u32"}},
         {"query_passes": {"type": "u32"}},
         {"flag_profiles": {"type": "u32"}},
@@ -81,10 +80,7 @@ R"schema(
         {"ccd_modes": {"type": "u32"}},
         {"modes_per_scope": {"type": "u32"}},
         {"total_mode_rows": {"type": "u32"}},
-        {"native_calls": {"type": "u32"}},
-        {"owned_bytes": {"type": "u64"}},
-        {"report_bytes": {"type": "u64"}},
-        {"eligible_duration_ns": {"type": "u64"}}
+        {"native_calls": {"type": "u32"}}
       ] },
       "PlatformSchemaLimits": { "members": [
         {"inspected_source_bytes": {"type": "u64"}},
@@ -210,13 +206,10 @@ R"schema(
         {"native_flags": {"type": "u32"}},
         {"query_id": {"type": "u32"}}
       ] },
-      "PlatformDisplayMode": { "members": [
-        {"id": {"type": "u32"}},
-        {"catalogue_id": {"type": "u32"}},
+      "PlatformDisplayModeValue": { "members": [
         {"known_fields": {"type": "PlatformModeFields"}},
         {"extent": {"type": "PlatformExtent"}},
         {"refresh": {"type": "PlatformRefresh"}},
-        {"format": {"type": "PlatformFormatValue"}},
         {"bits_per_pixel": {"type": "u32"}},
         {"scan": {"type": "PlatformScanValue"}},
         {"scaling": {"type": "PlatformScalingValue"}},
@@ -233,7 +226,7 @@ R"schema(
         {"orientation_filter": {"type": "PlatformRotationValue"}},
         {"filter_flags": {"type": "PlatformCatalogueFilters"}},
         {"query_id": {"type": "u32"}},
-        {"modes": {"type": {"kind": "span", "element": "PlatformDisplayMode", "nullable": true}}}
+        {"modes": {"type": {"kind": "span", "element": "PlatformDisplayModeValue", "nullable": true}}}
       ] },
       "PlatformQueryResult": { "members": [
         {"id": {"type": "u32"}},
@@ -270,7 +263,7 @@ R"schema(
         {"native_calls": {"type": "u32"}},
         {"inventory_query_id": {"type": "u32"}},
         {"consistency_query_id": {"type": "u32"}},
-        {"limits": {"type": "PlatformCaptureLimits"}},
+        {"native_limits": {"type": "PlatformNativeLimits"}},
         {"schema_limits": {"type": "PlatformSchemaLimits"}},
         {"adapters": {"type": {"kind": "span", "element": "PlatformAdapter", "nullable": true}}},
         {"sources": {"type": {"kind": "span", "element": "PlatformDisplaySource", "nullable": true}}},

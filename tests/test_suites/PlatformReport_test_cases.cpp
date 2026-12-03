@@ -7,16 +7,15 @@
 //  Reviewed and accepted by: Ritchie Brannan
 //  Date:    18 Nov 26
 //
-//  Exercises capture deadlines, backpressure and malformed or incoherent report rejection.
+//  Exercises worker ownership, status, compact mode lists and independent report validation.
 
 #include "platform/runtime/report_capture.hpp"
 #include "framework/platform/report_validation.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "tests/support/test_context.hpp"
-#include "tests/support/endpoint_fixture.hpp"
-#include "tests/support/test_allocator.hpp"
-#include "tests/support/test_scopes.hpp"
-#include "host/runtime/host.hpp"
+#include "tests/support/report_fixture.hpp"
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -59,216 +58,459 @@ static bool limitation(platform::runtime::SReportCandidate& candidate, const std
     return candidate.queries.push_back(q);
 }
 
-struct SProbe
+// Drive the exported execution descriptor. The supplied facade holds selected Host
+// replies across dispatcher turns. It never reads the worker's private state.
+struct SWorkerProbe
 {
     tests::TTestContext& tests;
+    ::threading::CErasedOwnerMsg owner;
+    std::vector<::threading::CErasedPodMsg> pods;
+    const void* refused{};
+    bool block_owner{}, saw_failure{};
+    std::uint32_t native_steps{};
     std::uint64_t now{ 100u };
-    bool clock_failed{}, retry{}, busy{};
-    unsigned calls{}, posts{};
-    const void* first_offer{};
-    SFailure failure;
-    threading::CErasedOwnerMsg accepted;
-    modules::CHostRestrictionPublication restrictions;
+    modules::SExecutionProgress progress;
+    modules::CHostRestrictionPublication restriction;
     modules::SHostExecutionContext execution;
-    static const modules::SCommunicationV1 functions;
-    const modules::CCommunication communication{ functions, this };
-    modules::SExecutionContext context;
-    const platform::threading::SAwakeClock clock{ this, &read };
-    const platform::native::SReportAdapter adapter{ &step };
-    TInstance<platform::runtime::CReportCapture> capture;
+    const platform::native::SReportAdapter adapter{ &discover };
+    platform::runtime::SReportWorkerConfig config{ adapter, { this, &clock } };
+    const modules::CCommunication facade{ functions, this };
+    const modules::SExecutionV1& descriptor{ platform::runtime::CReportCapture::descriptor() };
+    void* worker{};
 
-    explicit SProbe(tests::TTestContext& tests) noexcept : tests{ tests }
+    explicit SWorkerProbe(tests::TTestContext& context) : tests{ context }
     {
-        modules::SHostRestrictionSnapshot state;
-        state.generation = 1u;
-        TEST_EXPECT(tests, restrictions.publish(state));
-        execution.restriction = restrictions.reader();
-        context.instance = { 7u };
-        context.execution = &execution;
-        context.communication = &communication;
-        TEST_EXPECT(tests, capture.emplace(context, clock, adapter));
+        modules::SExecutionContext setup;
+        setup.instance = { 7u };
+        setup.endpoint = { 31u };
+        execution.restriction = restriction.reader();
+        setup.execution = &execution;
+        setup.communication = &facade;
+        setup.creation_context = &config;
+        TEST_EXPECT(tests, (descriptor.create(&setup, &worker) == modules::EExecutionStatus::success));
     }
-    static modules::ESubmission MV_STD_ABI_CALL post_owner(void* const cookie, const modules::SDestination&,
-        threading::CErasedOwnerMsg&& message) noexcept
+
+    static platform::threading::WaitError clock(void* const cookie, std::uint64_t& value) noexcept
     {
-        SProbe& probe = *static_cast<SProbe*>(cookie);
-        if (probe.busy) return modules::ESubmission::busy;
-        probe.accepted = std::move(message);
-        ++probe.posts;
-        return modules::ESubmission::accepted;
+        value = static_cast<SWorkerProbe*>(cookie)->now;
+        return {};
     }
-    static modules::ESubmission MV_STD_ABI_CALL post_pod(void* const cookie, const modules::SDestination&,
-        const threading::CErasedPodMsg& message) noexcept
+
+    static EReportStep discover(platform::native::SReportSession& session) noexcept
     {
-        SProbe& probe = *static_cast<SProbe*>(cookie);
-        if (probe.busy) return modules::ESubmission::busy;
-        PlatformReportCaptureFailed outcome;
-        TEST_EXPECT(probe.tests, message.copy_payload_to(outcome));
-        probe.failure = outcome.failure;
-        ++probe.posts;
-        return modules::ESubmission::accepted;
-    }
-    static platform::threading::WaitError read(void* const data, std::uint64_t& time) noexcept
-    {
-        SProbe& probe = *static_cast<SProbe*>(data);
-        time = probe.now;
-        return { probe.clock_failed ? platform::threading::EWaitError::invalid_argument : platform::threading::EWaitError::none, 0u };
-    }
-    static EReportStep step(platform::native::SReportSession& session) noexcept
-    {
-        SProbe& probe = *static_cast<SProbe*>(session.clock.context);
-        ++probe.calls;
+        auto& probe = *static_cast<SWorkerProbe*>(session.clock.context);
+        ++probe.native_steps;
         ++session.native_calls;
-        if (probe.retry)
+        probe.now += UINT64_C(6000000000);
+        return limitation(session.candidate, probe.now) ? EReportStep::finished : EReportStep::failed;
+    }
+
+    static modules::ESubmission MV_STD_ABI_CALL post_pod(void* const cookie, const modules::SDestination&,
+        const ::threading::CErasedPodMsg& message) noexcept
+    {
+        static_cast<SWorkerProbe*>(cookie)->pods.push_back(message);
+        return modules::ESubmission::accepted;
+    }
+
+    static modules::ESubmission MV_STD_ABI_CALL post_owner(void* const cookie, const modules::SDestination&,
+        ::threading::CErasedOwnerMsg&& message) noexcept
+    {
+        auto& probe = *static_cast<SWorkerProbe*>(cookie);
+        const void* payload = message.owner().payload<SchemaProcessRequest>();
+        if (!payload) payload = message.owner().payload<services::FacilityPublishRequest>();
+        TEST_EXPECT(probe.tests, (payload && !probe.owner.has_owner()));
+        if (probe.refused) TEST_EXPECT(probe.tests, (probe.refused == payload));
+        if (probe.block_owner)
         {
-            return EReportStep::topology_changed;
+            probe.refused = payload;
+            return modules::ESubmission::busy;
         }
-        if (!limitation(session.candidate, probe.now))
+        probe.refused = nullptr;
+        probe.owner = std::move(message);
+        return modules::ESubmission::accepted;
+    }
+
+    static inline const modules::SCommunicationV1 functions{ &post_pod, &post_owner };
+
+    void invoke(const modules::EExecutionEvent event = modules::EExecutionEvent::service_async,
+        const ::threading::CErasedPodMsg* const message = nullptr)
+    {
+        modules::SInvocation invocation;
+        invocation.event = event;
+        invocation.message = message;
+        invocation.time_budget_ns = 100000u;
+        const auto result = descriptor.handle(worker, &invocation, &progress);
+        saw_failure |= result == modules::EExecutionStatus::failed;
+    }
+
+    template<typename T>
+    void reply(const std::int32_t slot, const T& value)
+    {
+        const auto message = ::threading::make_pod_message(slot, value);
+        invoke(modules::EExecutionEvent::message, &message);
+    }
+
+    template<typename T>
+    std::int32_t take(T& value)
+    {
+        for (unsigned turn = 0u; turn < 100u; ++turn)
         {
-            session.failure = { EStage::capture, EReason::allocation_failed };
-            return EReportStep::failed;
+            for (auto it = pods.begin(); it != pods.end(); ++it)
+            {
+                if (!it->copy_payload_to(value)) continue;
+                const auto slot = it->query_async_slot();
+                pods.erase(it);
+                return slot;
+            }
+            invoke();
         }
-        return EReportStep::finished;
+        TEST_EXPECT(tests, false);
+        return -1;
     }
-    void begin(const std::uint64_t identity = 1u) noexcept
+
+    template<typename T>
+    T* await_owner()
     {
-        modules::CHostEligibleBudget budget{ clock };
-        TEST_EXPECT(tests, (budget.start(restrictions.reader(), k_capture_limits.eligible_duration_ns) == modules::EBudgetStatus::running));
-        capture->message(threading::make_pod_message(-1, PlatformReportCaptureRequest{ { context.instance, identity }, budget.anchor() }));
+        for (unsigned turn = 0u; (turn < 100u) && !owner.has_owner(); ++turn) invoke();
+        T* const result = owner.owner().payload<T>();
+        TEST_EXPECT(tests, (result != nullptr));
+        return result;
     }
-    void tick() noexcept
+
+    void restrict_host(const bool active)
     {
-        capture->progress(false, 500000u);
+        modules::SHostRestrictionSnapshot snapshot;
+        snapshot.generation = 1u;
+        snapshot.depth = active ? 1u : 0u;
+        snapshot.active_start_ns = active ? now : 0u;
+        TEST_EXPECT(tests, restriction.publish(snapshot));
+        modules::SHostRestrictionSnapshot observed;
+        TEST_EXPECT(tests, ((execution.restriction.read(observed) == modules::ERestrictionRead::success) &&
+            (observed.depth == snapshot.depth)));
     }
-    void receipt(const std::uint64_t id) noexcept
+
+    void release(const CAssetAcquisitionId expected)
     {
-        capture->message(threading::make_pod_message(-1, PlatformReportCaptureReceipt{ { context.instance, id }, EDisposition::rejected, {} }));
+        AssetReleaseRequest request;
+        const std::int32_t slot = take(request);
+        TEST_EXPECT(tests, (request.acquisition == expected));
+        reply(slot, AssetReleaseResult{ expected, EAssetStatus::success });
+    }
+
+    void dispose(const CAssetId expected)
+    {
+        AssetDisposeRequest request;
+        const std::int32_t slot = take(request);
+        TEST_EXPECT(tests, (request.asset == expected));
+        reply(slot, AssetDisposeResult{ expected, EAssetStatus::success });
+    }
+
+    void withdraw()
+    {
+        services::FacilityWithdrawRequest request;
+        const std::int32_t slot = take(request);
+        TEST_EXPECT(tests, (request.registration.value == 11u));
+        reply(slot, services::FacilityWithdrawResult{ request.request, request.registration, EServiceStatus::success });
+    }
+
+    void finish()
+    {
+        invoke(modules::EExecutionEvent::stop);
+        for (unsigned turn = 0u; (turn < 8u) && !progress.work_complete; ++turn) invoke();
+        TEST_EXPECT(tests, (pods.empty() && !owner.has_owner() && progress.work_complete));
+        TEST_EXPECT(tests, (descriptor.destroy(worker) == modules::EExecutionStatus::success));
     }
 };
-const modules::SCommunicationV1 SProbe::functions{ &SProbe::post_pod, &SProbe::post_owner };
 
-static void transfer(tests::TTestContext& tests)
+enum class EWorkerBoundary
 {
-    SProbe p{ tests };
-    p.begin();
-    p.capture->progress(false, 0u);
-    TEST_EXPECT(tests, (!p.calls && !p.posts));
-    p.busy = true;
-    for (unsigned n = 0u; n < 5u; ++n) p.tick();
-    TEST_EXPECT(tests, ((p.calls == 1u) && (p.posts == 0u) && !p.capture->runnable()));
-    p.busy = false;
-    p.tick();
-    TEST_EXPECT(tests, (p.accepted.has_owner() && p.capture->active() && !p.capture->runnable()));
-    auto* const offered = p.accepted.owner().payload<PlatformReportCaptured>();
-    schema::CBakedDataBlock block;
-    schema::SDataBlockDiagnostic error;
-    TEST_EXPECT(tests, (offered && block.adopt_local(std::move(offered->storage), error)));
-    TEST_EXPECT(tests, (validate_report(block, { { 7u }, 1u }, {}).reason == EReason::none));
-    TEST_EXPECT(tests, (validate_report(block, { { 8u }, 1u }, {}).reason == EReason::invalid_data));
-    p.receipt(2u);
-    TEST_EXPECT(tests, p.capture->active());
-    p.receipt(1u);
-    TEST_EXPECT(tests, !p.capture->active());
-    p.begin();
-    TEST_EXPECT(tests, !p.capture->active());
-}
+    declaration_failure, stop_before_accepted, registration_failure, before_activation,
+    during_authoring, schema_cancel, validation, publication, consumer_cancel
+};
 
-static void receipt_then_request(tests::TTestContext& tests)
+static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary boundary)
 {
-    SProbe p{ tests };
-    p.begin();
-    for (unsigned turn = 0u; (turn < 8u) && !p.accepted.has_owner(); ++turn) p.tick();
-    TEST_EXPECT(tests, (p.accepted.has_owner() && p.capture->active()));
-    p.accepted = {};
-    // One incoming FIFO can contain both before the next pump invocation.
-    p.receipt(1u);
-    p.begin(2u);
-    for (unsigned turn = 0u; (turn < 8u) && !p.accepted.has_owner(); ++turn) p.tick();
-    TEST_EXPECT(tests, (p.accepted.has_owner() && (p.calls == 2u)));
-    const PlatformReportCaptured* const offered = p.accepted.owner().payload<PlatformReportCaptured>();
-    TEST_EXPECT(tests, (offered && (offered->capture.capture_id == 2u)));
-    p.accepted = {};
-    p.receipt(2u);
-    TEST_EXPECT(tests, !p.capture->active());
-}
-
-static void failures(tests::TTestContext& tests)
-{
-    for (unsigned scenario = 0u; scenario < 5u; ++scenario)
+    using namespace services;
+    using Event = modules::EExecutionEvent;
+    SWorkerProbe probe{ tests };
+    probe.block_owner = true;
+    probe.invoke(Event::start);
+    probe.invoke();
+    TEST_EXPECT(tests, (probe.refused && !probe.owner.has_owner() && !probe.progress.ready && !probe.progress.work_pending));
+    probe.block_owner = false;
+    SchemaProcessRequest* request = probe.await_owner<SchemaProcessRequest>();
+    if (!request) return;
+    const std::int32_t slot = probe.owner.query_async_slot();
+    SSchemaRequestId schema_id = request->request_id;
+    TEST_EXPECT(tests, ((request->input_count == 1u) && (request->inputs.slots[0].kind == ESchemaInput::owned_document) &&
+        (request->operation == schema::ESchemaAssembly::existing) && (request->output_kind == schema::ESchemaOutput::schema_document) &&
+        !request->deadline.duration_ns));
+    CLiveDocument declarations = std::move(request->inputs.slots[0].document);
+    probe.owner = {};
+    if (boundary == EWorkerBoundary::declaration_failure)
     {
-        SProbe p{ tests };
-        p.begin();
-        p.tick();
-        EReason expected = EReason::closing;
-        switch (scenario)
-        {
-            case 0u:
-            {
-                p.retry = true;
-                expected = EReason::retry_exhausted;
-                break;
-            }
-            case 1u:
-            {
-                p.now += k_capture_limits.eligible_duration_ns;
-                expected = EReason::deadline_exceeded;
-                break;
-            }
-            case 2u:
-            {
-                --p.now;
-                expected = EReason::clock_failed;
-                break;
-            }
-            case 3u:
-            {
-                p.clock_failed = true;
-                expected = EReason::clock_failed;
-                break;
-            }
-            case 4u:
-            {
-                p.capture->message(threading::make_pod_message(-1, PlatformReportCaptureCancel{ { { 7u }, 1u }, EReason::closing }));
-                break;
-            }
-        }
-        for (unsigned i = 0u; i < 12u; ++i) p.tick();
-        TEST_EXPECT(tests, ((p.failure.reason == expected) && (p.posts == 1u) && !p.capture->runnable()));
-        TEST_EXPECT(tests, (p.calls == (scenario ? 0u : 3u)));
-        p.receipt(1u);
-        TEST_EXPECT(tests, !p.capture->active());
+        SchemaProcessResult failure;
+        failure.request_id = schema_id;
+        failure.status = ESchemaProcessStatus::allocation_failed;
+        probe.reply(slot, failure);
+        probe.finish();
+        TEST_EXPECT(tests, (probe.saw_failure && !probe.native_steps));
+        return;
     }
+    if (boundary == EWorkerBoundary::stop_before_accepted)
+    {
+        probe.invoke(Event::stop);
+        probe.invoke();
+        TEST_EXPECT(tests, (probe.pods.empty() && !probe.progress.work_pending && !probe.progress.work_complete));
+    }
+    probe.reply(slot, SchemaProcessAccepted{ schema_id });
+    if (boundary == EWorkerBoundary::stop_before_accepted)
+    {
+        SchemaProcessCancel cancel;
+        TEST_EXPECT(tests, ((probe.take(cancel) == slot) && (cancel.request_id.value == schema_id.value)));
+    }
+    const CAssetId declaration{ 51u }, baked{ 52u };
+    const CAssetAcquisitionId declaration_view{ 61u }, baked_view{ 62u };
+    SSchemaOutputV1 output;
+    output.kind = schema::ESchemaOutput::schema_document;
+    const std::uint8_t opaque = 0;
+    output.bytes = CByteConstView{ &opaque, 1u, 1u };
+    probe.reply(slot, SchemaProcessResult{ schema_id, output.kind, { declaration, declaration_view, &output } });
+    probe.release(declaration_view);
+    if (boundary == EWorkerBoundary::stop_before_accepted)
+    {
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (!probe.saw_failure && !probe.native_steps));
+        return;
+    }
+    FacilityRegisterRequest registration;
+    const std::int32_t registration_slot = probe.take(registration);
+    TEST_EXPECT(tests, (!probe.progress.ready && !probe.native_steps && (registration.kind == schema::ESchemaOutput::runtime_data_block)));
+    if (boundary == EWorkerBoundary::registration_failure)
+    {
+        probe.reply(registration_slot, FacilityRegisterResult{ registration.request, {}, EServiceStatus::invalid_request });
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (probe.saw_failure && !probe.native_steps));
+        return;
+    }
+    const SFacilityRegistration installed{ 11u };
+    probe.reply(registration_slot, FacilityRegisterResult{ registration.request, installed, EServiceStatus::success });
+    TEST_EXPECT(tests, (probe.progress.ready && !probe.progress.work_pending && !probe.native_steps));
+    if (boundary == EWorkerBoundary::before_activation)
+    {
+        probe.invoke(Event::stop);
+        probe.withdraw();
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (!probe.saw_failure && !probe.native_steps));
+        return;
+    }
+    probe.reply(0, FacilityActivated{ installed });
+    auto admission = [&](const std::uint64_t completed, const std::uint64_t revision)
+    {
+        FacilityStatusRequest update;
+        const std::int32_t status_slot = probe.take(update);
+        SProviderStatus status;
+        TEST_EXPECT(tests, (decode_status(update.status, status) && status.in_progress &&
+            (status.completed_capture == completed) && (update.expected_revision == revision)));
+        probe.reply(status_slot, FacilityStatusResult{ update.request, installed, revision, EServiceStatus::success });
+    };
+    admission(0u, 0u);
+    if (boundary == EWorkerBoundary::during_authoring)
+    {
+        for (unsigned turn = 0u; (turn < 8u) && !probe.native_steps; ++turn) probe.invoke();
+        probe.invoke(); // Set up the authored document after the final native observation.
+        TEST_EXPECT(tests, (probe.native_steps == 1u));
+        probe.invoke(Event::stop);
+        probe.withdraw();
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, !probe.saw_failure);
+        return;
+    }
+    CBakedDocumentBlock bytes;
+    auto compose = [&]() -> bool
+    {
+        request = probe.await_owner<SchemaProcessRequest>();
+        if (!request) return false;
+        schema_id = request->request_id;
+        TEST_EXPECT(tests, ((request->operation == schema::ESchemaAssembly::compose_roles) && (request->input_count == 2u) &&
+            (request->output_kind == schema::ESchemaOutput::runtime_data_block) && (request->types_source == 0) &&
+            (request->data_source == 1) && (request->instances_source == 1) && !request->deadline.duration_ns &&
+            (request->inputs.slots[0].asset == declaration) && (request->inputs.slots[0].kind == ESchemaInput::retained_document) &&
+            (request->inputs.slots[1].kind == ESchemaInput::owned_document)));
+        const schema::SSchemaAssemblyPlan plan{ request->operation, request->output_kind, 2u, { 0, 1, 1 } };
+        const schema::SSchemaProcessSource inputs[3]{ { &declarations }, { &request->inputs.slots[1].document } };
+        schema::SSchemaProcessingDiagnostic error;
+        bytes = {};
+        const bool processed = schema::process_schema(plan, inputs, request->limits, bytes, error);
+        TEST_EXPECT(tests, processed);
+        probe.owner = {};
+        output.kind = schema::ESchemaOutput::runtime_data_block;
+        output.bytes = bytes.buffer_bytes().const_view();
+        return processed;
+    };
+    if (!compose()) return;
+    if (boundary == EWorkerBoundary::schema_cancel)
+    {
+        probe.invoke(Event::stop);
+        probe.withdraw();
+        probe.invoke();
+        TEST_EXPECT(tests, (probe.pods.empty() && !probe.progress.work_pending));
+    }
+    probe.reply(slot, SchemaProcessAccepted{ schema_id });
+    if (boundary == EWorkerBoundary::schema_cancel)
+    {
+        SchemaProcessCancel cancel;
+        TEST_EXPECT(tests, ((probe.take(cancel) == slot) && (cancel.request_id.value == schema_id.value)));
+    }
+    probe.reply(slot, SchemaProcessResult{ schema_id, output.kind, { baked, baked_view, &output } });
+    if (boundary == EWorkerBoundary::validation)
+    {
+        probe.invoke(); // Bind the acquired buffer, retaining views across this turn.
+        TEST_EXPECT(tests, (probe.progress.work_pending && !probe.owner.has_owner() && probe.pods.empty()));
+        probe.invoke(Event::stop);
+        probe.withdraw();
+    }
+    if ((boundary == EWorkerBoundary::schema_cancel) || (boundary == EWorkerBoundary::validation))
+    {
+        probe.release(baked_view);
+        probe.dispose(baked);
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (!probe.saw_failure && (probe.native_steps == 1u)));
+        return;
+    }
+    auto publish = [&](const std::uint64_t operation, const std::uint64_t revision, const EFacilityCompletion outcome)
+    {
+        probe.block_owner = true;
+        for (unsigned turn = 0u; (turn < 100u) && !probe.refused; ++turn) probe.invoke();
+        TEST_EXPECT(tests, (probe.refused && !probe.progress.work_pending && probe.pods.empty()));
+        probe.block_owner = false;
+        const auto* const publication = probe.await_owner<FacilityPublishRequest>();
+        if (!publication) return;
+        const std::int32_t publication_slot = probe.owner.query_async_slot();
+        SProviderStatus status;
+        TEST_EXPECT(tests, (decode_status(publication->status, status) && !status.in_progress &&
+            (status.completed_capture == revision) && (status.last_update == ELastUpdate::succeeded) &&
+            (publication->source == baked_view) && (publication->operation == operation) &&
+            (publication->expected_revision == (revision - 1u)) && !publication->deadline.duration_ns));
+        const auto id = publication->request;
+        probe.owner = {};
+        if (boundary == EWorkerBoundary::publication)
+        {
+            probe.invoke(Event::stop);
+            probe.withdraw();
+            TEST_EXPECT(tests, (!probe.progress.work_complete && probe.pods.empty()));
+        }
+        probe.reply(publication_slot, FacilityPublishResult{ id, installed, revision, EServiceStatus::success, outcome });
+        probe.release(baked_view);
+        probe.dispose(baked);
+    };
+    publish(0u, 1u, EFacilityCompletion::none);
+    if (boundary == EWorkerBoundary::consumer_cancel)
+    {
+        SDispatchedCommand command;
+        command.contract = k_report_contract;
+        command.command = refresh({ 5u }, { 72u });
+        probe.reply(0, ServiceCommand{ 70u, &command });
+        probe.reply(0, ServiceRequestCancelled{ command.command.route, command.command.request });
+        CompleteServiceRequest terminal;
+        const std::int32_t completed_slot = probe.take(terminal);
+        TEST_EXPECT(tests, ((terminal.reply.status == EServiceStatus::cancelled) && (probe.native_steps == 1u)));
+        ProviderOperationResult retired;
+        retired.status = EServiceStatus::success;
+        probe.reply(completed_slot, retired);
+        probe.invoke();
+        TEST_EXPECT(tests, (!probe.progress.work_pending && probe.pods.empty()));
+        command.command.request = { 73u };
+        probe.reply(0, ServiceCommand{ 71u, &command });
+        admission(1u, 1u);
+        probe.restrict_host(true);
+        probe.reply(0, ServiceRequestCancelled{ command.command.route, command.command.request });
+        if (!compose()) return;
+        probe.restrict_host(false);
+        probe.reply(slot, SchemaProcessAccepted{ schema_id });
+        probe.reply(slot, SchemaProcessResult{ schema_id, output.kind, { baked, baked_view, &output } });
+        publish(71u, 2u, EFacilityCompletion::abandoned);
+        TEST_EXPECT(tests, (probe.native_steps == 2u));
+        command.command.request = { 74u };
+        probe.reply(0, ServiceCommand{ 72u, &command });
+        admission(2u, 2u);
+        if (!compose()) return;
+        SchemaProcessResult allocation;
+        allocation.request_id = schema_id;
+        allocation.status = ESchemaProcessStatus::allocation_failed;
+        probe.reply(slot, allocation);
+        FacilityStatusRequest failed;
+        const std::int32_t status_slot = probe.take(failed);
+        SProviderStatus status;
+        TEST_EXPECT(tests, (decode_status(failed.status, status) && !status.in_progress && (failed.expected_revision == 2u) &&
+            (status.completed_capture == 3u) && (status.last_update == ELastUpdate::failed) &&
+            (status.failure.stage == EStage::schema) && (status.failure.reason == EReason::allocation_failed)));
+        probe.reply(status_slot, FacilityStatusResult{ failed.request, installed, 2u, EServiceStatus::success });
+        const std::int32_t failure_slot = probe.take(terminal);
+        TEST_EXPECT(tests, ((terminal.reply.status == EServiceStatus::native_failure) && (terminal.reply.request.value == 74u)));
+        probe.reply(failure_slot, retired);
+        probe.invoke(Event::stop);
+        probe.withdraw();
+    }
+    probe.dispose(declaration);
+    probe.finish();
+    TEST_EXPECT(tests, !probe.saw_failure);
 }
 
-static void restricted_deadline(tests::TTestContext& tests)
+static void status_bytes(tests::TTestContext& tests)
 {
-    SProbe p{ tests };
-    p.begin();
-    modules::SHostRestrictionSnapshot state;
-    state.generation = 1u;
-    state.depth = 1u;
-    state.active_start_ns = p.now;
-    TEST_EXPECT(tests, p.restrictions.publish(state));
-    p.now += k_capture_limits.eligible_duration_ns + 1u;
-    p.tick();
-    TEST_EXPECT(tests, (!p.posts && !p.calls && p.capture->active()));
-    state.depth = 0u;
-    state.completed_ns = p.now - state.active_start_ns;
-    state.active_start_ns = 0u;
-    TEST_EXPECT(tests, p.restrictions.publish(state));
-    p.tick();
-    p.tick();
-    p.tick();
-    p.busy = true;
-    p.tick();
-    TEST_EXPECT(tests, ((p.calls == 1u) && (p.posts == 0u) && !p.accepted.has_owner()));
-    p.now += k_capture_limits.eligible_duration_ns;
-    p.busy = false;
-    p.tick();
-    TEST_EXPECT(tests, p.capture->runnable());
-    p.tick();
-    TEST_EXPECT(tests, ((p.failure.reason == EReason::deadline_exceeded) && !p.accepted.has_owner()));
-    p.receipt(1u);
+    SProviderStatus input{ UINT64_C(0x8877665544332211),
+        { EStage::capture, EReason::native_failure, EErrorDomain::hresult, 0x887a0001u }, ELastUpdate::failed, true };
+    auto wire = encode_status(input);
+    const std::uint8_t expected[]{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        1, 0, 0x7a, 0x88, 2, 1, 1, 2, 1, 0, 0, 0 };
+    TEST_EXPECT(tests, ((wire.count == 20u) && (std::memcmp(wire.bytes, expected, sizeof(expected)) == 0)));
+    SProviderStatus observed;
+    TEST_EXPECT(tests, decode_status(wire, observed));
+    TEST_EXPECT(tests, ((observed.completed_capture == input.completed_capture) && observed.in_progress &&
+        (observed.failure.native_error == input.failure.native_error)));
+    for (unsigned i = 16u; i < 20u; ++i)
+    {
+        auto invalid = wire;
+        invalid.bytes[i] = 2u;
+        TEST_EXPECT(tests, !decode_status(invalid, observed));
+    }
+    wire.count = 19u;
+    TEST_EXPECT(tests, !decode_status(wire, observed));
+    TEST_EXPECT(tests, decode_status(encode_status({}), observed));
+    TEST_EXPECT(tests, (!observed.completed_capture && (observed.last_update == ELastUpdate::none)));
+}
+
+static void shared_mode_values(tests::TTestContext& tests)
+{
+    platform::runtime::SReportCandidate candidate;
+    for (unsigned i = 0u; i < 4u; ++i)
+    {
+        PlatformModeCatalogue row{};
+        row.scope = (i == 3u) ? PlatformModeScope::source : PlatformModeScope::native_output;
+        row.modes = { 1, static_cast<std::int32_t>(candidate.modes.size()), 3u };
+        TEST_EXPECT(tests, candidate.catalogues.push_back(row));
+        for (const unsigned width : { 80u, (i == 2u) ? 60u : 40u, 80u })
+        {
+            PlatformDisplayModeValue mode{};
+            mode.known_fields = PlatformModeFields::extent;
+            mode.extent = { width, 30u };
+            TEST_EXPECT(tests, candidate.modes.push_back(mode));
+        }
+    }
+    TPodVector<PlatformDisplayModeValue> values;
+    for (unsigned i = 0u; i < 4u; ++i)
+    {
+        TEST_EXPECT(tests, candidate.compact_list(i, values));
+        TEST_EXPECT(tests, (candidate.catalogues[i].modes.count == 2u));
+    }
+    TEST_EXPECT(tests, ((values.size() == 6u) && (candidate.catalogues[1].modes.first == 0) &&
+        (candidate.catalogues[2].modes.first == 2) && (candidate.catalogues[3].modes.first == 4)));
 }
 
 static void malformed(tests::TTestContext& tests)
@@ -289,7 +531,7 @@ static void malformed(tests::TTestContext& tests)
         h.capture_id = identity.capture_id;
         h.capture_begin_ns = 10u;
         h.capture_attempts = h.native_calls = 1u;
-        h.limits = k_capture_limits;
+        h.native_limits = k_native_limits;
         h.schema_limits = schema_limits({});
         switch (which)
         {
@@ -299,7 +541,7 @@ static void malformed(tests::TTestContext& tests)
             }
             case 1u:
             {
-                --h.limits.modes_per_scope;
+                --h.native_limits.modes_per_scope;
                 break;
             }
             case 2u:
@@ -344,11 +586,26 @@ static void malformed(tests::TTestContext& tests)
             }
         }
         CBakedDocumentBlock complete;
-        schema::SSchemaDiagnostic bake;
         schema::CBakedDataBlock block;
         schema::SDataBlockDiagnostic storage;
-        TEST_EXPECT(tests, (candidate.bake(complete, {}, bake) && block.adopt_local(std::move(complete), storage)));
+        TEST_EXPECT(tests, (tests::compose_report(candidate, complete) && block.adopt_local(std::move(complete), storage)));
         TEST_EXPECT(tests, (validate_report(block, identity, {}).reason == (which ? EReason::invalid_data : EReason::none)));
+        if (!which)
+        {
+            TEST_EXPECT(tests, (validate_report(block, { identity.platform_instance, (identity.capture_id + 1u) }, {}).reason == EReason::invalid_data));
+            TEST_EXPECT(tests, (validate_report(block, { { identity.platform_instance.value + 1u }, identity.capture_id }, {}).reason == EReason::invalid_data));
+            const CByteConstView canonical = schema_source();
+            std::string obsolete(reinterpret_cast<const char*>(canonical.data()), canonical.size());
+            const auto field = obsolete.find("\"native_limits\"");
+            TEST_EXPECT(tests, (field != std::string::npos));
+            if (field == std::string::npos) return;
+            obsolete.replace(field, sizeof("\"native_limits\"") - 1u, "\"limits\"");
+            const CByteConstView old_source{ reinterpret_cast<const std::uint8_t*>(obsolete.data()), obsolete.size(), 1u };
+            const bool encoded = tests::compose_report(candidate, complete, old_source);
+            block.clear();
+            TEST_EXPECT(tests, (encoded && block.adopt_local(std::move(complete), storage)));
+            TEST_EXPECT(tests, (validate_report(block, identity, {}).reason == EReason::invalid_data));
+        }
     }
 }
 
@@ -372,7 +629,7 @@ static void fact_provenance(tests::TTestContext& tests)
     h.discovery = PlatformDiscovery::captured;
     h.coverage = PlatformCoverage::limited;
     h.capture_attempts = 1u;
-    h.limits = k_capture_limits;
+    h.native_limits = k_native_limits;
     h.schema_limits = schema_limits({});
     const auto query = [&](const Q kind, const A api, const S subject, const std::uint32_t subject_id)
     {
@@ -442,10 +699,9 @@ static void fact_provenance(tests::TTestContext& tests)
     const auto expect = [&](const EReason reason)
     {
         CBakedDocumentBlock complete;
-        schema::SSchemaDiagnostic bake;
         schema::CBakedDataBlock block;
         schema::SDataBlockDiagnostic storage;
-        TEST_EXPECT(tests, (candidate.bake(complete, {}, bake) && block.adopt_local(std::move(complete), storage)));
+        TEST_EXPECT(tests, (tests::compose_report(candidate, complete) && block.adopt_local(std::move(complete), storage)));
         const SFailure result = validate_report(block, capture, {});
         TEST_EXPECT(tests, (result.reason == reason));
         TEST_EXPECT(tests, (result.stage == ((reason == EReason::none) ? EStage::none : EStage::validation)));
@@ -512,10 +768,14 @@ void run_platform_report_windows_tests(tests::TTestContext& tests);
 
 void run_platform_report_tests(tests::TTestContext& tests)
 {
-    transfer(tests);
-    receipt_then_request(tests);
-    failures(tests);
-    restricted_deadline(tests);
+    for (const auto boundary : { EWorkerBoundary::declaration_failure, EWorkerBoundary::stop_before_accepted,
+        EWorkerBoundary::registration_failure, EWorkerBoundary::before_activation, EWorkerBoundary::during_authoring,
+        EWorkerBoundary::schema_cancel, EWorkerBoundary::validation, EWorkerBoundary::publication, EWorkerBoundary::consumer_cancel })
+    {
+        worker_boundary(tests, boundary);
+    }
+    status_bytes(tests);
+    shared_mode_values(tests);
     malformed(tests);
     fact_provenance(tests);
 #if MV_PLATFORM_WINDOWS

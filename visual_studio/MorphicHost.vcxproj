@@ -264,7 +264,6 @@
     <ClCompile Include="..\host\assets\asset_schema.cpp" />
     <ClCompile Include="..\host\assets\asset_facility.cpp" />
     <ClCompile Include="..\host\assets\asset_schema_process.cpp" />
-    <ClCompile Include="..\host\assets\asset_platform_report.cpp" />
     <ClCompile Include="..\host\module\module_service.cpp" />
     <ClCompile Include="..\host\system\host_context.cpp" />
     <ClCompile Include="..\host\runtime\workers\host_worker_thread.cpp" />

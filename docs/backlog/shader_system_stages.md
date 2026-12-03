@@ -279,7 +279,15 @@ found no blocking/actionable findings in the manifest-matched implementation. Th
 requested whole-implementation assessment produced three simplifications, now
 implemented and independently cleared in the
 [delta re-review](../modules/platform_report_review.md#scope-a-simplification-delta-re-review-2-december-2026).
-Scope A is ready for closeout; commit permission and Scope B remain separate.
+Scope A subsequently passed readability/final documentation re-review and is
+accepted, committed and pushed in `d46d496b`. On 2 December the user authorised
+scope 2, the agreed increment B. Resume "Platform report implementer",
+`01a1ee5c-4046-7da3-bf87-14bc68702fdd`, using Astra at Extra-High with the
+superseding current Platform handoff. This design chat remains its review
+coordinator. Scope B subsequently passed independent implementation review with no
+blocking or actionable findings; its 48-path source manifest matches the checkout.
+It is cleared for commit from review, subject to separate user permission. No
+commit/push is authorised by the review. Rendering remains deferred to a later chat.
 
 Consumer reads/refresh completion are now agreed: Host-only status/current reads,
 acquired immutable snapshot descriptors and an optional routed-operation binding

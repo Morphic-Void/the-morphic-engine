@@ -21,7 +21,6 @@
 #include "framework/assets/asset_messages.hpp"
 #include "runtime/host_payloads.hpp"
 #include "runtime/execution/client_record.hpp"
-#include "framework/platform/report_validation.hpp"
 
 namespace host
 {
@@ -113,17 +112,8 @@ public:
     void retry_schema_output(SClientRecord& client) noexcept;
     [[nodiscard]] bool process_output_ready(const SClientRecord& client) const noexcept;
     void retry_process_output(SClientRecord& client) noexcept;
-    [[nodiscard]] bool report_output_ready(const SClientRecord& client) const noexcept;
-    void retry_report_output(SClientRecord& client) noexcept;
     [[nodiscard]] bool bundle_output_ready(const SClientRecord& client) const noexcept;
     void retry_bundle_output(SClientRecord& client) noexcept;
-
-    void install_report_provider(SClientRecord& client) noexcept;
-    void close_report_provider(SClientRecord& client) noexcept;
-    void progress_reports(const bool admission_closed) noexcept;
-    void request_report(SClientRecord& client, const std::int32_t slot, const bool update, const bool closed) noexcept;
-    void report_candidate(SClientRecord& client, threading::CErasedOwnerMsg& message) noexcept;
-    void report_failed(SClientRecord& client, const platform::reports::PlatformReportCaptureFailed& outcome) noexcept;
 
     void request(threading::CErasedOwnerMsg& message, SClientRecord& client) noexcept;
     void request_disposal(const AssetDisposeRequest& request, const std::int32_t slot, SClientRecord& client) noexcept;
@@ -318,49 +308,6 @@ private:
         std::uint64_t reply_ordinal{};
     };
     SSnapshot m_snapshots[256];
-
-    struct SReportBacking
-    {
-        SAssetBackingState references;
-        schema::CBakedDataBlock block;
-    };
-    struct SReportDelivery
-    {
-        SClientRecord* client{};
-        std::int32_t slot{ -1 }, acquisition_slot{ -1 };
-        platform::reports::PlatformReportResult result;
-        bool ready{};
-    };
-    struct SReportCapture
-    {
-        platform::reports::SCaptureIdentity identity;
-        modules::CHostEligibleBudget budget{};
-        std::uint64_t copy_ns{}, adoption_ns{}, validation_ns{}, peak_bytes{};
-        std::int32_t delivery{ -1 }, backing{ -1 };
-        platform::reports::SFailure failure;
-        CErasedOwner candidate;
-        bool outcome{}, settled{}, cancel_sent{};
-        platform::reports::PlatformReportCaptureReceipt receipt;
-        bool receipt_settled{ false }, receipt_published{ false };
-        bool request_settled{ false }, request_sent{ false };
-    };
-    [[nodiscard]] platform::reports::PlatformReportResult report_state() const noexcept;
-    [[nodiscard]] bool report_matches(const SClientRecord& client, const platform::reports::SCaptureIdentity identity) const noexcept;
-    [[nodiscard]] platform::reports::SFailure start_report(const std::int32_t delivery) noexcept;
-    [[nodiscard]] bool grant_report(SReportDelivery& delivery, SReportBacking& backing) noexcept;
-    void settle_report() noexcept;
-    void retire_capture() noexcept;
-    void deliver_report(const std::int32_t slot) noexcept;
-    [[nodiscard]] bool capture_output_ready(const SClientRecord& client) const noexcept;
-    SClientRecord* m_report_provider{};
-    std::uint64_t m_next_capture{ 1u };
-    std::int32_t m_current_report{ -1 };
-    bool m_initial_report{}, m_report_closing{};
-    platform::reports::ELastUpdate m_report_last{};
-    platform::reports::SFailure m_report_failure;
-    SReportCapture m_capture;
-    TUnorderedCollection<SReportDelivery> m_report_deliveries;
-    TUnorderedCollection<SReportBacking> m_report_backings;
 
     [[nodiscard]] SBundleControl* find_bundle(const SAssetBackingState* const state) noexcept;
     [[nodiscard]] AssetResult retain_bundle_view(SBundleControl& bundle, const EAssetBackingRole role,

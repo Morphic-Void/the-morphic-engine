@@ -51,8 +51,6 @@ struct SState
     bool controllers_started{}, report_case{}, report_hold{}, report_departure{};
     std::uint64_t delay_end{};
     std::uint32_t report_ordinal{}, report_steps{};
-    ::threading::CErasedPodMsg stale_report, read_report, release_report;
-    bool stale_pending{}, read_pending{}, release_pending{}, read_waiting{}, release_waiting{};
     std::uint64_t next_device{ 1u }, next_origin{}, pump_start{};
     platform::system::CPerfCountConversion conversion;
     SDevice devices[4];
@@ -81,6 +79,12 @@ static native::EReportStep report_step(native::SReportSession& session) noexcept
     SState& state = *state_owner();
     runtime::SReportCandidate& candidate = session.candidate;
     PlatformReportHeader& header = candidate.header;
+    if (state.report_ordinal != header.capture_id)
+    {
+        state.report_ordinal = static_cast<std::uint32_t>(header.capture_id);
+        state.report_steps = 0u;
+        state.delay_end = 0u;
+    }
     if (state.report_hold) return native::EReportStep::more;
     if (state.report_departure && (state.report_ordinal == 2u))
     {
@@ -112,7 +116,7 @@ static native::EReportStep report_step(native::SReportSession& session) noexcept
     header.coverage = denied ? PlatformCoverage::limited : PlatformCoverage::complete;
     header.inventory_query_id = 1u;
     header.consistency_query_id = 2u;
-    if (state.report_ordinal == 3u) --header.limits.query_passes;
+    if (state.report_ordinal == 3u) --header.native_limits.query_passes;
     const schema::SSpanReference absent{ -1, 0, 0u };
     if (denied)
     {
@@ -204,8 +208,7 @@ bool retired() noexcept
 {
     if (!state_owner()) return true;
     const SState& state = *state_owner();
-    return !state.borrow.value && !state.stale_pending && !state.read_pending && !state.release_pending &&
-        !state.read_waiting && !state.release_waiting;
+    return !state.borrow.value;
 }
 
 bool command(runtime::CPlatformRuntime& runtime, const services::SDispatchedCommand& dispatched) noexcept
@@ -285,68 +288,6 @@ void message(const ::threading::CErasedPodMsg& message) noexcept
 {
     if (!state_owner()) return;
     SState& state = *state_owner();
-    if (state.report_case)
-    {
-        reports::PlatformReportCaptureRequest request;
-        reports::PlatformReportCaptureReceipt receipt;
-        reports::PlatformReportResult current;
-        AssetReleaseResult released;
-        if (message.copy_payload_to(request))
-        {
-            ++state.report_ordinal;
-            state.report_steps = 0u;
-            if (state.report_ordinal > 1u)
-            {
-                const reports::PlatformReportCaptureFailed stale{
-                    { request.capture.platform_instance, (request.capture.capture_id - 1u) }, { reports::EStage::capture, reports::EReason::clock_failed } };
-                if (state.stale_pending)
-                {
-                    state.runtime->native_failure(UINT32_MAX);
-                    return;
-                }
-                state.stale_report = ::threading::make_pod_message(-1, stale);
-                state.stale_pending = true;
-            }
-        }
-        else if (message.copy_payload_to(receipt) && state.report_hold && (receipt.disposition == reports::EDisposition::interrupted))
-        {
-            MV_LOG(info, "Platform consumed the pending-capture interruption receipt");
-        }
-        else if (message.copy_payload_to(receipt) && state.report_departure && (state.report_ordinal == 2u) &&
-            (receipt.disposition == reports::EDisposition::published))
-        {
-            MV_LOG(info, "Host published maintenance capture across requester departure");
-        }
-        else if (message.copy_payload_to(receipt) && (state.report_ordinal == 1u) &&
-            (receipt.disposition == reports::EDisposition::published))
-        {
-            state.read_report = ::threading::make_pod_message(710, reports::PlatformReportRequest{});
-            state.read_pending = true;
-        }
-        else if (message.copy_payload_to(current) && (message.query_async_slot() == 710))
-        {
-            state.read_waiting = false;
-            if ((current.status != reports::EStatus::success) || !current.acquisition || !current.bytes.size())
-            {
-                MV_LOG(error, "Platform report fixture failed to acquire current");
-                state.runtime->native_failure(UINT32_MAX);
-            }
-            if (current.acquisition)
-            {
-                state.release_report = ::threading::make_pod_message(711, AssetReleaseRequest{ current.acquisition });
-                state.release_pending = true;
-            }
-        }
-        else if (message.copy_payload_to(released) && (message.query_async_slot() == 711))
-        {
-            state.release_waiting = false;
-            if (released.status == EAssetStatus::success)
-            {
-                MV_LOG(info, "Platform independently acquired and released the Host report");
-            }
-            else state.runtime->native_failure(UINT32_MAX);
-        }
-    }
     services::ServiceBorrowControl control;
     services::ServiceRequestCancelled cancellation;
     if (message.copy_payload_to(cancellation) && (state.secondary_cleanup_completion >= 0) &&
@@ -373,30 +314,6 @@ void progress(runtime::CPlatformRuntime& runtime, const bool stopping) noexcept
 {
     if (!state_owner()) return;
     SState& state = *state_owner();
-    if (stopping)
-    {
-        state.stale_pending = false;
-        state.read_pending = false;
-    }
-    //  These three named operations retain refusal locally. Acceptance, including
-    //  a failed wake after publication, transfers each exactly once.
-    const auto publish = [&](::threading::CErasedPodMsg& pending, bool& live, bool* const waiting) noexcept
-    {
-        if (!live) return;
-        const modules::ESubmission status = state.communication.submit({}, pending);
-        if (modules::accepted(status))
-        {
-            live = false;
-            if (waiting) *waiting = true;
-        }
-        else if (status != modules::ESubmission::busy)
-        {
-            runtime.native_failure(UINT32_MAX);
-        }
-    };
-    publish(state.stale_report, state.stale_pending, nullptr);
-    publish(state.read_report, state.read_pending, &state.read_waiting);
-    publish(state.release_report, state.release_pending, &state.release_waiting);
     if (stopping) state.shared.closing.store(true);
     if (state.shared.closing.load() && (state.secondary_cleanup_completion >= 0))
     {
