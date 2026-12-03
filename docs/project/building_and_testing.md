@@ -117,7 +117,7 @@ fault sensitivity and the distinction from full Host registry/DLL replacement.
 
 ## Schema service failure and completion tests
 
-The harness runs twenty-three schema cases and seven registered-facility cases.
+The harness runs thirty-three schema cases and seven registered-facility cases.
 
 ```powershell
 python tests/schema_completion/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/schema-completion
@@ -132,11 +132,15 @@ The retained-input selectors are `retained-document`, `retained-runtime`,
 `retained-compose`, `retained-acceptance-full`, `retained-full-output`,
 `retained-cancel-before`, `retained-cancel-after`, `retained-lost-before`,
 `retained-lost-after` and `retained-rejection`.
+The lifetime selectors are `lifetime-multiple-{document,runtime}-{original-first,extra-first}`,
+`lifetime-authentication-{document,runtime}`, `lifetime-abandon-{original,extra}`
+and `lifetime-isolation-{document,runtime}` (ten concrete cases).
 The facility selectors are `facility-pressure`, `facility-cancel-{early,admitted,committed}`
 and `facility-exit-{early,admitted,committed}`. The real-module `facility` pump case
 covers worker activation, both dispatch modes, cancellation, source disposal and unload.
 Each process in the schema harness has a 20-second watchdog and log/JSON results.
-The CTest harness limit is 620 seconds for its thirty bounded subprocesses.
+The CTest harness limit is 820 seconds for its forty bounded subprocesses.
+Log tags use `sc-<case>` to stay within the 48-character limit.
 The existing `--schema-process` shared-budget selector is unchanged. See the
 [coverage record](runtime_test_coverage.md#schema-service) for native worker gates,
 fault sensitivity, the worker queue probe, controlled successor isolation and

@@ -24,7 +24,11 @@ def main():
              'facility-pressure', 'facility-cancel-early', 'facility-cancel-admitted', 'facility-cancel-committed',
              'facility-exit-early', 'facility-exit-admitted', 'facility-exit-committed',
              'retained-document', 'retained-runtime', 'retained-compose', 'retained-acceptance-full', 'retained-full-output',
-             'retained-cancel-before', 'retained-cancel-after', 'retained-lost-before', 'retained-lost-after', 'retained-rejection']
+             'retained-cancel-before', 'retained-cancel-after', 'retained-lost-before', 'retained-lost-after', 'retained-rejection',
+             'lifetime-multiple-document-original-first', 'lifetime-multiple-document-extra-first',
+             'lifetime-multiple-runtime-original-first', 'lifetime-multiple-runtime-extra-first',
+             'lifetime-authentication-document', 'lifetime-authentication-runtime',
+             'lifetime-abandon-original', 'lifetime-abandon-extra', 'lifetime-isolation-document', 'lifetime-isolation-runtime']
     results = []
     for case in cases:
         started = time.monotonic()
@@ -34,7 +38,7 @@ def main():
             try:
                 result = subprocess.run(
                     [str(binary), f"--schema-completion={case}",
-                     f"--log-tag=schema-completion-{case}", f"--output-directory={output / case}"],
+                     f"--log-tag=sc-{case}", f"--output-directory={output / case}"],
                     cwd=Path(__file__).resolve().parents[2],
                     stdout=console, stderr=subprocess.STDOUT, timeout=20)
                 exit_code = result.returncode

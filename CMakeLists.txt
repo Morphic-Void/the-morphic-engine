@@ -208,7 +208,7 @@ set_tests_properties(MorphicConnectionRequests PROPERTIES TIMEOUT 330)
 add_test(NAME MorphicSchemaCompletion COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/schema_completion/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/schema-completion")
-set_tests_properties(MorphicSchemaCompletion PROPERTIES TIMEOUT 620)
+set_tests_properties(MorphicSchemaCompletion PROPERTIES TIMEOUT 820)
 add_test(NAME MorphicSchemaPrepare COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/schema_prepare/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/schema-prepare")

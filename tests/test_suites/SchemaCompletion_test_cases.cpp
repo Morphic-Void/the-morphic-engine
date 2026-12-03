@@ -405,9 +405,14 @@ struct SFixture
         require(ctx, ((descriptor.size == sizeof(descriptor)) && (descriptor.version == 1u) &&
             !descriptor.reserved && (descriptor.kind == kind) && descriptor.bytes.is_ready() &&
             allocations.live(descriptor.bytes.data())), "acquired output backing remains live before reading");
+        validate_bytes(descriptor.bytes, kind, result.success.asset);
+    }
+    void validate_bytes(const CByteConstView acquired, const Output kind, const CAssetId asset)
+    {
+        require(ctx, (acquired.is_ready() && allocations.live(acquired.data())), "acquired bytes live before reading");
         if (kind == Output::schema_document)
         {
-            const CBakedDocument document{ descriptor.bytes.data(), descriptor.bytes.size() };
+            const CBakedDocument document{ acquired.data(), acquired.size() };
             require(ctx, document.is_ready(), "schema document output is readable");
             CBakedValueIndex value = document.root();
             for (const char* const name : { "instances", "u32", "answer", "declaration" })
@@ -425,7 +430,7 @@ struct SFixture
             schema::SDataOperationDiagnostic diagnostic;
             schema::CDataValueView value;
             CByteConstView bytes;
-            require(ctx, (block.attach_asset(result.success.asset, descriptor.bytes, error) && view.bind(block, {}, diagnostic) &&
+            require(ctx, (block.attach_asset(asset, acquired, error) && view.bind(block, {}, diagnostic) &&
                 view.value(view.find_instance(CStringView{ "u32" }, CStringView{ "answer" }), 0u, value) &&
                 view.bytes(value, bytes) && (bytes.size() == sizeof(std::uint32_t))), "runtime output provides typed value");
             std::uint32_t number{};
@@ -763,8 +768,231 @@ void run_retained_case(SFixture& f, const char* const name)
     }
 }
 
+// Model public Host endpoint state, not the full Host's production of that state.
+// Disposal belongs to a separate live endpoint even when the reader has stopped.
+struct SOutputLifetime
+{
+    SFixture& f;
+    tests::SCommonEndpointFixture disposal{ module_ids::executive, 21u, 32u };
+    tests::SCommonEndpointFixture peer{ module_ids::executive, 22u, 32u };
+    const Output kind;
+    const SchemaProcessResult result;
+    const CAssetId asset;
+    const CByteConstView bytes;
+    const unsigned initial_reclaimed;
+    std::int32_t correlation{ 300 };
+
+    SOutputLifetime(SFixture& fixture, const Output output)
+        : f{ fixture }, kind{ output }, result{ success(f, kind) }, asset{ result.success.asset },
+          bytes{ result.success.descriptor->bytes }, initial_reclaimed{ f.state.reclaimed.load(std::memory_order_acquire) }
+    {
+        disposal.phase = peer.phase = host::EClientPhase::ready;
+    }
+    void no_reply(host::SClientRecord& client)
+    {
+        client.flush_replies();
+        threading::CErasedPodMsg message;
+        require(f.ctx, (client.replies_idle() && !client.channel->read_preamble_pod(message)),
+            "lifetime endpoint has no duplicate reply or leaked credit");
+    }
+    template<typename T>
+    T read(host::SClientRecord& client, const std::int32_t slot)
+    {
+        threading::CErasedPodMsg message;
+        require(f.ctx, await([&]
+        {
+            f.progress();
+            client.flush_replies();
+            if (f.service.output_ready(client)) f.service.retry_output(client);
+            return client.channel->read_preamble_pod(message);
+        }), "lifetime reply arrived");
+        T reply;
+        require(f.ctx, ((message.query_async_slot() == slot) && message.copy_payload_to(reply)),
+            "lifetime reply identity and type match");
+        no_reply(client);
+        return reply;
+    }
+    AssetAcquireResult acquire(host::SClientRecord& client, const EAssetStatus status = EAssetStatus::success)
+    {
+        const std::int32_t slot = ++correlation;
+        {
+            host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
+            require(f.ctx, (dispatch && client.reserve_replies(1u)), "reserve lifetime acquire reply");
+            f.service.request_acquire({ asset, EAssetAcquireView::bytes }, slot, client);
+        }
+        const AssetAcquireResult acquired = read<AssetAcquireResult>(client, slot);
+        require(f.ctx, ((acquired.status == status) && (acquired.view == EAssetAcquireView::bytes)),
+            "lifetime acquisition status and view match");
+        if (status == EAssetStatus::success)
+        {
+            require(f.ctx, (acquired.acquisition && (acquired.acquisition != result.success.acquisition) &&
+                (acquired.views.bytes.data() == bytes.data()) && (acquired.views.bytes.size() == bytes.size())),
+                "additional acquisition has a distinct token for the same immutable bytes");
+            f.validate_bytes(acquired.views.bytes, kind, asset);
+        }
+        else
+        {
+            require(f.ctx, (!acquired.acquisition && !acquired.views.bytes.is_ready()),
+                "closed source acquisition exposes no token or view");
+        }
+        return acquired;
+    }
+    void release(host::SClientRecord& client, const CAssetAcquisitionId token, const EAssetStatus status)
+    {
+        const std::int32_t slot = ++correlation;
+        {
+            host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
+            require(f.ctx, (dispatch && client.reserve_replies(1u)), "reserve lifetime release reply");
+            f.service.request_release({ token }, slot, client);
+        }
+        const AssetReleaseResult released = read<AssetReleaseResult>(client, slot);
+        require(f.ctx, ((released.acquisition == token) && (released.status == status)),
+            "lifetime release authenticates token owner and single use");
+    }
+    void request_disposal()
+    {
+        host::CRetainedReplies::CDispatch dispatch{ *disposal.pending_replies, 1u };
+        require(f.ctx, (dispatch && disposal.reserve_replies(1u)), "reserve lifetime disposal reply");
+        f.service.request_disposal({ asset }, 299, disposal);
+    }
+    void retained(host::SClientRecord& reader)
+    {
+        f.progress();
+        disposal.flush_replies();
+        threading::CErasedPodMsg message;
+        require(f.ctx, (!f.service.output_ready(disposal) && !disposal.channel->read_preamble_pod(message) &&
+            (disposal.reserved_replies == 1u)), "outstanding acquisition keeps disposal unpublishable");
+        require(f.ctx, !f.service.client_idle(reader), "reader still owns an acquisition obligation");
+        // The caller must still own a token. The original descriptor is never
+        // dereferenced here: another acquisition may be the surviving owner.
+        f.validate_bytes(bytes, kind, asset);
+    }
+    void settle()
+    {
+        const AssetDisposeResult disposed = read<AssetDisposeResult>(disposal, 299);
+        require(f.ctx, ((disposed.asset == asset) && (disposed.status == EAssetStatus::success)),
+            "final acquisition permits one successful disposal");
+        f.work_idle();
+        require(f.ctx, (!f.allocations.live(bytes.data()) &&
+            (f.state.reclaimed.load(std::memory_order_acquire) == (initial_reclaimed + 1u))),
+            "final acquisition permits exactly one backing reclamation");
+    }
+};
+
+void run_lifetime_case(SFixture& f, const char* const name)
+{
+    const bool runtime = std::strstr(name, "runtime") != nullptr;
+    const bool multiple = std::strstr(name, "multiple") != nullptr;
+    const bool authentication = std::strstr(name, "authentication") != nullptr;
+    const bool isolation = std::strstr(name, "isolation") != nullptr;
+    SOutputLifetime lifetime{ f, runtime ? Output::runtime_data_block : Output::schema_document };
+    const CAssetAcquisitionId original = lifetime.result.success.acquisition;
+    if (multiple)
+    {
+        const AssetAcquireResult extra = lifetime.acquire(f.client);
+        lifetime.request_disposal();
+        (void)lifetime.acquire(lifetime.peer, EAssetStatus::invalid_asset);
+        lifetime.retained(f.client);
+        const bool original_first = std::strstr(name, "original-first") != nullptr;
+        const CAssetAcquisitionId first = original_first ? original : extra.acquisition;
+        const CAssetAcquisitionId last = original_first ? extra.acquisition : original;
+        lifetime.release(f.client, first, EAssetStatus::success);
+        lifetime.retained(f.client);
+        lifetime.release(f.client, first, EAssetStatus::invalid_request);
+        lifetime.retained(f.client);
+        lifetime.release(f.client, last, EAssetStatus::success);
+        lifetime.settle();
+        require(f.ctx, f.service.client_idle(f.client), "both acquisitions settle before teardown");
+        return;
+    }
+    if (authentication)
+    {
+        // A separate asset cannot mask disposal of the first. It must survive
+        // stale-token release after the first asset has already been reclaimed.
+        const SchemaProcessResult other = success(f, lifetime.kind);
+        require(f.ctx, (other.success.asset != lifetime.asset), "authentication survivor is an independent asset");
+        lifetime.request_disposal();
+        lifetime.release(lifetime.peer, original, EAssetStatus::invalid_request);
+        lifetime.retained(f.client);
+        lifetime.release(f.client, original, EAssetStatus::success);
+        lifetime.settle();
+        lifetime.release(f.client, original, EAssetStatus::invalid_request);
+        require(f.ctx, !f.service.client_idle(f.client), "stale release preserves unrelated acquisition");
+        f.validate_output(other, lifetime.kind);
+        f.release(other);
+        return;
+    }
+    if (isolation)
+    {
+        const AssetAcquireResult survivor = lifetime.acquire(lifetime.peer);
+        lifetime.request_disposal();
+        f.client.phase = host::EClientPhase::stopped;
+        f.client.terminal_before_drain = f.client.incoming_drained = true;
+        require(f.ctx, f.client.execution_quiescent(), "departed reader is quiescent before isolated cleanup");
+        for (unsigned retry = 0u; retry < 3u; ++retry)
+        {
+            f.service.release_client_acquisitions(f.client);
+            require(f.ctx, f.service.client_idle(f.client), "cleanup settles only the departed client");
+            lifetime.retained(lifetime.peer);
+            lifetime.no_reply(f.client);
+            lifetime.no_reply(lifetime.peer);
+        }
+        lifetime.release(lifetime.peer, survivor.acquisition, EAssetStatus::success);
+        lifetime.settle();
+        require(f.ctx, f.service.client_idle(lifetime.peer), "surviving client settles after its explicit release");
+        return;
+    }
+    const bool extra = std::strstr(name, "extra") != nullptr;
+    if (extra)
+    {
+        (void)lifetime.acquire(f.client);
+        lifetime.release(f.client, original, EAssetStatus::success);
+    }
+    lifetime.request_disposal();
+    require(f.ctx, (!f.client.terminal() && !f.client.execution_quiescent()), "live reader is not quiescent");
+    f.service.release_client_acquisitions(f.client);
+    lifetime.retained(f.client);
+    f.client.phase = host::EClientPhase::stopped;
+    // Each public endpoint-state blocker is isolated. A still-running client
+    // or a second false quiescence condition must not mask a missing check.
+    for (unsigned blocker = 0u; blocker < 3u; ++blocker)
+    {
+        f.client.invocation_active = blocker == 0u;
+        f.client.incoming_drained = blocker != 1u;
+        f.client.terminal_before_drain = blocker != 2u;
+        require(f.ctx, (f.client.terminal() && !f.client.execution_quiescent()),
+            "one isolated blocker prevents terminal reader quiescence");
+        for (unsigned retry = 0u; retry < 3u; ++retry)
+        {
+            f.service.release_client_acquisitions(f.client);
+            lifetime.retained(f.client);
+        }
+    }
+    f.client.invocation_active = false;
+    f.client.incoming_drained = f.client.terminal_before_drain = true;
+    require(f.ctx, f.client.execution_quiescent(), "all reader quiescence conditions satisfied");
+    f.service.release_client_acquisitions(f.client);
+    require(f.ctx, f.service.client_idle(f.client), "quiescent cleanup releases the abandoned acquisition");
+    lifetime.settle();
+    for (unsigned retry = 0u; retry < 3u; ++retry)
+    {
+        f.service.release_client_acquisitions(f.client);
+        f.progress();
+        lifetime.no_reply(f.client);
+        lifetime.no_reply(lifetime.disposal);
+    }
+    f.probe_worker();
+    require(f.ctx, (f.service.is_idle() && (f.state.reclaimed.load(std::memory_order_acquire) ==
+        (lifetime.initial_reclaimed + 1u))), "repeated abandoned cleanup has no work reply or duplicate reclamation");
+}
+
 void run_case(SFixture& f, const char* const name)
 {
+    if (std::strncmp(name, "lifetime-", 9u) == 0)
+    {
+        run_lifetime_case(f, name);
+        return;
+    }
     if (std::strncmp(name, "retained-", 9u) == 0)
     {
         run_retained_case(f, name);
@@ -966,7 +1194,11 @@ int run_schema_completion_tests(const char* const case_name)
         "facility-pressure", "facility-cancel-early", "facility-cancel-admitted", "facility-cancel-committed",
         "facility-exit-early", "facility-exit-admitted", "facility-exit-committed",
         "retained-document", "retained-runtime", "retained-compose", "retained-acceptance-full", "retained-full-output",
-        "retained-cancel-before", "retained-cancel-after", "retained-lost-before", "retained-lost-after", "retained-rejection" })
+        "retained-cancel-before", "retained-cancel-after", "retained-lost-before", "retained-lost-after", "retained-rejection",
+        "lifetime-multiple-document-original-first", "lifetime-multiple-document-extra-first",
+        "lifetime-multiple-runtime-original-first", "lifetime-multiple-runtime-extra-first",
+        "lifetime-authentication-document", "lifetime-authentication-runtime",
+        "lifetime-abandon-original", "lifetime-abandon-extra", "lifetime-isolation-document", "lifetime-isolation-runtime" })
     {
         known |= std::strcmp(case_name, name) == 0;
     }

@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime tests: current restored coverage
 
-Updated 03 Dec 2026 through SchemaProcess retained-input tests. This is the maintained coverage
+Updated 03 Dec 2026 through SchemaProcess acquired-output lifetime settlement. This is the maintained coverage
 reference for completed restoration work. The [audit](runtime_test_instrumentation_audit.md)
 lists outstanding requirements and review decisions. The historical
 [inventory](runtime_test_instrumentation_inventory.md) maps each original family
@@ -137,7 +137,7 @@ not prove fatal no-unwind behavior or injected/native clock failures.
 
 ## Schema service
 
-Twenty-three [schema cases](../../tests/test_suites/SchemaCompletion_test_cases.cpp)
+Thirty-three [schema cases](../../tests/test_suites/SchemaCompletion_test_cases.cpp)
 use a real worker, production conditioning and public service/channel operations:
 
 - `document` / `runtime`: readable owned-input output, correlated acceptance and
@@ -177,6 +177,27 @@ use a real worker, production conditioning and public service/channel operations
   second asset produces no acceptance and an admission/retained-source diagnostic
   for input one. Worker cleanup, source disposal and reclamation must settle any
   partial pin; immediate validation-time rollback is not required.
+- `lifetime-multiple-{document,runtime}-{original-first,extra-first}`: the
+  original process-result token and an additional bytes acquisition identify the
+  same immutable output with distinct tokens. Pending disposal rejects a new
+  acquisition without a token/view. Both release orders preserve the surviving
+  bytes; repeating the first release is rejected without affecting the survivor.
+  Final release permits one disposal and one worker reclamation.
+- `lifetime-authentication-{document,runtime}`: a foreign client cannot release
+  the sole acquisition of an asset. After valid release and reclamation, a stale
+  release is rejected and a separate asset's acquisition remains valid. The
+  separate backing cannot mask premature disposal of the first asset.
+- `lifetime-abandon-{original,extra}`: live-client cleanup preserves an acquired
+  output. With the client stopped, active invocation, incomplete ingress drain
+  and missing terminal-before-drain observation each independently prevent
+  cleanup; the other conditions are satisfied. After all three are clear, cleanup
+  releases the abandoned acquisition and permits disposal/reclamation exactly
+  once. Repeated cleanup adds no work or replies. The two cases isolate the
+  original process-result acquisition and a subsequent bytes acquisition.
+- `lifetime-isolation-{document,runtime}`: cleaning up a quiescent client settles
+  that client's acquisition while another client's acquisition of the same output
+  remains readable and continues to defer disposal. Repeated cleanup must leave
+  the survivor intact; its explicit release permits final reclamation.
 
 Worker gates establish stable boundaries. The acceptance probe samples its request
 before reading the queue, distinguishing no dispatch from delayed scheduling.
@@ -202,13 +223,13 @@ evidence. No released source descriptor or byte view is dereferenced.
 
 These cases preserve the ordinary Core build and use public service/channel
 operations, production conditioning, test-local native worker gates and the
-existing quarantining allocator. They do not restore owning-ingress full/retry,
-internal submission, wrong-client release, duplicate-source aliasing, mixed
-owned/retained input, the full assembly/alignment matrix, multiple acquisitions
-or acquired-output abandonment. Full CHost join/drain ordering and native join
-failure remain separate from the fixture-supplied ordering.
+existing quarantining allocator. Owning-ingress full/retry, internal submission,
+duplicate-source aliasing, mixed owned/retained input and the full
+assembly/alignment matrix remain. Multiple acquisitions, wrong-client release and
+acquired-output abandonment are covered by the lifetime cases above. Full CHost
+join/drain ordering and native join failure remain separate from fixture ordering.
 
-The thirty-case harness (including seven facility cases) passes across Windows
+At the retained-input restoration, the thirty-case harness (including seven facility cases) passed across Windows
 x64/Win32 Debug/Release and Linux GCC/Clang Debug/Release: 240 matrix executions.
 On Windows x64 Debug and Linux GCC Debug, twelve isolated service mutations are
 rejected in 25 case/fault pairs per platform: omitted pins (all or each input
@@ -223,6 +244,39 @@ cases with 250 ms delays at native readiness, receipt, execution, return-gate an
 queue observations pass on each platform. Exact evidence and source hashes are
 in the local `2026-12-03-schema-process-retained-inputs` archive. Earlier archives
 and the still-partial original SchemaService references are unchanged.
+
+Lifetime-settlement checks use a separate live disposal endpoint and per-client
+service-idle checks, alongside allocation liveness. A remaining asset record or
+another client's acquisition must not mask missing cleanup. No descriptor is
+dereferenced after its acquisition is released; surviving bytes are read only
+while another valid acquisition is held. Ordinary disposal also checks acquisition
+identities, so this proves the external lifetime contract, not each backing-lease
+mechanism independently.
+
+The lifetime fixture sets public Host endpoint state to test the asset service's
+response to quiescence; it does not prove that CHost establishes that state in the
+correct order. Native client return/join, outstanding batch returns, captured
+ingress heads, retained preambles and real registry/DLL replacement remain separate.
+Readiness, execution and queue handshakes bound worker activity; no short silence
+interval establishes retention. The original `process_full_output` live-cleanup
+check did not exercise actual abandonment and could be masked by the asset record.
+
+The forty-case harness passes across Windows x64/Win32 Debug/Release and Linux
+GCC/Clang Debug/Release (320 matrix executions). On Windows x64 Debug and Linux
+GCC Debug, sixteen isolated production mutations are rejected in 38 case/fault
+pairs per platform: missing acquisition records or quiescence requirements,
+premature or omitted cleanup, foreign/stale release acceptance or corruption,
+release of every acquisition of an asset, ignored acquisition protection, and
+each of the three endpoint quiescence blockers. Thirteen mutations affect asset/
+schema services; three affect endpoint quiescence predicates. Every rejection
+requires exit code 1 and the intended assertion, not a crash or subprocess
+watchdog timeout. Ten isolated baselines and ten positive controls with 250 ms
+worker readiness/receipt/execution/queue-observation delays pass on each platform.
+Exact sources, commands, logs and the initial log-tag length correction are in
+`2026-12-03-schema-process-lifetime-settlement`. Core and production sources are
+unchanged; isolated variants replace Host/test objects and link the ordinary Core
+library. Earlier archives remain immutable, including the now-historical original
+`process_full_output` body.
 
 ## Registered facilities
 
@@ -338,7 +392,8 @@ The construction allocation-failure case remains applicable. The missing-complet
 cases establish service settlement when its caller correctly joins and drains first;
 they do not establish that CHost always supplies that ordering, final-publication
 races, native join failure/refusal, full Host registry/DLL replacement, the broader
-retained input/pin matrix, or SchemaProcess acquired-output abandonment. Deferred
+retained input/pin matrix, or the SchemaProcess lifetime settlement covered
+separately above. Deferred
 raw-source disposal checks the combined service protection, not each pin in isolation.
 The original successor stray-reply fault is a fixture
 negative control, not a Host-routing mutation. Earlier validation details and
@@ -371,6 +426,7 @@ All paths below are beneath `not_for_redistribution/runtime-test-archive/`:
 | SchemaPrepare worker-input ring pressure | `2026-12-03-schema-prepare-ring-pressure` |
 | SchemaPrepare joined missing-completion settlement | `2026-12-03-schema-prepare-missing-completion` |
 | SchemaProcess retained-input lifetime | `2026-12-03-schema-process-retained-inputs` |
+| SchemaProcess acquired-output lifetime settlement | `2026-12-03-schema-process-lifetime-settlement` |
 
 Thirteen superseded design/restoration documents were retired from maintained
 documentation after their current coverage and unresolved requirements were
@@ -402,10 +458,11 @@ line positions, with shared fixtures and the Audio service adapter retained.
 Following the fixed-ring worker conversion, `worker_poison` and the growth-poisoning
 subcase of `process_worker_failure` are historical reference only, not outstanding
 replacement requirements. This audit update does not alter the archive or its hashes.
-Keep `process_full_output` for already-published SchemaProcess acquisition
-abandonment, and the partially replaced assembly/acquisition/transport,
-pressure/deadline, Host/provider and platform cases. Retained-input lifetime
-restoration does not replace every assertion in its original families. Partial restoration is not
+The `process_full_output` body is now historical reference after the lifetime
+settlement cases restored live-client preservation and added abandonment checks;
+it has not been deleted in this batch. Keep the partially replaced assembly/transport,
+pressure/deadline, Host/provider and platform cases. Lifetime restoration does
+not replace every assertion in the still-partial families. Partial restoration is not
 permission to discard the remaining original requirements.
 
 The baseline directory's current `manifest.json` hashes the curated artifacts;
