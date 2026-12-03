@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime testing audit: completed work and remaining coverage
 
-Updated 03 Dec 2026 through SchemaPrepare worker-input ring pressure coverage.
+Updated 03 Dec 2026 through SchemaPrepare joined missing-completion settlement.
 Completed batches are checked below;
 remaining requirements are unchecked. The [current coverage reference](runtime_test_coverage.md)
 defines what the tests actually establish. The [historical inventory](runtime_test_instrumentation_inventory.md)
@@ -34,6 +34,9 @@ must not be counted as complete replacement of every assertion in those families
 - [x] SchemaPrepare full worker-input ring rejection and retirement retry through
   public service/transport interfaces, with acknowledged native read gates and
   the ordinary shared Core library.
+- [x] SchemaPrepare missing completion before/after preparation and retirement
+  clear: live-worker retention, actual native return/join and empty output drain,
+  failure/credit settlement, abandoned storage cleanup and repeated settlement.
 
 ## Reading the remaining work
 
@@ -109,8 +112,9 @@ reimplement every archived test or introduce production fault hooks.
   and native backend failure remain.
   Controlled joined-worker failure settlement does not establish CHost's final
   completion-publication/drain race.
-- [ ] SchemaPrepare joined missing-completion settlement remains separate: a worker
-  can still fail after accepting work even though posting cannot fail through growth.
+- [ ] The full Host's join/drain-before-settlement ordering remains distinct from
+  the controlled SchemaPrepare fixture, which supplies that ordering correctly.
+  Native join failure/refusal is not simulated by the worker-return cases.
 - [ ] Real provider DLL participation needs its refusal, borrow/notification/credit
   cancellation, retirement and ownership-accounting scenarios reviewed.
 - [ ] Platform report handoff and capture stop/pressure/departure boundaries, together
@@ -131,14 +135,13 @@ reimplement every archived test or introduce production fault hooks.
 
 ## Suggested next reviews
 
-1. `SchemaPrepare` joined missing-completion settlement after accepted work. Input
-   rejection and retirement retry are now covered separately from full client output;
-   neither establishes safe cleanup of accepted work without its completion.
-2. Schema retained-input pins, multiple acquisitions and abandonment of already
+1. Schema retained-input pins, multiple acquisitions and abandonment of already
    published output, followed by the most valuable admission/budget boundaries.
-3. The independent Host provider-borrow destruction gate and global failure with
+2. The independent Host provider-borrow destruction gate and global failure with
    acknowledged outstanding obligations. Keep normal ordering and emergency policy
    separate, and establish fault sensitivity before claiming restoration.
+3. Full Host worker termination, final publication and output-drain sequencing;
+   component tests that call settlement after joining do not establish this contract.
 
 Native backend failures and exact interleavings need an explicit support/design
 decision. Preserve the single built library; completed plans do not authorize

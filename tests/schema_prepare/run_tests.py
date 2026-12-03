@@ -20,7 +20,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     cases = ['success', 'invalid-schema', 'limit', 'allocation', 'full-success',
              'full-failure', 'abandonment', 'departure-before', 'departure-after',
-             'input-rejection', 'input-retirement']
+             'input-rejection', 'input-retirement', 'lost-before', 'lost-after',
+             'retire-lost-before', 'retire-lost-after']
     results = []
     for case in cases:
         started = time.monotonic()

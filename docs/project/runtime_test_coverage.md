@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime tests: current restored coverage
 
-Updated 03 Dec 2026 through SchemaPrepare worker-input ring pressure tests. This is the maintained coverage
+Updated 03 Dec 2026 through SchemaPrepare joined missing-completion tests. This is the maintained coverage
 reference for completed restoration work. The [audit](runtime_test_instrumentation_audit.md)
 lists outstanding requirements and review decisions. The historical
 [inventory](runtime_test_instrumentation_inventory.md) maps each original family
@@ -177,7 +177,7 @@ reclamation placement for each worker configuration. See the [facility validatio
 
 ## Prepared-schema service
 
-Eleven [SchemaPrepare cases](../../tests/test_suites/SchemaPrepare_test_cases.cpp)
+Fifteen [SchemaPrepare cases](../../tests/test_suites/SchemaPrepare_test_cases.cpp)
 run in the existing MorphicTests executable, with the same Core library:
 
 - `success`: one correlated acquired descriptor with readable value 42; release
@@ -205,6 +205,21 @@ run in the existing MorphicTests executable, with the same Core library:
   without allocation, worker dispatch or terminal failure. After the native reader
   drains the fillers, retirement dispatches once, clears on the worker and remains
   outstanding until completion. No descriptor is dereferenced after release.
+- `lost-before`, `lost-after`: the native worker accepts preparation, then returns
+  failure before construction or after constructing a valid private result, without
+  publishing completion. An acknowledged return gate holds it alive while service
+  progress must retain the operation, result credit, source and any prepared storage.
+  A requested source disposal must remain deferred, including not becoming ready
+  for publication. After actual return, join and an empty POD/owning output drain,
+  `fail_pending()` produces one `conditioning_failed` result with preparation
+  diagnostic `invalid_request` and no acquisition/view. The deferred disposal is
+  canceled with `delivery_failed`; a fresh disposal succeeds during final cleanup.
+- `retire-lost-before`, `retire-lost-after`: after acquisition release, the worker
+  accepts retirement but returns without completion before or after clearing the
+  prepared storage. While it is held alive, the service retains the operation;
+  storage is live before clear and released after clear. Joined settlement reclaims
+  any remaining storage without another worker dispatch or client reply. Repeating
+  settlement must not free storage or publish replies twice in any of the four cases.
 
 A real native worker invokes the public prepared-schema owner. Readiness,
 execution, publication and retirement handshakes establish the boundaries; a
@@ -243,14 +258,32 @@ Windows/GCC/Clang Debug/Release configurations. The new evidence is in
 `2026-12-03-schema-prepare-ring-pressure`; the earlier nine-case fault evidence
 remains in its original archive. Core and production sources are unchanged.
 
+The four missing-completion cases pass across the same eight configurations
+(fifteen current cases per configuration). On Windows x64 Debug and Linux GCC
+Debug, thirteen isolated service mutations are rejected in 27 case/fault pairs:
+omitted preparation/retirement settlement, wrong failure diagnostics, missing
+stopped-worker state, retained abandoned operations, dropped/duplicate or
+miscorrelated failure results, exposed failed views, leaked credits, premature
+retirement clear/erase and ignored source-borrow protection. Four additional
+fixture negative controls deliberately call settlement at the live return gate
+and are rejected; these are not mutations of CHost's join sequencing.
+Four isolated baselines and all four cases with 250 ms delays before readiness,
+receipt, execution acknowledgement, return-gate acknowledgement and native return
+pass on each platform. The local `2026-12-03-schema-prepare-missing-completion`
+archive records exact variants, commands and outcomes. CTest allows 320 seconds
+for fifteen 20-second subprocesses; internal five-second progress bounds remain.
+
 The fixed-ring worker conversion (`d5b3bcca`) makes the former queue-growth
 uncertain-publication cases obsolete: posting does not allocate, and a full ring
 rejects without publication. The new input cases check `busy` rejection and retained
 retirement retry; the existing full-output cases exercise the client channel.
-The construction allocation-failure case remains applicable. These cases also do
-not establish pending-preparation join/drain failure settlement, full Host
-registry/DLL replacement, the broader retained input/pin matrix, or SchemaProcess
-acquired-output abandonment. The original successor stray-reply fault is a fixture
+The construction allocation-failure case remains applicable. The missing-completion
+cases establish service settlement when its caller correctly joins and drains first;
+they do not establish that CHost always supplies that ordering, final-publication
+races, native join failure/refusal, full Host registry/DLL replacement, the broader
+retained input/pin matrix, or SchemaProcess acquired-output abandonment. Deferred
+raw-source disposal checks the combined service protection, not each pin in isolation.
+The original successor stray-reply fault is a fixture
 negative control, not a Host-routing mutation. Earlier validation details and
 isolated sources remain in the local `2026-11-30-schema-prepare-restoration` archive.
 
@@ -279,6 +312,7 @@ All paths below are beneath `not_for_redistribution/runtime-test-archive/`:
 | Schema acceptance/departure | `2026-11-30-schema-lifecycle-restoration` |
 | SchemaPrepare completion/retirement | `2026-11-30-schema-prepare-restoration` |
 | SchemaPrepare worker-input ring pressure | `2026-12-03-schema-prepare-ring-pressure` |
+| SchemaPrepare joined missing-completion settlement | `2026-12-03-schema-prepare-missing-completion` |
 
 Thirteen superseded design/restoration documents were retired from maintained
 documentation after their current coverage and unresolved requirements were

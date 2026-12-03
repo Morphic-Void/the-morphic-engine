@@ -151,8 +151,20 @@ struct SWorker
     std::atomic<unsigned> fillers_received{ 0u };
     std::atomic<unsigned> received{ 0u }, executed{ 0u }, execute_until{ 0u }, publish_until{ 0u };
     std::atomic<unsigned> probe_requested{ 0u }, probe_observed{ 0u }, reclaimed{ 0u };
+    std::atomic<unsigned> drop_before{ 0u }, drop_after{ 0u }, drop_observed{ 0u };
+    std::atomic<bool> return_allowed{ false };
     const void* payload{}; // Published by the execution handshake; never read after release.
     schema::SPreparationDiagnostic diagnostic{};
+
+    static std::uint32_t abandon(SWorker& self, const unsigned sequence) noexcept
+    {
+        self.drop_observed.store(sequence, std::memory_order_release);
+        while (!self.return_allowed.load(std::memory_order_acquire))
+        {
+            std::this_thread::yield();
+        }
+        return 6u;
+    }
 
     static std::uint32_t MV_STD_ABI_CALL run(void* const data) noexcept
     {
@@ -200,6 +212,10 @@ struct SWorker
                 std::this_thread::yield();
             }
             if (context.exit_requested()) return 0u;
+            if (self.drop_before.load(std::memory_order_acquire) == sequence)
+            {
+                return abandon(self, sequence);
+            }
             if (!self.allocations->live(work.state)) return 2u;
             if (work.retire)
             {
@@ -231,6 +247,10 @@ struct SWorker
                 std::this_thread::yield();
             }
             if (context.exit_requested()) return 0u;
+            if (self.drop_after.load(std::memory_order_acquire) == sequence)
+            {
+                return abandon(self, sequence);
+            }
             if (!context.post(threading::make_pod_message(message.query_async_slot(), SchemaConditionResult{ work.retire })))
             {
                 return 5u;
@@ -250,6 +270,8 @@ struct SFixture
     tests::SCommonEndpointFixture client{ module_ids::executive, 19u, 32u };
     host::CAssetService service;
     CAssetId source;
+    const void* source_bytes{};
+    bool joined{};
     static constexpr std::int32_t k_slot = 97;
 
     SFixture(TTestContext& context, SAllocations& ledger, memory::CMemoryContext& memory)
@@ -299,6 +321,7 @@ struct SFixture
         RawAssetTransfer* const raw = message.owner().payload<RawAssetTransfer>();
         require(ctx, (raw && raw->storage.value.resize(std::strlen(text), 16u)), "allocate raw source");
         std::memcpy(raw->storage.value.data(), text, std::strlen(text));
+        source_bytes = raw->storage.value.data();
         {
             host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
             require(ctx, (dispatch && client.reserve_replies(1u)), "reserve raw transfer reply");
@@ -452,6 +475,15 @@ struct SFixture
         require(ctx, (service.work_idle() && service.is_idle() && client.replies_idle() &&
             (state.received.load(std::memory_order_acquire) == 2u) && !service.failed()), "retirement settles once before teardown");
     }
+    void join()
+    {
+        require(ctx, await([&] { return worker.execution_ended(); }), "worker returned before joined drain");
+        require(ctx, worker.join_terminated_execution(), "native worker joined before settlement");
+        joined = true;
+        threading::CErasedPodMsg message;
+        threading::CErasedOwnerMsg owned;
+        require(ctx, (!worker.read(message) && !worker.read(owned)), "joined worker output drain is empty");
+    }
     void finish()
     {
         require(ctx, (service.is_idle() && client.replies_idle()), "case settled before cleanup");
@@ -474,10 +506,11 @@ struct SFixture
         AssetDisposeResult disposed;
         require(ctx, (message.copy_payload_to(disposed) && (disposed.status == EAssetStatus::success) &&
             (disposed.asset == source) && cleanup.replies_idle()), "source disposal succeeds");
-        worker.request_exit();
-        require(ctx, await([&] { return worker.execution_ended(); }), "worker returned");
-        require(ctx, worker.join_terminated_execution(), "native worker joined");
-        require(ctx, !worker.read(message), "no duplicate worker completion");
+        if (!joined)
+        {
+            worker.request_exit();
+            join();
+        }
         service.deallocate();
         require(ctx, worker.shutdown(), "joined worker transports released");
     }
@@ -547,8 +580,130 @@ void run_input_retirement(SFixture& f)
     f.retire();
 }
 
+void run_missing_completion(SFixture& f, const bool retirement, const bool after)
+{
+    f.submit(k_document, false);
+    tests::SCommonEndpointFixture disposal{ module_ids::audio, 31u, 32u };
+    disposal.phase = host::EClientPhase::ready;
+    if (retirement)
+    {
+        f.execute(1u);
+        f.complete(1u);
+        const SchemaPrepareResult result = f.terminal(Status::success);
+        f.validate(result);
+        f.release(result);
+        require(f.ctx, await([&]
+        {
+            f.progress();
+            return f.state.received.load(std::memory_order_acquire) == 2u;
+        }), "missing-completion worker received retirement");
+    }
+    else
+    {
+        host::CRetainedReplies::CDispatch dispatch{ *disposal.pending_replies, 1u };
+        require(f.ctx, (dispatch && disposal.reserve_replies(1u)), "reserve deferred source disposal reply");
+        f.service.request_disposal({ f.source }, 103, disposal);
+    }
+    const unsigned sequence = retirement ? 2u : 1u;
+    if (after)
+    {
+        f.execute(sequence);
+        f.state.drop_after.store(sequence, std::memory_order_release);
+        f.state.publish_until.store(sequence, std::memory_order_release);
+    }
+    else
+    {
+        f.state.drop_before.store(sequence, std::memory_order_release);
+        f.state.execute_until.store(sequence, std::memory_order_release);
+    }
+    require(f.ctx, await([&] { return f.state.drop_observed.load(std::memory_order_acquire) == sequence; }),
+        "worker acknowledged missing-completion return gate");
+    const bool has_payload = retirement || after;
+    const bool cleared = retirement && after;
+    const void* const payload = has_payload ? f.state.payload : nullptr;
+    const void* const source = f.source_bytes;
+    const unsigned expected_executed = after ? sequence : (sequence - 1u);
+    const unsigned expected_reclaimed = cleared ? 1u : 0u;
+    const unsigned expected_credit = retirement ? 0u : 1u;
+    const std::uint64_t published = f.client.pending_replies->published();
+    const auto retained = [&]
+    {
+        require(f.ctx, (!f.service.work_idle() && !f.service.is_idle() && !f.service.failed() &&
+            (f.state.received.load(std::memory_order_acquire) == sequence) &&
+            (f.state.executed.load(std::memory_order_acquire) == expected_executed) &&
+            (f.state.reclaimed.load(std::memory_order_acquire) == expected_reclaimed) &&
+            (f.client.reserved_replies == expected_credit) &&
+            (f.client.pending_replies->published() == published)), "missing completion retains operation and exact reply obligation");
+        if (has_payload)
+        {
+            require(f.ctx, (payload && (f.allocations.live(payload) == !cleared)),
+                "missing completion preserves prepared storage until the permitted clear");
+        }
+        if (!retirement)
+        {
+            disposal.flush_replies();
+            threading::CErasedPodMsg message;
+            require(f.ctx, (source && f.allocations.live(source) && (disposal.reserved_replies == 1u) &&
+                !f.service.output_ready(disposal) && !disposal.channel->read_preamble_pod(message)),
+                "accepted preparation keeps source disposal pending");
+        }
+    };
+    for (unsigned progress = 0u; progress < 3u; ++progress)
+    {
+        f.no_reply();
+        require(f.ctx, !f.worker.execution_ended(), "return gate keeps native worker alive during retention checks");
+        retained();
+    }
+    f.state.return_allowed.store(true, std::memory_order_release);
+    f.join();
+    require(f.ctx, (f.worker.query_state() == threading::EThreadRunState::Failed), "missing-completion worker returned failure");
+    f.no_reply();
+    retained();
+    f.service.fail_pending();
+    if (!retirement)
+    {
+        (void)f.terminal(Status::invalid_request);
+        threading::CErasedPodMsg message;
+        require(f.ctx, await([&]
+        {
+            f.progress();
+            disposal.flush_replies();
+            if (f.service.output_ready(disposal)) f.service.retry_output(disposal);
+            return disposal.channel->read_preamble_pod(message);
+        }), "deferred source disposal cancellation arrived");
+        AssetDisposeResult canceled;
+        require(f.ctx, ((message.query_async_slot() == 103) &&
+            message.copy_payload_to(canceled) && (canceled.asset == f.source) &&
+            (canceled.status == EAssetStatus::delivery_failed) && disposal.replies_idle()),
+            "joined failure cancels deferred source disposal exactly once");
+    }
+    f.no_reply();
+    require(f.ctx, (f.service.is_idle() && f.service.work_idle() && f.client.replies_idle() &&
+        (f.client.pending_replies->published() == (published + (retirement ? 0u : 1u))) &&
+        (!has_payload || !f.allocations.live(payload)) &&
+        (f.state.reclaimed.load(std::memory_order_acquire) == expected_reclaimed) &&
+        (f.worker.resources().host_to_worker_msgs.readable_count() == 0u)),
+        "joined settlement reclaims abandoned storage without worker dispatch or duplicate reply");
+    const std::size_t releases = f.allocations.releases;
+    f.service.fail_pending();
+    f.no_reply();
+    threading::CErasedPodMsg message;
+    require(f.ctx, (f.service.is_idle() && f.client.replies_idle() && disposal.replies_idle() &&
+        !disposal.channel->read_preamble_pod(message) && (f.allocations.releases == releases) && !f.allocations.invalid_free),
+        "repeated joined settlement does not free or publish twice");
+}
+
 void run_case(SFixture& f, const char* const name)
 {
+    const bool lost_before = std::strcmp(name, "lost-before") == 0;
+    const bool lost_after = std::strcmp(name, "lost-after") == 0;
+    const bool retire_before = std::strcmp(name, "retire-lost-before") == 0;
+    const bool retire_after = std::strcmp(name, "retire-lost-after") == 0;
+    if (lost_before || lost_after || retire_before || retire_after)
+    {
+        run_missing_completion(f, (retire_before || retire_after), (lost_after || retire_after));
+        return;
+    }
     if (std::strcmp(name, "input-rejection") == 0)
     {
         run_input_rejection(f);
@@ -653,7 +808,8 @@ int run_schema_prepare_tests(const char* const case_name)
 {
     bool known = false;
     for (const char* const name : { "success", "invalid-schema", "limit", "allocation", "full-success", "full-failure",
-        "abandonment", "departure-before", "departure-after", "input-rejection", "input-retirement" })
+        "abandonment", "departure-before", "departure-after", "input-rejection", "input-retirement",
+        "lost-before", "lost-after", "retire-lost-before", "retire-lost-after" })
     {
         known |= std::strcmp(case_name, name) == 0;
     }
