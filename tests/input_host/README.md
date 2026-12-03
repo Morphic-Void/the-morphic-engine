@@ -51,6 +51,13 @@ acceptance thresholds are changed by this selection.
 | `load-smoke` | Short finite-load count/correlation checks; CI uses 120 reports/s. |
 | `load` | Two-second warm-up and three ten-second measured windows. |
 
+The `work-pressure` configuration adds its 64 expansion actions only to context 4,
+where the noisy pipe exercises the 65-output continuation. Context 5 keeps the
+ordinary controller bindings for the quiet pipe's context-switch checks. This
+avoids preparing 64 unused bindings and memberships without reducing the output
+expansion, full-pipe pressure, independent-pipe progress or 16 command checks.
+Installation deadlines and acceptance assertions are unchanged.
+
 After releasing its input pipe, the second consumer waits at an explicit barrier
 in the fixture control service before retiring its configuration. The primary
 must observe both the retired pipe and the blocked cleanup, verify that cleanup

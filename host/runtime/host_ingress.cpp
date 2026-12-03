@@ -232,8 +232,13 @@ void CHost::drain_module_inputs() noexcept
     std::uint32_t owners = 0u;
     for (std::uint32_t visited = 0u; controls_drained && (visited < k_module_input_slots) && (owners < 32u); ++visited)
     {
-        if (!drain_module_controls(controls)) break;
         const std::uint32_t slot = m_owner_input_cursor;
+        //  Empty catalogue slots cannot dispatch owning work. Retain lifecycle
+        //  priority before visiting an occupied slot and advancing its cursor.
+        if (m_input_clients[slot] && !drain_module_controls(controls))
+        {
+            break;
+        }
         if (++m_owner_input_cursor == k_module_input_slots) m_owner_input_cursor = 0u;
         SClientRecord* const client = m_input_clients[slot];
         if (!client || !module_owner_runnable(*client))

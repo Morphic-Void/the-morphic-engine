@@ -50,14 +50,13 @@ inline std::string expanded_schema()
     {
         const std::string id = std::to_string(150u + index);
         actions += "\"expanded_" + id + "\":{\"declaration\":{\"id\":" + id + ",\"kind\":\"digital_state\"}},";
-        for (std::uint32_t context = 4u; context <= 5u; ++context)
-        {
-            const std::string binding = std::to_string(1000u + (index << 1u) + (context - 4u));
-            bindings += "\"expanded_" + binding + "\":{\"declaration\":{\"id\":" + binding +
-                ",\"profile\":8,\"context\":" + std::to_string(context) + ",\"action\":" + id +
-                R"(,"source":100,"parameters":0,"activation":"regular","allow_during_text":false,"native_repeat":false,"reserved":0}},)";
-            contexts += "{\"context\":" + std::to_string(context) + ",\"action\":" + id + "},";
-        }
+        // The noisy pipe exercises expansion in context 4. Context 5 retains
+        // the ordinary controller bindings for the quiet pipe's switch checks.
+        const std::string binding = std::to_string(1000u + (index << 1u));
+        bindings += "\"expanded_" + binding + "\":{\"declaration\":{\"id\":" + binding +
+            ",\"profile\":8,\"context\":4,\"action\":" + id +
+            R"(,"source":100,"parameters":0,"activation":"regular","allow_during_text":false,"native_repeat":false,"reserved":0}},)";
+        contexts += "{\"context\":4,\"action\":" + id + "},";
     }
     const auto insert = [&](const char* const marker, const std::string& text)
     {
