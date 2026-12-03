@@ -151,8 +151,10 @@ The selector `--schema-prepare=<case>` accepts `success`, `invalid-schema`, `lim
 `allocation`, `full-success`, `full-failure`, `abandonment`, `departure-before` and
 `departure-after`. Each process has a 20-second watchdog and log/JSON results.
 See the [coverage record](runtime_test_coverage.md#prepared-schema-service) for
-worker gates, acquired-result lifetime checks and the deferred uncertain-publication
-variants. SchemaProcess completion and ordinary prepared-schema tests remain separate.
+worker gates, acquired-result lifetime checks and the remaining full worker-input
+ring and joined missing-completion gaps. Queue-growth uncertain publication is
+obsolete after the fixed-ring worker conversion. SchemaProcess completion and
+ordinary prepared-schema tests remain separate.
 
 ## POD and bulk connection retention tests
 
@@ -554,23 +556,14 @@ the codec breadcrumbs' producer identity in every configuration. Lifecycle load
 failures are matched as specific errors, separately from contract assertions.
 The debug-service suite verifies filtering and explicit immediate delivery.
 
-Windows CI builds Debug/Release on x64 and x86. Lifecycle, Pump and Input acceptance
-normally run with one and two requested workers. x86 Debug is a compatibility
-check: it uses one Pump/Input pass and excludes Input `work-pressure` and
-`load-smoke` from required coverage. Their configuration-preparation and fixed-rate
-zero-loss requirements are not deployment-performance guarantees for hosted
-32-bit Debug builds. Both cases remain required in other Windows configurations
-and Linux CI, and remain in the default local runner for target-hardware checks.
-Production deadlines and test thresholds are unchanged; the recorded timing
-failures are not classified as fixed. The Host-worker harness and focused
-execution fixture regressions remain enabled in every configuration.
-
-Temporarily, while diagnosing the November 24 Debug Input failures, x86 Debug
-skips the ordinary suites and lifecycle fixture compilation/tests that passed at
-`5d7750a9`; its solution and Pump/Input fixtures still build. Restore the ordinary
-suites and lifecycle fixture build/tests after diagnosis. Other configurations continue
-running the ordinary suites and both acceptance worker counts.
-Its diagnostics include the isolated Host-worker and lifecycle logs and output.
+Windows CI builds Debug/Release on x64 and x86. Every configuration runs ordinary
+suites, plus Lifecycle, Pump and Input acceptance with one and two requested workers,
+including all eleven Input cases (`work-pressure` and `load-smoke` included).
+The Host-worker harness and focused execution fixture regressions also remain
+enabled in every configuration. Production deadlines, test thresholds and the
+45-minute Windows job limit are unchanged. The next hosted run will validate
+runtime and timing reliability with the restored x86 Debug coverage.
+Diagnostics include the isolated Host-worker and lifecycle logs and output.
 [Linux CI](linux_ci.md) runs GCC/Clang Debug/Release builds, ordinary suites and
 the normal Host acceptance flow with one and two requested workers through CTest.
 

@@ -220,9 +220,13 @@ execution acknowledgement by 250 ms still passes every case. These checks passed
 on Windows x64 Debug and Linux GCC Debug; normal cases passed all eight existing
 Windows/GCC/Clang Debug/Release configurations. Exact counts and commands are local.
 
-Uncertain publication/poisoning at both preparation and retirement dispatch remains
-explicitly deferred. These cases also do not establish pending-preparation join/
-drain failure settlement, full Host registry/DLL replacement, the broader retained
+The fixed-ring worker conversion (`d5b3bcca`) makes the former queue-growth
+uncertain-publication cases obsolete: posting does not allocate, and a full ring
+rejects without publication. Focused SchemaPrepare checks for `busy` rejection of
+new work and retained retirement retry remain outstanding. The existing full-output
+cases exercise the client channel, not the worker input ring. The construction
+allocation-failure case remains applicable. These cases also do not establish
+pending-preparation join/drain failure settlement, full Host registry/DLL replacement, the broader retained
 input/pin matrix, or SchemaProcess acquired-output abandonment. The successor
 stray-reply fault is a fixture negative control, not a Host-routing mutation.
 Validation details and isolated sources are recorded in the local
@@ -278,12 +282,14 @@ case/runner bodies, and these ten completed families:
 - SchemaService: `process_drain`, `process_departure`, `schema_full_output`,
   `vanished_recipient`.
 
-All 74 unresolved/partially restored families retain their original bodies and
+All 74 families retained at the 30 Nov cleanup retain their original bodies and
 line positions, with shared fixtures and the Audio service adapter retained.
-In particular, keep `worker_poison` for both SchemaPrepare dispatch phases,
-`process_worker_failure` for uncertain publication, `process_full_output` for
-already-published SchemaProcess acquisition abandonment, and the retained-input,
-pressure/deadline, Host/provider and platform cases. Partial restoration is not
+Following the fixed-ring worker conversion, `worker_poison` and the growth-poisoning
+subcase of `process_worker_failure` are historical reference only, not outstanding
+replacement requirements. This audit update does not alter the archive or its hashes.
+Keep `process_full_output` for already-published SchemaProcess acquisition
+abandonment, and the retained-input, pressure/deadline, Host/provider and platform
+cases. Partial restoration is not
 permission to discard the remaining original requirements.
 
 The baseline directory's current `manifest.json` hashes the curated artifacts;

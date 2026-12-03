@@ -163,8 +163,6 @@ jobs:
             Tee-Object -FilePath build/ci/lifecycle-one-worker-console.log
 
       - name: Test lifecycle with two requested Host workers
-        # x86 Debug retains one worker pass for compatibility coverage.
-        if: matrix.configuration != 'Debug' || matrix.platform != 'x86'
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           ./tests/module_lifecycle/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
@@ -180,8 +178,6 @@ jobs:
             Tee-Object -FilePath build/ci/pump-one-worker-console.log
 
       - name: Test Host pump fixtures with two requested workers
-        # x86 Debug retains one worker pass for compatibility coverage.
-        if: matrix.configuration != 'Debug' || matrix.platform != 'x86'
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           ./tests/host_pump/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
@@ -192,15 +188,11 @@ jobs:
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           $msbuild = (Get-Command msbuild -CommandType Application).Source
-          # x86 Debug checks compatibility, not deployment timing under hosted load.
-          $compatibilityCheck = ($env:BUILD_CONFIGURATION -eq 'Debug') -and ($env:BUILD_PLATFORM -eq 'x86')
           ./tests/input_host/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
-            -Platform $outputPlatform -WorkerCount 1 -MSBuild $msbuild -CompatibilityCheck:$compatibilityCheck 2>&1 |
+            -Platform $outputPlatform -WorkerCount 1 -MSBuild $msbuild 2>&1 |
             Tee-Object -FilePath build/ci/input-one-worker-console.log
 
       - name: Test real Host input fixtures with two requested workers
-        # x86 Debug retains one worker pass for compatibility coverage.
-        if: matrix.configuration != 'Debug' || matrix.platform != 'x86'
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           ./tests/input_host/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
