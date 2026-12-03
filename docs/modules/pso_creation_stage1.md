@@ -29,14 +29,20 @@ The user [paused the revised Platform report handoff](#platform-report-handoff-p
 for independent Host communications work. That refactor is complete in `ca8770d`
 and `84506a7`. On 2 December the user resumed focused worker/handoff design against
 the newer infrastructure. The revised Platform/facility contract is now agreed,
-including metadata; implementation-handoff reconciliation, review and acceptance
-remain open. Coordinator review subsequently requested the R1/R2 public-contract
+including metadata. Coordinator review subsequently requested the R1/R2 public-contract
 clarifications recorded in the handoff. Both are now user-agreed and resolved on
 coordinator re-review. Scope A is now independently accepted and pushed in
 `d46d496b`; the user authorised scope B in the existing Platform implementing chat
 with a superseding handoff, as recorded below. Scope B implementation and evidence
-are now independently cleared for commit; user commit permission remains separate.
-Remaining generic provider/report boundary work is in the
+passed independent review and are committed in `83e40985`, as confirmed by the user
+on 3 December. The worker, compact layout, generic schema/facility integration,
+validation and consumer lifetimes are delivered; qualification boundaries remain
+in the [validation record](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026).
+Partial mode-list overlap factoring and binary identity-payload interning remain
+deferred optional optimisations, confirmed by the user on 3 December, rather than
+unfinished scope B requirements. Earlier dated proposals, checkpoint evidence and
+permission statements below are historical where superseded by these increments.
+Other generic provider work, including separately scoped Input/HID migration, is in the
 [Host backlog](../backlog/host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
 
 Coordinator review, 17 November 2026: no blocking findings in the schema-extension
@@ -1193,6 +1199,11 @@ placement and measurement-led reassessment above govern implementation.
 
 #### Agreed native Windows query profile and publication requirements
 
+Delivery status, 3 December 2026: scope B implements this profile with the later
+single-RGBA8 filter and compact layout. The independent Framework semantic validator
+runs on the Platform worker; references below to Host report-semantic checks describe
+the superseded checkpoint. Current Host publication checks are generic.
+
 The user accepted this native query profile/publication policy on 16 November 2026.
 All native calls,
 SDK types, COM interfaces and Windows-to-portable translation remain inside Platform.
@@ -1207,7 +1218,7 @@ visibility. Rendering still performs Vulkan-specific queries independently.
 | Virtual-mode/refresh interpretation | Request `QDC_VIRTUAL_MODE_AWARE` and `QDC_VIRTUAL_REFRESH_RATE_AWARE` where accepted. Use finite fallback when newer flags are rejected. A malformed initial virtual-aware CCD inventory may restart once with base `QDC_ALL_PATHS`, retaining the rejected query and its diagnostic; discard derived topology and validate the fresh inventory and final core check. Record the actual profile and reduced coverage. Keep reported virtual/physical refresh distinct without claiming VRR ranges. |
 | Names and native identity evidence | `DisplayConfigGetDeviceInfo` with source-name, target-name and adapter-name packets. Preserve GDI source names, monitor device paths and tagged adapter identity evidence; friendly names are labels and may be unavailable. Connector technology comes from valid path/device information. |
 | Session desktop/primary information | `EnumDisplayDevicesW` for adapter/source and monitor records; use `EDD_GET_DEVICE_INTERFACE_NAME` for monitor interface evidence. Read primary/desktop participation flags and correlate with CCD identities/source names where possible. Do not promote remembered or unmatched entries to confirmed connected displays. |
-| Format-qualified mode lists (initial profile; revised scope below) | A fresh `CreateDXGIFactory1`, `EnumAdapters1`/adapter descriptions, `EnumOutputs`/output descriptions and `IDXGIOutput1::GetDisplayModeList1`. The initial implementation queries `R8G8B8A8_UNORM` and `B8G8R8A8_UNORM`, including interlaced/scaled modes through their enumeration flags, without requesting stereo. The [scope and condensation decision](#platform-report-scope-and-condensation) and agreed compact layout below replace this with one RGBA8-filtered catalogue per output; implementation of that revision is outstanding. |
+| Format-qualified mode lists (initial profile; revised scope below) | A fresh `CreateDXGIFactory1`, `EnumAdapters1`/adapter descriptions, `EnumOutputs`/output descriptions and `IDXGIOutput1::GetDisplayModeList1`. The checkpoint queried `R8G8B8A8_UNORM` and `B8G8R8A8_UNORM`, including interlaced/scaled modes without requesting stereo. Scope B implemented the [scope and condensation decision](#platform-report-scope-and-condensation): one RGBA8-filtered catalogue per output, with format/filter provenance stored once and compact shared mode values. |
 | Current desktop depth and restricted fallback | `EnumDisplaySettingsExW(ENUM_CURRENT_SETTINGS)` for valid `dmFields`, and sequential indexed enumeration only when the relevant DXGI mode query is unavailable/unsupported/failed. Use flags zero: no raw driver modes and no all-orientation expansion. Record integer refresh precision and source scope; never use registry settings as current state. |
 
 Use a new DXGI factory per capture so an earlier factory's adapter inventory is not
@@ -1272,6 +1283,11 @@ Sources: [CCD query semantics and limitations](https://learn.microsoft.com/en-us
 [GDI current settings and filters](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaysettingsexw).
 
 #### Agreed native retry/capacity defaults and initial capture placement
+
+The count/retry bounds below remain operative. The initial pump placement and
+Platform byte/eligible-time budgets are historical: scope B uses its startup-created
+worker, no mandatory capture deadline and the later agreed memory policy. See
+[current implementation](platform_report.md) for qualification and generic limits.
 
 The user accepted these first-pass limits and initial execution placement on
 16 November 2026. Limits
@@ -1383,11 +1399,17 @@ not promises or limits supplied by Windows.
 
 #### Agreed Platform-to-Host capture, handoff and publication path
 
+Historical checkpoint protocol, superseded by scope B (`83e40985`). Platform now
+owns the capture/schema/validation state machine on its worker; generic Host schema
+services compose/bake and generic facilities retain/publish. The domain owning
+capture messages and receipts below were removed. Use the
+[current report protocol](platform_report.md#reading-the-registered-report-facility).
+
 Transport update, 21 November 2026: the
 [common endpoint contract](host_pump_foundation.md) supersedes the pump inbox,
 callback and consumed-prefix mechanics in this earlier handoff. Capture requests,
 cancellation and receipts use the endpoint's ordinary POD FIFO; owning outcomes
-use its queue towards Host. The current [Platform report protocol](platform_report.md)
+use its queue towards Host. The then-current [Platform report protocol](platform_report.md)
 retains the domain receipt and quiescent retirement rules. This transport update
 does not change the deferred schema-placement decision or resume its handoff.
 
@@ -2579,6 +2601,13 @@ start prerequisite implementation, regenerate files or authorise a commit.
 
 ## Review status and remaining decisions
 
+Current prerequisite closeout, 3 December 2026: the schema extension, generic Host
+schema services, scope A facilities and scope B Platform integration have delivered
+and passed their independent reviews. Scope B is committed as `83e40985`. The
+17 November conditions below are historical review context; pump placement,
+mandatory deadline and report-specific Host handlers are superseded by the delivered
+worker/facility design. Rendering has its separate remaining handoff decisions.
+
 The overarching coordinator completed a read-only design review on 17 November
 2026 and found no blocking issues in the two prerequisites. The schema extension,
 Platform report schema/mechanism, native profile, capacity/retry policy, initial
@@ -2666,6 +2695,9 @@ stored layouts or markers. Neither commit was pushed by the agents; the user
 performs pushes. Schema acceptance remains valid, including its placement caveat.
 
 ### Platform report implementation handoff
+
+Historical 18 November checkpoint handoff. The later scopes A/B supersede its
+placement and ownership plan; scope B is implemented and committed as `83e40985`.
 
 On 18 November 2026 the user explicitly requested the Host-owned Platform report
 implementation chat using Astra at Extra-High. Chat
@@ -2801,11 +2833,14 @@ condense retained information to eliminate duplication where possible. Keep the
 display topology, current configuration and available timing-mode inventory.
 Vulkan remains responsible for its resource-format features and rendering/surface
 format support. The concrete reduced schema and native query profile were
-subsequently accepted below; production integration remains outstanding.
+subsequently accepted below and delivered in scope B (`83e40985`). The initial
+proposal below is historical; the agreed direct-span layout supersedes its
+membership-index suggestion.
 
-The current Platform implementation does not query texture or render-target
-feature tables. Its relevant format data consists of native desktop observations
-and RGBA/BGRA-qualified DXGI mode catalogues. Native desktop depth/current pixel
+The Platform implementation does not query texture or render-target feature
+tables. The checkpoint's format data consisted of native desktop observations
+and RGBA/BGRA-qualified DXGI mode catalogues; scope B retains only the agreed
+RGBA8 catalogue profile. Native desktop depth/current pixel
 configuration describes actual OS state, not Vulkan resource support; retain
 that distinction rather than claiming Vulkan can replace those observations.
 
@@ -2838,10 +2873,10 @@ and identity evidence. Deduplication must fit existing capture/schema limits and
 be measured for both representation size and authoring/bake cost; a byte reduction
 alone is not proof of improved responsiveness.
 
-The existing implementation and captured evidence still describe the initial
-layout. Apply any agreed revision to producer, schema, validators, consumers,
-fixtures, generated layouts and current data under the pre-release version policy.
-Generic Host service extensions remain a separate implementation task.
+The historical checkpoint evidence describes the initial layout. Scope B updated
+the producer, schema, validator, consumers, fixtures and generated layout together
+under the pre-release version policy, using the delivered generic Host services.
+Current evidence is in the [scope B validation record](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026).
 
 #### Agreed native filter and compact mode layout
 
@@ -2907,11 +2942,17 @@ Canonicalise a list by exact retained value, remove exact duplicates, and sort i
 deterministically. Share its complete range only with an equal canonical list in a
 compatible native-code context, retaining separate catalogue/query records. Text
 uses existing interning; identical typed identity-byte payload ranges may be shared
-while evidence rows keep their own provenance. Distinct CCD/GDI current observations
-remain distinct. Keep all references local to the complete self-contained report.
+while evidence rows keep their own provenance. Scope B implements complete-list
+sharing and document text interning; it currently appends binary identity payloads
+separately. On 3 December the user confirmed deferral of both optional identity-byte
+interning and partial mode-list overlap factoring. Neither remains an implementation
+requirement of this first pass. Distinct CCD/GDI current observations remain distinct.
+Keep all references local to the complete self-contained report.
 
-Host admission checks the revised layout, six-bit known mask, zero unknown payloads,
-typed ranges, catalogue/query relationships and outcome/known-fact consistency.
+Framework semantic validation on the Platform worker checks the revised layout,
+six-bit known mask, zero unknown payloads, typed ranges, catalogue/query relationships
+and outcome/known-fact consistency. Host performs generic publication checks for
+authority, representation, revision and lifetime without interpreting report facts.
 Validate every catalogue association even when its mode range is shared. Known-empty
 and absent remain distinct. Native returned counts and capture limits continue to
 count observations before deduplication; sharing cannot hide excess query work or
@@ -3179,6 +3220,10 @@ native placement/deadline qualification and Rendering remain follow-up work.
 
 ### Platform report handoff paused for Host communications review
 
+Historical pause record: the user resumed design on 2 December, and scopes A/B
+subsequently delivered and reviewed the revised handoff. Scope B is committed as
+`83e40985`; the pause and unsettled proposals below are no longer current status.
+
 2 December status: the user has returned, the current infrastructure has been
 reviewed, and focused worker/handoff design has resumed. The worker agreement below
 updates the execution-placement decision. The earlier Host-orchestration proposal
@@ -3240,8 +3285,8 @@ the deferred coordinator-owned handoff recorded in the overarching stage plan.
 ### Platform report worker startup and execution division
 
 Agreed 2 December 2026, after reviewing the common execution facade, child service
-requests and Host worker infrastructure. This selects report execution placement;
-the revised handoff and its implementation remain to be settled separately.
+requests and Host worker infrastructure. Implemented in scope B (`83e40985`),
+including the subsequently settled handoff below.
 
 - Platform requests its report worker during module startup through the common
   asynchronous child-creation mechanism. Both successful creation and worker
@@ -3260,27 +3305,25 @@ the revised handoff and its implementation remain to be settled separately.
   filter; this placement does not expand the information captured.
 - Host owner-thread responsibilities are bounded generic admission/routing,
   lifecycle and acquisition/backing bookkeeping, and final lifecycle/deadline and
-  publication checks. The checkpoint's owner-thread copy/adopt and substantive
-  validation are implementation choices to reassess for offloading. Independent
-  report-semantic validation remains required; its exact placement, backing and
-  lifetime contract are still open.
+  publication checks. Scope B removed the checkpoint's owner-thread import/copy
+  and report-specific Host validation. Independent report-semantic validation runs
+  on the worker over its acquired schema result, with backing/lifetime rules below.
 - No current Windows report query has an identified requirement to execute on the
-  main application/Host thread. This is the current API assessment, not completed
-  native qualification. Start without a pump-side query RPC; introduce one only
+  main application/Host thread. Scope B qualified worker-native capture on the
+  recorded Windows desktop. No pump-side query RPC is used; introduce one only
   for demonstrated affinity. Native window/message handling stays on its owner
   thread, which must not synchronously wait for the DXGI capture worker. Preserve
-  capture limits, original deadlines and stop/quiescence obligations across the
+  capture limits, any supplied optional deadline and stop/quiescence obligations across the
   execution and schema-service boundaries.
 
-The request/ownership division below is now agreed. Do not infer that worker
-creation redirects the current Host report provider: the checkpoint still binds
-capture and advertised service routes to the module coordinator. Ordinary endpoint
-communication exists, while the generic registration/publication contract remains
-to be settled.
+The request/ownership division below is implemented. The report contract now
+explicitly declares registered-facility dispatch and binds the exact worker
+endpoint. Generic registration/publication supersedes the checkpoint's
+coordinator-bound report route.
 
 ### Platform report request routing and result ownership
 
-Agreed 2 December 2026; implementation remains separate from this design record.
+Implemented in scope B; agreed 2 December 2026.
 
 - Consumers request through Host. Current reads acquire the Host-retained published
   snapshot. Update requests route to the report worker without pump-side relay.
@@ -3303,12 +3346,13 @@ Agreed 2 December 2026; implementation remains separate from this design record.
   valid independently; cancellation or a timeout alone does not retire live state.
 
 The generic facility contract and concrete messages/ownership rules below are now
-agreed, including admission/failure policy. The remaining Platform handoff details
-are still open.
+agreed, including admission/failure policy, and implemented in scopes A/B. The
+subsequent declaration, validation and consumer-completion agreements below are
+also delivered.
 
 ### Generic facility registration and publication contract
 
-Agreed 2 December 2026; not yet implemented. This is the generic boundary for
+Implemented; agreed 2 December 2026. This is the generic boundary for
 routing requests to the report worker and retaining current report data in Host.
 
 - A registered facility has a request endpoint and an optional Host-retained
@@ -3353,12 +3397,14 @@ routing requests to the report worker and retaining current report data in Host.
 The concrete messages and ownership rules below are now agreed. Subsequent sections
 record the agreed restriction/deadline, memory policy, declaration/payload,
 validation, consumer completion and metadata contracts. Lifecycle/acceptance
-reconciliation and review remain implementation-handoff work.
+reconciliation and independent review are complete for scopes A/B, with actual
+qualification boundaries recorded in the validation evidence.
 
 ### Generic facility messages, ownership and counter policy
 
-Agreed 2 December 2026, including the subsequent simpler counter policy. These are
-design agreements, not implemented interfaces or an implementation authorisation.
+Implemented in scope A and consumed by scope B; agreed 2 December 2026, including
+the subsequent simpler counter policy. The historical agreement did not itself
+authorise implementation; the later authorisations and deliveries are recorded below.
 New contracts use version 1 and reject unsupported versions explicitly.
 
 Every request has an endpoint-scoped request ID echoed in its result and uses the
@@ -3445,7 +3491,7 @@ and acceptance must apply those final agreements rather than earlier proposals.
 
 ### Generic facility admission limits and failure handling
 
-Agreed 2 December 2026; not yet implemented.
+Implemented; agreed 2 December 2026.
 
 | Resource | Initial limit |
 | --- | --- |
@@ -3497,11 +3543,11 @@ continues. Platform still admits one whole-report capture and declines overlaps 
 
 Platform declaration setup and the authored payload below are now agreed.
 Independent validation/backing lifetime, capture servicing and memory policy below
-are also agreed; implementation-handoff reconciliation and review remain.
+are implemented, with handoff reconciliation and independent review complete.
 
 ### Platform declaration setup and authored payload
 
-Agreed 2 December 2026; not yet implemented. The Platform worker owns declaration
+Implemented; agreed 2 December 2026. The Platform worker owns declaration
 setup once per installation and supplies a declarations-free values document per
 capture. Host performs generic schema composition/baking, not Platform bootstrap.
 
@@ -3552,7 +3598,7 @@ asset's lifetime. Independent semantic validation placement/lifetime below is ag
 
 ### Platform independent semantic validation placement and lifetime
 
-Agreed 2 December 2026; not yet implemented. Run a separate semantic-validation
+Implemented; agreed 2 December 2026. Run a separate semantic-validation
 stage on the Platform report worker using the reusable Framework validator.
 Independence comes from checking the returned self-contained baked report against
 the Framework contract and expected capture identity. The validator does not
@@ -3610,7 +3656,7 @@ execution or treating cancellation as quiescence.
 
 ### Platform restriction handling and cancellation servicing
 
-Agreed 2 December 2026; not yet implemented. Host restriction describes constrained
+Implemented; agreed 2 December 2026. Host restriction describes constrained
 Host execution. Ordinary worker discovery, authoring and validation may continue
 during it. Use the worker's own authenticated context; submit Host services
 asynchronously and park when they cannot progress. Do not invoke Host maintenance
@@ -3667,11 +3713,14 @@ and Host import peak is 529,936 bytes (0.51 MiB). These are separate peaks, not 
 measured simultaneous total. The [validation record](platform_report_validation.md)
 and retained F1-native artifacts supply this evidence; this is not a fresh capture
 or a measurement of the proposed compact pipeline. Cross-phase memory-budget
-accounting is no longer an open design requirement.
+accounting is no longer an open design requirement. Scope B subsequently measured
+an 83,712-byte compact report and a 19,013,632-byte Host process working-set peak.
+The latter is whole-process activity, not a per-capture heap peak. See the
+[current size/memory qualification](platform_report_validation.md#size-and-memory-qualification).
 
 ### Facility consumer reads and refresh completion
 
-Agreed 2 December 2026; not yet implemented. Provide a generic Host read operation
+Implemented; agreed 2 December 2026. Provide a generic Host read operation
 and an optional snapshot result for existing routed requests. Keep report-specific
 interpretation in the Platform public helper and Framework contract.
 
@@ -3717,7 +3766,7 @@ requests without invalidating acquisitions already granted.
 
 ### Platform report and provider-status metadata
 
-Agreed 2 December 2026; not yet implemented. The baked report describes observations,
+Implemented; agreed 2 December 2026. The baked report describes observations,
 provider status describes refresh activity, and the Host descriptor identifies the
 publication.
 
@@ -3792,8 +3841,10 @@ scope definition and coordinator review. The
 now select generic Host facilities first, followed by separately authorised Platform
 integration. The [acceptance checklist](platform_report_validation.md#revised-pipeline-acceptance-checklist-2-december-2026)
 covers identity, pressure, exact completion, cancellation at each phase, reader
-survival, larger inventories, native service delays and one Host worker. These are
-reviewable handoff requirements, not completed runtime evidence.
+survival, larger inventories, native service delays and one Host worker. These were
+the handoff requirements; completed checks and unexercised limits now appear in the
+[scope B evidence](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026)
+and [independent review](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026).
 
 Coordinator review, 2 December, requested changes R1 [P1] and R2 [P2] in the
 [review record](platform_report_review.md#revised-platform-design-and-implementation-handoff-review-2-december-2026).
@@ -3872,6 +3923,12 @@ matches the implementation; no blocking or actionable findings remain. The
 records the lifecycle/ownership assessment, inspected evidence and qualification
 boundaries. This clears the implementation for commit from independent review;
 no commit or push is authorised or performed by the review.
+
+Platform prerequisite closeout, 3 December 2026: scope B was committed as
+`83e40985` after independent clearance. The prior authorisation/review paragraphs
+record their historical checkpoints, not an outstanding implementation or commit
+request. Optional partial-list factoring and identity-byte interning remain deferred
+by user agreement; they do not gate the separately scoped Rendering handoff.
 
 ### Remaining Rendering decisions
 

@@ -1,29 +1,26 @@
 # Host-owned Platform report
 
-**Scope A accepted and pushed; scope B independently cleared for commit, 2 December 2026.**
-The user accepted both coordinator clarifications, R1 and R2; coordinator re-review
-resolved both with no blocking handoff findings. Scope A is accepted and pushed in
-`d46d496b`. The user has now authorised Platform scope B, reusing "Platform report
-implementer" with a superseding handoff. Its implementation and evidence are now
+**Current status, 3 December 2026: scopes A and B implemented, reviewed and committed.**
+Scope A supplies generic Host facilities in `d46d496b`; scope B integrates the
+Platform report in `83e40985`. The user accepted both coordinator clarifications,
+R1 and R2, before implementation. Scope B's implementation and evidence were
 [independently reviewed](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026)
-with no blocking or actionable findings. Commit permission remains with the user.
-The independent Host communication refactor is complete
-in `ca8770d` and `84506a7`.
-The user has agreed the revised report handoff against the current common
-execution and service-thread interfaces; it was not implemented by that refactor.
-The remaining boundary work is
-tracked in the [Host backlog](../backlog/host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
-The concern is growing Host knowledge of module-specific
-workflow and execution-dependent communication. Platform worker orchestration through
-generic services supersedes the earlier Host-coordinated declaration/report proposal.
-The operational
-sections below describe the implemented checkpoint. The agreed compact layout and
-existing requirements remain recorded; follow-up integration and prerequisite
-acceptance remain open. [Pause and resumption record](pso_creation_stage1.md#platform-report-handoff-paused-for-host-communications-review).
+with no blocking or actionable findings. This documentation update runs no new
+qualification and does not authorise further implementation or a commit.
+
+The current sections below describe the delivered worker, compact report, generic
+Host schema/facility handoff and independent reader lifetimes. Platform owns report
+workflow and native semantics; Host owns generic routing, conditioning and immutable
+retention. Input/HID migration remains a separate item in the
+[Host backlog](../backlog/host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
+The [November checkpoint](#historical-november-checkpoint) is retained as historical
+context, not current API guidance. See the
+[pause and resumption record](pso_creation_stage1.md#platform-report-handoff-paused-for-host-communications-review)
+and [scope B evidence](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026).
 
 ## Agreed worker startup and division of work
 
-Agreed 2 December 2026; not yet implemented. Platform requests a report service
+Implemented; agreed 2 December 2026. Platform requests a report service
 execution during module startup using the common child-creation mechanism. Creation
 and worker initialisation/readiness must succeed before Platform advertises ready.
 Failure fails Platform startup and unwinds partial resources through the normal
@@ -34,26 +31,26 @@ The worker owns eligible native discovery, query-session resources, compaction,
 authored-document construction and report-side validation. Generic schema
 composition/baking and heavy schema reclamation use Host conditioning services.
 The Host owner thread retains bounded generic routing, lifecycle and acquisition/
-backing bookkeeping, plus final lifecycle/deadline and publication checks. Existing
-owner-thread copying, adoption and substantive report validation must be reassessed
-for offloading; independent report-semantic validation remains required, with its
-placement and handoff still to be settled.
+backing bookkeeping, plus generic lifecycle/deadline and publication checks.
+Scope B removed checkpoint copying/adoption and report-specific Host validation;
+independent report-semantic validation runs on the worker over the exact acquired
+schema result, as described below.
 
 No current Windows report query has an identified main/Host-thread requirement.
-This is the current API assessment, subject to native qualification. Begin without
-a pump-side report-query protocol; retain a query on its required thread if a
-demonstrated affinity requires it. Window message handling remains on its owner
-thread, which must not synchronously wait for the DXGI capture worker. Capture
-deadlines, capacity bounds and shutdown/quiescence obligations still apply.
+Scope B qualified native capture on the worker on the recorded Windows desktop;
+no pump-side report-query protocol is used. Any future demonstrated affinity must
+be handled on its required thread. Window message handling remains on its owner
+thread, which must not synchronously wait for the DXGI capture worker. Optional
+generic deadlines, capacity bounds and shutdown/quiescence obligations still apply.
 
-The routing and ownership split below is also agreed. Worker creation does not
-itself redirect the existing report service; generic registration and publication
-remain the next design decision.
+The routing and ownership split below is implemented through exact worker-endpoint
+registration and generic publication; the module coordinator no longer handles
+report captures.
 See the [detailed agreement](pso_creation_stage1.md#platform-report-worker-startup-and-execution-division).
 
 ## Agreed request routing and ownership
 
-Agreed 2 December 2026; not yet implemented. Consumers request through Host.
+Implemented; agreed 2 December 2026. Consumers request through Host.
 Current-report reads acquire the Host-retained published snapshot; update requests
 route to the report worker without relay through the Platform pump. The worker
 owns each accepted capture, including admission, native discovery, construction,
@@ -72,12 +69,12 @@ work and establishes actual quiescence through the asynchronous lifecycle.
 
 The generic registration/publication contract below binds the facility to the
 worker's exact endpoint and associates it with Host-retained current data. The
-existing checkpoint still binds report capture and advertised services to the
-module coordinator; integration and the remaining Platform handoff are still open.
+checkpoint's coordinator-bound report route and owning capture messages were removed
+in scope B.
 
 ## Agreed generic facility contract
 
-Agreed 2 December 2026; not yet implemented. A facility has a request endpoint and
+Implemented; agreed 2 December 2026. A facility has a request endpoint and
 an optional Host-retained current immutable asset. Its public key combines the
 provider module and Framework service-contract identifier, with an explicitly
 checked contract version. The worker registers itself through its authenticated
@@ -121,7 +118,7 @@ and [message/ownership agreement](pso_creation_stage1.md#generic-facility-messag
 
 ## Agreed facility messages and ownership
 
-Agreed 2 December 2026; not yet implemented. Endpoint-scoped request IDs are echoed
+Implemented; agreed 2 December 2026. Endpoint-scoped request IDs are echoed
 in results. Registration supplies contract identifier/version, current-data kind
 or `none`, and initial opaque status; it returns status and a registration token.
 Publication supplies registration, expected revision, the publishing endpoint's
@@ -159,7 +156,7 @@ non-reuse/fail-on-wrap rule. Unrelated services' counters are outside this agree
 
 ## Agreed facility admission and failures
 
-Agreed 2 December 2026; not yet implemented. Limit registrations (including retiring
+Implemented; agreed 2 December 2026. Limit registrations (including retiring
 records) to 64 across Host and 16 per module, with one registration/current slot
 per facility and one outstanding publication/status mutation including result
 delivery. Reserve one withdrawal operation in each registration record so ordinary
@@ -192,7 +189,7 @@ runtime failure policy. Timeout never proves safe retirement.
 See the [detailed limits/failure agreement](pso_creation_stage1.md#generic-facility-admission-limits-and-failure-handling).
 ## Agreed declaration setup and authored payload
 
-Agreed 2 December 2026; not yet implemented. The worker prepares declarations once
+Implemented; agreed 2 December 2026. The worker prepares declarations once
 per installation from the canonical Framework types source, shared with generated
 layouts and fixtures and revised to the compact layout. During startup it submits
 an owned parsed document through generic `SchemaProcessRequest` using `existing`
@@ -221,7 +218,7 @@ Apply the pre-release version-1/rebuild policy during implementation. See the
 [detailed declaration/payload agreement](pso_creation_stage1.md#platform-declaration-setup-and-authored-payload).
 ## Agreed independent semantic validation
 
-Agreed 2 December 2026; not yet implemented. A separate stage on the report worker
+Implemented; agreed 2 December 2026. A separate stage on the report worker
 uses the reusable Framework validator to check the returned self-contained baked
 report against the contract and expected capture identity, without consulting
 native staging structures or relying on authoring conclusions.
@@ -261,7 +258,7 @@ cancellation/shutdown servicing below are also agreed. See the
 
 ## Agreed restriction and cancellation servicing
 
-Agreed 2 December 2026; not yet implemented. Ordinary worker discovery, authoring
+Implemented; agreed 2 December 2026. Ordinary worker discovery, authoring
 and validation may continue while Host execution is restricted. Use the worker's
 own authenticated context, submit Host services asynchronously and park while
 waiting. Do not force Host maintenance or enter restriction for ordinary capture.
@@ -296,14 +293,33 @@ records the failed stage. Measure size/peak memory during qualification using
 existing instrumentation; introduce no permanent Platform tracker for these figures.
 This supersedes the earlier agreement to enforce them as Platform limits.
 
-The retained corrected native sample is 148,912 bytes (145.42 KiB), with Platform
-staging peaking at 6.67 MiB and Host import at 0.51 MiB. Those peaks are separate;
-the compact pipeline has not yet been measured. See the
-[memory-policy agreement and evidence](pso_creation_stage1.md#platform-capture-memory-limits).
+The historical corrected sample was 148,912 bytes (145.42 KiB), with separate
+Platform staging and Host import peaks of 6.67 MiB and 0.51 MiB. Scope B's compact
+desktop report is 83,712 bytes. Its qualification measured a 19,013,632-byte Host
+process working-set peak; this includes other engine activity and is not a
+per-capture heap measurement. See the
+[current size/memory evidence](platform_report_validation.md#size-and-memory-qualification).
+
+## Implemented compaction and deferred optimisations
+
+Scope B uses one RGBA8-filtered DXGI catalogue per output and 52-byte mode values,
+without per-mode IDs, catalogue back-references or repeated format qualifiers.
+Lists are sorted by exact retained values, deduplicated and shared when their
+complete contents and interpretation context match. Document text uses existing
+interning. Separate query/provenance records and distinct CCD/GDI observations
+remain intentional.
+
+On 3 December 2026 the user confirmed that partial mode-list overlap factoring
+and binary identity-payload interning remain deferred optional optimisations.
+The first would require an additional membership representation; the sample's
+790 retained mode values are all distinct. The producer currently appends identity
+byte payloads separately; the sample contains only 96 identity bytes. Neither is
+unfinished scope B work. Revisit only under a separately selected follow-up,
+with measurements justifying the additional representation/validation complexity.
 
 ## Agreed consumer reads and refresh completion
 
-Agreed 2 December 2026; not yet implemented. `FacilityReadRequest` supplies request
+Implemented; agreed 2 December 2026. `FacilityReadRequest` supplies request
 ID, an existing route bound to the exact registration, and `status_only` or
 `current_data` mode. Host replies without waking the worker. Status reads return
 availability/revision/copied provider status. Successful data reads grant a consumer
@@ -332,7 +348,7 @@ See the [consumer/completion agreement](pso_creation_stage1.md#facility-consumer
 
 ## Agreed report and provider-status metadata
 
-Agreed 2 December 2026; not yet implemented. The report retains kind/version,
+Implemented; agreed 2 December 2026. The report retains kind/version,
 backend/query profile, visibility scope, installation/capture IDs, attempt/call
 counts and provenance. Capture timestamps bound the native observation interval,
 including retries; processing/validation/publication timings remain diagnostic.
@@ -550,7 +566,11 @@ Status-only and current reads leave an idle worker parked.
 
 ## Historical November checkpoint
 
-The following usage and format describe the November checkpoint.
+The following usage and format describe the superseded November checkpoint.
+Its report messages, pump-side bake, Host import/validation and mandatory deadline
+are no longer current. Use the registered-facility instructions above. Scope B
+delivered the compact layout and worker/conditioning split previously listed here
+as follow-up work; retained checkpoint evidence does not describe the current API.
 
 Platform activation schedules one whole desktop discovery after the installation handshake. The Host records availability and update history. Executive, Platform and other authenticated modules use the same Framework messages. The Platform window and input services have independent lifetimes.
 
@@ -578,4 +598,11 @@ Host authenticates the installation and capture ID, copies the complete range to
 
 ### Qualification
 
-This checkpoint implements the initial two-format, 68-byte mode rows and synchronous Platform bake. The agreed single-RGBA8 profile, 52-byte values, sharing of identical mode lists and generic Host schema composition/baking on conditioning are follow-up work. Owner-thread placement and the Win32 Debug native deadline remain open. [Implementation and validation record](platform_report_validation.md) · [Staged design](pso_creation_stage1.md)
+This historical checkpoint used two-format, 68-byte mode rows and synchronous
+Platform bake. Scope B (`83e40985`) replaced it with the single-RGBA8 profile,
+52-byte values, identical-complete-list sharing and generic Host schema composition/
+baking on conditioning. Worker placement was qualified within the recorded native
+coverage; the mandatory five-second deadline was removed by agreement, rather than
+retained as an open acceptance gate. See the
+[current implementation evidence](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026)
+and [staged design](pso_creation_stage1.md).

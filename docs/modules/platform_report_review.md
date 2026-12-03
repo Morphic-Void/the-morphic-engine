@@ -7,11 +7,13 @@ Date:    18 Nov 26
 
 # Platform report coordinator review
 
-**Current verdict, 2 December 2026: scope B is independently cleared for commit,
-with no blocking or actionable findings.** Commit permission remains with the user;
-the [scope B review](#scope-b-independent-implementation-review-2-december-2026)
-identifies the reviewed source, evidence and qualification boundaries. Earlier
-checkpoint verdicts below are historical.
+**Current status, 3 December 2026: scope B is committed as `83e40985`, following
+independent review with no blocking or actionable findings.** The
+[scope B review](#scope-b-independent-implementation-review-2-december-2026)
+identifies the reviewed source, evidence and qualification boundaries. The dated
+review/permission statements below describe their historical review points, not
+an outstanding commit request. No new review or runtime qualification is implied
+by this status correction.
 
 The focused stage-1 coordinator reviewed the uncommitted first pass based on
 `fc3c95737d30d2abebedb712d50a0056e2f37854`. This record distinguishes correctness
@@ -1109,3 +1111,31 @@ paths and six documentation paths: the five handoff/design/backlog records plus
 this review record. Include the new report fixture and removed files when a commit
 is authorised; local build evidence is not part of that source boundary. Input/HID
 migration, Rendering, HDR/VRR and additional native backends remain separately scoped.
+
+## Scope B documentation status reconciliation review, 3 December 2026
+
+At the user's request, the overarching shader-system coordinator reviewed the five
+documentation updates against committed scopes A (`d46d496b`) and B (`83e40985`).
+The boundary is `docs/backlog/host_endpoint_follow_on.md`,
+`docs/modules/platform_report.md`, `docs/modules/platform_report_review.md`,
+`docs/modules/platform_report_validation.md` and `docs/modules/pso_creation_stage1.md`.
+Separate uncommitted edits to `docs/backlog/shader_system_stages.md` are excluded.
+
+Initial verdict: one correction required before commit. **D2 [P2]** identified
+the compact-layout paragraph in `pso_creation_stage1.md` still assigning semantic
+checks to Host admission. Corrected it to Framework semantic validation on the
+Platform worker, with Host limited to generic authority, representation, revision
+and lifetime publication checks. Submitted the correction and this record for
+coordinator re-review before commit.
+
+The coordinator found no other actionable issue. Delivery status, optional
+optimisation deferrals and qualification limits match the inspected source/evidence.
+Review was read-only; whitespace/line-ending checks passed, the index was empty,
+and the separate shader-stage plan remained unchanged. This documentation work
+does not repeat or extend runtime qualification.
+
+Coordinator re-review: **D2 is resolved; no actionable findings remain. The five
+documentation files are cleared for the user-authorised commit, including this
+final verdict.** The coordinator verified the corrected ownership paragraph,
+whitespace/line endings, empty index and unchanged shader-stage plan. Exclude that
+plan from the commit; the user performs pushes.

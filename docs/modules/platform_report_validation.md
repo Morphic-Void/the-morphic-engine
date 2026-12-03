@@ -1,23 +1,24 @@
 # Platform report implementation and validation
 
-**Current design status, 2 December 2026:** the revised worker/facility/payload,
-validation, consumer completion and metadata contracts are agreed. Scope A is
-independently accepted and pushed in `d46d496b`; scope B is now authorised in the
-existing Platform implementing chat. The scope B implementation evidence below is
-now [independently cleared](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026),
-with no blocking or actionable findings. Commit permission remains separate.
-The November checkpoint evidence is retained separately. In particular the former five-second
-deadline is not a requirement of the new no-mandatory-deadline design. Reconcile
-the acceptance evidence against the cleared handoff using the
-[current design status](pso_creation_stage1.md#remaining-focused-platform-handoff-decisions).
+**Current delivery status, 3 December 2026:** scope A is committed in `d46d496b`
+and scope B in `83e40985`. The worker/facility/payload, validation, consumer
+completion and metadata contracts are implemented. The scope B evidence below is
+[independently cleared](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026),
+with no blocking or actionable findings, within its stated qualification boundaries.
+This status update runs no new validation. The November checkpoint evidence is
+retained separately; its five-second deadline and placement gate are historical.
+Partial mode-list factoring and identity-byte interning remain optional, deferred
+optimisations, as confirmed by the user on 3 December.
 
 ## Revised pipeline acceptance checklist, 2 December 2026
 
-This is a plan, not passing evidence. Execute it for the separately authorised
-scopes in the [implementation handoff](platform_report.md#implementation-handoff-and-order-2-december-2026).
-The user accepted the R1/R2 declaration-mode and cancellation clarifications;
-coordinator re-review resolved both and cleared the handoff. The cases below are
-required implementation evidence, not tests already executed for the new pipeline.
+This is the acceptance plan used for the delivered scopes in the
+[implementation handoff](platform_report.md#implementation-handoff-and-order-2-december-2026),
+not a claim that every theoretical failure was injected. The user accepted the
+R1/R2 declaration-mode and cancellation clarifications before implementation.
+Actual checks, results and unexercised boundaries are recorded in the
+[scope B evidence](#scope-b-implementation-evidence-2-december-2026) and the
+[scope A evidence](host_facilities_validation.md).
 Use public Framework/module interfaces and bounded subprocess fixtures; preserve
 the repository prohibition on private Host test instrumentation. Record exact
 commands, changed revision, configurations, counts, artifact paths and limitations.
@@ -234,12 +235,20 @@ interruption was attempted. No Linux native display backend is part of this work
 
 ## Historical checkpoint evidence
 
-The version-1 Platform report checkpoint is based on `fc3c95737d30d2abebedb712d50a0056e2f37854`. The focused review identified F1 in independent Host admission. **Placement and the Win32 Debug native deadline remain open.** The single-RGBA8 profile, 52-byte shared mode values and generic Host schema composition/baking on conditioning are agreed follow-up work. Prerequisite acceptance and Rendering 1A remain gated. [Coordinator review](platform_report_review.md) · [Staged design](pso_creation_stage1.md)
+The version-1 Platform report checkpoint was based on
+`fc3c95737d30d2abebedb712d50a0056e2f37854`. Its review identified F1 in
+independent Host admission and left capture placement/deadline qualification open
+at that time. Scope B subsequently delivered the single-RGBA8 profile, 52-byte
+shared mode values and generic Host schema composition/baking on conditioning.
+Its worker placement was qualified as recorded above; the mandatory five-second
+deadline was removed by agreement. These are no longer outstanding prerequisite
+items. Rendering has its own separately scoped design/implementation gates.
+[Coordinator review](platform_report_review.md) · [Staged design](pso_creation_stage1.md)
 
-**Follow-up handoff paused, 19 November 2026.** Independent Host communications
-review/refactoring is being arranged in other chats. The user will return to
-re-evaluate integration afterward; the evidence below remains historical checkpoint
-evidence and does not accept the proposed revised handoff. See the
+**Historical pause, 19 November 2026; superseded by the completed scopes A/B.**
+The user paused the handoff for independent Host communications review/refactoring,
+then resumed and completed the revised integration. The evidence below remains
+checkpoint evidence, separate from the scope B qualification above. See the
 [pause and resumption record](pso_creation_stage1.md#platform-report-handoff-paused-for-host-communications-review).
 
 ## F1 checkpoint verification
