@@ -149,7 +149,8 @@ void pinned_package(TTestContext& ctx)
     TEST_EXPECT(ctx, package.post(message)); //  A pending latch must not suppress message or exit wakes.
     TEST_EXPECT(ctx, await([&] { return probe.stage.load(std::memory_order_acquire) >= 2u; }));
     package.request_exit();
-    TEST_EXPECT(ctx, await([&] { return package.query_state() == threading::EThreadRunState::Exited; }));
+    TEST_EXPECT(ctx, await([&] { return package.execution_ended(); }));
+    TEST_EXPECT(ctx, (package.query_state() == threading::EThreadRunState::Exited));
     TEST_EXPECT(ctx, !package.shutdown());
     notification.reader().clear_pending();
     TEST_EXPECT(ctx, notification.endpoint().signal()); //  Final publisher after consumer exit remains safe.

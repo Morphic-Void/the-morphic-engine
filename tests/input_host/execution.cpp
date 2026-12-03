@@ -341,7 +341,12 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
         ((operation.kind == EOperation::command) && !operation.acknowledged)) return false;
     operation.result = reply;
     operation.done = true;
-    if ((reply.status != operation.expected) && (operation.kind != EOperation::close)) fail();
+    if ((reply.status != operation.expected) && (operation.kind != EOperation::close))
+    {
+        MV_LOG(error, "Input Host: request {} completed with status {}, expected {}",
+            reply.request.value, static_cast<unsigned>(reply.status), static_cast<unsigned>(operation.expected));
+        fail();
+    }
     return true;
 }
 

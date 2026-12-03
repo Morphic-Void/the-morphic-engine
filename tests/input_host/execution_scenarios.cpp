@@ -399,12 +399,36 @@ void CInputExecution::work_pressure() noexcept
         }
         case 5u:
         {
+            const SPipe& pipe = pipes[3];
+            const std::uint32_t context = (scenario_count & 1u) ? 4u : 5u;
             if (operation.kind == EOperation::none)
             {
-                if (!command(ECommand::select_context, SSelectContext{ pipes[3].view->connection, (scenario_count & 1u) ? 4u : 5u })) fail();
+                if (!command(ECommand::select_context, SSelectContext{ pipe.view->connection, context }))
+                {
+                    fail();
+                }
             }
             else if (operation.done)
             {
+                // A successful selection can still have a pending reader boundary.
+                SInputSnapshot state;
+                const EStateRead read = pipe.view->state->read(state);
+                if (read == EStateRead::retry)
+                {
+                    poll();
+                    return;
+                }
+                if ((read != EStateRead::success) || (state.phase != EPhase::active) ||
+                    (state.context != context) || (state.transition != operation.request.request.value))
+                {
+                    fail();
+                    return;
+                }
+                if (state.pending || pipe.pending)
+                {
+                    poll();
+                    return;
+                }
                 clear_operation();
                 ++scenario_count;
                 if (scenario_count == 16u)
