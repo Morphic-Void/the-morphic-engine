@@ -560,9 +560,10 @@ Windows CI builds Debug/Release on x64 and x86. Every configuration runs ordinar
 suites, plus Lifecycle, Pump and Input acceptance with one and two requested workers,
 including all eleven Input cases (`work-pressure` and `load-smoke` included).
 The Host-worker harness and focused execution fixture regressions also remain
-enabled in every configuration. Production deadlines, test thresholds and the
-45-minute Windows job limit are unchanged. The next hosted run will validate
-runtime and timing reliability with the restored x86 Debug coverage.
+enabled in every configuration. Debug x86 has a 60-minute job timeout after the
+full suite exceeded 45 minutes; other Windows jobs retain their 45-minute limit.
+Production deadlines and test thresholds are unchanged. Completion within the
+new Debug x86 limit remains to be confirmed by CI.
 Diagnostics include the isolated Host-worker and lifecycle logs and output.
 [Linux CI](linux_ci.md) runs GCC/Clang Debug/Release builds, ordinary suites and
 the normal Host acceptance flow with one and two requested workers through CTest.

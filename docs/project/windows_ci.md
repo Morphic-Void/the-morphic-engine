@@ -7,8 +7,8 @@ The workflow in `.github/workflows/windows-ci.yml` runs on pushes, pull requests
 and manual dispatch. It builds `MorphicEngine.sln` on GitHub-hosted
 `windows-2022` runners using Visual Studio 2022 and the projects' v143 toolset.
 Each run has four independent jobs: Debug and Release on x64 and x86.
-Jobs have a 45-minute limit to accommodate the slower Debug Win32 suites and
-fixture builds.
+Debug x86 has a 60-minute job limit for the full test suite and fixture builds;
+the other configurations have a 45-minute limit.
 One failed job does not cancel the other configurations. A newer run for the
 same workflow, event, and ref cancels an older run still in progress.
 
@@ -85,9 +85,9 @@ The real Host Input fixtures use the same worker-pass selection. All four Window
 configurations run both worker passes and all eleven synthetic Input cases,
 including `load-smoke` and `work-pressure`. CI does not pass `-CompatibilityCheck`.
 Ordinary suites, Host-worker checks and execution fixture regressions also run in
-every configuration. Production deadlines, acceptance thresholds and the
-45-minute job limit are unchanged. Hosted runtime and timing reliability for the
-restored x86 Debug coverage must be confirmed by the next CI run.
+every configuration. The full x86 Debug run exceeded its previous 45-minute limit,
+so its job timeout is now 60 minutes. Production deadlines and acceptance thresholds
+are unchanged. Completion within the new limit remains to be confirmed by CI.
 
 The Pump `cleanup-credits` case remains required on every configuration. Its
 512 sequential transfer/acquisition pairs and disposal-credit setup have a fixed
