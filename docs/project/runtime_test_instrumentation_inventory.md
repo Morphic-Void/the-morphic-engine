@@ -15,8 +15,9 @@ Runner wrappers and shared assertion helpers are not counted as separate tests.
 Completed batches are checked in the [audit](runtime_test_instrumentation_audit.md);
 [current coverage](runtime_test_coverage.md) replaces superseded restoration notes.
 Original local reference bodies for the 52 preserved independent families and ten
-fully replaced families were retired on 30 Nov 2026. All 74 unresolved/partial
-families and their shared fixtures remain in the curated archive; see the
+fully replaced families were retired on 30 Nov 2026. The 74 families retained then
+and their shared fixtures remain in the curated archive, including the worker
+queue-growth cases subsequently marked obsolete; see the
 [retention record](runtime_test_coverage.md#original-reference-retirement). Historical
 line numbers are retained, including blanked retired spans in mixed files.
 Partial replacements remain partial; the historical 84 dependent/52 independent
@@ -222,7 +223,7 @@ Baseline source: `tests/test_suites/SchemaService_test_cases.cpp` (historical li
 | `process_deadlines` (898) | Access | See source assertions and runner. | Removed; archived |
 | `process_full_output` (938) | Access | at_acceptance true/false. | Both branches replaced: [terminal](runtime_test_coverage.md#schema-service) `full-output` and [acceptance](runtime_test_coverage.md#schema-service) `acceptance-full` check credit retention and allocation-free retry. Abandoned already-published acquisition handling remains separate. |
 | `schema_full_output` (987) | Access | See source assertions and runner. | Replaced by [SchemaPrepare](runtime_test_coverage.md#prepared-schema-service) `full-success`/`full-failure` and `abandonment`: allocation-free retry, exact result/credit settlement, live acquisition preservation and stopped-client worker retirement.  Original reference body retired 30 Nov 2026. |
-| `worker_poison` (1027) | Access | retiring false/true. | Both queue-growth uncertain-publication variants obsolete after the fixed-ring worker conversion (`d5b3bcca`), not replaced by the SchemaPrepare completion/departure cases. Full worker-input ring rejection, retirement retry and joined missing-completion settlement remain separate requirements. Original source remains archived as historical reference. |
+| `worker_poison` (1027) | Access | retiring false/true. | Both queue-growth uncertain-publication variants obsolete after the fixed-ring worker conversion (`d5b3bcca`). The separate current full-ring contracts are covered by [SchemaPrepare](runtime_test_coverage.md#prepared-schema-service) `input-rejection` and `input-retirement`; these do not restore the old poisoned-post scenarios. Joined missing-completion settlement remains a gap. Original source remains archived as historical reference. |
 | `vanished_recipient` (1074) | Access | See source assertions and runner. | Replaced by [SchemaPrepare](runtime_test_coverage.md#prepared-schema-service) `departure-before`/`departure-after`: retained original obligation, no late result, separate successor isolation and worker retirement before teardown. Real Host registry/DLL replacement remains separate.  Original reference body retired 30 Nov 2026. |
 
 ## Baseline runner and helper dependencies

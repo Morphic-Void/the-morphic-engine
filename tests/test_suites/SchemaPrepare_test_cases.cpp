@@ -147,6 +147,8 @@ struct SWorker
     memory::CMemoryContext* memory{};
     SAllocations* allocations{};
     std::atomic<bool> ready{ false };
+    std::atomic<bool> pause_reads{ false }, reads_paused{ false };
+    std::atomic<unsigned> fillers_received{ 0u };
     std::atomic<unsigned> received{ 0u }, executed{ 0u }, execute_until{ 0u }, publish_until{ 0u };
     std::atomic<unsigned> probe_requested{ 0u }, probe_observed{ 0u }, reclaimed{ 0u };
     const void* payload{}; // Published by the execution handshake; never read after release.
@@ -162,12 +164,27 @@ struct SWorker
         unsigned sequence = 0u;
         while (!context.exit_requested())
         {
+            if (self.pause_reads.load(std::memory_order_acquire))
+            {
+                self.reads_paused.store(true, std::memory_order_release);
+                while (self.pause_reads.load(std::memory_order_acquire) && !context.exit_requested())
+                {
+                    std::this_thread::yield();
+                }
+                self.reads_paused.store(false, std::memory_order_release);
+                if (context.exit_requested()) return 0u;
+            }
             const unsigned probe = self.probe_requested.load(std::memory_order_acquire);
             threading::CErasedPodMsg message;
             if (!context.read(message))
             {
                 self.probe_observed.store(probe, std::memory_order_release);
                 std::this_thread::yield();
+                continue;
+            }
+            if (message.is_payload_a<AssetReleaseResult>() && (message.query_async_slot() == -1))
+            {
+                self.fillers_received.fetch_add(1u, std::memory_order_release);
                 continue;
             }
             SchemaConditionWork work;
@@ -276,7 +293,7 @@ struct SFixture
         threading::CErasedPodMsg message;
         require(ctx, !client.channel->read_preamble_pod(message), "no duplicate or premature reply");
     }
-    void submit(const char* const text, const bool limited)
+    void transfer_source(const char* const text)
     {
         threading::CErasedOwnerMsg message = threading::make_owner_message<RawAssetTransfer>(90);
         RawAssetTransfer* const raw = message.owner().payload<RawAssetTransfer>();
@@ -290,6 +307,9 @@ struct SFixture
         const AssetResult transferred = read<AssetResult>(90);
         require(ctx, ((transferred.status == EAssetStatus::success) && transferred.asset), "raw source transferred");
         source = transferred.asset;
+    }
+    void request_preparation(const bool limited)
+    {
         SchemaPrepareRequest request{ source };
         if (limited) request.limits.source_bytes = 1u;
         {
@@ -297,9 +317,43 @@ struct SFixture
             require(ctx, (dispatch && client.reserve_replies(1u)), "reserve preparation result");
             service.request_schema(request, k_slot, client);
         }
+    }
+    void await_preparation()
+    {
         require(ctx, await([&] { return state.received.load(std::memory_order_acquire) == 1u; }), "worker received preparation");
         require(ctx, (!service.work_idle() && (client.reserved_replies == 1u)), "pending preparation retains obligation");
         no_reply();
+    }
+    void submit(const char* const text, const bool limited)
+    {
+        transfer_source(text);
+        request_preparation(limited);
+        await_preparation();
+    }
+    void fill_worker_input()
+    {
+        state.pause_reads.store(true, std::memory_order_release);
+        require(ctx, await([&] { return state.reads_paused.load(std::memory_order_acquire); }), "worker stopped reading before input fill");
+        require(ctx, (worker.resources().host_to_worker_msgs.readable_count() == 0u), "worker input starts empty");
+        const threading::CErasedPodMsg filler = threading::make_pod_message(-1, AssetReleaseResult{});
+        for (unsigned index = 0u; index < threading::k_worker_pod_capacity; ++index)
+        {
+            require(ctx, (worker.post(filler).status == threading::EEndpointPost::queued), "worker input filler queued");
+        }
+        require(ctx, ((worker.post(filler).status == threading::EEndpointPost::busy) && !worker.delivery_failed() &&
+            (worker.resources().host_to_worker_msgs.readable_count() == threading::k_worker_pod_capacity)),
+            "full worker ring rejects without failure or publication");
+    }
+    void drain_worker_input()
+    {
+        state.pause_reads.store(false, std::memory_order_release);
+        require(ctx, await([&]
+        {
+            return !state.reads_paused.load(std::memory_order_acquire) &&
+                (state.fillers_received.load(std::memory_order_acquire) == threading::k_worker_pod_capacity);
+        }), "worker consumed every input filler after release");
+        probe_worker();
+        require(ctx, (worker.resources().host_to_worker_msgs.readable_count() == 0u), "worker input capacity returned");
     }
     void execute(const unsigned sequence)
     {
@@ -431,8 +485,80 @@ struct SFixture
 
 constexpr char k_document[] = R"({"types":{},"instances":{"u32":{"answer":{"declaration":42}}}})";
 
+void run_input_rejection(SFixture& f)
+{
+    f.transfer_source(k_document);
+    f.fill_worker_input();
+    // Exceed the four-operation service limit to expose leaked rejected slots.
+    for (unsigned attempt = 0u; attempt < 6u; ++attempt)
+    {
+        const std::uint64_t published = f.client.pending_replies->published();
+        f.request_preparation(false);
+        const SchemaPrepareResult rejected = f.read<SchemaPrepareResult>(SFixture::k_slot);
+        require(f.ctx, ((rejected.status == EAssetStatus::busy) && !rejected.acquisition && !rejected.descriptor),
+            "full worker input rejects preparation with busy and no acquired view");
+        f.no_reply();
+        require(f.ctx, (f.service.is_idle() && f.service.work_idle() && f.service.client_idle(f.client) &&
+            f.client.replies_idle() && (f.client.pending_replies->published() == (published + 1u)) &&
+            !f.service.failed() && !f.worker.delivery_failed()), "rejected preparation settles once without retained work or failure");
+        require(f.ctx, ((f.worker.resources().host_to_worker_msgs.readable_count() == threading::k_worker_pod_capacity) &&
+            (f.state.received.load(std::memory_order_acquire) == 0u)), "rejection preserves the full input ring");
+    }
+    f.drain_worker_input();
+    f.progress();
+    f.probe_worker();
+    require(f.ctx, ((f.state.received.load(std::memory_order_acquire) == 0u) && f.service.is_idle()),
+        "capacity return does not dispatch rejected preparation");
+    f.no_reply();
+    f.request_preparation(false);
+    f.await_preparation();
+    f.execute(1u);
+    f.complete(1u);
+    const SchemaPrepareResult result = f.terminal(Status::success);
+    f.validate(result);
+    f.release(result);
+    f.retire();
+}
+
+void run_input_retirement(SFixture& f)
+{
+    f.submit(k_document, false);
+    f.execute(1u);
+    f.complete(1u);
+    const SchemaPrepareResult result = f.terminal(Status::success);
+    f.validate(result);
+    f.fill_worker_input();
+    f.release(result);
+    // The acquisition is released: inspect allocation liveness, never its view.
+    const std::size_t attempts = f.allocations.allocation_attempts();
+    for (unsigned retry = 0u; retry < 3u; ++retry)
+    {
+        f.progress();
+        f.no_reply();
+        require(f.ctx, (!f.service.work_idle() && !f.service.is_idle() && !f.service.failed() &&
+            !f.worker.delivery_failed() && f.client.replies_idle() && f.allocations.live(f.state.payload) &&
+            (f.allocations.allocation_attempts() == attempts) &&
+            (f.state.received.load(std::memory_order_acquire) == 1u) &&
+            (f.state.reclaimed.load(std::memory_order_acquire) == 0u) &&
+            (f.worker.resources().host_to_worker_msgs.readable_count() == threading::k_worker_pod_capacity)),
+            "busy retirement retains storage without allocation, publication or terminal failure");
+    }
+    f.drain_worker_input();
+    f.retire();
+}
+
 void run_case(SFixture& f, const char* const name)
 {
+    if (std::strcmp(name, "input-rejection") == 0)
+    {
+        run_input_rejection(f);
+        return;
+    }
+    if (std::strcmp(name, "input-retirement") == 0)
+    {
+        run_input_retirement(f);
+        return;
+    }
     const bool invalid = std::strcmp(name, "invalid-schema") == 0;
     const bool limit = std::strcmp(name, "limit") == 0;
     const bool allocation = std::strcmp(name, "allocation") == 0;
@@ -527,7 +653,7 @@ int run_schema_prepare_tests(const char* const case_name)
 {
     bool known = false;
     for (const char* const name : { "success", "invalid-schema", "limit", "allocation", "full-success", "full-failure",
-        "abandonment", "departure-before", "departure-after" })
+        "abandonment", "departure-before", "departure-after", "input-rejection", "input-retirement" })
     {
         known |= std::strcmp(case_name, name) == 0;
     }

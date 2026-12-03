@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime tests: current restored coverage
 
-Updated 30 Nov 2026 through commit `1170994`. This is the maintained coverage
+Updated 03 Dec 2026 through SchemaPrepare worker-input ring pressure tests. This is the maintained coverage
 reference for completed restoration work. The [audit](runtime_test_instrumentation_audit.md)
 lists outstanding requirements and review decisions. The historical
 [inventory](runtime_test_instrumentation_inventory.md) maps each original family
@@ -177,7 +177,7 @@ reclamation placement for each worker configuration. See the [facility validatio
 
 ## Prepared-schema service
 
-Nine [SchemaPrepare cases](../../tests/test_suites/SchemaPrepare_test_cases.cpp)
+Eleven [SchemaPrepare cases](../../tests/test_suites/SchemaPrepare_test_cases.cpp)
 run in the existing MorphicTests executable, with the same Core library:
 
 - `success`: one correlated acquired descriptor with readable value 42; release
@@ -194,6 +194,17 @@ run in the existing MorphicTests executable, with the same Core library:
   between execution and completion. The original operation/credit remains until
   settlement; neither the old endpoint nor a separate successor receives a result.
   Private output is reclaimed on the worker before fixture teardown.
+- `input-rejection`: stop the native reader at an acknowledged gate, fill the
+  worker input ring and require six requests to return one correlated `busy`
+  result each, without acquisition, retained work, leaked credits or service failure.
+  The worker drains the fillers and acknowledges an empty-queue probe; rejected
+  work must not appear later. A fresh request using the same source then succeeds
+  and retires normally. Final source disposal and allocator accounting check cleanup.
+- `input-retirement`: acquire a valid result, hold and fill the worker input ring,
+  then release the acquisition. Repeated progress must retain payload storage
+  without allocation, worker dispatch or terminal failure. After the native reader
+  drains the fillers, retirement dispatches once, clears on the worker and remains
+  outstanding until completion. No descriptor is dereferenced after release.
 
 A real native worker invokes the public prepared-schema owner. Readiness,
 execution, publication and retirement handshakes establish the boundaries; a
@@ -212,7 +223,7 @@ workers, multiple acquisitions, source disposal, wrong-client release and acquir
 view survival after joined failure settlement. PreparedSchema's independent owner,
 budget and configuration tests are preserved.
 
-Isolated fault checks reject dropped/duplicate or miscorrelated replies, wrong
+For the original nine cases, isolated fault checks reject dropped/duplicate or miscorrelated replies, wrong
 status/diagnostic mapping, leaked credits, discarded busy results, retry allocation,
 live-client abandonment, omitted stopped-client cleanup/retirement and premature
 clear/operation destruction. Delaying native readiness, queue observations and
@@ -220,17 +231,28 @@ execution acknowledgement by 250 ms still passes every case. These checks passed
 on Windows x64 Debug and Linux GCC Debug; normal cases passed all eight existing
 Windows/GCC/Clang Debug/Release configurations. Exact counts and commands are local.
 
+The two input-ring cases additionally reject twelve isolated service faults on
+Windows x64 Debug and Linux GCC Debug: wrong `busy` mapping, retained rejected
+operations, dropped/duplicate replies, leaked credits, treating busy retirement
+as terminal, early clear/erase, marking an unposted retirement as reclaiming,
+allocation during busy retry, missing retirement dispatch and erase before its
+completion. Two isolated baselines and both cases with 250 ms delays before native
+readiness, read-gate acknowledgement, receipt, execution acknowledgement and queue
+probes pass on each platform. All eleven normal cases pass across the eight
+Windows/GCC/Clang Debug/Release configurations. The new evidence is in
+`2026-12-03-schema-prepare-ring-pressure`; the earlier nine-case fault evidence
+remains in its original archive. Core and production sources are unchanged.
+
 The fixed-ring worker conversion (`d5b3bcca`) makes the former queue-growth
 uncertain-publication cases obsolete: posting does not allocate, and a full ring
-rejects without publication. Focused SchemaPrepare checks for `busy` rejection of
-new work and retained retirement retry remain outstanding. The existing full-output
-cases exercise the client channel, not the worker input ring. The construction
-allocation-failure case remains applicable. These cases also do not establish
-pending-preparation join/drain failure settlement, full Host registry/DLL replacement, the broader retained
-input/pin matrix, or SchemaProcess acquired-output abandonment. The successor
-stray-reply fault is a fixture negative control, not a Host-routing mutation.
-Validation details and isolated sources are recorded in the local
-`2026-11-30-schema-prepare-restoration` archive.
+rejects without publication. The new input cases check `busy` rejection and retained
+retirement retry; the existing full-output cases exercise the client channel.
+The construction allocation-failure case remains applicable. These cases also do
+not establish pending-preparation join/drain failure settlement, full Host
+registry/DLL replacement, the broader retained input/pin matrix, or SchemaProcess
+acquired-output abandonment. The original successor stray-reply fault is a fixture
+negative control, not a Host-routing mutation. Earlier validation details and
+isolated sources remain in the local `2026-11-30-schema-prepare-restoration` archive.
 
 ## Validation records and retired reference material
 
@@ -256,6 +278,7 @@ All paths below are beneath `not_for_redistribution/runtime-test-archive/`:
 | Schema completion/failure | `2026-11-30-schema-completion-restoration` |
 | Schema acceptance/departure | `2026-11-30-schema-lifecycle-restoration` |
 | SchemaPrepare completion/retirement | `2026-11-30-schema-prepare-restoration` |
+| SchemaPrepare worker-input ring pressure | `2026-12-03-schema-prepare-ring-pressure` |
 
 Thirteen superseded design/restoration documents were retired from maintained
 documentation after their current coverage and unresolved requirements were

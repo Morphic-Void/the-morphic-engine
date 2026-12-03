@@ -139,7 +139,7 @@ the distinction from the complete Host loop.
 
 ## Prepared-schema completion and retirement tests
 
-Run the nine bounded SchemaPrepare cases with:
+Run the eleven bounded SchemaPrepare cases with:
 
 ```powershell
 python tests/schema_prepare/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/schema-prepare
@@ -149,11 +149,12 @@ On Linux use `ctest --test-dir <cmake-build-directory> -R '^MorphicSchemaPrepare
 Both CI matrices run the harness using the existing MorphicTests/Core build.
 The selector `--schema-prepare=<case>` accepts `success`, `invalid-schema`, `limit`,
 `allocation`, `full-success`, `full-failure`, `abandonment`, `departure-before` and
-`departure-after`. Each process has a 20-second watchdog and log/JSON results.
+`departure-after`, `input-rejection` and `input-retirement`. Each process has a
+20-second watchdog and log/JSON results; CTest allows 240 seconds for all eleven.
 See the [coverage record](runtime_test_coverage.md#prepared-schema-service) for
-worker gates, acquired-result lifetime checks and the remaining full worker-input
-ring and joined missing-completion gaps. Queue-growth uncertain publication is
-obsolete after the fixed-ring worker conversion. SchemaProcess completion and
+worker gates, acquired-result lifetime checks, full worker-input ring rejection and
+retirement retry, and the remaining joined missing-completion gap. Queue-growth
+uncertain publication is obsolete after the fixed-ring worker conversion. SchemaProcess completion and
 ordinary prepared-schema tests remain separate.
 
 ## POD and bulk connection retention tests

@@ -3,7 +3,7 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime testing audit: completed work and remaining coverage
 
-Updated 03 Dec 2026 for the fixed-ring Host worker transports.
+Updated 03 Dec 2026 through SchemaPrepare worker-input ring pressure coverage.
 Completed batches are checked below;
 remaining requirements are unchecked. The [current coverage reference](runtime_test_coverage.md)
 defines what the tests actually establish. The [historical inventory](runtime_test_instrumentation_inventory.md)
@@ -31,6 +31,9 @@ must not be counted as complete replacement of every assertion in those families
   full rings reject without publishing. The old SchemaPrepare `worker_poison`
   variants and SchemaProcess growth-poisoning subcase are obsolete, not restored
   coverage. Their archived source remains historical reference only.
+- [x] SchemaPrepare full worker-input ring rejection and retirement retry through
+  public service/transport interfaces, with acknowledged native read gates and
+  the ordinary shared Core library.
 
 ## Reading the remaining work
 
@@ -106,12 +109,6 @@ reimplement every archived test or introduce production fault hooks.
   and native backend failure remain.
   Controlled joined-worker failure settlement does not establish CHost's final
   completion-publication/drain race.
-- [ ] Prepared-schema (`SchemaPrepare`) full worker-input ring handling needs focused
-  checks: a new preparation returns `busy` without dispatch or a retained operation;
-  retirement preserves the prepared schema and retries after capacity returns.
-  The nine [replacement cases](runtime_test_coverage.md#prepared-schema-service)
-  cover full client output, not these worker-input boundaries. General worker
-  saturation and result retention tests do not establish these service contracts.
 - [ ] SchemaPrepare joined missing-completion settlement remains separate: a worker
   can still fail after accepting work even though posting cannot fail through growth.
 - [ ] Real provider DLL participation needs its refusal, borrow/notification/credit
@@ -134,9 +131,9 @@ reimplement every archived test or introduce production fault hooks.
 
 ## Suggested next reviews
 
-1. `SchemaPrepare` full worker-input ring rejection and retirement retry, followed
-   by joined missing-completion settlement. Use public interfaces and positive
-   worker handshakes; distinguish input pressure from the covered full client output.
+1. `SchemaPrepare` joined missing-completion settlement after accepted work. Input
+   rejection and retirement retry are now covered separately from full client output;
+   neither establishes safe cleanup of accepted work without its completion.
 2. Schema retained-input pins, multiple acquisitions and abandonment of already
    published output, followed by the most valuable admission/budget boundaries.
 3. The independent Host provider-borrow destruction gate and global failure with
