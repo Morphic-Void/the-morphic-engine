@@ -18,6 +18,7 @@
 #include <cstring>
 
 #include "tests/host_pump/executive_execution.hpp"
+#include "tests/host_pump/provider_execution.hpp"
 
 using tests::SLifecycleExecutiveFacade;
 using SPodCapture = tests::TPodSubmissionCapture<4u>;
@@ -42,6 +43,24 @@ struct SModalExecutionTestAccess
 };
 struct SExecutiveExecutionTestAccess
 {
+    static bool delayed(CExecutiveExecution& execution) noexcept
+    {
+        execution.m_stage = CExecutiveExecution::EStage::delayed;
+        execution.m_primary.route = { 17u };
+        return execution.begin_service({ 17u }, 5u, 2u, 44) &&
+            (execution.m_deadline.set_after_milliseconds(5000u).code == platform::threading::EWaitError::none);
+    }
+    static bool delayed_deadline_retained(const CExecutiveExecution& execution) noexcept
+    {
+        std::uint64_t remaining = 0u;
+        return execution.m_delayed_pending &&
+            (execution.m_delayed_deadline.remaining_nanoseconds(remaining).code == platform::threading::EWaitError::none) &&
+            (remaining > 0u) && (remaining <= 5000000000u);
+    }
+    static bool expire_delayed(CExecutiveExecution& execution) noexcept
+    {
+        return execution.m_delayed_deadline.set_after_milliseconds(0u).code == platform::threading::EWaitError::none;
+    }
     static bool credit_operation(CExecutiveExecution& execution, const bool setup, const std::uint16_t opcode) noexcept
     {
         execution.next(setup ? CExecutiveExecution::EStage::scenario_work : CExecutiveExecution::EStage::credit_control);
@@ -125,6 +144,29 @@ struct SExecutiveExecutionTestAccess
     static bool retry_due(CExecutiveExecution& execution) noexcept
     {
         return execution.m_close_retry.set_after_milliseconds(0u).code == platform::threading::EWaitError::none;
+    }
+};
+
+struct SProviderExecutionTestAccess
+{
+    static bool receive(CProviderExecution& execution, const threading::CErasedPodMsg& message) noexcept
+    {
+        return execution.receive(message);
+    }
+    static bool advance(CProviderExecution& execution) noexcept
+    {
+        return (!execution.m_delay_probe_pending || execution.advance_delay_probe()) &&
+            (!execution.m_count || execution.advance_command());
+    }
+    static bool expire_delay(CProviderExecution& execution) noexcept
+    {
+        return execution.m_delay.set_after_milliseconds(0u).code == platform::threading::EWaitError::none;
+    }
+    static void stop(CProviderExecution& execution) noexcept { execution.m_stop = true; }
+    static bool pending(const CProviderExecution& execution) noexcept { return execution.m_count == 1u; }
+    static bool settled(const CProviderExecution& execution) noexcept
+    {
+        return !execution.m_count && !execution.m_delay_probe_pending && execution.m_services.idle();
     }
 };
 }
@@ -466,6 +508,163 @@ void pump_borrow_custody(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, (unsent.done() && unsent.domain_complete() && !unsent.failed() && !facade.count));
 }
 
+struct SShutdownFacade : tests::TPodSubmissionCapture<4u>
+{
+    unsigned owners{ 0u };
+    static modules::ESubmission MV_STD_ABI_CALL pod(void* const cookie, const modules::SDestination& destination,
+        const threading::CErasedPodMsg& message) noexcept
+    {
+        return static_cast<SShutdownFacade*>(cookie)->capture(destination, message);
+    }
+    static modules::ESubmission MV_STD_ABI_CALL owner(void* const cookie, const modules::SDestination& destination,
+        threading::CErasedOwnerMsg&& message) noexcept
+    {
+        SShutdownFacade& self = *static_cast<SShutdownFacade*>(cookie);
+        const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
+        self.valid &= (destination.kind == modules::SDestination::EKind::host) && request && (request->module == module_ids::executive) &&
+            (request->action == modules::EModuleAction::unload) && (message.query_async_slot() == 10);
+        if (modules::accepted(self.result))
+        {
+            ++self.owners;
+            message = {};
+        }
+        return self.result;
+    }
+};
+
+void pump_shutdown_readiness(tests::TTestContext& ctx)
+{
+    using Access = pump_tests::SExecutiveExecutionTestAccess;
+    static const modules::SCommunicationV1 functions{ &SShutdownFacade::pod, &SShutdownFacade::owner };
+    for (unsigned mode = 0u; mode < 8u; ++mode)
+    {
+        SShutdownFacade facade;
+        const modules::CCommunication communication{ functions, &facade };
+        modules::SExecutionContext context;
+        context.communication = &communication;
+        pump_tests::CExecutiveExecution execution{ context, "shutdown-pending", false };
+        TEST_EXPECT(ctx, Access::delayed(execution));
+        modules::SInvocation invocation;
+        invocation.event = modules::EExecutionEvent::service_async;
+        modules::SExecutionProgress progress;
+        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+        TEST_EXPECT(ctx, (!facade.count && !facade.owners));
+        facade.result = modules::ESubmission::published_wake_failed;
+        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+        TEST_EXPECT(ctx, (facade.count == 1u));
+        services::ServiceReply reply;
+        reply.route = { 17u };
+        reply.request = { 5u };
+        reply.opcode = 2u;
+        reply.notice = services::EServiceNotice::acknowledged;
+        reply.status = services::EServiceStatus::success;
+        threading::CErasedPodMsg message = threading::make_pod_message(44, reply);
+        invocation.event = modules::EExecutionEvent::message;
+        invocation.message = &message;
+        facade.result = modules::ESubmission::busy;
+        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+        TEST_EXPECT(ctx, (!facade.owners && (facade.count == 1u) && Access::delayed_deadline_retained(execution)));
+        invocation.event = modules::EExecutionEvent::service_async;
+        invocation.message = nullptr;
+        facade.result = modules::ESubmission::published_wake_failed;
+        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+        services::ServiceRequest probe;
+        TEST_EXPECT(ctx, ((facade.count == 2u) && facade.posts[1].copy_payload_to(probe) &&
+            (probe.route.value == 17u) && (probe.request.value == 6u) && (probe.opcode == 13u) &&
+            (facade.posts[1].query_async_slot() == 45)));
+        const unsigned attempts = facade.pod_attempts;
+        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+        TEST_EXPECT(ctx, (!facade.owners && (facade.pod_attempts == attempts) && !progress.work_complete));
+        reply.request = { 6u };
+        reply.opcode = 13u;
+        message = threading::make_pod_message(45, reply);
+        invocation.event = modules::EExecutionEvent::message;
+        invocation.message = &message;
+        if (mode != 5u)
+        {
+            TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+            TEST_EXPECT(ctx, (!facade.owners && Access::delayed_deadline_retained(execution)));
+        }
+        reply.notice = services::EServiceNotice::completed;
+        if (mode == 1u) reply.route = { 18u };
+        if (mode == 2u) reply.request = { 7u };
+        if (mode == 3u) reply.opcode = 2u;
+        if (mode == 4u) reply.status = services::EServiceStatus::closing;
+        message = threading::make_pod_message((mode == 6u) ? 46 : 45, reply);
+        if (mode == 7u)
+        {
+            TEST_EXPECT(ctx, Access::expire_delayed(execution));
+            invocation.event = modules::EExecutionEvent::service_async;
+            invocation.message = nullptr;
+        }
+        const modules::EExecutionStatus expected = mode ? modules::EExecutionStatus::failed : modules::EExecutionStatus::success;
+        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == expected));
+        TEST_EXPECT(ctx, !facade.owners);
+        if (!mode)
+        {
+            invocation.event = modules::EExecutionEvent::service_async;
+            invocation.message = nullptr;
+            TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+            TEST_EXPECT(ctx, ((facade.owners == 1u) && facade.valid && Access::delayed_deadline_retained(execution)));
+        }
+    }
+}
+
+void pump_provider_pending(tests::TTestContext& ctx)
+{
+    using Access = pump_tests::SProviderExecutionTestAccess;
+    static const modules::SCommunicationV1 functions{ &SPodCapture::pod };
+    SPodCapture facade;
+    const modules::CCommunication communication{ functions, &facade };
+    modules::SExecutionContext context;
+    context.communication = &communication;
+    pump_tests::CProviderExecution execution{ context, "shutdown-pending" };
+    services::SDispatchedCommand delayed;
+    delayed.command.route = { 17u };
+    delayed.command.request = { 5u };
+    delayed.command.opcode = 2u;
+    delayed.requester = { 1u };
+    delayed.contract = { 1u, 1u };
+    TEST_EXPECT(ctx, Access::receive(execution, threading::make_pod_message(-1, services::ServiceCommand{ 1u, &delayed })));
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, Access::expire_delay(execution));
+    // Even a scheduler pause longer than 100 ms must leave real pending work.
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, (Access::pending(execution) && !facade.pod_attempts));
+    services::SDispatchedCommand probe = delayed;
+    probe.command.request = { 6u };
+    probe.command.opcode = 13u;
+    probe.command.route = { 18u };
+    TEST_EXPECT(ctx, !Access::receive(execution, threading::make_pod_message(-1, services::ServiceCommand{ 2u, &probe })));
+    probe.command.route = { 17u };
+    TEST_EXPECT(ctx, Access::receive(execution, threading::make_pod_message(-1, services::ServiceCommand{ 2u, &probe })));
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, !facade.count);
+    facade.result = modules::ESubmission::published_wake_failed;
+    TEST_EXPECT(ctx, Access::advance(execution));
+    services::CompleteServiceRequest completion;
+    TEST_EXPECT(ctx, ((facade.count == 1u) && facade.posts[0].copy_payload_to(completion) &&
+        (completion.reply.request.value == 6u) && (completion.reply.opcode == 13u) &&
+        (completion.reply.status == services::EServiceStatus::success)));
+    const unsigned attempts = facade.pod_attempts;
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, (Access::pending(execution) && (facade.pod_attempts == attempts)));
+    services::ProviderOperationResult result;
+    result.status = services::EServiceStatus::success;
+    TEST_EXPECT(ctx, Access::receive(execution, threading::make_pod_message(facade.posts[0].query_async_slot(), result)));
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, (Access::pending(execution) && (facade.count == 1u)));
+    TEST_EXPECT(ctx, !Access::receive(execution, threading::make_pod_message(-1, services::ServiceCommand{ 2u, &probe })));
+    Access::stop(execution);
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, ((facade.count == 2u) && facade.posts[1].copy_payload_to(completion) &&
+        (completion.reply.request.value == 5u) && (completion.reply.opcode == 2u) &&
+        (completion.reply.status == services::EServiceStatus::success)));
+    TEST_EXPECT(ctx, Access::receive(execution, threading::make_pod_message(facade.posts[1].query_async_slot(), result)));
+    TEST_EXPECT(ctx, Access::advance(execution));
+    TEST_EXPECT(ctx, (Access::settled(execution) && facade.valid));
+}
+
 void pump_shutdown_close(tests::TTestContext& ctx)
 {
     using Access = pump_tests::SExecutiveExecutionTestAccess;
@@ -591,6 +790,8 @@ void pump_close_retry(tests::TTestContext& ctx)
     invoke();
     TEST_EXPECT(ctx, (progress.work_pending && facade.valid));
     pump_shutdown_close(ctx);
+    pump_shutdown_readiness(ctx);
+    pump_provider_pending(ctx);
 }
 }
 

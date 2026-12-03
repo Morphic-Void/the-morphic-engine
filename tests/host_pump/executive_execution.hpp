@@ -192,7 +192,7 @@ private:
         stale_close, fresh_close, final_unload, self_stop, wait_stop,
         sequence_first, sequence_wrap, sequence_reload, delayed, closing_after_stop, credits, borrow_start, borrow,
         notification_start, notification, modal_start, modal, schema_start, schema, shell_first, shell_second, shell_final,
-        report_start, report, native_start, native, facility_reads, facility_releases
+        report_start, report, native_start, native, facility_reads, facility_releases, delayed_ready
     };
     enum class EOperation : unsigned { none, module, open, service, close, self };
     modules::CCommunication m_communication;
@@ -576,7 +576,9 @@ private:
                     {
                         m_delayed_pending = true;
                         m_delayed_deadline = m_deadline;
-                        next(EStage::self_stop);
+                        // Host acknowledgement precedes provider delivery. Prove
+                        // the delayed work is running before closing admission.
+                        next(scenario("shutdown-pending") ? EStage::delayed_ready : EStage::self_stop);
                         return true;
                     }
                     return m_acknowledged;
@@ -925,6 +927,12 @@ private:
                     m_finished = true;
                     break;
                 }
+                case EStage::delayed_ready:
+                {
+                    MV_LOG(info, "Pump fixture: provider confirmed pending work before Executive exit request");
+                    next(EStage::self_stop);
+                    break;
+                }
                 case EStage::stale_close:
                 {
                     next(EStage::fresh_close);
@@ -1155,6 +1163,13 @@ private:
             case EStage::delayed:
             {
                 prepared = begin_service(m_primary.route, 5u, 2u, 44);
+                break;
+            }
+            case EStage::delayed_ready:
+            {
+                // The original delayed-operation deadline remains active while
+                // this independent readiness probe waits for its terminal reply.
+                prepared = begin_service(m_primary.route, 6u, 13u, 45);
                 break;
             }
             case EStage::closing_after_stop:

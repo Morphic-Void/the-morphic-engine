@@ -142,6 +142,47 @@ void delivery_and_authentication(TTestContext& ctx)
     TEST_EXPECT(ctx, !f.router.failed());
 }
 
+void shutdown_after_acknowledgement(TTestContext& ctx)
+{
+    for (const bool delivered : { false, true })
+    {
+        SFixture fixture{ ctx };
+        fixture.submit(ctx, 1u);
+        ServiceReply acknowledgement;
+        TEST_EXPECT(ctx, ((fixture.client.pending() == 1u) && fixture.client.received(0u).copy_payload_to(acknowledgement)));
+        TEST_EXPECT(ctx, ((acknowledgement.notice == EServiceNotice::acknowledged) &&
+            (acknowledgement.status == EServiceStatus::success)));
+        fixture.client.discard(1u);
+        if (delivered)
+        {
+            SDispatchedCommand command;
+            TEST_EXPECT(ctx, (tests::receive_commands(fixture.router, fixture.provider, &command, 1u) == 1u));
+        }
+        // Receipt acknowledgement precedes provider delivery. Closing admission
+        // may reject that queued work, but must retain already delivered work.
+        fixture.router.close_provider_admission(fixture.provider);
+        if (delivered)
+        {
+            TEST_EXPECT(ctx, (fixture.router.complete(fixture.provider, fixture.completion(1u)) == EServiceStatus::success));
+        }
+        fixture.progress();
+        ServiceReply terminal;
+        TEST_EXPECT(ctx, ((fixture.client.pending() == 1u) && fixture.client.received(0u).copy_payload_to(terminal)));
+        TEST_EXPECT(ctx, ((terminal.notice == EServiceNotice::completed) &&
+            (terminal.status == (delivered ? EServiceStatus::success : EServiceStatus::closing))));
+        TEST_EXPECT(ctx, ((terminal.route.value == fixture.route.value) && (terminal.request.value == 1u) && (terminal.opcode == 1u)));
+        fixture.client.discard(1u);
+        TEST_EXPECT(ctx, fixture.client.reserve_replies(1u));
+        fixture.close({ fixture.route, { 2u } }, 11, fixture.client);
+        ServiceReply closed;
+        TEST_EXPECT(ctx, ((fixture.client.pending() == 1u) && fixture.client.received(0u).copy_payload_to(closed) &&
+            (closed.status == EServiceStatus::success)));
+        fixture.client.discard(1u);
+        TEST_EXPECT(ctx, (fixture.router.client_idle(fixture.client) && !fixture.router.failed()));
+        TEST_EXPECT(ctx, fixture.client.replies_idle());
+    }
+}
+
 void durable_resource_commit(TTestContext& ctx)
 {
     for (unsigned scenario = 0u; scenario < 3u; ++scenario)
@@ -345,6 +386,7 @@ static void run_service_router_tests(TTestContext& ctx)
 {
     delivery_and_authentication(ctx);
     reserved_completion_and_cancellation(ctx);
+    shutdown_after_acknowledgement(ctx);
     durable_resource_commit(ctx);
     bounded_admission_and_terminal_precedence(ctx);
     common_fifo_and_reply_accounting(ctx);

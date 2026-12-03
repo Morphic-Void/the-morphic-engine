@@ -54,7 +54,7 @@ public:
     }
     bool complete() const noexcept
     {
-        return m_stop && m_admission_closed && !m_count && m_services.idle() && !m_borrow.value &&
+        return m_stop && m_admission_closed && !m_count && !m_delay_probe_pending && m_services.idle() && !m_borrow.value &&
             !m_test_asset && !m_test_acquisition && (m_released == m_created) && (m_disposed == m_created) &&
             (!m_credits || m_credit_creation_complete) && !m_test_unsafe && !m_credit_unsafe &&
             (!(scenario("mixed") || scenario("facility")) || ((m_extra_retired + m_extra_refused) == m_extra_posted)) &&
@@ -149,6 +149,7 @@ public:
             if (modules::accepted(result)) m_admission_requested = true;
             else if (result != modules::ESubmission::busy) m_failed = true;
         }
+        if (m_delay_probe_pending && !advance_delay_probe()) m_failed = true;
         if (m_count)
         {
             if (!m_stop && (scenario("pump-failed") || scenario("invalid-submission")) && !m_failure_triggered)
@@ -198,6 +199,7 @@ public:
     }
 
 private:
+    friend struct SProviderExecutionTestAccess;
     struct SNotifier
     {
         SNotificationData data;
@@ -258,6 +260,8 @@ private:
     bool m_credit_clock_valid{};
     bool m_test_unsafe{ false }, m_credit_unsafe{ false };
     platform::threading::CWaitDeadline m_delay;
+    services::ServiceReply m_delay_probe_reply;
+    bool m_delay_probe_pending{ false }, m_delay_probe_seen{ false };
     platform::threading::CWaitDeadline m_stop_deadline;
     bool m_stop_delay_complete{ true };
     char m_selected[64]{};
@@ -316,6 +320,10 @@ private:
             if (!command.operation || !command.descriptor || (m_count == 256u))
             {
                 return false;
+            }
+            if (command.descriptor->command.opcode == 13u)
+            {
+                return receive_delay_probe(*command.descriptor);
             }
             m_commands[(m_head + m_count) & 255u] = *command.descriptor;
             ++m_count;
@@ -578,6 +586,41 @@ private:
         m_test_unsafe = true;
         return false;
     }
+    bool receive_delay_probe(const services::SDispatchedCommand& probe) noexcept
+    {
+        // This independent query must not sit behind the delayed command: that
+        // command intentionally remains pending until the Executive starts stop.
+        if (!scenario("shutdown-pending") || m_delay_probe_seen || !m_count || !m_command_phase)
+        {
+            return false;
+        }
+        const services::SDispatchedCommand& pending = m_commands[m_head];
+        if ((pending.command.opcode != 2u) || (pending.command.request.value != 5u) ||
+            (probe.command.request.value != 6u) || (probe.command.payload_size != 0u) ||
+            (probe.command.route.value != pending.command.route.value) || (probe.requester.value != pending.requester.value) ||
+            (probe.contract.number != pending.contract.number) || (probe.contract.version != pending.contract.version))
+        {
+            return false;
+        }
+        m_delay_probe_reply = {};
+        m_delay_probe_reply.route = probe.command.route;
+        m_delay_probe_reply.request = probe.command.request;
+        m_delay_probe_reply.opcode = probe.command.opcode;
+        m_delay_probe_reply.status = services::EServiceStatus::success;
+        m_delay_probe_pending = m_delay_probe_seen = true;
+        return true;
+    }
+    bool advance_delay_probe() noexcept
+    {
+        const services::EServiceStatus status = m_services.complete(&m_delay_probe_reply);
+        if (status == services::EServiceStatus::busy) return true;
+        if (status != services::EServiceStatus::success)
+        {
+            return false;
+        }
+        m_delay_probe_pending = false;
+        return true;
+    }
     bool advance_command() noexcept
     {
         const services::SDispatchedCommand& dispatched = m_commands[m_head];
@@ -620,6 +663,12 @@ private:
             if (remaining)
             {
                 limit_wait(remaining);
+                return true;
+            }
+            // Preserve the 100 ms delay and also require shutdown to have begun.
+            // Scheduler timing must not turn shutdown-pending into an idle stop.
+            if (scenario("shutdown-pending") && !m_stop)
+            {
                 return true;
             }
         }

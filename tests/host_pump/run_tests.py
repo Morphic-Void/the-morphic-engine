@@ -171,6 +171,15 @@ def main():
                     raise RuntimeError(f"{case}: expected {expected_platform} {marker}; inspect {runtime}")
         if case == "shutdown-pending" and "cleanup reply received after Executive exit request" not in events:
             raise RuntimeError(f"Shutdown progress missing; inspect {runtime}")
+        if case == "shutdown-pending":
+            markers = ("provider confirmed pending work before Executive exit request",
+                       "Pump provider: begin stop", "Pump provider: delayed operation completed",
+                       "cleanup reply received after Executive exit request")
+            if any(events.count(marker) != 1 for marker in markers):
+                raise RuntimeError(f"Shutdown pending-work handshake missing; inspect {runtime}")
+            positions = [events.index(marker) for marker in markers]
+            if not (positions[0] < positions[1] < positions[2] and positions[1] < positions[3]):
+                raise RuntimeError(f"Shutdown pending-work handshake out of order; inspect {runtime}")
         if case == "threaded-credits":
             pending = re.findall(r"Pump fixture: threaded stop received with ([1-9]\d*) results pending", events)
             if len(pending) != 1:
