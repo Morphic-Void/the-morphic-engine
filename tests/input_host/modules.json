@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "modules": [
+    {"id": "executive.input-fixture", "role": "executive", "file": "package:/bin/MorphicInputExecutive.${module_extension}"},
+    {"id": "rendering.input-secondary", "role": "rendering", "file": "package:/bin/MorphicInputSecondary.${module_extension}"},
+    {"id": "platform.native", "role": "platform", "file": "package:/bin/MorphicPlatform.${module_extension}"},
+    {"id": "platform.input-fixture", "role": "platform", "file": "package:/bin/MorphicInputPlatform.${module_extension}"}
+  ],
+  "defaults": {
+    "executive": "executive.input-fixture",
+    "rendering": "rendering.input-secondary",
+    "platform": "platform.input-fixture"
+  }
+}

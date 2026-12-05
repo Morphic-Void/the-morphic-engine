@@ -18,7 +18,7 @@
     type_macro(asset_dispose_request) \
     type_macro(asset_dispose_result) \
     type_macro(asset_result) \
-    type_macro(module_request) \
+    type_macro(ensure_module) \
     type_macro(module_result) \
     type_macro(filesystem_refresh_request) \
     type_macro(filesystem_refresh_result) \
@@ -68,4 +68,13 @@
     type_macro(facility_withdraw_request) \
     type_macro(facility_withdraw_result) \
     type_macro(facility_read_request) \
-    type_macro(facility_read_result)
+    type_macro(facility_read_result) \
+    type_macro(acquire_module) \
+    type_macro(unload_module) \
+    type_macro(replace_module) \
+    type_macro(subscribe_module_state) \
+    type_macro(read_module_state) \
+    type_macro(unsubscribe_module_state) \
+    type_macro(module_state_changed) \
+    type_macro(module_state_row) \
+    type_macro(module_state_result)

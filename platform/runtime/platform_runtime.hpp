@@ -117,6 +117,7 @@ private:
     void progress_window() noexcept;
     void service_async(const std::uint64_t time_budget_ns, modules::SExecutionProgress& progress) noexcept;
     void begin_stop(modules::SExecutionProgress& progress) noexcept;
+    [[nodiscard]] bool local_resources_settled() const noexcept;
     void progress(modules::SExecutionProgress& progress) const noexcept;
     [[nodiscard]] modules::SRestrictionScope enter_native(const std::uint32_t reason) noexcept;
     void leave_native(const modules::SRestrictionScope scope) noexcept;
@@ -132,6 +133,9 @@ private:
     void report_child_notice(const modules::SInvocation& invocation) noexcept;
     SReportWorkerConfig m_report_config;
     services::SClientToken m_report_child;
+    std::uint64_t m_prepare_aggregate{}, m_prepare_token{};
+    services::SClientToken m_prepare_report, m_report_member;
+    bool m_work_closed{}, m_membership_settled{}, m_report_prepared{}, m_ordinary_stop{};
     bool m_started{}, m_report_requested{}, m_report_ready{}, m_report_stop_sent{}, m_report_retired{}, m_report_stop_result{};
     SWindowRecord m_window;
     TUnorderedCollection<SWindowUse> m_uses;
@@ -199,6 +203,7 @@ private:
     std::uint64_t m_next_input{ 1u };
     std::uint32_t m_mapper_turn{};
     bool m_input_focus{ true };
+    bool m_cancel_native{ false };
     bool m_stopping{ false }, m_failed{ false }, m_maintaining{ false }, m_native_first{ false };
     bool m_host_stop{ false };
 };

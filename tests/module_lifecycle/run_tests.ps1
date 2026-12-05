@@ -25,7 +25,9 @@ $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 . (Join-Path $PSScriptRoot '../support/host_environment.ps1')
 . (Join-Path $PSScriptRoot '../support/host_diagnostics.ps1')
 $runtime = New-HostTestEnvironment -Repository $repository -Name "lifecycle-runtime-$suffix"
-New-BundleTestSources -Repository $repository -Runtime $runtime
+if (!$Cases.Count -or @($Cases | Where-Object { !$_.StartsWith('host1a1-') }).Count) {
+    New-BundleTestSources -Repository $repository -Runtime $runtime
+}
 
 if (!$SkipBuild) {
     if (!$SkipSolutionBuild) {
@@ -33,7 +35,7 @@ if (!$SkipBuild) {
         & $MSBuild (Join-Path $repository 'MorphicEngine.sln') /m "/p:Configuration=$Configuration" "/p:Platform=$solutionPlatform" /v:minimal
         if ($LASTEXITCODE -ne 0) { throw 'Solution build failed.' }
     }
-    foreach ($role in @('MissingExecution', 'RenderingFailure', 'RenderingDisposal', 'Service', 'Passive', 'Executive')) {
+    foreach ($role in @('MissingIdentity', 'MissingExecution', 'RenderingFailure', 'RenderingDisposal', 'Service', 'Passive', 'Executive', 'ExecutiveAlternative')) {
         & $MSBuild (Join-Path $repository 'visual_studio/MorphicLifecycleFixture.vcxproj') /m "/p:Configuration=$Configuration" "/p:Platform=$Platform" "/p:SolutionDir=$repository\" "/p:FixtureRole=$role" /v:minimal
         if ($LASTEXITCODE -ne 0) { throw "$role fixture build failed." }
     }
@@ -42,11 +44,29 @@ if (!$SkipBuild) {
 if ($Cases.Count -eq 0) {
     $Cases = @('audio-lifecycle', 'bundle', 'bundle-inline', 'bundle-batch-stop', 'bundle-late-reference', 'bundle-replace', 'bundle-shutdown', 'bundle-failures', 'bundle-rendering', 'batch', 'batch-inline', 'batch-exit', 'ordinary', 'dependency', 'disposal', 'disposal-during-save', 'shutdown', 'shutdown-dependency', 'replace', 'replace-dependency', 'replace-missing', 'bootstrap-missing', 'startup-failure', 'replace-startup-failure', 'execution-required', 'render-shutdown', 'render-shutdown-dependency', 'render-replace-dependency', 'render-executive-replace', 'render-drain', 'render-exit-disposal', 'normal-startup', 'normal-unavailable', 'normal-bad-start', 'normal-missing-execution', 'normal-tests-malformed', 'acquire-render-release', 'acquire-render-abandon', 'acquire-render-replace', 'tests-routing', 'tests-self-stop', 'tests-client-unload', 'service-lifecycle', 'service-shutdown', 'service-start-failure')
 }
+if ($Cases -contains 'host1a1-acquisition') { $Cases += 'host1a1-pending-acquisition' }
+if ($Cases -contains 'host1a1-failure') { $Cases += @('replace-missing', 'replace-startup-failure') }
+. (Join-Path $PSScriptRoot 'inventory_cases.ps1')
 foreach ($case in $Cases) {
+    if ($case -eq 'host1a1-inventory') {
+        Test-ModuleInventory -Engine (Join-Path $binaryDirectory 'MorphicEngine.exe') -Runtime $runtime -Workers $WorkerCount
+        continue
+    }
+    if ($case -in @('host1a1-observation', 'host1a1-pressure', 'host1a1-failure')) {
+        & (Join-Path $binaryDirectory 'MorphicTests.exe') "--$case"
+        if ($LASTEXITCODE -ne 0) { throw "$case controlled Host checks failed ($LASTEXITCODE)." }
+    }
+    if ($case -eq 'host1a1-failure') {
+        & (Join-Path $PSScriptRoot '../host_pump/run_tests.ps1') -Configuration $Configuration -Platform $Platform -MSBuild $MSBuild `
+            -WorkerCount $WorkerCount -SkipBuild:$SkipBuild -Cases @('activation-failed', 'deactivate-failed')
+        if ($LASTEXITCODE -ne 0) { throw "Native activation and retained destroy refusal checks failed ($LASTEXITCODE)." }
+    }
     $tag = "lifecycle-$suffix-$case"
     $normalExecutive = $case.StartsWith('normal-')
     $serviceFailure = $case -in @('normal-unavailable', 'normal-bad-start', 'normal-missing-execution')
-    $executive = if ($case -eq 'bootstrap-missing') { 'MorphicMissingExecutive.dll' } elseif ($normalExecutive) { 'MorphicExecutive.dll' } else { 'MorphicLifecycleExecutive.dll' }
+    $inventory = Get-Content -Raw (Join-Path $PSScriptRoot 'modules.json') | ConvertFrom-Json
+    if ($case -eq 'bootstrap-missing') { $inventory.defaults.executive = 'executive.missing' }
+    elseif ($normalExecutive) { $inventory.defaults.executive = 'executive.main' }
     $launchDirectory = $binaryDirectory
     if ($serviceFailure -or ($case -eq 'normal-tests-malformed')) {
         # Isolate missing/failing required services without modifying the built DLLs.
@@ -57,7 +77,8 @@ foreach ($case in $Cases) {
         }
         $fixture = if ($case -eq 'normal-bad-start') { 'MorphicLifecycleRenderingFailure.dll' } elseif ($case -eq 'normal-missing-execution') { 'MorphicLifecycleMissingExecution.dll' } elseif ($case -eq 'normal-tests-malformed') { 'MorphicLifecycleRenderingDisposal.dll' }
         if ($fixture) {
-            Copy-Item -LiteralPath (Join-Path $binaryDirectory $fixture) -Destination (Join-Path $launchDirectory 'MorphicRendering.dll')
+            Copy-Item -LiteralPath (Join-Path $binaryDirectory $fixture) -Destination (Join-Path $launchDirectory $fixture)
+            $inventory.defaults.rendering = ($inventory.modules | Where-Object { $_.file.StartsWith(('package:/bin/' + [IO.Path]::GetFileNameWithoutExtension($fixture) + '.')) }).id
         }
     }
     $expectedExit = if ($serviceFailure -or $case.EndsWith('-missing') -or ($case.EndsWith('-failure') -and ($case -ne 'service-start-failure')) -or ($case -eq 'normal-tests-malformed') -or ($case -eq 'service-start-failure')) { 1 } else { 0 }
@@ -67,8 +88,9 @@ foreach ($case in $Cases) {
     $process.StartInfo.UseShellExecute = $false
     $process.StartInfo.CreateNoWindow = $true
     $configFile = Join-Path $runtime "bootstrap-$case.cfg"
+    [IO.File]::WriteAllText((Join-Path $runtime "modules-$case.json"), ($inventory | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
     $configLines = @(
-        "executive=package:/bin/$executive",
+        "module-inventory=modules-$case.json",
         "log-tag=$tag",
         "host-workers=$WorkerCount",
         'log-directory=development/logical-roots/test-logs'
@@ -98,6 +120,39 @@ foreach ($case in $Cases) {
         }
         if ($events -match 'Lifecycle fixture failed|notification failed|\[(critical|fatal):') { throw "$case has unexpected diagnostics: $log" }
         $errors = @($events -split '\r?\n' | Where-Object { $_ -match '\[error:' })
+        if ($case -eq 'host1a1-pending-acquisition') {
+            foreach ($marker in @('provider entered activation with readiness withheld', 'abandoned acquisition settled once',
+                    'Module unloaded on Host worker, mount conditioning')) {
+                if ([regex]::Matches($events, $marker).Count -ne 1) { throw "$case missing or repeated $marker in $log" }
+            }
+        }
+        elseif ($case.StartsWith('host1a1-')) {
+            if ($case -eq 'host1a1-failure') {
+                foreach ($marker in @('provider execution failed after acquisition commitments',
+                        'unsubscribed consumer observed failure for committed edge')) {
+                    if ([regex]::Matches($events, $marker).Count -ne 1) { throw "$case missing exact failure delivery $marker in $log" }
+                }
+                $errors = @($errors | Where-Object { $_ -notmatch 'Host: (endpoint failure|requested execution failed)' })
+            }
+            if ($errors.Count) { throw "$case unexpected failure $log" }
+            foreach ($marker in @('before allowing nested dependency', 'consumer acquired Rendering during activation',
+                    'executive verified exact conflicts, snapshots and dependency')) {
+                if ([regex]::Matches($events, [regex]::Escape($marker)).Count -ne 1) { throw "$case missing or repeated $marker in $log" }
+            }
+            if (($case -ne 'host1a1-failure') -and ([regex]::Matches($events, '1A.1 stop after explicit preparation').Count -ne 2)) { throw "$case missing preparation outcome in $log" }
+            if ($case -eq 'host1a1-preparation') {
+                foreach ($marker in @('admitted child finished creation during module preparation',
+                        'child-only preparation joined module drain with original token',
+                        'mutually dependent child 0 prepared', 'mutually dependent child 1 prepared')) {
+                    if ([regex]::Matches($events, $marker).Count -ne 1) { throw "$case missing $marker in $log" }
+                }
+            }
+            if (($case -in @('host1a1-acquisition', 'host1a1-observation')) -and
+                ([regex]::Matches($events, 'non-Executive replacement rejected retired Audio instance').Count -ne 1)) {
+                throw "$case missing management result from the conditioning module"
+            }
+            if ($case -eq 'host1a1-pressure' -and !$events.Contains('admitted 66 receipts')) { throw "$case missing pressure boundary" }
+        }
         if ($case -in @('normal-bad-start', 'service-start-failure', 'normal-tests-malformed', 'normal-unavailable', 'normal-missing-execution')) {
             $failure = [regex]::Matches($events, '\[error:event\] \[host_endpoints\.cpp:\d+\] Host: endpoint failure module \d+, instance \d+, endpoint (\d+), stage 4')
             if ($failure.Count -ne 1) { throw "$case did not record exactly one common execution failure: $log" }
@@ -120,7 +175,7 @@ foreach ($case in $Cases) {
                 $destroyed = & $ordinal 'Rendering: Exited'
                 $joined = & $ordinal 'Host: Module rendering service thread joined'
                 $retired = & $ordinal 'Host: Module rendering endpoint retired'
-                $unloaded = & $ordinal 'Module unloaded on Host worker, mount render'
+                $unloaded = & $ordinal 'Module unloaded on Host worker, mount rendering'
                 if (($failed -ge $destroyed) -or
                     ($destroyed -ge $joined) -or ($joined -ge $retired) -or ($retired -ge $unloaded)) {
                     throw "$case did not retire Rendering after the intentional Executive failure: $log"
@@ -145,7 +200,7 @@ foreach ($case in $Cases) {
         }
         elseif ($case -in @('startup-failure', 'replace-startup-failure')) {
             $native = @($errors | Where-Object { $_ -match '\[host_endpoints\.cpp:\d+\] Host: endpoint failure module \d+, instance \d+, endpoint \d+, stage 4$' })
-            $lifecycle = @($errors | Where-Object { $_ -match '\[host\.cpp:\d+\] Executive module lifecycle failed, status 7$' })
+            $lifecycle = @($errors | Where-Object { $_ -match '\[host\.cpp:\d+\] Executive module lifecycle failed, status 6$' })
             if (($errors.Count -ne 2) -or ($native.Count -ne 1) -or ($lifecycle.Count -ne 1)) {
                 throw "$case has an unexpected initialization failure diagnostic: $log"
             }
@@ -168,8 +223,8 @@ foreach ($case in $Cases) {
                 throw "Malformed test completion did not report the expected generic failure: $log"
             }
         }
-        elseif ($expectedExit -eq 1) {
-            $status = if ($serviceFailure -or $case.EndsWith('-missing')) { 6 } else { 7 }
+        elseif (($expectedExit -eq 1) -and ($case -ne 'host1a1-failure')) {
+            $status = if ($serviceFailure -or $case.EndsWith('-missing')) { 5 } else { 6 }
             $pattern = '\[error:event\] \[host\.cpp:\d+\] Executive module lifecycle failed, status ' + $status + '$'
             if (($errors.Count -ne 1) -or ($errors[0] -notmatch $pattern)) {
                 throw "$case has an unexpected lifecycle failure diagnostic: $log"
@@ -180,6 +235,12 @@ foreach ($case in $Cases) {
             Assert-HostDiagnostics -Events ($events -replace '(?m)^.*\[assert:.*(?:\r?\n|$)', '') -Runtime $runtime
         }
         elseif ($errors.Count -ne 0) { throw "$case has unexpected errors: $log" }
+        if ($case -in @('replace-missing', 'replace-startup-failure')) {
+            $outgoing = [regex]::Match($events, 'Host: Module executive service thread started, endpoint (\d+)')
+            if (!$outgoing.Success -or ([regex]::Matches($events, ('undeliverable module result endpoint ' + $outgoing.Groups[1].Value + ' correlation 100\b')).Count -ne 1)) {
+                throw "$case failed to settle the outgoing Executive's self-replacement exactly once"
+            }
+        }
         $assertions = [regex]::Matches($events, '\[assert:').Count
         $dependencyCleanup = $case -in @('dependency', 'shutdown-dependency', 'replace-dependency', 'render-shutdown-dependency', 'render-replace-dependency', 'render-drain', 'service-lifecycle')
         $expectedAssertions = if ($dependencyCleanup -or ($case -eq 'bundle-late-reference')) { 1 } else { 0 }
@@ -191,10 +252,10 @@ foreach ($case in $Cases) {
             if ($unload -lt $cleanup) { throw "$case did not dispose dependencies before unload." }
             if (($case -notin @('dependency', 'render-replace-dependency', 'render-drain', 'service-lifecycle')) -and ($events.IndexOf("Lifecycle fixture: $case passed") -gt $cleanup)) { throw "$case disposed assets before the outgoing Executive finished." }
         }
-        if (($expectedExit -eq 1) -and !$serviceFailure -and ($case -notin @('normal-tests-malformed', 'service-start-failure')) -and !$events.Contains('Executive module lifecycle failed')) { throw "$case has no lifecycle failure diagnostic." }
-        if (!$normalExecutive -and ($case -ne 'bootstrap-missing') -and ($case -ne 'startup-failure')) {
+        if (($expectedExit -eq 1) -and !$serviceFailure -and ($case -notin @('normal-tests-malformed', 'service-start-failure', 'host1a1-failure')) -and !$events.Contains('Executive module lifecycle failed')) { throw "$case has no lifecycle failure diagnostic." }
+        if (!$case.StartsWith('host1a1-') -and !$normalExecutive -and ($case -ne 'bootstrap-missing') -and ($case -ne 'startup-failure')) {
             if (!$events.Contains("Lifecycle fixture: $case passed") -or
-                (($case -ne 'service-start-failure') -and !$events.Contains('Host requested Executive exit without notifications'))) {
+                (($case -ne 'service-start-failure') -and !$events.Contains('Executive reached stop after self-transition admission'))) {
                 throw "$case fixture did not complete."
             }
         }
@@ -271,7 +332,7 @@ foreach ($case in $Cases) {
             $destroyed = & $ordinal 'Rendering: Exited'
             $joined = & $ordinal 'Host: Module rendering service thread joined'
             $retired = & $ordinal 'Host: Module rendering endpoint retired'
-            $unloaded = & $ordinal 'Module unloaded on Host worker, mount render'
+            $unloaded = & $ordinal 'Module unloaded on Host worker, mount rendering'
             $released = & $ordinal 'Bundle fixture: Rendering ownership and post-join sub-file release passed'
             if (($baseline -le $owned) -or ($destroyed -le $baseline) -or ($joined -le $destroyed) -or
                 ($retired -le $joined) -or ($unloaded -le $retired) -or ($released -le $unloaded)) {
@@ -361,7 +422,7 @@ foreach ($case in $Cases) {
             $destroyed = & $ordinal 'Rendering: Exited'
             $joined = & $ordinal 'Host: Module rendering service thread joined'
             $retired = & $ordinal 'Host: Module rendering endpoint retired'
-            $unloaded = & $ordinal 'Module unloaded on Host worker, mount render'
+            $unloaded = & $ordinal 'Module unloaded on Host worker, mount rendering'
             if (($retired -le $disposed) -or ($retired -le $joined) -or ($joined -le $destroyed) -or ($unloaded -le $retired)) {
                 throw 'Rendering disposal/native lifetime did not settle before retirement and unload.'
             }
@@ -410,7 +471,7 @@ foreach ($case in $Cases) {
                 $destroyed = & $ordinal 'Rendering: Exited'
                 $joined = & $ordinal 'Host: Module rendering service thread joined'
                 $retired = & $ordinal 'Host: Module rendering endpoint retired'
-                $unloaded = & $ordinal 'Module unloaded on Host worker, mount render'
+                $unloaded = & $ordinal 'Module unloaded on Host worker, mount rendering'
                 # Saves can legally finish before the renderer posts disposal.
                 # When deferral occurs, require its completion ordering too.
                 if ($events.Contains('Host asset disposal deferred for accepted borrowers at client slot 600') -and
@@ -469,7 +530,7 @@ foreach ($case in $Cases) {
                 if (($case -ne 'normal-bad-start') -and (!$running -or !$exited)) { throw "$case joined before the rendering exit path completed." }
                 $running = $false
             }
-            if ($line.Contains('Module unloaded on Host worker, mount render') -and $running) {
+            if ($line.Contains('Module unloaded on Host worker, mount rendering') -and $running) {
                 throw "$case unloaded a live rendering DLL."
             }
             if (($case -in @('dependency', 'render-shutdown-dependency', 'render-replace-dependency', 'render-drain')) -and $line.Contains('Host: disposing retained assets dependent on module mount') -and $running) {
@@ -478,7 +539,7 @@ foreach ($case in $Cases) {
             if (($line -match 'Module (loaded|unloaded)') -and ($line -notmatch '\[executable:bg_file_io\]')) { throw "Module operation ran outside the I/O worker: $line" }
         }
         if ($bundleBatchSkipped) { Write-Output "$Configuration/$Platform $case skipped (no batch runners; teardown passed): $log" }
-        else { Write-Output "$Configuration/$Platform $case passed: $log" }
+        else { Write-Output "$Configuration/$Platform $case passed (exit $($process.ExitCode)): $log" }
     }
     finally {
         $process.Dispose()

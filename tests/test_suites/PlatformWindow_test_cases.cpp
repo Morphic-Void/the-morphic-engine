@@ -481,6 +481,43 @@ void coherent_state_and_close(TTestContext& ctx)
     TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && !f.runtime->stopped()));
 }
 
+void preparation_with_live_window(TTestContext& ctx)
+{
+    SFixture fixture{ ctx };
+    const std::uint64_t created = fixture.submit(EWindowCommand::create_window);
+    fixture.step();
+    const auto borrow = fixture.prepared(created);
+    TEST_EXPECT(ctx, borrow.view.descriptor);
+    if (!borrow.view.descriptor) return;
+    fixture.ready(created);
+    fixture.step();
+    const auto& view = *static_cast<const SWindowViewV1*>(borrow.view.descriptor);
+    fixture.cancel_requested.store(1u);
+    TEST_EXPECT(ctx, fixture.runtime->maintain_native());
+    modules::SInvocation event;
+    modules::SExecutionProgress progress;
+    event.event = modules::EExecutionEvent::admission_closed;
+    event.notification.scope = modules::EPreparationScope::global;
+    fixture.invoke(event, progress);
+    SWindowSnapshot snapshot;
+    TEST_EXPECT(ctx, (view.is_valid() && (view.state->read(snapshot) == EWindowRead::success) &&
+        (snapshot.phase != EWindowPhase::closing) && !fixture.native.destroyed));
+    event.event = modules::EExecutionEvent::prepare_shutdown;
+    event.notification.preparation = 91u;
+    event.notification.aggregate = 92u;
+    fixture.invoke(event, progress);
+    TEST_EXPECT(ctx, ((progress.preparation == 91u) && (progress.disposition == modules::EPreparationDisposition::pending) &&
+        !progress.work_complete && !fixture.native.destroyed));
+    event.event = modules::EExecutionEvent::membership_settled;
+    fixture.invoke(event, progress);
+    TEST_EXPECT(ctx, (progress.disposition == modules::EPreparationDisposition::pending));
+    fixture.release(borrow);
+    fixture.step();
+    fixture.step();
+    TEST_EXPECT(ctx, ((fixture.progress.disposition == modules::EPreparationDisposition::complete) &&
+        (fixture.native.destroyed == 1u) && !fixture.progress.work_complete));
+}
+
 void facade_output_pressure(TTestContext& ctx)
 {
     SFixture f{ ctx };
@@ -960,9 +997,15 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
 
 
 
+void run_platform_preparation_test(tests::TTestContext& ctx)
+{
+    preparation_with_live_window(ctx);
+}
+
 void run_platform_window_tests(tests::TTestContext& ctx)
 {
     coherent_state_and_close(ctx);
+    preparation_with_live_window(ctx);
     facade_output_pressure(ctx);
     fifo_capacity_and_late_ready(ctx);
     deadlines_and_partial_failure(ctx);

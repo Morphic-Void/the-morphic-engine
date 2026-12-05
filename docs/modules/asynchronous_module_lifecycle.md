@@ -25,7 +25,7 @@ with more than one, the first handles I/O and the rest handle conditioning.
 
 The module catalogue contains `executable`, `executive`, `conditioning_general`,
 `rendering`, `audio` and `platform`, at the `executable`, `executive`, `conditioning`,
-`render`, `audio` and `platform` mounts respectively. The conditioning module and
+`rendering`, `audio` and `platform` mounts respectively. The conditioning module and
 `simulation` thread identities support independent-service lifecycle fixtures. The production renderer's identity
 is backend-neutral. The batch-runner thread range remains contiguous and covers
 all 32 supported runners. Audio requests its service thread through its minimal
@@ -49,127 +49,61 @@ state. Creation success is separate from module readiness; the Host standard
 coordinator waits for its exact child readiness notice after initialization and
 validated direct participation.
 
-The [bootstrap configuration file](../project/bootstrap_configuration.md) requires
-`executive=<logical module filename>` to select the implementation advertising the
-Executive identity and exporting `morphic_module_execution_v1`. The checked-in
-flow-test presets select `package:/bin/MorphicExecutive.${module_extension}`.
-The bootstrap reader expands the token to the native extension before requesting the module.
-The [development filesystem image](../../development/README.md#build-output-redirect)
-resolves discovered DLLs adjacent to the running executable without copying them.
+The bootstrap locator points to an inventory. After adopting the filesystem image,
+Host reads that inventory, selects the Executive default and checks the selected
+DLL's version-1 implementation advertisement. The normal Executive subsequently
+ensures Rendering and Audio, runs their tests and continues with the asset acceptance
+flow. Independent modules survive Executive replacement. A matching ensure returns
+the exact ready activation. [Bootstrap configuration](../project/bootstrap_configuration.md)
 
-Rendering selection belongs to the Executive. The Host bootstraps only the
-Executive; a selector implementation can run without a renderer or choose another
-implementation later. The normal Executive first sends an owning load request
-for `package:/bin/MorphicRendering` with the native extension appended by
-`platform::module::make_module_filename`, and `rendering`. It validates
-the correlated acknowledgement before accepting completion, then asks Rendering
-to run its own tests through `RunTestsRequest` on a negotiated direct connection.
-After completion and connection retirement, it loads `MorphicAudio` and
-requests its finite tone acceptance test. Audio success or explicit no-output-device
-`unavailable`/skipped completion permits the sequential and concurrent asset
-acceptance flow. Other Audio failures fail startup.
-See the [Audio validation record](audio_module_validation.md). The normal flow
-does not load Platform or create a window.
+## Module selection and transitions
 
-After Executive replacement, `already_loaded` is accepted only for the requested
-Rendering/Audio identity with `available == true`; no extra thread, unload or replacement
-is requested. Missing/unavailable services, failed completion and malformed
-startup replies report a fatal Executive callback result and initiate Host-wide
-shutdown. Definite transport busy retains the unsent operation; accepted publication
-is never duplicated. Watchdogs cover acknowledgement/completion and progress,
-using the [stall-detector policy](module_preamble_design.md) rather than an
-unbounded timing-read loop. No automatic failed-module restart is selected.
+An owning `EnsureModuleRequest` selects a role default or exact installed identity.
+`AcquireModuleDependencyRequest` uses the same selector and commits a module-scoped
+edge to the ready provider. Siblings acquiring the same provider share the edge.
+The receipt acknowledges transport processing. The correlated terminal result carries
+status, exact activation, immutable inventory identity and the dependency token for
+a successful acquisition. Provider unavailability reaches each live dependent
+execution after it dispatches its previously committed acquisition results.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Starting: start Host workers
-    Starting --> Running: bind completion, start Executive
-    Running --> StoppingExecutive: accepted self request
-    StoppingExecutive --> ReplacingExecutive: joined, operations drained, replacement requested
-    ReplacingExecutive --> Running: replacement bound and thread started
-    StoppingExecutive --> ShuttingDown: no replacement
-    Running --> ShuttingDown: fatal active/pending Executive failure
-    Starting --> ShuttingDown: failure
-    ReplacingExecutive --> ShuttingDown: failure
-    ShuttingDown --> [*]: dependent cleanup and DLL unloads, remaining assets, workers
-```
+Each role admits one implementation. The binding worker serializes native library
+operations. The role tracks activation and readiness independently so a starting
+module can acquire another role even with one worker. A conflicting implementation
+returns busy. Pending and committed edges participate in cycle and unload checks.
 
-On receiving an Executive unload or replacement request, the Host immediately
-sets that thread's exit-request state and wakes it. This happens before validation
-or waiting for other work. The outgoing Executive receives neither acknowledgement
-nor completion for that request. It must still return through its normal exit
-path; the Host joins it before unloading the DLL. The Host also drains accepted
-operations and disposes of the old thread package, including queued messages.
+Every module may request unload or replacement of an exact activation. An open
+provider route or retained dependency can prevent the transition. Host retains
+admitted self-transitions while their originating endpoint retires and accounts for
+any undeliverable completion. Executive self-unload also requests process shutdown.
+Replacement success requires actual outgoing unload and a ready successor.
 
-Self-unload without replacement requests full system shutdown. Self-replacement
-keeps independent retained assets, cleans up assets dependent on the outgoing
-Executive, unloads it, binds the replacement, and starts
-its thread. Failure at any replacement stage produces an error-level log and
-full orderly shutdown, without rollback, retries or an outgoing notification. The
-diagnostic is logged without invoking a debugger breakpoint. Bootstrap failure
-uses the same failure handling.
+Role state can be queried or subscribed to. Snapshot rows share a revision and omit
+the executable. A subscription has one outstanding change notice, acknowledged by
+a read carrying the revision actually consumed. Slow observers retain frozen
+rows and inventory identity references independently of provider lifetime.
 
-## Ordinary DLL operations
-
-`ModuleRequest` owns its logical filename (for example
-`package:/bin/MorphicRendering.dll` on Windows or `package:/bin/MorphicRendering.so`
-on Linux) and carries an action (`load`, `unload`, or
-`replace`), a registered module identity and an optional required function identity.
-The mounting point encoded in the module identity selects the service being
-changed. A replacement may select another registered implementation at that point.
-Unload must identify the currently loaded implementation.
-
-The Host sends two correlated `ModuleResult` notifications for requests concerning
-other DLLs:
-
-1. `acknowledged`: receipt for processing, before validation or worker execution.
-2. `completed`: success or failure, with the available implementation and optional
-   borrowed function pointer when applicable.
-
-Acknowledgement does not establish readiness or permit renewed use. There is one
-pending module operation at a time. A further ordinary request receives
-acknowledgement followed by a `busy` completion. This is intentionally bounded;
-there is no additional module-operation queue or automatic retry policy.
-
-Successful completion means loading, binding, installation and any required
-function lookup have all succeeded. A threaded service must publish readiness;
-a pumped service must reach ready through activation/pumping. The original binding
-ABI, version and unsupported-function checks are retained. Failed installation is cleaned up by the
-same worker. Replacement unloads the old implementation before loading the new
-one. If the new load fails, the service remains unavailable. If unloading itself
-is refused, the old binding remains present and the result reports that state.
-A rendering binding whose thread was stopped is reported unavailable even if
-unbinding fails; no automatic restart or rollback is attempted.
-
-Every live module client can issue ordinary module requests; Executive is not the
-exclusive requester. Each installation has an exact instance/client identity, and
-a replacement cannot inherit replies, acquisitions or borrows. Loading establishes
-no persistent loader ownership. Open provider routes make ordinary unload or
-replacement busy; only Executive itself or Host lifecycle handling can use its
-special self-transition path. Ordinary non-Executive self-transitions are rejected.
-
-The requesting client must quiesce its use of the affected DLL until completion.
-The default Executive reports a fatal failed module operation; Host initiates
-framework-wide shutdown. More selective recovery is left to future Executive policy.
+Global shutdown first closes new-work admission. Existing service operations retain
+their settlement paths. Coordinators and children prepare on their serialized
+callback lanes. Host accounts for child creation, preparation, membership and
+actual retirement before unbinding. A provider with dependent consumers remains
+available through their retirement. [Detailed Host contract](rendering_host_stage1a1_handoff.md)
 
 ## Rendering DLL and thread
 
 `MorphicRendering.vcxproj` is a separate solution project producing
 `MorphicRendering.dll`; the CMake build produces `MorphicRendering.so` on Linux.
 It uses the `rendering` module
-identity at the `render` mount on both Windows and Linux, with the existing
+identity at the `rendering` mount on both Windows and Linux, with the existing
 `rendering` thread identity.
 Vulkan is the chosen backend; the module identity does not encode that choice.
 This stage contains no graphics API calls, graphics resources or actual rendering.
 
-An ordinary owning `ModuleRequest` loads the DLL. Rendering exports the current
+An ordinary ensure request selects the DLL from the inventory. Rendering exports the current
 execution descriptor with a Host standard coordinator and initial serviced child.
 Its module-owned class publishes readiness through progress and handles requests,
 asynchronous work and batch completions through the common preamble. Thin ABI
 adapters preserve execution-thread identity and affine creation/destruction.
-Selector Executives may omit Rendering entirely. Explicit unsupported function
-requests are rejected; the lifecycle fixture verifies this with a current message
-type identity that is not a callable function.
+Selector Executives may omit Rendering entirely. The worker verifies function and ABI negotiation before activation.
 
 Rendering load/replacement keeps the module operation pending through thread
 startup. A failed startup joins and destroys its package, then dispatches

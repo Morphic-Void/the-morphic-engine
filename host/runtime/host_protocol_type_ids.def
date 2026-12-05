@@ -23,6 +23,8 @@
     type_macro(doc_cond_result, DocumentConditionResult) \
     type_macro(schema_work, SchemaConditionWork) \
     type_macro(schema_done, SchemaConditionResult) \
+    type_macro(inventory_read, InventoryReadRequest) \
+    type_macro(inventory_done, InventoryReadResult) \
     type_macro(module_work, ModuleWorkRequest) \
     type_macro(module_done, ModuleWorkResult) \
     type_macro(filesystem_scan, FilesystemScanRequest) \

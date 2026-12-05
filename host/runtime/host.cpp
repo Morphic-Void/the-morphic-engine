@@ -138,7 +138,7 @@ bool CHost::workers_failed() noexcept
     return false;
 }
 
-bool CHost::initialise_runtime(const char* const executive_file) noexcept
+bool CHost::initialise_runtime(const char* const inventory_locator) noexcept
 {
     if (!m_perf_count_conversion.init() || !m_thread_packages.initialise() ||
         !m_asset_service.initialise() || !start_threads() ||
@@ -147,17 +147,10 @@ bool CHost::initialise_runtime(const char* const executive_file) noexcept
         return false;
     }
 
-    //  The Host can service worker completions before any Executive code runs.
-    CErasedOwner owner = CErasedOwner::create<modules::ModuleRequest>();
-    modules::ModuleRequest* const request = owner.payload<modules::ModuleRequest>();
-    if ((request == nullptr) || !request->file.set(executive_file))
+    if (!m_inventory_locator.set(inventory_locator))
     {
         return false;
     }
-
-    request->module = module_ids::executive;
-    request->required_function = system_type_ids::undefined;
-    m_executive_request = std::move(owner);
     m_asset_service.set_filesystem(m_filesystem);
     m_module_service.set_filesystem(m_filesystem);
     const auto scan = threading::make_pod_message(0, FilesystemScanRequest{});
@@ -175,7 +168,7 @@ threading::CThreadPackage* CHost::worker_package(const std::uint32_t index) noex
     return m_thread_packages.get_object(m_worker_slots[index]);
 }
 
-int CHost::execute(const char* const log_tag, const char* const executive_file, const char* const log_directory, const std::uint32_t worker_count, const std::uint32_t batch_runner_count) noexcept
+int CHost::execute(const char* const log_tag, const char* const inventory_locator, const char* const log_directory, const std::uint32_t worker_count, const std::uint32_t batch_runner_count) noexcept
 {
     if (m_wait_setup_error.code != platform::threading::EWaitError::none)
     {
@@ -210,7 +203,7 @@ int CHost::execute(const char* const log_tag, const char* const executive_file, 
     }
     MV_LOG(info, "Host: Batch runners {}", m_batch_runner_count);
 
-    const bool initialised = initialise_runtime(executive_file);
+    const bool initialised = initialise_runtime(inventory_locator);
     if (initialised)
     {
         run();
@@ -224,22 +217,6 @@ int CHost::execute(const char* const log_tag, const char* const executive_file, 
 //  Client admission and Executive lifecycle
 //==============================================================================
 
-bool CHost::defer_startup_module_request(const threading::CErasedOwnerMsg& message,
-    const SClientRecord& client) const noexcept
-{
-    if (((m_phase != EPhase::starting) && (m_phase != EPhase::replacing_executive)) ||
-        m_work_admission_closed || m_emergency_shutdown || client.stop_requested || client.terminal() ||
-        (client.endpoint->module_state && client.endpoint->module_state->stopping.load(std::memory_order_acquire)))
-    {
-        return false;
-    }
-    const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
-    return message.is_message_a<modules::ModuleRequest>() && request &&
-        !((client.module == module_ids::executive) &&
-            (module_ids::ops::get_mount_point_id(request->module) == mount_point_ids::executive) &&
-            (request->action != modules::EModuleAction::load));
-}
-
 void CHost::receive_request(threading::CErasedOwnerMsg& message, SClientRecord& executive) noexcept
 {
     if (!threading::endpoint_settlement(message))
@@ -247,7 +224,7 @@ void CHost::receive_request(threading::CErasedOwnerMsg& message, SClientRecord& 
         executive.last_independent_owner = executive.accounted_owners + 1u;
         if (executive.seal_pending && (executive.accounted_owners >= executive.seal_boundary.owners))
         {
-            const std::uint32_t replies = (message.is_message_a<modules::ModuleRequest>() || message.is_message_a<SchemaProcessRequest>()) ? 2u : 1u;
+            const std::uint32_t replies = (modules::is_module_request(message) || message.is_message_a<SchemaProcessRequest>()) ? 2u : 1u;
             executive.cancel_reservation(replies);
             executive.endpoint->fail(threading::EEndpointFailure::lifecycle_failure);
             return;
@@ -260,7 +237,7 @@ void CHost::receive_request(threading::CErasedOwnerMsg& message, SClientRecord& 
     }
     if (message.is_message_a<SchemaProcessRequest>())
     {
-        m_asset_service.request_process(message, executive, m_work_admission_closed, m_workers_unavailable);
+        m_asset_service.request_process(message, executive, (m_work_admission_closed || executive.closure.preparation), m_workers_unavailable);
         return;
     }
     if (message.is_message_a<filesystem::FilesystemRefreshRequest>())
@@ -268,61 +245,29 @@ void CHost::receive_request(threading::CErasedOwnerMsg& message, SClientRecord& 
         request_refresh(message, executive);
         return;
     }
-    if (message.is_message_a<modules::ModuleRequest>())
+    if (modules::is_module_request(message))
     {
-        MV_DETAIL("Host module lifecycle request");
-
-        const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
-        const bool self = (request != nullptr) &&
-            (executive.module_id() == module_ids::executive) &&
-            (module_ids::ops::get_mount_point_id(request->module) == mount_point_ids::executive) &&
-            (request->action != modules::EModuleAction::load);
-        if (self)
+        modules::SModuleTransition transition;
+        (void)modules::read_module_request(message, transition);
+        bool in_use = false;
+        if ((transition.action == modules::EModuleAction::unload) || (transition.action == modules::EModuleAction::replace))
         {
-            executive.cancel_reservation(2u);
-            SModuleEndpoints* const module = module_endpoints(module_ids::executive);
-            const bool current = module && (module->state.instance.value == executive.instance.value);
-            const bool startup = (m_phase == EPhase::starting) || (m_phase == EPhase::replacing_executive);
-            if (!current || m_emergency_shutdown || m_work_admission_closed || !m_executive_request.is_empty() ||
-                ((m_phase != EPhase::running) && (!startup || executive.terminal())))
+            for (SClientRecord* client = first_client(); client; client = next_client(*client))
             {
-                MV_LOG(info, "Host: rejected Executive self-change from instance {}, endpoint {}",
-                    executive.instance.value, executive.identity.value);
-                return;
+                if ((client->module == transition.module) && m_service_router.provider_in_use(*client)) in_use = true;
             }
-            m_executive_request = message.take_owner();
-            if (m_phase == EPhase::running)
-            {
-                stop_module(*module, modules::EExecutionStop::requested);
-                m_phase = EPhase::stopping_executive;
-            }
-            return;
         }
-
-        if ((m_phase == EPhase::running) && !m_work_admission_closed && !executive.stop_requested && !executive.terminal() &&
-            !(executive.endpoint->module_state && executive.endpoint->module_state->stopping.load(std::memory_order_acquire)))
-        {
-            m_module_service.request(message.take_owner(), message.query_async_slot(), (&executive), CModuleService::EPurpose::client);
-        }
-        else
-        {
-            modules::ModuleResult result;
-            result.module = (request != nullptr) ? request->module : module_ids::id_type{};
-            result.notice = modules::EModuleNotice::acknowledged;
-            result.status = modules::EModuleStatus::success;
-            (void)executive.reply(threading::make_pod_message(message.query_async_slot(), result));
-            result.notice = modules::EModuleNotice::completed;
-            result.status = modules::EModuleStatus::busy;
-            (void)executive.reply(threading::make_pod_message(message.query_async_slot(), result));
-        }
-
+        const bool closing = m_work_admission_closed || executive.closure.preparation || executive.stop_requested || executive.terminal() ||
+            (executive.endpoint->module_state && executive.endpoint->module_state->stopping.load(std::memory_order_acquire));
+        (void)m_module_service.request(transition, message.query_async_slot(), executive, closing, in_use);
+        m_turn_pending = true;
         return;
     }
 
-    if (m_workers_unavailable || m_work_admission_closed)
+    if (m_workers_unavailable || m_work_admission_closed || executive.closure.preparation)
     {
         AssetResult result;
-        result.status = m_work_admission_closed ? EAssetStatus::busy : EAssetStatus::delivery_failed;
+        result.status = (m_work_admission_closed || executive.closure.preparation) ? EAssetStatus::busy : EAssetStatus::delivery_failed;
         (void)executive.reply(threading::make_pod_message(message.query_async_slot(), result));
     }
     else m_asset_service.request(message, executive);
@@ -339,6 +284,11 @@ void CHost::receive_message(const threading::CErasedPodMsg& message, SClientReco
             client.endpoint->fail(threading::EEndpointFailure::lifecycle_failure);
             return;
         }
+    }
+    const bool closing = m_work_admission_closed || client.closure.preparation || client.terminal();
+    if (m_module_service.observe(message, client, closing))
+    {
+        return;
     }
     if (receive_endpoint_message(message, client)) return;
     AssetDisposeRequest disposal;
@@ -396,17 +346,17 @@ void CHost::receive_message(const threading::CErasedPodMsg& message, SClientReco
     }
     else if (message.copy_payload_to(prepare_schema))
     {
-        if (m_work_admission_closed || m_workers_unavailable)
+        if (closing || m_workers_unavailable)
         {
             SchemaPrepareResult result;
-            result.status = m_work_admission_closed ? EAssetStatus::busy : EAssetStatus::delivery_failed;
+            result.status = closing ? EAssetStatus::busy : EAssetStatus::delivery_failed;
             if (!client.reply(threading::make_pod_message(slot, result))) m_runtime_failed = true;
         }
         else m_asset_service.request_schema(prepare_schema, slot, client);
     }
     else if (message.copy_payload_to(acquire))
     {
-        if (m_work_admission_closed)
+        if (closing)
         {
             AssetAcquireResult result;
             result.status = EAssetStatus::busy;
@@ -430,7 +380,7 @@ void CHost::receive_message(const threading::CErasedPodMsg& message, SClientReco
     }
     else if (message.copy_payload_to(reference))
     {
-        if (m_work_admission_closed)
+        if (closing)
         {
             AssetResult result;
             result.status = EAssetStatus::busy;
@@ -466,7 +416,7 @@ void CHost::reply_refresh(SClientRecord& client, const std::int32_t slot, const 
 
 void CHost::request_refresh(threading::CErasedOwnerMsg& message, SClientRecord& executive) noexcept
 {
-    if (m_workers_unavailable || m_work_admission_closed)
+    if (m_workers_unavailable || m_work_admission_closed || executive.closure.preparation)
     {
         reply_refresh(executive, message.query_async_slot(), filesystem::EFilesystemStatus::delivery_failed);
         return;
@@ -570,7 +520,14 @@ void CHost::complete_scan(threading::CErasedOwnerMsg& message) noexcept
             return;
         }
         MV_LOG(info, "Host: Filesystem image ready before Executive bootstrap");
-        m_module_service.request(std::move(m_executive_request), -1, nullptr, CModuleService::EPurpose::bootstrap);
+        if (m_work_admission_closed || (m_phase != EPhase::starting))
+        {
+            return;
+        }
+        const auto scan = threading::make_pod_message(0,
+            InventoryReadRequest{ m_inventory_locator.cstring(), &m_filesystem, &m_inventory });
+        m_inventory_in_flight = worker_package(0u)->post(scan);
+        if (!m_inventory_in_flight) executive_failure(modules::EModuleStatus::delivery_failed);
         return;
     }
     SRefresh& refresh = m_refresh_queue[m_refresh_head];
@@ -580,94 +537,133 @@ void CHost::complete_scan(threading::CErasedOwnerMsg& message) noexcept
     refresh.ready = true;
 }
 
+void CHost::complete_inventory(const threading::CErasedPodMsg& message) noexcept
+{
+    InventoryReadResult result;
+    if (!m_inventory_in_flight || (message.query_async_slot() != 0) || !message.copy_payload_to(result))
+    {
+        executive_failure(modules::EModuleStatus::delivery_failed);
+        return;
+    }
+    m_inventory_in_flight = false;
+    if (m_work_admission_closed || m_runtime_failed || (m_phase != EPhase::starting))
+    {
+        return;
+    }
+    if (!result.valid)
+    {
+        executive_failure(modules::EModuleStatus::invalid_request);
+        return;
+    }
+    m_module_service.set_inventory(m_inventory);
+    MV_LOG(info, "Host: Module inventory adopted before Executive selection");
+    if (!m_module_service.bootstrap()) executive_failure(modules::EModuleStatus::allocation_failed);
+}
+
 void CHost::executive_failure(const modules::EModuleStatus status) noexcept
 {
     MV_LOG(error, "Executive module lifecycle failed, status {}", static_cast<std::uint32_t>(status));
-    m_executive_request.destroy();
     begin_emergency_shutdown();
 }
 
 void CHost::advance_lifecycle() noexcept
 {
-    modules::ModuleResult result;
-    CModuleService::EPurpose purpose;
-    if (m_module_service.take_internal_result(result, purpose))
+    using Phase = CModuleService::EPhase;
+    bool occupied = false;
+    for (std::uint32_t i = 0u; i < module_ids::k_count; ++i)
     {
-        if ((purpose == CModuleService::EPurpose::bootstrap) || (purpose == CModuleService::EPurpose::executive_change))
+        CModuleService::SRole* const role = m_module_service.role(i);
+        if (!role) continue;
+        if (role->bootstrap && (role->phase == Phase::absent))
         {
-            if ((result.status != modules::EModuleStatus::success) || !module_client(module_ids::executive))
-            {
-                executive_failure(result.status);
-            }
-            else if (!m_emergency_shutdown)
-            {
-                m_phase = EPhase::running;
-                m_shutdown_timed = m_shutdown_reported = false;
-                MV_LOG(info, "Host: Executive started after asynchronous binding");
-            }
+            role->bootstrap = false;
+            if (role->failure != modules::EModuleStatus::closing) executive_failure(role->failure);
         }
-        else if ((purpose == CModuleService::EPurpose::shutdown) && (result.status != modules::EModuleStatus::success))
+        if (role->phase == Phase::absent) continue;
+        if (role->phase == Phase::retained_failure)
         {
             m_retain_runtime = true;
-            begin_emergency_shutdown();
+            continue;
         }
-    }
-    SModuleEndpoints* const executive = module_endpoints(module_ids::executive);
-    if (executive && (m_phase == EPhase::running) && !m_executive_request.is_empty())
-    {
-        stop_module(*executive, modules::EExecutionStop::requested);
-        m_phase = EPhase::stopping_executive;
-    }
-    if (executive && ((m_phase == EPhase::stopping_executive) || executive->coordinator->stop_requested || executive->pump->stopped()))
-    {
-        m_phase = EPhase::stopping_executive;
-        stop_module(*executive, modules::EExecutionStop::requested);
-        const modules::ModuleRequest* const change = m_executive_request.payload<modules::ModuleRequest>();
-        const bool replacing = change && (change->action == modules::EModuleAction::replace) && !m_emergency_shutdown;
-        if (!replacing)
+        occupied = true;
+        if (((role->phase == Phase::loading) || (role->phase == Phase::activating)) &&
+            m_module_service.cancel_unused_start(*role, m_work_admission_closed, (module_endpoints(role->slot) != nullptr)))
         {
-            for (TInstance<SModuleEndpoints>& module : m_modules)
-            {
-                if (module) stop_module(*module, modules::EExecutionStop::shutdown);
-            }
+            continue;
         }
-        const bool retain_executive = executive->threads.is_empty() && executive->coordinator->process_retention_eligible();
-        if (m_module_service.is_idle() && filesystem_idle() && m_asset_service.work_idle() &&
-            (stop_module_thread(mount_point_ids::executive) || retain_executive))
+        if (role->phase == Phase::activating) start_pending_module(*role);
+        if (role->phase == Phase::ready)
         {
-            if (replacing)
+            if (role->bootstrap)
             {
-                m_executive_request.payload<modules::ModuleRequest>()->required_function = system_type_ids::undefined;
-                m_module_service.request(std::move(m_executive_request), -1, nullptr, CModuleService::EPurpose::executive_change);
-                m_phase = EPhase::replacing_executive;
+                role->bootstrap = false;
+                if (!m_work_admission_closed) m_phase = EPhase::running;
+                MV_LOG(info, "Host: Executive started after asynchronous binding");
             }
-            else
+            if (role->after_activation)
             {
-                m_executive_request.destroy();
-                m_phase = EPhase::shutting_down;
+                role->after_activation = false;
+                m_module_service.phase(*role, Phase::preparing);
             }
-        }
-    }
-    if ((m_phase == EPhase::shutting_down) && m_asset_service.work_idle() && m_module_service.is_idle() && filesystem_idle())
-    {
-        if (!m_module_service.request_shutdown() && m_module_service.shutdown_enumerated())
-        {
-            for (SClientRecord* endpoint = first_client(); endpoint; endpoint = next_client(*endpoint))
+            if (m_work_admission_closed && !m_module_service.protected_provider(role->instance))
             {
-                if (!endpoint->execution_quiescent() && !(m_retain_runtime && endpoint->process_retention_eligible()))
+                bool in_use = false;
+                for (SClientRecord* client = first_client(); client; client = next_client(*client))
                 {
-                    return;
+                    if ((client->instance.value == role->instance.value) && m_service_router.provider_has_obligations(*client))
+                    {
+                        in_use = true;
+                        break;
+                    }
                 }
+                if (!in_use || m_emergency_shutdown) m_module_service.phase(*role, Phase::preparing);
             }
-            if (!m_retain_runtime)
+        }
+        if (role->phase == Phase::preparing)
+        {
+            if (role->self_shutdown)
             {
-                m_asset_service.close_schema_outputs();
-                if (!m_asset_service.work_idle()) return;
-                m_asset_service.deallocate();
+                role->self_shutdown = false;
+                m_phase = EPhase::shutting_down;
+                m_maintenance.poll_stop();
+                apply_host_stop();
             }
-            m_phase = EPhase::complete;
+            SModuleEndpoints* const module = module_endpoints(role->slot);
+            if (module && !prepare_module(*module, role->successor ? modules::EExecutionStop::replacement : modules::EExecutionStop::shutdown))
+            {
+                continue;
+            }
+            m_module_service.phase(*role, Phase::stopping);
+        }
+        if ((role->phase == Phase::stopping) || (role->phase == Phase::retiring))
+        {
+            if (!stop_module_thread(*role)) continue;
+            m_module_service.phase(*role, Phase::retiring);
+            const mount_point_ids::id_type mount = module_ids::ops::get_mount_point_id(role->slot);
+            if (!m_asset_service.work_idle() || !m_asset_service.dependencies_idle(mount))
+            {
+                continue;
+            }
+            m_asset_service.dispose_dependencies(mount);
+            m_module_service.phase(*role, Phase::unloading);
+        }
+        if ((role->phase == Phase::loading) || (role->phase == Phase::unloading))
+        {
+            if (!m_workers_unavailable) m_module_service.dispatch(*role, *worker_package(0u), m_debug_service);
+            else if (m_worker_failure_drained) m_module_service.retained(*role);
         }
     }
+    if ((m_phase != EPhase::shutting_down) || occupied || !filesystem_idle() || !m_asset_service.work_idle())
+    {
+        return;
+    }
+    if (!m_retain_runtime)
+    {
+        m_asset_service.close_schema_outputs();
+        if (!m_asset_service.work_idle()) return;
+        m_asset_service.deallocate();
+    }
+    m_phase = EPhase::complete;
 }
 
 void CHost::run() noexcept
@@ -712,6 +708,7 @@ bool CHost::drain_worker(threading::CThreadPackage& package) noexcept
             break;
         }
         if ((&package == worker_package(0u)) && message.is_payload_a<ModuleWorkResult>()) m_module_service.complete(message);
+        else if ((&package == worker_package(0u)) && message.is_payload_a<InventoryReadResult>()) complete_inventory(message);
         else m_asset_service.complete(message, package);
         if (count == 63u) m_turn_pending = true;
     }
@@ -732,7 +729,6 @@ bool CHost::drain_worker(threading::CThreadPackage& package) noexcept
 
 void CHost::run_turn() noexcept
 {
-    threading::CThreadPackage& file_io = *worker_package(0u);
     m_maintenance.poll_stop();
     apply_host_stop();
     m_maintenance.replay();
@@ -759,16 +755,7 @@ void CHost::run_turn() noexcept
         (m_phase != EPhase::shutting_down))
     {
         m_runtime_failed = true;
-        m_executive_request.destroy();
-        if (threading::CThreadPackage* const executive = module_thread_package(module_ids::executive))
-        {
-            executive->request_exit();
-            m_phase = EPhase::stopping_executive;
-        }
-        else if (m_module_service.is_idle())
-        {
-            m_phase = EPhase::shutting_down;
-        }
+        m_phase = EPhase::shutting_down;
     }
 
     bool workers_drained = true;
@@ -793,7 +780,7 @@ void CHost::run_turn() noexcept
         m_worker_failure_drained = true;
         if (m_module_service.is_in_flight())
         {
-            m_module_service.cancel_pending();
+            m_module_service.worker_lost();
         }
         m_asset_service.fail_pending();
         for (auto& refresh : m_refresh_queue)
@@ -809,6 +796,7 @@ void CHost::run_turn() noexcept
         }
         m_initial_scan = false;
         m_scan_in_flight = false;
+        m_inventory_in_flight = false;
     }
     pump_clients();
     m_maintenance.poll_stop();
@@ -822,42 +810,10 @@ void CHost::run_turn() noexcept
 
     //  Complete disposal after draining worker replies, then advance module
     //  teardown only when no asset operation retains a worker borrow.
-    if (m_module_service.needs_thread_start())
-    {
-        start_pending_module();
-    }
-
     m_asset_service.complete_disposals();
     dispatch_refresh();
     advance_lifecycle();
-    if ((m_phase == EPhase::shutting_down) || (m_phase == EPhase::stopping_executive))
-    {
-        check_shutdown_deadline();
-    }
-    const bool stopping_module = m_module_service.needs_dispatch() && m_module_service.releases_binding();
-    const bool module_stopped = !stopping_module || stop_module_thread(m_module_service.pending_mount_point());
-    if (module_stopped && m_asset_service.work_idle() &&
-        (!m_module_service.releases_binding() || m_asset_service.dependencies_idle(m_module_service.pending_mount_point())) &&
-        m_module_service.needs_dispatch())
-    {
-        if (m_module_service.releases_binding())
-        {
-            m_asset_service.dispose_dependencies(m_module_service.pending_mount_point());
-        }
-        if (m_workers_unavailable)
-        {
-            if (m_worker_failure_drained)
-            {
-                m_retain_runtime = true;
-                m_module_service.fail_retained(modules::EModuleStatus::unload_failed);
-            }
-        }
-        else
-        {
-            m_module_service.dispatch(file_io, m_debug_service);
-            if (m_module_service.has_internal_result()) m_turn_pending = true;
-        }
-    }
+    if (m_phase == EPhase::shutting_down) check_shutdown_deadline();
     schedule_module_work();
 }
 
@@ -994,7 +950,7 @@ void CHost::begin_emergency_shutdown() noexcept
     {
         if (module) stop_module(*module, modules::EExecutionStop::shutdown);
     }
-    m_phase = module_client(module_ids::executive) ? EPhase::stopping_executive : EPhase::shutting_down;
+    m_phase = EPhase::shutting_down;
 }
 
 bool CHost::shutdown_threads() noexcept
@@ -1098,14 +1054,13 @@ bool CHost::shutdown() noexcept
         }
         return false;
     }
-    m_module_service.cancel_pending();
+    m_module_service.worker_lost();
     m_asset_service.fail_pending();
     m_asset_service.deallocate();
     for (SRefresh& refresh : m_refresh_queue)
     {
         refresh.owner.destroy();
     }
-    m_executive_request.destroy();
     m_thread_packages.deallocate();
     const bool modules_unloaded = m_module_service.release_records();
     MV_LOG(info, "Host: scheduler turns {}, wait calls {}", m_turn_count, m_wait_count);
@@ -1121,7 +1076,7 @@ struct SHostProcessState
     CHost runtime{ context.allocator() };
 };
 
-int host(const char* const log_tag, const char* const executive_file, const char* const log_directory, const std::uint32_t worker_count, const std::uint32_t batch_runner_count) noexcept
+int host(const char* const log_tag, const char* const inventory_locator, const char* const log_directory, const std::uint32_t worker_count, const std::uint32_t batch_runner_count) noexcept
 {
     //  The process-facing Host is entered once. All execution is quiescent before
     //  a terminal retention decision; the owner preserves the complete graph.
@@ -1134,7 +1089,7 @@ int host(const char* const log_tag, const char* const executive_file, const char
         (void)process.destroy();
         return 1;
     }
-    const int result = process->runtime.execute(log_tag, executive_file, log_directory, worker_count, batch_runner_count);
+    const int result = process->runtime.execute(log_tag, inventory_locator, log_directory, worker_count, batch_runner_count);
     if (process->runtime.retains_state())
     {
         (void)process.retain_until_process_exit();

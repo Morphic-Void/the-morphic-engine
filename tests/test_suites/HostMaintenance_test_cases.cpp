@@ -41,9 +41,12 @@ void run_host_maintenance_tests(tests::TTestContext& ctx)
     startup_rollback(ctx);
 }
 
+void run_platform_preparation_test(tests::TTestContext& ctx);
+
 int run_host_maintenance_focused()
 {
     tests::TTestContext ctx;
     run_host_maintenance_tests(ctx);
+    run_platform_preparation_test(ctx);
     return ctx.report("HostMaintenance");
 }

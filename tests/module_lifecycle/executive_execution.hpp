@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
 #include "framework/system/system_ids.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
@@ -37,6 +38,7 @@ public:
     CExecutiveExecution(const modules::SExecutionContext& context, const char* const selected) noexcept
         : m_communication{ *context.communication }, m_batch{ context.batch }, m_saves{ *context.communication }, m_bundle{ context }
     {
+        m_instances[module_ids::executive_index.raw_value()] = context.instance;
         const std::size_t length = std::strlen(selected);
         if (length < sizeof(m_selected)) std::memcpy(m_selected, selected, (length + 1u));
         else m_failed = true;
@@ -143,6 +145,10 @@ public:
                 break;
             }
             case modules::EExecutionEvent::service_async:
+            case modules::EExecutionEvent::admission_closed:
+            case modules::EExecutionEvent::prepare_shutdown:
+            case modules::EExecutionEvent::membership_settled:
+            case modules::EExecutionEvent::dependency_unavailable:
             case modules::EExecutionEvent::provider_admission_closed:
             {
                 break;
@@ -236,7 +242,7 @@ public:
         if (complete() && m_self_requested && !m_failed && !m_pass_logged)
         {
             m_pass_logged = true;
-            MV_LOG(info, "Lifecycle fixture: Host requested Executive exit without notifications");
+            MV_LOG(info, "Lifecycle fixture: Executive reached stop after self-transition admission");
             MV_LOG_RICH(info, "Lifecycle fixture: %s passed", m_selected);
         }
         if (m_failed && !m_reported)
@@ -290,6 +296,7 @@ private:
     char m_selected[40]{};
     CAssetId m_assets[2], m_disposal;
     EOperation m_operation{ EOperation::none };
+    modules::SModuleInstance m_instances[module_ids::k_count]{};
     modules::EModuleStatus m_module_status{ modules::EModuleStatus::success };
     EAssetStatus m_disposal_status{ EAssetStatus::success };
     module_ids::id_type m_module{ module_ids::rendering };
@@ -423,22 +430,22 @@ private:
         m_accepted = m_acknowledged = false;
         if (m_deadline.set_after_milliseconds(10000u).code != platform::threading::EWaitError::none) m_failed = true;
     }
-    void module(const modules::EModuleAction action, const char* const stem, const std::int32_t correlation,
+    void module(const modules::EModuleAction action, const char* const name, const std::int32_t correlation,
         const modules::EModuleStatus expected, const bool available,
-        const system_type_id function = system_type_ids::undefined,
         const module_ids::id_type target = module_ids::rendering) noexcept
     {
-        m_owner = threading::make_owner_message<modules::ModuleRequest>(correlation);
-        modules::ModuleRequest* const request = m_owner.owner().payload<modules::ModuleRequest>();
-        if (!request || (stem && !request->file.set(test_environment::module_filename(stem).c_str())))
+        modules::SModuleTransition transition;
+        transition.module = target;
+        transition.action = action;
+        transition.expected = m_instances[module_ids::ops::decode_id(target).raw_value()];
+        if (name && !transition.selector.select_name(name, std::strlen(name)))
         {
             m_failed = true;
             return;
         }
-        request->module = target;
-        request->action = action;
-        request->required_function = function;
-        m_module = request->module;
+        m_owner = modules::make_module_request(correlation, transition);
+        if (!m_owner.has_owner()) m_failed = true;
+        m_module = target;
         m_module_status = expected;
         m_available = available;
         arm(EOperation::module, correlation);
@@ -446,10 +453,7 @@ private:
     void stop(const char* const replacement = nullptr) noexcept
     {
         module(replacement ? modules::EModuleAction::replace : modules::EModuleAction::unload,
-            replacement, 100, modules::EModuleStatus::success, false);
-        modules::ModuleRequest* const request = m_owner.owner().payload<modules::ModuleRequest>();
-        if (!request) return;
-        request->module = module_ids::executive;
+            replacement, 100, modules::EModuleStatus::success, false, module_ids::executive);
         m_operation = EOperation::self;
     }
     void transfer(const unsigned slot, const mount_point_ids::id_type dependency = {}, const std::size_t size = 16u) noexcept
@@ -592,6 +596,12 @@ private:
     }
     bool receive(const threading::CErasedPodMsg& message) noexcept
     {
+        if (m_operation == EOperation::self)
+        {
+            modules::ModuleResult receipt;
+            return message.copy_payload_to(receipt) && (receipt.module == module_ids::executive) &&
+                (receipt.notice == modules::EModuleNotice::acknowledged) && (receipt.status == modules::EModuleStatus::success);
+        }
         if (m_operation == EOperation::saves) return m_saves.receive(message);
         if (m_operation == EOperation::bundle) return m_bundle.receive(message);
         if (!m_accepted || (message.query_async_slot() != m_correlation))
@@ -613,6 +623,7 @@ private:
                         (result.status == modules::EModuleStatus::success);
                     return m_acknowledged;
                 }
+                if (result.instance.value) m_instances[module_ids::ops::decode_id(result.module).raw_value()] = result.instance;
                 if ((result.notice != modules::EModuleNotice::completed) || (result.status != m_module_status) ||
                     (result.available != m_available))
                 {
@@ -656,9 +667,9 @@ private:
     {
         using modules::EModuleAction;
         using modules::EModuleStatus;
-        static constexpr char rendering[]{ "package:/bin/MorphicRendering" };
-        static constexpr char missing[]{ "package:/bin/MorphicMissingRendering" };
-        static constexpr char executive[]{ "package:/bin/MorphicExecutive" };
+        static constexpr char rendering[]{ "rendering.main" };
+        static constexpr char missing[]{ "rendering.missing" };
+        static constexpr char executive[]{ "executive.main" };
         if (std::strncmp(m_selected, "bundle", 6u) == 0)
         {
             if (!m_step)
@@ -666,7 +677,7 @@ private:
                 m_failed |= !m_bundle.begin(m_selected);
                 arm(EOperation::bundle, -1);
             }
-            else stop(scenario("bundle-replace") ? "package:/bin/MorphicLifecycleExecutive" : nullptr);
+            else stop(scenario("bundle-replace") ? "executive.lifecycle" : nullptr);
             return;
         }
         if (scenario("disposal-during-save") || scenario("render-drain"))
@@ -675,17 +686,17 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, rendering, 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, rendering, 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
                 {
-                    transfer(0u, mount_point_ids::render);
+                    transfer(0u, mount_point_ids::rendering);
                     break;
                 }
                 case 2u:
                 {
-                    m_saves.start(m_assets[0], scenario("disposal-during-save"));
+                    m_saves.start(m_assets[0], scenario("disposal-during-save"), m_instances[module_ids::rendering_index.raw_value()]);
                     arm(EOperation::saves, -1);
                     break;
                 }
@@ -714,12 +725,12 @@ private:
             {
                 case 0u:
                 {
-                    transfer(0u, mount_point_ids::render, (std::size_t{ 1u } << 20u));
+                    transfer(0u, mount_point_ids::rendering, (std::size_t{ 1u } << 20u));
                     break;
                 }
                 case 1u:
                 {
-                    transfer(1u, mount_point_ids::render);
+                    transfer(1u, mount_point_ids::rendering);
                     break;
                 }
                 case 2u:
@@ -738,12 +749,12 @@ private:
                         m_failed = true;
                         break;
                     }
-                    module(EModuleAction::load, "package:/bin/MorphicLifecycleRenderingDisposal", 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, "rendering.disposal", 1, EModuleStatus::success, true);
                     break;
                 }
                 case 3u:
                 {
-                    m_saves.start(m_assets[0], false);
+                    m_saves.start(m_assets[0], false, m_instances[module_ids::rendering_index.raw_value()]);
                     arm(EOperation::saves, -1);
                     break;
                 }
@@ -767,7 +778,7 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, "package:/bin/MorphicLifecycleRenderingDisposal", 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, "rendering.disposal", 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
@@ -808,7 +819,7 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, "package:/bin/MorphicLifecycleRenderingDisposal", 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, "rendering.disposal", 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
@@ -831,7 +842,7 @@ private:
                     if (scenario("acquire-render-replace"))
                     {
                         if (!select_case("shutdown")) m_failed = true;
-                        stop("package:/bin/MorphicLifecycleExecutive");
+                        stop("executive.lifecycle");
                     }
                     else module(EModuleAction::unload, nullptr, 2, EModuleStatus::success, false);
                     break;
@@ -850,8 +861,8 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, "package:/bin/MorphicAudio", 1,
-                        EModuleStatus::success, true, system_type_ids::undefined, module_ids::audio);
+                    module(EModuleAction::ensure, "audio.main", 1,
+                        EModuleStatus::success, true, module_ids::audio);
                     break;
                 }
                 case 1u:
@@ -878,7 +889,7 @@ private:
                 case 5u:
                 {
                     module(EModuleAction::unload, nullptr, 4,
-                        EModuleStatus::success, false, system_type_ids::undefined, module_ids::audio);
+                        EModuleStatus::success, false, module_ids::audio);
                     break;
                 }
                 case 6u:
@@ -902,8 +913,8 @@ private:
         }
         if (scenario("service-start-failure"))
         {
-            module(EModuleAction::load, "package:/bin/MorphicLifecycleService", 1,
-                EModuleStatus::installation_failed, false, system_type_ids::undefined, module_ids::conditioning_general);
+            module(EModuleAction::ensure, "conditioning.service", 1,
+                EModuleStatus::installation_failed, false, module_ids::conditioning_general);
             return;
         }
         if (scenario("service-lifecycle") || scenario("service-shutdown"))
@@ -911,10 +922,10 @@ private:
             const auto change = [&](const EModuleAction action, const char* const file, const std::int32_t correlation,
                 const EModuleStatus status, const bool available) noexcept
             {
-                module(action, file, correlation, status, available, system_type_ids::undefined, module_ids::conditioning_general);
+                module(action, file, correlation, status, available, module_ids::conditioning_general);
             };
-            static constexpr char passive[]{ "package:/bin/MorphicLifecyclePassive" };
-            static constexpr char service[]{ "package:/bin/MorphicLifecycleService" };
+            static constexpr char passive[]{ "conditioning.passive" };
+            static constexpr char service[]{ "conditioning.service" };
             if (scenario("service-shutdown") && (m_step == 9u))
             {
                 stop();
@@ -924,17 +935,17 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, rendering, 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, rendering, 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
                 {
-                    change(EModuleAction::load, passive, 2, EModuleStatus::success, true);
+                    change(EModuleAction::ensure, passive, 2, EModuleStatus::success, true);
                     break;
                 }
                 case 2u:
                 {
-                    change(EModuleAction::load, passive, 3, EModuleStatus::already_loaded, true);
+                    change(EModuleAction::ensure, passive, 3, EModuleStatus::success, true);
                     break;
                 }
                 case 3u:
@@ -944,7 +955,7 @@ private:
                 }
                 case 4u:
                 {
-                    change(EModuleAction::load, passive, 5, EModuleStatus::already_loaded, true);
+                    change(EModuleAction::ensure, passive, 5, EModuleStatus::success, true);
                     break;
                 }
                 case 5u:
@@ -1027,12 +1038,12 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, rendering, 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, rendering, 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
                 {
-                    module(EModuleAction::load, rendering, 2, EModuleStatus::already_loaded, true);
+                    module(EModuleAction::ensure, rendering, 2, EModuleStatus::success, true);
                     break;
                 }
                 case 2u:
@@ -1052,17 +1063,17 @@ private:
                 }
                 case 5u:
                 {
-                    module(EModuleAction::load, missing, 6, EModuleStatus::binding_failed, false);
+                    module(EModuleAction::ensure, missing, 6, EModuleStatus::binding_failed, false);
                     break;
                 }
                 case 6u:
                 {
-                    module(EModuleAction::load, rendering, 7, EModuleStatus::function_unavailable, false, system_type_ids::asset_load_request);
+                    module(EModuleAction::ensure, rendering, 7, EModuleStatus::success, true);
                     break;
                 }
                 case 7u:
                 {
-                    module(EModuleAction::load, rendering, 8, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, rendering, 8, EModuleStatus::success, true);
                     break;
                 }
                 case 8u:
@@ -1085,19 +1096,19 @@ private:
         }
         if (scenario("execution-required"))
         {
-            if (!m_step) module(EModuleAction::load, "package:/bin/MorphicLifecycleMissingExecution", 1, EModuleStatus::function_unavailable, false);
+            if (!m_step) module(EModuleAction::ensure, "rendering.missing-execution", 1, EModuleStatus::binding_failed, false);
             else stop();
             return;
         }
         if (scenario("replace-missing"))
         {
-            stop("package:/bin/MorphicMissingExecutive");
+            stop("executive.missing");
             return;
         }
         if (scenario("replace-startup-failure"))
         {
             if (!select_case("startup-failure")) m_failed = true;
-            else stop("package:/bin/MorphicLifecycleExecutive");
+            else stop("executive.lifecycle");
             return;
         }
         if (scenario("replace") || scenario("replace-dependency") || scenario("shutdown-dependency"))
@@ -1108,8 +1119,8 @@ private:
         }
         if (scenario("render-shutdown") || scenario("render-shutdown-dependency") || scenario("render-executive-replace"))
         {
-            if (!m_step) module(EModuleAction::load, rendering, 1, EModuleStatus::success, true);
-            else if ((m_step == 1u) && scenario("render-shutdown-dependency")) transfer(0u, mount_point_ids::render);
+            if (!m_step) module(EModuleAction::ensure, rendering, 1, EModuleStatus::success, true);
+            else if ((m_step == 1u) && scenario("render-shutdown-dependency")) transfer(0u, mount_point_ids::rendering);
             else stop(scenario("render-executive-replace") ? executive : nullptr);
             return;
         }
@@ -1119,12 +1130,12 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, rendering, 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, rendering, 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
                 {
-                    transfer(0u, mount_point_ids::render);
+                    transfer(0u, mount_point_ids::rendering);
                     break;
                 }
                 case 2u:
@@ -1163,12 +1174,12 @@ private:
             {
                 case 0u:
                 {
-                    module(EModuleAction::load, rendering, 1, EModuleStatus::success, true);
+                    module(EModuleAction::ensure, rendering, 1, EModuleStatus::success, true);
                     break;
                 }
                 case 1u:
                 {
-                    transfer(0u, mount_point_ids::render);
+                    transfer(0u, mount_point_ids::rendering);
                     break;
                 }
                 case 2u:

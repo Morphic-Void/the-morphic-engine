@@ -15,6 +15,7 @@ function New-HostTestEnvironment([string] $Repository, [string] $Name) {
     }
     $null = New-Item -ItemType Directory -Path (Join-Path $development 'logical-roots/dev-workspace/acceptance') -Force
     Copy-Item -LiteralPath (Join-Path $Repository 'development/logical-roots/dev-source/test_input.tga') -Destination (Join-Path $development 'logical-roots/dev-source/test_input.tga')
+    Copy-Item -LiteralPath (Join-Path $Repository 'development/bootstrap/modules.json') -Destination (Join-Path $runtime 'modules.json')
     return $runtime
 }
 

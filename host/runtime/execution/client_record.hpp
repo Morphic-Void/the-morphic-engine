@@ -90,7 +90,26 @@ struct SClientRecord
         SLifecycleMessage message;
         bool pending{ false };
     };
-    SControlOutcome control_outcomes[65];
+    static constexpr std::uint32_t ordinary_controls = 65u;
+    SControlOutcome control_outcomes[ordinary_controls + thread_ids::k_count];
+    struct SDependencyDelivery
+    {
+        std::uint64_t token{}, issued{};
+        std::uint32_t unissued{};
+        bool sent{}, acknowledged{};
+    };
+    SDependencyDelivery dependencies[module_ids::k_count];
+    modules::SExecutionNotification closure, preparation;
+    bool closure_sent{}, prepare_sent{}, prepared{}, stop_after_preparation{};
+    struct SPrepareOutcome
+    {
+        services::SClientToken target;
+        std::uint64_t aggregate{}, token{};
+        std::int32_t correlation{ -1 };
+        services::EServiceStatus status{ services::EServiceStatus::busy };
+        bool terminal{}, sent{};
+    };
+    SPrepareOutcome preparations[64u + thread_ids::k_count];
     bool close_frontier_pending{ false }, admission_frontier_fixed{ false };
     SPublicationFrontier close_frontier;
     EClientPhase phase{ EClientPhase::starting };

@@ -9,6 +9,7 @@
 //
 //  Bounded Input Host consumer operations and affine common-context progress.
 
+#include "framework/module/module_requests.hpp"
 #include "tests/input_host/execution.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -143,18 +144,18 @@ void CInputExecution::clear_operation() noexcept
 bool CInputExecution::begin_module(const modules::EModuleAction action, const module_ids::id_type module) noexcept
 {
     if (operation.kind != EOperation::none) return false;
-    CErasedOwner owner = CErasedOwner::create<modules::ModuleRequest>();
-    modules::ModuleRequest* const request = owner.payload<modules::ModuleRequest>();
-    if (!request) return false;
-    request->module = module;
-    request->action = action;
-    const char* const basename = (module == module_ids::rendering) ? "package:/bin/MorphicInputSecondary" :
-        (ordinary ? "package:/bin/MorphicPlatform" : "package:/bin/MorphicInputPlatform");
-    const std::string file = test_environment::module_filename(basename);
-    if (!request->file.set(file.c_str())) return false;
-    operation.owner.set_message_type<modules::ModuleRequest>();
-    operation.owner.set_async_slot(1);
-    operation.owner.set_owner(std::move(owner));
+    modules::SModuleTransition transition;
+    transition.action = action;
+    transition.module = module;
+    transition.expected = (module == module_ids::executive) ? instance : module_instances[module_ids::ops::decode_id(module).raw_value()];
+    const char* const name = (module == module_ids::rendering) ? "rendering.input-secondary" :
+        (ordinary ? "platform.native" : "platform.input-fixture");
+    if (!transition.selector.select_name(name, std::strlen(name)))
+    {
+        return false;
+    }
+    operation.owner = modules::make_module_request(1, transition);
+    if (!operation.owner.has_owner()) return false;
     operation.kind = (module == module_ids::executive) ? EOperation::self_stop : EOperation::module;
     operation.module = module;
     return operation.deadline.set_after_milliseconds(10000u).code == EWaitError::none;
@@ -314,6 +315,7 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
         {
             operation.done = true;
             if (result.status != modules::EModuleStatus::success) fail();
+            else module_instances[module_ids::ops::decode_id(operation.module).raw_value()] = result.instance;
         }
         else return false;
         return true;
@@ -376,7 +378,7 @@ void CInputExecution::advance_setup() noexcept
         {
             if (idle)
             {
-                if (!begin_module(modules::EModuleAction::load, module_ids::platform)) fail();
+                if (!begin_module(modules::EModuleAction::ensure, module_ids::platform)) fail();
             }
             else if (operation.done)
             {
@@ -1196,6 +1198,10 @@ modules::EExecutionStatus CInputExecution::handle(const modules::SInvocation& in
     {
         case modules::EExecutionEvent::start:
         case modules::EExecutionEvent::service_async:
+        case modules::EExecutionEvent::admission_closed:
+        case modules::EExecutionEvent::prepare_shutdown:
+        case modules::EExecutionEvent::membership_settled:
+        case modules::EExecutionEvent::dependency_unavailable:
         case modules::EExecutionEvent::provider_admission_closed:
         {
             break;

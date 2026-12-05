@@ -62,7 +62,8 @@ def main():
     for root in json.loads(manifest.read_text(encoding="utf-8"))["roots"].values():
         (development / root["source"]).mkdir(parents=True, exist_ok=True)
     config = runtime / "bootstrap.cfg"
-    config.write_text("executive=package:/bin/MorphicInputExecutive.${module_extension}\n"
+    shutil.copyfile(repository / "tests/input_host/modules.json", runtime / "modules.json")
+    config.write_text("module-inventory=modules.json\n"
                       "log-tag=input-host\n"
                       f"host-workers={args.host_workers}\n"
                       "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")

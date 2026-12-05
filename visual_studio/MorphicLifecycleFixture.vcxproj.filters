@@ -13,6 +13,7 @@
     <ClInclude Include="..\tests\module_lifecycle\service_execution.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
     <ClInclude Include="..\tests\module_lifecycle\fixture_io.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
     <ClInclude Include="..\tests\module_lifecycle\executive_execution.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
+    <ClInclude Include="..\tests\module_lifecycle\host_prerequisite_execution.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
     <ClInclude Include="..\tests\module_lifecycle\save_execution.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
     <ClInclude Include="..\tests\module_lifecycle\bundle_execution.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
     <ClInclude Include="..\tests\module_lifecycle\local_type_ids.def"><Filter>Tests\module_lifecycle</Filter></ClInclude>

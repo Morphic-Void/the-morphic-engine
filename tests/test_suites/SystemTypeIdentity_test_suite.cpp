@@ -209,7 +209,7 @@ void test_host_protocol_categories(TTestContext& ctx)
 
     static_assert(k_type_id_v<AssetLoadRequest>.is_system());
     static_assert(k_type_id_v<AssetSaveRequest>.is_system());
-    static_assert(k_type_id_v<modules::ModuleRequest>.is_system());
+    static_assert(k_type_id_v<modules::EnsureModuleRequest>.is_system());
     static_assert(k_type_id_v<filesystem::FilesystemRefreshRequest>.is_system());
     static_assert(k_type_id_v<BundleLoadRequest>.is_system());
     static_assert(k_type_id_v<BundleBakeRequest>.is_system());

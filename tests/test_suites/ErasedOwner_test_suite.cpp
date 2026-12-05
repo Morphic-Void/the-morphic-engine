@@ -424,7 +424,7 @@ void test_executive_context_and_module_unload_gate(TTestContext& ctx)
         platform::path::makeNativePath(module_filename.c_str());
     modules::CBoundModule module;
     const bool bound = module_path.is_ready() && module.bind(
-        module_path, module_ids::executive, host_identity);
+        module_path, module_ids::executive, modules::implementation_identity(module_ids::executive, "executive.main"), host_identity);
     TEST_EXPECT(ctx, bound);
     if (!bound || !debug_service)
     {
@@ -616,14 +616,14 @@ void test_moves_and_hazards(TTestContext& ctx)
     RawAssetTransfer* const original_payload = source.payload<RawAssetTransfer>();
     TEST_EXPECT(ctx, original_payload->storage.value.allocate(29u));
     source.add_hazard(mount_point_ids::executable);
-    source.add_hazard(mount_point_ids::render);
+    source.add_hazard(mount_point_ids::rendering);
 
     CErasedOwner moved{ std::move(source) };
     TEST_EXPECT(ctx, source.is_empty());
     TEST_EXPECT(ctx, !source.has_any_hazard());
     TEST_EXPECT(ctx, (moved.payload<RawAssetTransfer>() == original_payload));
     TEST_EXPECT(ctx, moved.has_hazard(mount_point_ids::executable));
-    TEST_EXPECT(ctx, moved.has_hazard(mount_point_ids::render));
+    TEST_EXPECT(ctx, moved.has_hazard(mount_point_ids::rendering));
     TEST_EXPECT(ctx, moved.payload<RawAssetTransfer>()->storage.value.is_ready());
 
     CErasedOwner destination = CErasedOwner::create<ByteStorage>();
@@ -631,9 +631,9 @@ void test_moves_and_hazards(TTestContext& ctx)
     TEST_EXPECT(ctx, moved.is_empty());
     TEST_EXPECT(ctx, (destination.payload<RawAssetTransfer>() == original_payload));
 
-    destination.remove_hazard(mount_point_ids::render);
+    destination.remove_hazard(mount_point_ids::rendering);
     TEST_EXPECT(ctx, destination.has_hazard(mount_point_ids::executable));
-    TEST_EXPECT(ctx, !destination.has_hazard(mount_point_ids::render));
+    TEST_EXPECT(ctx, !destination.has_hazard(mount_point_ids::rendering));
     TEST_EXPECT(ctx, destination.has_any_hazard());
 }
 
@@ -925,7 +925,7 @@ void test_local_erased_owner_transport_boundaries(TTestContext& ctx)
     test_environment::STestAssetLoadState* const payload =
         posted.payload<test_environment::STestAssetLoadState>();
     payload->executive_slot = 91;
-    posted.add_hazard(mount_point_ids::render);
+    posted.add_hazard(mount_point_ids::rendering);
 
     TEST_EXPECT(ctx, same_component.post(std::move(posted)));
     TEST_EXPECT(ctx, posted.is_empty());
@@ -935,7 +935,7 @@ void test_local_erased_owner_transport_boundaries(TTestContext& ctx)
     TEST_EXPECT(ctx, (received.memory_context() == &recipient_context));
     TEST_EXPECT(ctx, (payload->executive_slot == 91));
     TEST_EXPECT(ctx, !payload->request);
-    TEST_EXPECT(ctx, received.has_hazard(mount_point_ids::render));
+    TEST_EXPECT(ctx, received.has_hazard(mount_point_ids::rendering));
     received.destroy();
     same_component.deallocate();
 

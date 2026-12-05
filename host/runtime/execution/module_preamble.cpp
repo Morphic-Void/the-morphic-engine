@@ -214,7 +214,21 @@ bool CModulePreamble::invoke(const modules::SInvocation& invocation) noexcept
     const modules::EExecutionStatus status = m_execution.handle(m_runtime, &invocation, &progress);
     leave_module_invocation();
     observe(status, progress);
-    return status == modules::EExecutionStatus::success;
+    if (status != modules::EExecutionStatus::success)
+    {
+        return false;
+    }
+    if (!m_failed && m_preparation.preparation && !m_prepare_pending && !m_prepare_returned)
+    {
+        const bool initial_default = (invocation.event == modules::EExecutionEvent::prepare_shutdown) &&
+            (progress.disposition == modules::EPreparationDisposition::no_special_handling);
+        if (initial_default || ((progress.disposition == modules::EPreparationDisposition::complete) &&
+            (progress.preparation == m_preparation.preparation)))
+        {
+            m_prepare_returned = m_prepared_pending = true;
+        }
+    }
+    return true;
 }
 
 std::uint64_t CModulePreamble::remaining_budget() noexcept
@@ -389,7 +403,14 @@ void CModulePreamble::process(const std::uint64_t time_budget_ns) noexcept
         if (!m_started)
         {
             m_started = true;
-            if (!m_stopping)
+            // A newly created endpoint can inherit a failed dependency or a closure
+            // while its creation callback is returning. Deliver those facts first.
+            if (m_closure_pending) (void)dispatch_notification();
+            for (const SDependencyNotice& notice : m_dependency_notices)
+            {
+                if (notice.dispatch && !notice.frontier) (void)dispatch_notification();
+            }
+            if (!m_stopping && !m_closure.preparation)
             {
                 modules::SInvocation invocation;
                 invocation.event = modules::EExecutionEvent::start;
@@ -550,7 +571,25 @@ bool CModulePreamble::work_pending() noexcept
         return true;
     }
     const bool control_writable = m_channel.lifecycle.to_host.writable_count() != 0u;
-    if (control_writable && (m_ready_pending || m_module_stop_pending || (m_close_requested && !m_close_sent)))
+    for (const SDependencyNotice& notice : m_dependency_notices)
+    {
+        if ((notice.dispatch && (m_host_dispatched >= notice.frontier)) || (control_writable && notice.acknowledge))
+        {
+            return true;
+        }
+    }
+    for (const SMember& member : m_members)
+    {
+        if (member.dispatch || (control_writable && member.standard_request))
+        {
+            return true;
+        }
+    }
+    if (m_closure_pending || m_prepare_pending || m_members_settled_pending)
+    {
+        return true;
+    }
+    if (control_writable && (m_prepared_pending || m_membership_ack || m_ready_pending || m_module_stop_pending || (m_close_requested && !m_close_sent)))
     {
         return true;
     }
@@ -565,7 +604,7 @@ bool CModulePreamble::work_pending() noexcept
     }
     for (const SRequest& request : m_requests)
     {
-        if (request.live && (request.result || request.ready || request.ended || request.retired))
+        if (request.live && (request.result || request.ready || request.ended || request.retired || (control_writable && request.ack_prepare)))
         {
             return true;
         }

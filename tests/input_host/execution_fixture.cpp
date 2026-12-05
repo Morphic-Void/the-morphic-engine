@@ -95,6 +95,14 @@ private:
     const platform::threading::CPlatformThreadId m_thread;
 };
 
+static constexpr char k_implementation_name[] =
+#if defined(MV_INPUT_SECONDARY)
+    "rendering.input-secondary"
+#else
+    "executive.input-fixture"
+#endif
+    ;
+static_assert(modules::valid_implementation_name(k_implementation_name, sizeof(k_implementation_name) - 1u));
 static constexpr std::uint32_t k_advertised_version_minor{ 0u };
 static modules::EBindingResult MV_STD_ABI_CALL query_function(const system_type_id,
     const std::uint32_t, modules::FModuleFunction* const function) noexcept
@@ -105,6 +113,15 @@ static modules::EBindingResult MV_STD_ABI_CALL query_function(const system_type_
 }
 static constexpr modules::SModuleBindingConfig k_binding_config = MV_MODULE_BINDING_CONFIG();
 static modules::CModuleBindingContext s_binding{ k_binding_config };
+}
+
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity_v1(
+    const std::uint32_t version, const std::uint32_t capacity, modules::SImplementationIdentity* const output) noexcept
+{
+    using namespace input_host;
+    static constexpr modules::SImplementationIdentity identity =
+        modules::implementation_identity(k_advertised_module_id, k_implementation_name);
+    return modules::advertise_implementation(identity, version, capacity, output);
 }
 
 MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_v1(modules::SBootstrapFunctions* const functions) noexcept

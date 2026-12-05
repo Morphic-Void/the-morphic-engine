@@ -8,6 +8,7 @@
 //
 //  Transactional request preparation, independent of posting and retry policy.
 
+#include "framework/module/module_requests.hpp"
 #include "framework/filesystem/filesystem_messages.hpp"
 #include "framework/module/module_messages.hpp"
 #include "runtime/request_preparation.hpp"
@@ -67,19 +68,16 @@ bool prepare_save_request(threading::CErasedOwnerMsg& pending, const std::int32_
 }
 
 bool prepare_module_request(threading::CErasedOwnerMsg& pending, const std::int32_t slot,
-    const module_ids::id_type module, const modules::EModuleAction action, const char* const file) noexcept
+    const module_ids::id_type module, const modules::EModuleAction action, const modules::SModuleInstance expected) noexcept
 {
     if (!can_prepare_request(pending, slot)) return false;
-    auto candidate = threading::make_owner_message<modules::ModuleRequest>(slot);
-    auto* const request = candidate.owner().payload<modules::ModuleRequest>();
-    if ((request == nullptr) || ((file != nullptr) && !request->file.set(file)))
-    {
-        MV_LOG_RICH(error, "Executive: module request preparation failed at slot %d for %s",
-            slot, (file != nullptr) ? file : "<no file>");
-        return false;
-    }
-    request->module = module;
-    request->action = action;
+    modules::SModuleTransition transition;
+    transition.action = action;
+    transition.module = module;
+    transition.expected = expected;
+    transition.selector = modules::SModuleSelector::by_role(module_ids::ops::get_mount_point_id(module));
+    threading::CErasedOwnerMsg candidate = modules::make_module_request(slot, transition);
+    if (!candidate.has_owner()) return false;
     pending = std::move(candidate);
     return true;
 }

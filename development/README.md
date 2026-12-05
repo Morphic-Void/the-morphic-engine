@@ -172,18 +172,12 @@ extensions are rejected, and foreign-platform binaries are not discovered.
 The generated inventory records the resolved extension and retains that filter
 on refresh. Other manifest fields do not expand tokens.
 
-`ModuleRequest` uses complete logical filenames, for example
-`package:/bin/MorphicExecutive.dll` on Windows or `package:/bin/MorphicExecutive.so`
-on Linux. C++ callers construct these with `platform::module::make_module_filename`.
-The shared bootstrap presets use `executive=package:/bin/MorphicExecutive.${module_extension}`;
-the bootstrap reader expands the token before constructing any module request.
-The Host resolves complete logical filenames into stable native
-filenames before worker binding. Unknown modules fail without a native load
-attempt. A replacement still unloads the old binding under the existing module
-lifecycle contract. Module binding ownership remains in the module service,
-separate from ordinary retained asset IDs. Module basenames have no `lib` prefix.
-Neither the filesystem resolver nor module loader substitutes tokens or guesses
-extensions; see [Linux builds](../docs/project/linux_ci.md).
+The bootstrap presets locate `modules.json` beside the configuration file.
+Host reads it after adopting the filesystem image. Modules select a registered
+role default or an exact installed implementation ID. The inventory supplies
+logical filenames and expands the native extension before worker binding.
+Replacement retires the exact outgoing activation before binding its successor.
+[Bootstrap configuration](../docs/project/bootstrap_configuration.md)
 
 ## Virtual bundle roots
 

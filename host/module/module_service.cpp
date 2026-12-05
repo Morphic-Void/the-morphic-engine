@@ -8,382 +8,750 @@
 //
 //  Host admission, notification and storage for worker-owned binding transitions.
 
-#include "framework/system/system_ids.hpp"
-#include "framework/module/module_messages.hpp"
-#include "framework/threading/messages/message_helpers.hpp"
-
+#include "host/module/module_service.hpp"
+#include "host/system/system_id_definitions.hpp"
+#include "host/runtime/host_payloads.hpp"
 #include <local_type_ids.hpp>
-
-#include "module/module_service.hpp"
-#include "system/system_id_definitions.hpp"
-#include "debug/macros.hpp"
-#include "runtime/host_payloads.hpp"
 
 namespace host
 {
 
-//==============================================================================
-//  Stable module records and client notifications
-//==============================================================================
-
-CModuleService::CModuleService(memory::CMemoryAllocator& allocator) noexcept
-    : m_allocator{ allocator }
+CModuleService::SRole::SRole(memory::CMemoryAllocator& allocator, const module_ids::id_type slot) noexcept
+    : slot{ slot }, memory{ allocator, system_ids::ops::make_system_id(slot, thread_ids::host) }
 {
 }
 
-CModuleService::SModuleRecord::SModuleRecord(memory::CMemoryAllocator& allocator, const module_ids::id_type identity) noexcept
-    : memory_context{ allocator, system_ids::ops::make_system_id(identity, thread_ids::host) }
-    , identity{ identity }
+std::uint64_t CModuleService::token() noexcept
 {
-}
-
-CModuleService::SModuleRecord* CModuleService::find(const mount_point_ids::id_type mount) noexcept
-{
-    for (auto& record : m_records)
-    {
-        if (record && record->binding.is_bound() && (module_ids::ops::get_mount_point_id(record->identity) == mount))
-        {
-            return record.operator->();
-        }
-    }
-
-    return nullptr;
-}
-
-void CModuleService::reply(SClientRecord& client, const std::int32_t slot, const modules::ModuleResult& result) noexcept
-{
-    const auto message = threading::make_pod_message(slot, result);
-    if (!client.reply(message))
+    if (m_last_token == UINT64_MAX)
     {
         m_failed = true;
-        MV_CRITICAL_EVENT("Host: module notification delivery failed at slot {}", slot);
+        return 0u;
     }
+    return ++m_last_token;
 }
 
-//==============================================================================
-//  Admission and worker dispatch
-//==============================================================================
-
-void CModuleService::request(CErasedOwner&& owner, const std::int32_t slot, SClientRecord* const client, const EPurpose purpose) noexcept
+void CModuleService::phase(SRole& role, const EPhase next) noexcept
 {
-    const modules::ModuleRequest* const request = owner.payload<modules::ModuleRequest>();
-
-    //  Acknowledge receipt even when validation or the single pending slot rejects
-    //  the request. Internal Executive transitions never notify the outgoing client.
-    if ((purpose == EPurpose::client) && (client != nullptr))
-    {
-        modules::ModuleResult acknowledgement;
-        acknowledgement.module = (request != nullptr) ? request->module : module_ids::id_type{};
-        acknowledgement.notice = modules::EModuleNotice::acknowledged;
-        acknowledgement.status = modules::EModuleStatus::success;
-        reply(*client, slot, acknowledgement);
-    }
-
-    if (m_pending || m_internal_result_ready)
-    {
-        if ((purpose == EPurpose::client) && (client != nullptr))
-        {
-            modules::ModuleResult result;
-            result.module = (request != nullptr) ? request->module : module_ids::id_type{};
-            result.status = modules::EModuleStatus::busy;
-            reply(*client, slot, result);
-        }
-        else
-        {
-            //  Internal lifecycle transitions are issued only after the previous job completes.
-            m_failed = true;
-            MV_CRITICAL_ASSERT_MSG(false, "Host issued overlapping internal module operations");
-        }
-        return;
-    }
-
-    m_request_owner = std::move(owner);
-    m_client = client;
-    m_client_slot = slot;
-    m_purpose = purpose;
-    m_pending = true;
-    m_work = {};
-    m_work.request = request;
-
-    if ((request == nullptr) || !module_ids::ops::is_valid_id(request->module) ||
-        (system_id_registry::lookup_module_name(request->module) == nullptr) ||
-        (module_ids::ops::get_mount_point_id(request->module) == mount_point_ids::executable) ||
-        (request->action > modules::EModuleAction::replace) ||
-        ((purpose == EPurpose::client) &&
-            (module_ids::ops::get_mount_point_id(request->module) == mount_point_ids::executive) &&
-            (request->action != modules::EModuleAction::load)) ||
-        ((client != nullptr) && (request->action != modules::EModuleAction::load) &&
-            (module_ids::ops::get_mount_point_id(client->module_id()) == module_ids::ops::get_mount_point_id(request->module))) ||
-        ((request->action != modules::EModuleAction::unload) && (request->file.length() == 0u)))
-    {
-        finish(modules::EModuleStatus::invalid_request);
-        return;
-    }
-
-    SModuleRecord* const previous = find(pending_mount_point());
-    if ((request->action == modules::EModuleAction::load) && (previous != nullptr))
-    {
-        finish(modules::EModuleStatus::already_loaded);
-        return;
-    }
-
-    if ((request->action != modules::EModuleAction::load) &&
-        ((previous == nullptr) || ((request->action == modules::EModuleAction::unload) && (previous->identity != request->module))))
-    {
-        finish(modules::EModuleStatus::not_loaded);
-        return;
-    }
-
-    //  Prepare stable records here; binding changes belong to the worker.
-    m_work.previous = (previous != nullptr) ? &previous->binding : nullptr;
-    if (request->action != modules::EModuleAction::unload)
-    {
-        //  A failed replacement still tears down the previous binding, matching
-        //  the existing lifecycle contract, but never attempts an unknown file.
-        m_physical_file.deallocate();
-        if ((m_filesystem != nullptr) && m_filesystem->resolve(request->file.cstring(), false, m_physical_file))
-        {
-            m_work.physical_file = m_physical_file.cstring();
-        }
-        const auto index = module_ids::ops::decode_id(request->module).raw_value();
-        if ((index >= module_ids::k_count) || (!m_records[index] && !m_records[index].emplace(m_allocator, request->module)))
-        {
-            finish(modules::EModuleStatus::allocation_failed);
-            return;
-        }
-
-        m_work.next = &m_records[index]->binding;
-        m_work.memory_context = &m_records[index]->memory_context;
-    }
+    if (role.phase == next) return;
+    role.phase = next;
+    if (m_revision == UINT64_MAX) m_failed = true;
+    else ++m_revision;
 }
 
-mount_point_ids::id_type CModuleService::pending_mount_point() const noexcept
+CModuleService::SRole* CModuleService::reserve_role(const SInstalledModule& entry) noexcept
 {
-    return (m_work.request != nullptr) ? module_ids::ops::get_mount_point_id(m_work.request->module) : mount_point_ids::id_type{};
+    const auto index = module_ids::ops::decode_id(entry.slot).raw_value();
+    if (!m_roles[index] && !m_roles[index].emplace(m_allocator, entry.slot))
+    {
+        return nullptr;
+    }
+    return &*m_roles[index];
 }
 
-void CModuleService::dispatch(threading::CThreadPackage& worker, debug_system::CDebugServiceState* const debug_service) noexcept
+const SInstalledModule* CModuleService::resolve(const modules::SModuleSelector& selector, EStatus& status) const noexcept
 {
-    if (!needs_dispatch())
+    const SInstalledModule* selected = nullptr;
+    status = EStatus::invalid_request;
+    if (selector.kind == modules::EModuleSelection::role_default)
     {
-        return;
+        static constexpr char empty[modules::k_implementation_name_capacity]{};
+        if ((selector.role == mount_point_ids::executable) || !system_id_registry::find_mount_point(selector.role) ||
+            selector.name_length || std::memcmp(selector.name, empty, sizeof(empty)))
+        {
+            return nullptr;
+        }
+        selected = m_inventory->role_default(selector.role);
     }
-
-    m_work.registry = &system_registry_view();
-    m_work.debug_service = debug_service;
-
-    //  One outstanding module operation; the message identity separates this
-    //  correlation space from asset-worker slots.
-    m_worker_slot = (m_worker_slot == INT32_MAX) ? 0 : m_worker_slot + 1;
-    const auto message = threading::make_pod_message(m_worker_slot, ModuleWorkRequest{ &m_work });
-    const threading::SEndpointPost result = worker.post(message);
-    if (!result)
+    else if ((selector.kind == modules::EModuleSelection::exact) && !selector.role.raw_value() &&
+        modules::valid_inline_name(selector.name, selector.name_length))
     {
-        if (result.status != threading::EEndpointPost::busy) finish(modules::EModuleStatus::delivery_failed);
-        return;
+        selected = m_inventory->named(CStringView{ selector.name, selector.name_length });
     }
-
-    m_in_flight = true;
+    else return nullptr;
+    status = selected ? EStatus::success : EStatus::not_loaded;
+    return selected;
 }
 
-//==============================================================================
-//  Completion routing
-//==============================================================================
+bool CModuleService::bootstrap() noexcept
+{
+    const SInstalledModule* const selected = m_inventory->role_default(mount_point_ids::executive);
+    SRole* const role = selected ? reserve_role(*selected) : nullptr;
+    if (!role || (role->phase != EPhase::absent))
+    {
+        return false;
+    }
+    role->installed = selected;
+    role->instance = { token() };
+    role->bootstrap = true;
+    phase(*role, EPhase::loading);
+    return role->instance.value != 0u;
+}
+
+bool CModuleService::protected_provider(const modules::SModuleInstance provider) const noexcept
+{
+    if (!provider.value) return false;
+    for (const auto& row : m_edges)
+    {
+        for (const SEdge& edge : row)
+        {
+            if (edge.token && (edge.provider.value == provider.value))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool CModuleService::reaches(const modules::SModuleInstance start, const modules::SModuleInstance target,
+    const std::uint32_t visited) const noexcept
+{
+    if (start.value == target.value) return true;
+    for (std::uint32_t i = 0u; i < module_ids::k_count; ++i)
+    {
+        const std::uint32_t bit = 1u << i;
+        if (visited & bit) continue;
+        for (const SEdge& dependency : m_edges[i])
+        {
+            if (dependency.token && (dependency.consumer.value == start.value) &&
+                reaches(dependency.provider, target, (visited | bit)))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool CModuleService::request(const modules::SModuleTransition& request, const std::int32_t slot,
+    SClientRecord& client, const bool closing, const bool provider_in_use) noexcept
+{
+    const bool acquire = request.action == EAction::acquire;
+    const bool availability = acquire || (request.action == EAction::ensure);
+    modules::ModuleResult result;
+    result.action = request.action;
+    result.module = request.module;
+    EStatus status = EStatus::success;
+    const SInstalledModule* selected = (request.action == EAction::unload) ? nullptr : resolve(request.selector, status);
+    if (availability && selected) result.module = selected->slot;
+    const auto index = module_ids::ops::decode_id(result.module).raw_value();
+    SRole* current = (index < module_ids::k_count) ? role(static_cast<std::uint32_t>(index)) : nullptr;
+    result.notice = modules::EModuleNotice::acknowledged;
+    result.status = EStatus::success;
+    if (!client.reply(threading::make_pod_message(slot, result))) m_failed = true;
+    result.notice = modules::EModuleNotice::completed;
+    if (current && current->installed)
+    {
+        result.instance = current->instance;
+        result.identity = &current->installed->identity;
+        result.available = current->phase == EPhase::ready;
+    }
+    if (closing) status = EStatus::closing;
+    else if (!availability && (!system_id_registry::find_module(request.module) ||
+        (request.module == module_ids::executable) || !request.expected.value ||
+        (selected && (selected->slot != request.module))))
+    {
+        status = EStatus::invalid_request;
+    }
+    else if (!availability && (!current || !current->installed)) status = EStatus::not_loaded;
+    else if (!availability && (current->instance.value != request.expected.value)) status = EStatus::stale;
+    else if (!availability && protected_provider(current->instance)) status = EStatus::dependency_busy;
+    else if (!availability && (provider_in_use || current->after_activation ||
+        ((current->phase != EPhase::ready) && ((current->phase != EPhase::activating) ||
+            (client.instance.value != current->instance.value))))) status = EStatus::busy;
+    else if (availability && current && current->installed && selected)
+    {
+        if ((current->installed != selected) || current->after_activation) status = EStatus::busy;
+        else if ((current->phase == EPhase::retained_failure) || (current->failure != EStatus::success)) status = EStatus::not_ready;
+        else if (current->phase >= EPhase::preparing) status = EStatus::closing;
+    }
+    if (acquire && (status == EStatus::success) && ((client.module == selected->slot) ||
+        (current && current->installed && reaches(current->instance, client.instance, 0u))))
+    {
+        status = EStatus::dependency_cycle;
+    }
+    SEdge* dependency = nullptr;
+    SWaiter* waiter = nullptr;
+    if (status == EStatus::success)
+    {
+        if (acquire)
+        {
+            dependency = &m_edges[module_ids::ops::decode_id(client.module).raw_value()][index];
+            if (!dependency->token && !dependency->primary.client) waiter = &dependency->primary;
+        }
+        if (!waiter)
+        {
+            for (SWaiter& candidate : m_waiters)
+            {
+                if (!candidate.client)
+                {
+                    waiter = &candidate;
+                    break;
+                }
+            }
+        }
+        if (!waiter) status = EStatus::busy;
+        else if (!current && !(current = reserve_role(*selected))) status = EStatus::allocation_failed;
+    }
+    if (status != EStatus::success)
+    {
+        result.status = status;
+        if (!client.reply(threading::make_pod_message(slot, result))) m_failed = true;
+        return false;
+    }
+    if (availability && !current->installed)
+    {
+        current->installed = selected;
+        current->replacement_loading = false;
+        current->failure = EStatus::success;
+        current->instance = { token() };
+        phase(*current, EPhase::loading);
+    }
+    waiter->client = &client;
+    waiter->slot = slot;
+    waiter->target = selected ? selected : current->installed;
+    waiter->result = result;
+    if (dependency)
+    {
+        if (!dependency->token)
+        {
+            dependency->consumer = client.instance;
+            dependency->provider = current->instance;
+            dependency->token = token();
+        }
+        ++dependency->waiting;
+    }
+    if (!availability)
+    {
+        waiter->result.previous = current->instance;
+        current->successor = selected;
+        current->successor_instance = { selected ? token() : 0u };
+        current->self_shutdown = (request.action == EAction::unload) && (client.module == module_ids::executive) &&
+            (client.instance.value == current->instance.value);
+        if (current->phase == EPhase::activating) current->after_activation = true;
+        else phase(*current, EPhase::preparing);
+    }
+    else if (current->phase == EPhase::ready) finish(*waiter, *current, EStatus::success);
+    return true;
+}
+
+CModuleService::SEdge& CModuleService::edge(const SWaiter& waiter) noexcept
+{
+    return m_edges[module_ids::ops::decode_id(waiter.client->module).raw_value()][module_ids::ops::decode_id(waiter.target->slot).raw_value()];
+}
+
+void CModuleService::finish(SWaiter& waiter, SRole& role, const EStatus status) noexcept
+{
+    waiter.complete = true;
+    modules::ModuleResult& result = waiter.result;
+    result.status = status;
+    result.available = (role.phase == EPhase::ready);
+    result.identity = role.installed ? &role.installed->identity : nullptr;
+    result.instance = role.instance;
+    if (result.action != EAction::acquire) return;
+    SEdge& dependency = edge(waiter);
+    --dependency.waiting;
+    if (status == EStatus::success)
+    {
+        dependency.committed = true;
+        result.dependency = dependency.token;
+        auto& delivery = waiter.client->dependencies[module_ids::ops::decode_id(result.module).raw_value()];
+        delivery.token = dependency.token;
+        ++delivery.unissued;
+    }
+    if (!dependency.waiting && !dependency.committed) dependency.token = 0u;
+}
+
+void CModuleService::finish(SRole& role, const EStatus status) noexcept
+{
+    each_waiter([&](SWaiter& waiter) noexcept
+    {
+        if (waiter.client && !waiter.snapshot && !waiter.complete && (waiter.result.module == role.slot))
+        {
+            if (role.after_activation && (role.phase == EPhase::ready) &&
+                ((waiter.result.action == EAction::unload) || (waiter.result.action == EAction::replace))) return;
+            finish(waiter, role, status);
+        }
+    });
+}
+
+void CModuleService::dispatch(SRole& role, threading::CThreadPackage& worker, debug_system::CDebugServiceState* const debug) noexcept
+{
+    if (m_worker_role) return;
+    SModuleWork& work = role.work;
+    work.binding = &role.binding;
+    work.selection = role.installed;
+    work.registry = &system_registry_view();
+    work.memory_context = &role.memory;
+    work.debug_service = debug;
+    work.unloading = role.phase == EPhase::unloading;
+    if (!work.unloading)
+    {
+        work.physical_file.deallocate();
+        (void)m_filesystem->resolve(work.selection->file, false, work.physical_file);
+    }
+    m_job = (m_job == INT32_MAX) ? 1 : (m_job + 1);
+    const auto posted = worker.post(threading::make_pod_message(m_job, ModuleWorkRequest{ &work }));
+    if (posted) m_worker_role = &role;
+    else if (posted.status != threading::EEndpointPost::busy) retained(role);
+}
 
 void CModuleService::complete(const threading::CErasedPodMsg& message) noexcept
 {
     ModuleWorkResult result;
-    if (!m_in_flight || (message.query_async_slot() != m_worker_slot) || !message.copy_payload_to(result))
+    if (!m_worker_role || (message.query_async_slot() != m_job) || !message.copy_payload_to(result))
     {
         m_failed = true;
-        MV_CRITICAL_EVENT("Host: unexpected module-worker completion");
         return;
     }
-
-    m_in_flight = false;
-    if (m_work.cleanup_only)
+    SRole& role = *m_worker_role;
+    m_worker_role = nullptr;
+    if (result.status != EStatus::success)
     {
-        finish((result.status == modules::EModuleStatus::success) ? modules::EModuleStatus::installation_failed : result.status);
-        return;
-    }
-    if ((result.status == modules::EModuleStatus::success) && (m_work.next != nullptr))
-    {
-        //  Keep the request and client correlation until the module coordinator is ready.
-        m_start_pending = true;
-        return;
-    }
-    finish(result.status);
-}
-
-void CModuleService::complete_thread_start(const bool started) noexcept
-{
-    MV_ASSERT(m_start_pending);
-    m_start_pending = false;
-    if (started)
-    {
-        SModuleRecord* const record = find(pending_mount_point());
-        MV_ASSERT(record != nullptr);
-        record->thread_started = true;
-        finish(modules::EModuleStatus::success);
-        return;
-    }
-
-    //  Startup has joined any failed thread. Release the installed DLL on the
-    //  same worker before reporting failure to the ordinary client.
-    m_work.previous = m_work.next;
-    m_work.next = nullptr;
-    m_work.cleanup_only = true;
-}
-
-void CModuleService::thread_stopped(const mount_point_ids::id_type mount) noexcept
-{
-    if (SModuleRecord* const record = find(mount))
-    {
-        record->thread_started = false;
-    }
-}
-
-void CModuleService::finish(const modules::EModuleStatus status) noexcept
-{
-    if (m_result_pending) return;
-    modules::ModuleResult result;
-    result.status = status;
-    result.module = (m_work.request != nullptr) ? m_work.request->module : module_ids::id_type{};
-
-    //  Report what remains available, including an old binding whose unload failed.
-    SModuleRecord* const current = find(pending_mount_point());
-    if (current != nullptr)
-    {
-        if ((status == modules::EModuleStatus::success) && (m_work.next == &current->binding))
+        role.failure = result.status;
+        if (role.binding.is_bound()) retained(role);
+        else
         {
-            current->function = m_work.function;
+            role.installed = nullptr;
+            role.instance = {};
+            phase(role, EPhase::absent);
+            finish(role, result.status);
         }
-
-        result.available = current->binding.is_ready() &&
-            current->thread_started;
-        result.module = current->identity;
-        result.function = result.available ? current->function : nullptr;
-    }
-
-    if ((m_purpose == EPurpose::client) && (m_client != nullptr))
-    {
-        m_completed_result = result;
-        m_result_pending = true;
-        m_start_pending = false;
         return;
     }
-    else
+    if (!role.work.unloading)
     {
-        m_internal_result = result;
-        m_internal_result_ready = true;
-    }
-
-    settle();
-}
-
-void CModuleService::retry_output() noexcept
-{
-    if (!m_result_pending) return;
-    if (m_client->publish_reply(threading::make_pod_message(m_client_slot, m_completed_result)) == EReplyPublication::busy)
-    {
+        phase(role, EPhase::activating);
         return;
     }
-    m_result_pending = false;
-    settle();
+    consumer_retired(role.instance);
+    role.replacement_loading = role.successor != nullptr;
+    if (role.replacement_loading && (role.slot == module_ids::executive)) role.bootstrap = true;
+    role.installed = role.successor;
+    role.instance = role.successor_instance;
+    role.successor = nullptr;
+    role.successor_instance = {};
+    if (role.installed)
+    {
+        phase(role, EPhase::loading);
+        return;
+    }
+    phase(role, EPhase::absent);
+    finish(role, role.failure);
 }
 
-void CModuleService::settle() noexcept
+bool CModuleService::cancel_unused_start(SRole& role, const bool global_closure, const bool exposed) noexcept
 {
-    m_pending = false;
-    m_start_pending = false;
-    m_work = {};
-    m_request_owner.destroy();
-    m_client = nullptr;
-}
-
-bool CModuleService::take_internal_result(modules::ModuleResult& result, EPurpose& purpose) noexcept
-{
-    if (!m_internal_result_ready)
+    if (!global_closure && (role.bootstrap || role.replacement_loading))
+    {
+        return false;
+    }
+    bool wanted = false;
+    each_waiter([&](const SWaiter& waiter) noexcept
+    {
+        if (waiter.client && !waiter.complete && !waiter.snapshot && (waiter.result.module == role.slot)) wanted = true;
+    });
+    if (wanted && !global_closure)
     {
         return false;
     }
 
-    result = m_internal_result;
-    purpose = m_purpose;
-    m_internal_result_ready = false;
-    return true;
-}
-
-//==============================================================================
-//  Shutdown and terminal cleanup
-//==============================================================================
-
-bool CModuleService::request_shutdown() noexcept
-{
-    while (m_shutdown_index < module_ids::k_count)
+    role.failure = EStatus::closing;
+    role.replacement_loading = false;
+    role.after_activation = false;
+    role.successor = nullptr;
+    role.successor_instance = {};
+    finish(role, EStatus::closing);
+    if (&role == m_worker_role) return true;
+    if (role.binding.is_bound()) phase(role, exposed ? EPhase::preparing : EPhase::unloading);
+    else
     {
-        const auto& record = m_records[m_shutdown_index++];
-        if (!record || !record->binding.is_bound())
-        {
-            continue;
-        }
-
-        CErasedOwner owner = CErasedOwner::create<modules::ModuleRequest>();
-        modules::ModuleRequest* const request = owner.payload<modules::ModuleRequest>();
-        if (request == nullptr)
-        {
-            m_failed = true;
-            --m_shutdown_index;
-            return false;
-        }
-
-        request->action = modules::EModuleAction::unload;
-        request->module = record->identity;
-        this->request(std::move(owner), -1, nullptr, EPurpose::shutdown);
-        return true;
+        role.installed = nullptr;
+        role.instance = {};
+        phase(role, EPhase::absent);
     }
-
     return false;
 }
 
-void CModuleService::cancel_pending() noexcept
+void CModuleService::activated(SRole& role) noexcept
 {
-    //  Only before dispatch or after the worker has been joined.
-    m_in_flight = false;
-    if (m_pending)
+    role.replacement_loading = false;
+    phase(role, EPhase::ready);
+    finish(role, EStatus::success);
+}
+
+void CModuleService::failed_activation(SRole& role) noexcept
+{
+    role.failure = EStatus::installation_failed;
+    phase(role, EPhase::preparing);
+    // Commit activation failures before emergency closure can withdraw their waiters.
+    each_waiter([&](SWaiter& waiter) noexcept
     {
-        finish(modules::EModuleStatus::delivery_failed);
+        if ((waiter.client != nullptr) && !waiter.complete && !waiter.snapshot && (waiter.result.module == role.slot) &&
+            ((waiter.result.action == EAction::ensure) || (waiter.result.action == EAction::acquire)))
+        {
+            finish(waiter, role, role.failure);
+        }
+    });
+}
+
+void CModuleService::retained(SRole& role) noexcept
+{
+    role.failure = EStatus::unload_failed;
+    phase(role, EPhase::retained_failure);
+    finish(role, role.failure);
+    m_failed = true;
+}
+
+void CModuleService::withdraw(SClientRecord& client) noexcept
+{
+    each_waiter([&](SWaiter& waiter) noexcept
+    {
+        if ((waiter.client == &client) && !waiter.snapshot && !waiter.complete &&
+            ((waiter.result.action == EAction::acquire) || (waiter.result.action == EAction::ensure)))
+        {
+            SRole& target = *m_roles[module_ids::ops::decode_id(waiter.target->slot).raw_value()];
+            finish(waiter, target, EStatus::closing);
+        }
+    });
+}
+
+bool CModuleService::reserved_unsubscribe(const threading::CErasedPodMsg& message, const SClientRecord& client) const noexcept
+{
+    modules::UnsubscribeModuleState withdrawal;
+    if ((message.query_async_slot() < 0) || !message.copy_payload_to(withdrawal))
+    {
+        return false;
+    }
+    for (const SSubscription& subscription : m_subscriptions)
+    {
+        if ((subscription.client == &client) && (subscription.token == withdrawal.subscription) &&
+            (subscription.withdrawal < 0)) return true;
+    }
+    return false;
+}
+
+bool CModuleService::observe(const threading::CErasedPodMsg& message, SClientRecord& client, const bool closing) noexcept
+{
+    modules::ReadModuleState read;
+    modules::UnsubscribeModuleState withdrawal;
+    const bool subscribe = message.is_payload_a<modules::SubscribeModuleState>();
+    const bool unsubscribe = message.copy_payload_to(withdrawal);
+    if (!subscribe && !unsubscribe && !message.copy_payload_to(read))
+    {
+        return false;
+    }
+    const std::int32_t slot = message.query_async_slot();
+    SSubscription* existing = nullptr;
+    SSubscription* vacant = nullptr;
+    for (SSubscription& subscription : m_subscriptions)
+    {
+        if (subscription.client == &client) existing = &subscription;
+        if (!subscription.client && !vacant) vacant = &subscription;
+    }
+    modules::ModuleStateResult result;
+    result.revision = m_revision;
+    result.subscription = unsubscribe ? withdrawal.subscription : read.subscription;
+    result.status = EStatus::success;
+    SWaiter* record = nullptr;
+    if (slot < 0) result.status = EStatus::invalid_request;
+    else if (unsubscribe)
+    {
+        if (!existing || (existing->token != withdrawal.subscription)) result.status = EStatus::stale;
+        else if (existing->withdrawal >= 0) result.status = EStatus::busy;
+        else
+        {
+            existing->withdrawal = slot;
+            return true;
+        }
+    }
+    else if (closing) result.status = EStatus::closing;
+    else if (subscribe && (existing || !vacant)) result.status = EStatus::busy;
+    else if (read.subscription && (!existing || (read.subscription != existing->token) || (existing->withdrawal >= 0)))
+    {
+        result.status = EStatus::stale;
+    }
+    else if (!read.subscription && read.consumed_notice) result.status = EStatus::invalid_request;
+    else
+    {
+        for (SWaiter& waiter : m_waiters)
+        {
+            if (waiter.snapshot && (waiter.client == &client))
+            {
+                record = nullptr;
+                break;
+            }
+            if (!waiter.client && !record) record = &waiter;
+        }
+        if (!record) result.status = EStatus::busy;
+    }
+    if (result.status != EStatus::success)
+    {
+        if (!client.reply(threading::make_pod_message(slot, result))) m_failed = true;
+        return true;
+    }
+    if (subscribe)
+    {
+        existing = vacant;
+        existing->token = token();
+        existing->client = &client;
+        result.subscription = existing->token;
+    }
+    if (result.subscription)
+    {
+        if (read.consumed_notice == existing->outstanding) existing->outstanding = 0u;
+        existing->captured = m_revision;
+        existing->publishing = true;
+    }
+    record->client = &client;
+    record->slot = slot;
+    record->snapshot = record->complete = true;
+    const auto& registry = system_registry_view();
+    for (std::uint32_t i = 0u; i < registry.module_count; ++i)
+    {
+        const auto& registered = registry.modules[i];
+        if (registered.id == module_ids::executable)
+        {
+            continue;
+        }
+        modules::ModuleStateRow& row = record->rows[result.rows++];
+        row.module = registered.id;
+        row.revision = m_revision;
+        if (SRole* const current = role(static_cast<std::uint32_t>(registered.index.raw_value())))
+        {
+            row.instance = current->instance;
+            row.identity = current->installed ? &current->installed->identity : nullptr;
+            row.phase = current->phase;
+            row.failure = current->failure;
+        }
+    }
+    record->state = result;
+    if (!client.reserve_replies(result.rows)) m_failed = true;
+    return true;
+}
+
+bool CModuleService::permits_seal(const SClientRecord& client) const noexcept
+{
+    if (output_ready(client)) return false;
+    const auto consumer = module_ids::ops::decode_id(client.module).raw_value();
+    for (std::uint32_t i = 0u; i < module_ids::k_count; ++i)
+    {
+        const SEdge& edge = m_edges[consumer][i];
+        if (edge.committed && (edge.consumer.value == client.instance.value) &&
+            (edge.failure != EStatus::success) && !client.dependencies[i].acknowledged) return false;
+    }
+    return true;
+}
+
+bool CModuleService::output_ready(const SClientRecord& client) const noexcept
+{
+    if (client.terminal()) return false;
+    for (const SSubscription& sub : m_subscriptions)
+    {
+        if ((sub.client == &client) && ((sub.withdrawal >= 0) ||
+            (!sub.publishing && !sub.outstanding && (sub.captured < m_revision)))) return true;
+    }
+    for (const SWaiter& waiter : m_waiters)
+    {
+        if ((waiter.client == &client) && waiter.complete)
+        {
+            return true;
+        }
+    }
+    for (const SEdge& dependency : m_edges[module_ids::ops::decode_id(client.module).raw_value()])
+    {
+        if ((dependency.primary.client == &client) && dependency.primary.complete)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Terminal execution can race the initial output-ready check. Leave the producer
+// record and its credit intact until either physical publication or actual departure.
+static bool issue_module_result(SClientRecord& client, const threading::CErasedPodMsg& message) noexcept
+{
+    if (!client.post(message)) return false;
+    client.cancel_reservation(1u);
+    return true;
+}
+
+void CModuleService::retry_output(SClientRecord& client) noexcept
+{
+    if (client.terminal()) return;
+    bool attempted = false;
+    each_waiter([&](SWaiter& waiter) noexcept
+    {
+        if (attempted || (waiter.client != &client) || !waiter.complete)
+        {
+            return;
+        }
+        attempted = true;
+        if (waiter.snapshot)
+        {
+            if (waiter.cursor < waiter.state.rows)
+            {
+                if (issue_module_result(client, threading::make_pod_message(waiter.slot, waiter.rows[waiter.cursor]))) ++waiter.cursor;
+                return;
+            }
+            if (!issue_module_result(client, threading::make_pod_message(waiter.slot, waiter.state)))
+            {
+                return;
+            }
+            for (SSubscription& sub : m_subscriptions)
+            {
+                if (sub.token && (sub.token == waiter.state.subscription)) sub.publishing = false;
+            }
+            waiter = {};
+            return;
+        }
+        if (!issue_module_result(client, threading::make_pod_message(waiter.slot, waiter.result)))
+        {
+            return;
+        }
+        if (waiter.result.dependency)
+        {
+            auto& delivery = client.dependencies[module_ids::ops::decode_id(waiter.result.module).raw_value()];
+            --delivery.unissued;
+            delivery.issued = client.pending_replies->issued();
+        }
+        waiter = {};
+    });
+    if (attempted) return;
+    for (SSubscription& sub : m_subscriptions)
+    {
+        if (sub.client != &client) continue;
+        if (sub.withdrawal >= 0)
+        {
+            const modules::ModuleStateResult result{ sub.token, m_revision, 0u, EStatus::success };
+            if (issue_module_result(client, threading::make_pod_message(sub.withdrawal, result))) sub = {};
+        }
+        else if (!sub.publishing && !sub.outstanding && (sub.captured < m_revision))
+        {
+            if (client.post(threading::make_pod_message(-1, modules::ModuleStateChanged{ sub.token, m_revision }))) sub.outstanding = m_revision;
+        }
+        return;
     }
 }
 
-modules::CBoundModule* CModuleService::executive_binding() noexcept
+void CModuleService::depart(SClientRecord& client) noexcept
 {
-    SModuleRecord* const record = find(mount_point_ids::executive);
-    return (record != nullptr) ? &record->binding : nullptr;
+    if (!client.execution_quiescent()) return;
+    // A self-management transition outlives its requester.
+    withdraw(client);
+    each_waiter([&](SWaiter& waiter) noexcept
+    {
+        if (waiter.client == &client)
+        {
+            client.cancel_reservation(waiter.snapshot ? (1u + waiter.state.rows - waiter.cursor) : 1u);
+            MV_LOG(info, "Host: undeliverable module result endpoint {} correlation {}", client.identity.value, waiter.slot);
+            waiter = {};
+        }
+    });
+    for (SSubscription& sub : m_subscriptions)
+    {
+        if (sub.client != &client) continue;
+        if (sub.withdrawal >= 0) client.cancel_reservation(1u);
+        sub = {};
+    }
+    for (auto& delivery : client.dependencies) delivery = {};
+}
+
+void CModuleService::consumer_retired(const modules::SModuleInstance instance) noexcept
+{
+    for (auto& row : m_edges) for (SEdge& dependency : row)
+    {
+        if (dependency.consumer.value == instance.value) dependency = {};
+    }
+}
+
+void CModuleService::unavailable(const modules::SModuleInstance provider, const EStatus status) noexcept
+{
+    for (auto& current : m_roles)
+    {
+        if (current && (current->instance.value == provider.value) && (current->failure == EStatus::success))
+        {
+            if (current->phase == EPhase::activating)
+            {
+                failed_activation(*current);
+                continue;
+            }
+            current->failure = status;
+            if (m_revision == UINT64_MAX) m_failed = true;
+            else ++m_revision;
+        }
+    }
+    for (auto& row : m_edges) for (SEdge& dependency : row)
+    {
+        if (dependency.committed && (dependency.provider.value == provider.value)) dependency.failure = status;
+    }
+}
+
+void CModuleService::progress_failures(SClientRecord& client) noexcept
+{
+    if (client.terminal() || !client.channel)
+    {
+        return;
+    }
+    const auto consumer = module_ids::ops::decode_id(client.module).raw_value();
+    for (std::uint32_t i = 0u; i < module_ids::k_count; ++i)
+    {
+        const SEdge& edge = m_edges[consumer][i];
+        auto& delivery = client.dependencies[i];
+        if (!edge.committed || (edge.consumer.value != client.instance.value) || (edge.failure == EStatus::success) ||
+            delivery.unissued || delivery.sent)
+        {
+            continue;
+        }
+        SLifecycleMessage notice;
+        notice.operation = ELifecycle::dependency_unavailable;
+        notice.notification.dependency = edge.token;
+        notice.notification.provider = edge.provider;
+        notice.notification.module_status = edge.failure;
+        notice.frontier.host_output = delivery.issued;
+        if (client.channel->host_control(notice))
+        {
+            delivery.token = edge.token;
+            delivery.sent = true;
+        }
+    }
+}
+
+void CModuleService::acknowledge_failure(SClientRecord& client, const std::uint64_t edge) noexcept
+{
+    for (auto& delivery : client.dependencies)
+    {
+        if (delivery.sent && (delivery.token == edge))
+        {
+            delivery.acknowledged = true;
+            return;
+        }
+    }
+    client.endpoint->fail(threading::EEndpointFailure::lifecycle_failure);
+}
+
+void CModuleService::worker_lost() noexcept
+{
+    if (!m_worker_role) return;
+    retained(*m_worker_role);
+    m_worker_role = nullptr;
 }
 
 bool CModuleService::release_records() noexcept
 {
-    bool unloaded = true;
-    for (auto& record : m_records)
+    bool clean = true;
+    for (auto& role : m_roles)
     {
-        if (record && record->binding.is_bound())
+        if (role && role->binding.is_bound())
         {
-            unloaded = false;
-            record->binding.retain_until_process_exit();
-            MV_LOG(error, "Host retained a DLL after worker unload could not complete");
+            role->binding.retain_until_process_exit();
+            clean = false;
         }
-
-        record.reset();
+        role.reset();
     }
-
-    return unloaded;
-}
-
-modules::FModuleFunction CModuleService::executive_function() const noexcept
-{
-    const auto& record = m_records[module_ids::executive_index.raw_value()];
-    return record ? record->function : nullptr;
+    return clean;
 }
 
 }   //  namespace host

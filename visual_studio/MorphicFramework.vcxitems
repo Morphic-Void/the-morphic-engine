@@ -40,6 +40,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\service_borrow.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\service_provider.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_messages.hpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_requests.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_identity.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_binding_context.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_binding.hpp" />

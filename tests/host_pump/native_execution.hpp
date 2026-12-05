@@ -29,7 +29,7 @@ namespace pump_tests
 class CNativeExecution
 {
 public:
-    enum class EMode : unsigned { move, size, menu, report };
+    enum class EMode : unsigned { move, size, menu, report, preparation };
     CNativeExecution(const modules::CCommunication& communication, const modules::SHostExecutionContext* const execution) noexcept
         : m_communication{ communication }, m_execution{ execution }, m_report{ communication, false } {}
     bool active() const noexcept { return m_active; }
@@ -59,6 +59,20 @@ public:
         (void)mode;
         return false;
 #endif
+    }
+    void prepare(const std::uint64_t token) noexcept
+    {
+        if (!m_active || (m_mode != EMode::preparation))
+        {
+            return;
+        }
+        m_preparation = token;
+    }
+    void preparation_progress(modules::SExecutionProgress& progress) const noexcept
+    {
+        if (!m_preparation) return;
+        progress.preparation = m_preparation;
+        progress.disposition = m_done ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
     }
     bool owns(const threading::CErasedPodMsg& message) const noexcept
     {
@@ -392,7 +406,7 @@ private:
     bool m_releasing{}, m_quiescent_prepared{}, m_quiescent_sent{};
     bool m_restriction_retry{};
     unsigned m_moves{}, m_samples{};
-    std::uint64_t m_worst{};
+    std::uint64_t m_worst{}, m_preparation{};
     void fail() noexcept { m_failed = true; stop(); }
     void unsafe() noexcept { m_unsafe = true; fail(); }
     bool deadline(const std::uint32_t milliseconds) noexcept
@@ -551,6 +565,27 @@ private:
             }
             case EPhase::drain:
             {
+                if ((m_mode == EMode::preparation) && m_preparation)
+                {
+                    modules::SHostRestrictionSnapshot scope;
+                    const auto status = m_execution->restriction.read(scope);
+                    if ((status == modules::ERestrictionRead::retry) || scope.depth)
+                    {
+                        return;
+                    }
+                    const auto view = m_consumer.view(m_borrow);
+                    const auto* const descriptor = static_cast<const platform::windows::SWindowViewV1*>(view.descriptor);
+                    if ((status != modules::ERestrictionRead::success) || !IsWindow(window) ||
+                        !m_have_view || !m_reader.is_valid() || !descriptor || !descriptor->is_valid() ||
+                        (descriptor->native_window != m_native_window) || (descriptor->provider.value != m_opened.provider.value))
+                    {
+                        unsafe();
+                        return;
+                    }
+                    MV_LOG(info, "Native preparation {} observed modal unwind with live HWND, descriptor and notification", m_preparation);
+                    stop();
+                    runnable = true;
+                }
                 break;
             }
         }

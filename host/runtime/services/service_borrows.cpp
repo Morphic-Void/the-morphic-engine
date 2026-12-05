@@ -129,7 +129,7 @@ services::ServiceNotificationRegistered CServiceBorrows::register_notification(S
         result.status = EServiceStatus::stale;
         return result;
     }
-    if (record->closing || client.terminal() || client.stop_requested)
+    if (record->closing || client.closure.preparation || client.terminal() || client.stop_requested)
     {
         result.status = EServiceStatus::closing;
         return result;

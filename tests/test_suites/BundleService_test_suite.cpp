@@ -389,12 +389,12 @@ void test_generic_acquisitions(TTestContext& ctx)
     release(ctx, fixture, fourth.acquisition);
     fixture.dispose(ctx, retained.asset);
 
-    const auto dependent = retain_acquisition_fixture(ctx, fixture, mount_point_ids::render);
+    const auto dependent = retain_acquisition_fixture(ctx, fixture, mount_point_ids::rendering);
     const auto protected_dependency = acquire(ctx, fixture, dependent.asset);
-    TEST_EXPECT(ctx, !fixture.service.dependencies_idle(mount_point_ids::render));
+    TEST_EXPECT(ctx, !fixture.service.dependencies_idle(mount_point_ids::rendering));
     TEST_EXPECT(ctx, fixture.service.dependencies_idle(mount_point_ids::executive));
     release(ctx, fixture, protected_dependency.acquisition);
-    TEST_EXPECT(ctx, fixture.service.dependencies_idle(mount_point_ids::render));
+    TEST_EXPECT(ctx, fixture.service.dependencies_idle(mount_point_ids::rendering));
     fixture.dispose(ctx, dependent.asset);
 }
 

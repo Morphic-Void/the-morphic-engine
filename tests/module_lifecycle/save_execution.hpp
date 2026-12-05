@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/assets/asset_messages.hpp"
@@ -28,9 +29,10 @@ class CSaveExecution
 public:
     explicit CSaveExecution(const modules::CCommunication& communication) noexcept : m_communication{ communication } {}
 
-    void start(const CAssetId asset, const bool dispose) noexcept
+    void start(const CAssetId asset, const bool dispose, const modules::SModuleInstance instance = {}) noexcept
     {
         m_asset = asset;
+        m_instance = instance;
         m_dispose = dispose;
     }
     void cancel() noexcept { m_owner = {}; }
@@ -62,12 +64,13 @@ public:
                 {
                     if (control)
                     {
-                        m_owner = threading::make_owner_message<modules::ModuleRequest>(40);
-                        modules::ModuleRequest* const request = m_owner.owner().payload<modules::ModuleRequest>();
-                        if (!request) return false;
-                        request->module = module_ids::rendering;
-                        request->action = m_dispose ? modules::EModuleAction::load : modules::EModuleAction::unload;
-                        if (m_dispose && !request->file.set(test_environment::module_filename("package:/bin/MorphicRendering").c_str()))
+                        modules::SModuleTransition transition;
+                        transition.module = module_ids::rendering;
+                        transition.action = m_dispose ? modules::EModuleAction::ensure : modules::EModuleAction::unload;
+                        transition.expected = m_instance;
+                        transition.selector = modules::SModuleSelector::by_role(mount_point_ids::rendering);
+                        m_owner = modules::make_module_request(40, transition);
+                        if (!m_owner.has_owner())
                         {
                             return false;
                         }
@@ -120,7 +123,7 @@ public:
                 return true;
             }
             if (!m_acknowledged || (result.notice != modules::EModuleNotice::completed) ||
-                (result.status != (m_dispose ? modules::EModuleStatus::already_loaded : modules::EModuleStatus::success)) ||
+                (result.status != modules::EModuleStatus::success) ||
                 (result.available != m_dispose) || (!m_dispose && (m_received != k_save_count)))
             {
                 return false;
@@ -181,6 +184,7 @@ private:
     static constexpr unsigned k_save_count{ 32u };
     modules::CCommunication m_communication;
     threading::CErasedOwnerMsg m_owner;
+    modules::SModuleInstance m_instance;
     CAssetId m_asset;
     unsigned m_submitted{ 0u }, m_received{ 0u }, m_disposals{ 0u };
     bool m_seen[k_save_count]{};
@@ -281,6 +285,7 @@ public:
 
 private:
     modules::CCommunication m_communication;
+    modules::SModuleInstance m_instance;
     CAssetId m_assets[2];
     bool m_seen[2]{};
     unsigned m_submitted{ 0u };

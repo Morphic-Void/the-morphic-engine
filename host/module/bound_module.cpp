@@ -40,13 +40,37 @@ EBindingResult CBoundModule::populate_core_functions(const std::uint32_t functio
 bool CBoundModule::bind(
     const platform::path::NativePath& path,
     const module_ids::id_type expected_advertised_module_id,
+    const SImplementationIdentity& expected,
     const SAdvertisedIdentity& peer_identity) noexcept
 {
     if (m_native_module.is_bound() ||
         !module_ids::ops::is_valid_id(expected_advertised_module_id) ||
-        !is_valid_advertised_identity(peer_identity) ||
-        !m_native_module.bind(path))
+        !is_valid_advertised_identity(peer_identity))
     {
+        return false;
+    }
+
+    std::uint32_t native_error{};
+    if (!m_native_module.bind(path, &native_error))
+    {
+        MV_LOG_RICH(info, "Module native load failed: implementation %s, native code %u", expected.name, native_error);
+        return false;
+    }
+
+    const FModuleIdentity query = reinterpret_cast<FModuleIdentity>(m_native_module.find_function(k_implementation_symbol_name));
+    SImplementationIdentity advertised{};
+    advertised.size = advertised.version = 0u;
+    if (!query || (query(1u, sizeof(advertised), &advertised) != EBindingResult::success) ||
+        (advertised.size != sizeof(advertised)) || (advertised.version != 1u) ||
+        !valid_inline_name(advertised.name, advertised.name_length) ||
+        (advertised.role != module_ids::ops::get_mount_point_id(expected_advertised_module_id)) ||
+        (advertised.role != expected.role) || (advertised.name_length != expected.name_length) ||
+        std::memcmp(expected.name, advertised.name, sizeof(expected.name)))
+    {
+        MV_LOG_RICH(error, "Module descriptor rejected: expected %s role %llu, advertised %.*s role %llu, size %u version %u",
+            expected.name, static_cast<unsigned long long>(expected.role.raw_value()), static_cast<int>(sizeof(advertised.name)),
+            advertised.name, static_cast<unsigned long long>(advertised.role.raw_value()), advertised.size, advertised.version);
+        (void)unbind();
         return false;
     }
 
@@ -144,6 +168,7 @@ EBindingResult CBoundModule::query_execution(SExecutionV1& execution) const noex
     const FQueryExecution query = reinterpret_cast<FQueryExecution>(m_native_module.find_function(k_execution_symbol_name));
     if (!query) return EBindingResult::unsupported_function;
     SExecutionV1 candidate;
+    candidate.size = candidate.version = candidate.invocation_size = candidate.progress_size = candidate.intent_size = 0u;
     if ((query(sizeof(candidate), &candidate) != EBindingResult::success) || !candidate.is_valid())
     {
         return EBindingResult::invalid_argument;

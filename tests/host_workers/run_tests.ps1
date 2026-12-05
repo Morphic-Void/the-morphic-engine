@@ -84,7 +84,7 @@ foreach ($lines in @(
     @('host-workers=2x'), @('host-workers=4294967296'),
     @('host-workers=1', 'host-workers=2')
 )) {
-    $null = Invoke-Host -Lines (@('executive=package:/bin/MorphicExecutive.dll') + $lines) -ExpectedExit 2
+    $null = Invoke-Host -Lines (@('module-inventory=modules.json') + $lines) -ExpectedExit 2
 }
 Write-Output "$Configuration/$Platform invalid worker settings passed"
 
@@ -93,18 +93,18 @@ foreach ($lines in @(
     @('batch-runners=+2'), @('batch-runners=abc'), @('batch-runners=2x'),
     @('batch-runners=4294967296'), @('batch-runners=1', 'batch-runners=2')
 )) {
-    $null = Invoke-Host -Lines (@('executive=package:/bin/MorphicExecutive.dll') + $lines) -ExpectedExit 2
+    $null = Invoke-Host -Lines (@('module-inventory=modules.json') + $lines) -ExpectedExit 2
 }
 Write-Output "$Configuration/$Platform invalid batch settings passed"
 
 foreach ($lines in @(
-    @('# no Executive selected'), @('executive='),
-    @('executive=' + ('x' * 512)),
-    @('executive=' + ('x' * 510) + '.${module_extension}'),
-    @('executive=package:/bin/MorphicExecutive.dll', 'executive=package:/bin/MorphicExecutive.dll'),
-    @('executive=package:/bin/MorphicExecutive.dll', 'unknown=1'),
-    @('executive=package:/bin/MorphicExecutive.dll', 'log-tag=bad tag'),
-    @('executive=package:/bin/MorphicExecutive.dll', ('#' + ('x' * 4096)))
+    @('# no inventory selected'), @('executive=obsolete'), @('module-inventory='),
+    @('module-inventory=' + ('x' * 512)),
+    @('module-inventory=' + ('x' * 510) + '.${module_extension}'),
+    @('module-inventory=modules.json', 'module-inventory=modules.json'),
+    @('module-inventory=modules.json', 'unknown=1'),
+    @('module-inventory=modules.json', 'log-tag=bad tag'),
+    @('module-inventory=modules.json', ('#' + ('x' * 4096)))
 )) {
     $null = Invoke-Host -Lines $lines -ExpectedExit 2
 }
@@ -112,8 +112,7 @@ Write-Output "$Configuration/$Platform invalid bootstrap structure passed"
 
 foreach ($requested in @(0, 1, 2, 3, 9, 128)) {
     $tag = "workers-$suffix-$requested"
-    $executive = if ($requested -eq 0) { 'executive=package:/bin/MorphicExecutive.dll' } else { 'executive=package:/bin/MorphicExecutive.${module_extension}' }
-    $lines = @($executive, "log-tag=$tag", 'log-directory=development/logical-roots/test-logs')
+    $lines = @('module-inventory=modules.json', "log-tag=$tag", 'log-directory=development/logical-roots/test-logs')
     if ($requested -ne 0) { $lines += "host-workers=$requested" }
     $batchRequested = if ($requested -eq 1) { 0 } elseif ($requested -eq 2) { 32 } else { 8 }
     if ($batchRequested -ne 8) { $lines += "batch-runners=$batchRequested" }

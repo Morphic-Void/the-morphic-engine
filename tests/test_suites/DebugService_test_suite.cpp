@@ -561,7 +561,7 @@ void test_argument_formatting(TTestContext& ctx)
     TEST_EXPECT(ctx, std::strcmp(output, "executable:host | executable | host") == 0);
 
     const module_ids::id_type unregistered_module = module_ids::ops::make_id(
-        mount_point_ids::render,
+        mount_point_ids::rendering,
         module_ids::executive_index);
     const thread_ids::id_type unregistered_thread = thread_ids::ops::make_id(
         thread_ids::ops::make_index(thread_ids::k_count));
@@ -804,19 +804,19 @@ void test_system_id_name_registry(TTestContext& ctx)
     }
 
     const system_id_registry::SMountPointRegistration* const mount_registration =
-        system_id_registry::find_mount_point(mount_point_ids::render);
+        system_id_registry::find_mount_point(mount_point_ids::rendering);
     TEST_EXPECT(ctx, mount_registration != nullptr);
     if (mount_registration != nullptr)
     {
         TEST_EXPECT(ctx,
-            mount_registration->index == mount_point_ids::render_index);
+            mount_registration->index == mount_point_ids::rendering_index);
     }
     const char* const mount_name =
-        system_id_registry::lookup_mount_point_name(mount_point_ids::render);
+        system_id_registry::lookup_mount_point_name(mount_point_ids::rendering);
     TEST_EXPECT(ctx, mount_name != nullptr);
     if (mount_name != nullptr)
     {
-        TEST_EXPECT(ctx, std::strcmp(mount_name, "render") == 0);
+        TEST_EXPECT(ctx, std::strcmp(mount_name, "rendering") == 0);
     }
 
     const system_id_registry::SModuleRegistration* const module_registration =
@@ -881,7 +881,7 @@ void test_system_id_name_registry(TTestContext& ctx)
     TEST_EXPECT(ctx, system_id_registry::lookup_thread_name({}) == nullptr);
 
     const module_ids::id_type unregistered_module = module_ids::ops::make_id(
-        mount_point_ids::render,
+        mount_point_ids::rendering,
         module_ids::executive_index);
     const system_ids::id_type unregistered_system =
         system_ids::ops::make_system_id(unregistered_module, thread_ids::host);
@@ -1167,7 +1167,7 @@ void test_writer_and_direct_paths(TTestContext& ctx)
     const thread_ids::id_type previous_thread_id =
         system_context::get_ambient_thread_id();
     const module_ids::id_type unregistered_module = module_ids::ops::make_id(
-        mount_point_ids::render,
+        mount_point_ids::rendering,
         module_ids::executive_index);
     const system_ids::id_type unregistered_system =
         system_ids::ops::make_system_id(unregistered_module, thread_ids::host);

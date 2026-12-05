@@ -38,6 +38,9 @@
 
 int run_schema_process_focused();
 int run_module_preamble_focused();
+int run_host_control_pressure_focused();
+int run_host_binding_failure_focused();
+int run_host_observation_focused();
 int run_platform_execution_focused();
 int run_host_services_focused();
 int run_host_maintenance_focused();
@@ -235,6 +238,21 @@ int main(const int argc, char** const argv)
         if (std::strcmp(argv[i], "--texture-service") == 0)
         {
             return run_texture_service_tests();
+        }
+        if (std::strcmp(argv[i], "--host1a1-pressure") == 0)
+        {
+            const int result = run_host_control_pressure_focused();
+            return test_environment::is_clean() ? result : 1;
+        }
+        if (std::strcmp(argv[i], "--host1a1-failure") == 0)
+        {
+            const int result = run_host_binding_failure_focused();
+            return test_environment::is_clean() ? result : 1;
+        }
+        if (std::strcmp(argv[i], "--host1a1-observation") == 0)
+        {
+            const int result = run_host_observation_focused();
+            return test_environment::is_clean() ? result : 1;
         }
         if (std::strcmp(argv[i], "--module-preamble") == 0)
         {

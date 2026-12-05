@@ -224,7 +224,7 @@ void test_thread_message_copy_boundary(TTestContext& ctx)
     static_assert(CErasedPodMsg::is_payload_compatible_with<modules::ModuleResult>());
     static_assert(CErasedPodMsg::is_payload_compatible_with<ModuleWorkRequest>());
     static_assert(CErasedPodMsg::is_payload_compatible_with<ModuleWorkResult>());
-    static_assert(!CErasedPodMsg::is_payload_compatible_with<modules::ModuleRequest>());
+    static_assert(!CErasedPodMsg::is_payload_compatible_with<modules::EnsureModuleRequest>());
     static_assert(CErasedPodMsg::is_payload_compatible_with<AssetResult>());
     static_assert(CErasedPodMsg::is_payload_compatible_with<AssetDisposeRequest>());
     static_assert(CErasedPodMsg::is_payload_compatible_with<AssetDisposeResult>());

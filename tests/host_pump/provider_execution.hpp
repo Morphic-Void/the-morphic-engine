@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/services/provider_client.hpp"
@@ -107,6 +108,21 @@ public:
                 m_admission_closed = true;
                 break;
             }
+            case modules::EExecutionEvent::preparation_member:
+            {
+                const auto i = thread_ids::ops::decode_id(invocation.notification.thread).raw_value();
+                m_prepare_members[i] = invocation.notification;
+                break;
+            }
+            case modules::EExecutionEvent::child_prepare_result:
+            {
+                m_failed |= invocation.notification.status != services::EServiceStatus::success;
+                break;
+            }
+            case modules::EExecutionEvent::admission_closed:
+            case modules::EExecutionEvent::dependency_unavailable:
+            case modules::EExecutionEvent::prepare_shutdown:
+            case modules::EExecutionEvent::membership_settled:
             case modules::EExecutionEvent::service_async:
             {
                 break;
@@ -125,6 +141,18 @@ public:
                 m_failed = true;
                 break;
             }
+        }
+        for (auto& member : m_prepare_members)
+        {
+            if (!member.first.value) continue;
+            modules::SExecutionIntent intent;
+            intent.kind = modules::SExecutionIntent::EKind::prepare_child;
+            intent.endpoint = member.first;
+            intent.aggregate = member.aggregate;
+            intent.correlation = 9000 + static_cast<std::int32_t>(thread_ids::ops::decode_id(member.thread).raw_value());
+            const auto status = m_communication.submit(intent);
+            if (modules::accepted(status)) member = {};
+            else if (status != modules::ESubmission::busy) m_failed = true;
         }
         m_runnable = false;
         m_next_wake = UINT64_MAX;
@@ -224,6 +252,7 @@ private:
         modules::EMaintenanceStatus maintenance{ modules::EMaintenanceStatus::success };
         modules::ESubmission submission{ modules::ESubmission::accepted };
     };
+    modules::SExecutionNotification m_prepare_members[thread_ids::k_count];
     modules::CCommunication m_communication;
     services::CProviderClient m_services;
     COrderedShutdown m_ordered;
@@ -561,11 +590,13 @@ private:
             {
                 if (!m_test_owner.has_owner())
                 {
-                    m_test_owner = threading::make_owner_message<modules::ModuleRequest>(slot);
-                    modules::ModuleRequest* const request = m_test_owner.owner().payload<modules::ModuleRequest>();
-                    if (!request) return false;
-                    request->module = (m_test_phase == 6u) ? module_ids::rendering : module_ids::executive;
-                    request->action = modules::EModuleAction::unload;
+                    // Zero expected instance is invalid for every caller and role.
+                    const module_ids::id_type target = (m_test_phase == 6u) ? module_ids::rendering : module_ids::executive;
+                    m_test_owner = modules::module_envelope(slot, modules::UnloadModuleRequest{ target, {} });
+                    if (!m_test_owner.has_owner())
+                    {
+                        return false;
+                    }
                 }
                 break;
             }

@@ -17,8 +17,10 @@
 #include "framework/module/module_binding_context.hpp"
 #include "framework/module/TExecutionInstance.hpp"
 #include "tests/module_lifecycle/service_execution.hpp"
+#include "tests/module_lifecycle/host_prerequisite_execution.hpp"
 #include "tests/module_lifecycle/executive_execution.hpp"
 #include "memory/memory_context.hpp"
+#include "containers/TInstance.hpp"
 #include "debug/macros.hpp"
 
 namespace module_lifecycle_tests
@@ -35,6 +37,24 @@ static constexpr auto k_advertised_module_id = module_ids::rendering;
 
 #endif
 
+static constexpr char k_implementation_name[] =
+#if MV_ALTERNATE_EXECUTIVE
+    "executive.alternative"
+#elif MV_LIFECYCLE_EXECUTIVE
+    "executive.lifecycle"
+#elif MV_LIFECYCLE_SERVICE
+    "conditioning.service"
+#elif MV_LIFECYCLE_PASSIVE
+    "conditioning.passive"
+#elif MV_LIFECYCLE_RENDERING_FAILURE
+    "rendering.failure"
+#elif MV_LIFECYCLE_RENDERING_DISPOSAL
+    "rendering.disposal"
+#else
+    "rendering.missing-execution"
+#endif
+    ;
+static_assert(modules::valid_implementation_name(k_implementation_name, sizeof(k_implementation_name) - 1u));
 static constexpr std::uint32_t k_advertised_version_minor{ 0u };
 
 static modules::EBindingResult MV_STD_ABI_CALL query_function(const system_type_id type,
@@ -71,8 +91,10 @@ public:
         , m_bundle_mode{ std::strcmp(selected, "bundle-rendering") == 0 }
 #endif
     {
-        (void)context;
-        (void)selected;
+        if (std::strncmp(selected, "host1a1-", 8u) == 0)
+        {
+            (void)m_prerequisite.emplace(context, selected);
+        }
     }
     static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
         void** const runtime) noexcept
@@ -124,6 +146,10 @@ public:
             return modules::EExecutionStatus::invalid_argument;
         }
         CNativeLifecycleExecution& self = *modules::TExecutionInstance<CNativeLifecycleExecution>::get(runtime);
+        if (self.m_prerequisite)
+        {
+            return self.m_prerequisite->handle(*invocation, *progress);
+        }
 #if MV_LIFECYCLE_EXECUTIVE
         return self.m_executive.handle(*invocation, *progress);
 #elif MV_LIFECYCLE_SERVICE
@@ -152,6 +178,15 @@ public:
         if (!self)
         {
             return modules::EExecutionStatus::invalid_argument;
+        }
+        if (self->m_prerequisite)
+        {
+            if (!self->m_prerequisite->complete())
+            {
+                return modules::EExecutionStatus::failed;
+            }
+            modules::TExecutionInstance<CNativeLifecycleExecution>::destroy(runtime);
+            return modules::EExecutionStatus::success;
         }
 #if MV_LIFECYCLE_EXECUTIVE
         if (!self->m_executive.complete())
@@ -183,6 +218,7 @@ public:
         return modules::EExecutionStatus::success;
     }
 private:
+    TInstance<CHostPrerequisiteExecution> m_prerequisite;
 #if MV_LIFECYCLE_RENDERING_DISPOSAL
     static EAcquisitionScenario scenario(const char* const selected) noexcept
     {
@@ -220,6 +256,29 @@ private:
 
 }   //  namespace module_lifecycle_tests
 
+#if !MV_LIFECYCLE_MISSING_IDENTITY
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity_v1(
+    const std::uint32_t version, const std::uint32_t capacity, modules::SImplementationIdentity* const output) noexcept
+{
+    using namespace module_lifecycle_tests;
+    static constexpr modules::SImplementationIdentity identity =
+        modules::implementation_identity(k_advertised_module_id, k_implementation_name);
+    const auto status = modules::advertise_implementation(identity, version, capacity, output);
+#if MV_LIFECYCLE_EXECUTIVE
+    char fault[40]{};
+    std::size_t size{};
+    if ((status == modules::EBindingResult::success) &&
+        (getenv_s(&size, fault, sizeof(fault), "MORPHIC_INVENTORY_FIXTURE") == 0))
+    {
+        if (std::strcmp(fault, "descriptor-size") == 0) --output->size;
+        if (std::strcmp(fault, "descriptor-version") == 0) ++output->version;
+        if (std::strcmp(fault, "descriptor-tail") == 0) output->name[sizeof(output->name) - 1u] = 'x';
+    }
+#endif
+    return status;
+}
+#endif
+
 MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_v1(
     modules::SBootstrapFunctions* const functions) noexcept
 {
@@ -247,6 +306,17 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
     static const modules::SChildExecution child{ &service, nullptr, thread_ids::rendering };
 #endif
     value->initial_child = &child;
+#endif
+#if MV_LIFECYCLE_EXECUTIVE
+    char fault[40]{};
+    std::size_t size{};
+    if (getenv_s(&size, fault, sizeof(fault), "MORPHIC_INVENTORY_FIXTURE") == 0)
+    {
+        if (std::strcmp(fault, "execution-layout") == 0) --value->size;
+        if (std::strcmp(fault, "invocation-layout") == 0) --value->invocation_size;
+        if (std::strcmp(fault, "intent-layout") == 0) --value->intent_size;
+        if (std::strcmp(fault, "progress-layout") == 0) --value->progress_size;
+    }
 #endif
     return modules::EBindingResult::success;
 }

@@ -672,7 +672,7 @@ void CInputExecution::second_consumer() noexcept
             {
                 return;
             }
-            if (!begin_module(modules::EModuleAction::load, module_ids::rendering)) fail();
+            if (!begin_module(modules::EModuleAction::ensure, module_ids::rendering)) fail();
             next_scenario(2u);
             break;
         }

@@ -9,6 +9,7 @@
 //
 //  Pump acceptance-fixture protocols and execution state tests.
 
+#include "framework/module/module_requests.hpp"
 #include "tests/test_suites/ExecutionFixture_test_cases.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/execution_facade_fixture.hpp"
@@ -520,9 +521,9 @@ struct SShutdownFacade : tests::TPodSubmissionCapture<4u>
         threading::CErasedOwnerMsg&& message) noexcept
     {
         SShutdownFacade& self = *static_cast<SShutdownFacade*>(cookie);
-        const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
+        const modules::UnloadModuleRequest* const request = message.owner().payload<modules::UnloadModuleRequest>();
         self.valid &= (destination.kind == modules::SDestination::EKind::host) && request && (request->module == module_ids::executive) &&
-            (request->action == modules::EModuleAction::unload) && (message.query_async_slot() == 10);
+            (message.query_async_slot() == 10);
         if (modules::accepted(self.result))
         {
             ++self.owners;
@@ -1207,10 +1208,10 @@ struct SSchemaFacade
         threading::CErasedOwnerMsg&& message) noexcept
     {
         SSchemaFacade& self = *static_cast<SSchemaFacade*>(cookie);
-        if (const modules::ModuleRequest* const module = message.owner().payload<modules::ModuleRequest>())
+        if (const modules::ReplaceModuleRequest* const module = message.owner().payload<modules::ReplaceModuleRequest>())
         {
             ++self.module_attempts;
-            self.output.valid &= (module->module == module_ids::executive) && (module->action == modules::EModuleAction::replace);
+            self.output.valid &= (module->module == module_ids::executive);
             if (modules::accepted(self.module_result))
             {
                 ++self.module_submissions;
@@ -1488,7 +1489,7 @@ void pump_platform_shell(tests::TTestContext& ctx)
         if ((step < 3u) || (step == 6u) || (step >= 9u))
         {
             const module_ids::id_type module = (step == 10u) ? module_ids::executive : module_ids::platform;
-            const modules::EModuleAction action = (step < 3u) ? modules::EModuleAction::load : modules::EModuleAction::unload;
+            const modules::EModuleAction action = (step < 3u) ? modules::EModuleAction::ensure : modules::EModuleAction::unload;
             TEST_EXPECT(ctx, ((facade.modules.module == module) && (facade.modules.action == action) &&
                 (facade.modules.correlation == 10)));
             if (step == 10u)
@@ -1504,8 +1505,8 @@ void pump_platform_shell(tests::TTestContext& ctx)
             reply = threading::make_pod_message(10, result);
             invoke(modules::EExecutionEvent::message, &reply);
             result.notice = modules::EModuleNotice::completed;
-            result.status = ((step == 1u) || (step == 2u)) ? modules::EModuleStatus::already_loaded :
-                ((step == 6u) ? modules::EModuleStatus::busy : modules::EModuleStatus::success);
+            result.status = (step == 6u) ? modules::EModuleStatus::busy : modules::EModuleStatus::success;
+            if (step != 9u) result.instance = { 18u };
             reply = threading::make_pod_message(10, result);
         }
         else if (step == 3u)
@@ -1952,7 +1953,7 @@ int run_pump_executive_focused()
         facade.result = accepted;
         invoke(modules::EExecutionEvent::service_async);
         TEST_EXPECT(ctx, ((facade.accepted == 1u) && (facade.correlation == 10) &&
-            (facade.module == module_ids::rendering) && (facade.action == modules::EModuleAction::load)));
+            (facade.module == module_ids::rendering) && (facade.action == modules::EModuleAction::ensure)));
         const unsigned initial_attempts = facade.attempts;
         for (unsigned turn = 0u; turn < 3u; ++turn) invoke(modules::EExecutionEvent::service_async);
         TEST_EXPECT(ctx, (facade.attempts == initial_attempts));

@@ -19,6 +19,7 @@
     <ClInclude Include="..\tests\host_pump\facility_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\schema_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\report_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
+    <ClInclude Include="..\tests\host_pump\report_preparation_markers.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\native_execution.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\host_pump\fixture_types.hpp"><Filter>Tests\host_pump</Filter></ClInclude>
     <ClInclude Include="..\tests\support\host_test_paths.hpp"><Filter>Tests\support</Filter></ClInclude>

@@ -47,8 +47,9 @@ void CServiceRouter::open(const services::OpenServiceRequest& request, const std
     {
         result.status = EServiceStatus::invalid_request;
     }
+    else if (!m_accepting || client.closure.preparation || (provider && provider->client && provider->client->closure.preparation)) result.status = EServiceStatus::closing;
     else if ((provider != nullptr) && provider->module_ready() &&
-        (provider->client->module_id() == request.module) && !client.terminal() && !client.stop_requested && m_accepting)
+        (provider->client->module_id() == request.module) && !client.terminal() && !client.stop_requested)
     {
         result.status = EServiceStatus::unsupported;
         const modules::SDeclaredService* const declaration = provider->find_contract({ request.contract, request.version });
@@ -77,6 +78,7 @@ void CServiceRouter::open(const services::OpenServiceRequest& request, const std
             {
                 result.status = EServiceStatus::unavailable;
             }
+            else if (handler->closure.preparation) result.status = EServiceStatus::closing;
             else if (m_next_route != 0u)
             {
                 for (auto& route : m_routes)
@@ -157,7 +159,7 @@ void CServiceRouter::request(const services::ServiceRequest& request, const std:
         {
             result.status = EServiceStatus::closing;
             SFacility* const record = facility(route->registration);
-            if (route->registration.value && (!record || !m_accepting || !active(*record)))
+            if (route->registration.value && (!record || !active(*record)))
             {
                 result.status = EServiceStatus::stale;
             }
@@ -165,7 +167,7 @@ void CServiceRouter::request(const services::ServiceRequest& request, const std:
             {
                 result.status = EServiceStatus::unsupported;
             }
-            else if (!route->closing && !route->provider->provider_closed && !route->provider->terminal() && !client.terminal() &&
+            else if (m_accepting && !client.closure.preparation && !route->provider->closure.preparation && !route->closing && !route->provider->provider_closed && !route->provider->terminal() && !client.terminal() &&
                 (!client.seal_pending || (client.accounted_pods < client.seal_boundary.pods)))
             {
                 result.status = EServiceStatus::busy;
@@ -555,6 +557,25 @@ bool CServiceRouter::client_idle(const SClientRecord& client) const noexcept
         }
     }
     return true;
+}
+
+bool CServiceRouter::provider_has_obligations(const SClientRecord& provider) const noexcept
+{
+    for (const SRoute& route : m_routes)
+    {
+        if ((route.provider == &provider) && !route_idle(route))
+        {
+            return true;
+        }
+    }
+    for (const SFacility& facility : m_facilities)
+    {
+        if ((facility.worker == &provider) && !facility_settled(facility))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool CServiceRouter::provider_in_use(const SClientRecord& provider) const noexcept

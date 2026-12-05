@@ -13,7 +13,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "framework/module/module_binding.hpp"
+#include "framework/module/module_messages.hpp"
 #include "framework/module/host_execution_context.hpp"
 #include "framework/communications/connection_types.hpp"
 #include "framework/threading/messages/CErasedPodMsg.hpp"
@@ -28,6 +28,9 @@ namespace modules
 
 enum class EExecutionStatus : std::uint32_t { success, invalid_argument, unsupported_version, failed };
 enum class EExecutionStop : std::uint32_t { requested, replacement, shutdown, creation_failure, execution_failure };
+enum class EPreparationScope : std::uint32_t { execution, module, global };
+enum class EPreparationDisposition : std::uint32_t { no_special_handling, pending, complete };
+
 enum class ESubmission : std::uint32_t
 {
     accepted, busy, closed, no_pipe, invalid, transport_failed, published_wake_failed
@@ -63,7 +66,7 @@ struct SExecutionIntent
     enum class EKind : std::uint32_t
     {
         participate, connect, consent, close_connection, connection_quiescent,
-        create_child, stop_child, close_provider_admission, stop_module, fail
+        create_child, stop_child, close_provider_admission, stop_module, fail, prepare_child
     };
     EKind kind{ EKind::participate };
     std::int32_t correlation{ -1 };
@@ -74,6 +77,7 @@ struct SExecutionIntent
     std::uint32_t connection_version{ 1u };
     services::SClientToken endpoint;
     SChildExecution child;
+    std::uint64_t aggregate{};
 };
 
 struct SConnectionQuery
@@ -164,7 +168,8 @@ enum class EExecutionEvent : std::uint32_t
 {
     start, stop, service_async, message, participation, connection_offered,
     connection_available, connection_closing, connection_retired, connection_result,
-    child_created, child_ready, child_ended, child_retired, child_stop_result, provider_admission_closed
+    child_created, child_ready, child_ended, child_retired, child_stop_result, provider_admission_closed, dependency_unavailable,
+    admission_closed, prepare_shutdown, preparation_member, membership_settled, child_prepare_result
 };
 
 struct SExecutionNotification
@@ -178,6 +183,13 @@ struct SExecutionNotification
     std::uint32_t connection_version{ 1u };
     std::int32_t correlation{ -1 };
     EExecutionStop stop_reason{ EExecutionStop::requested };
+    SModuleInstance provider;
+    std::uint64_t dependency{};
+    EModuleStatus module_status{};
+    SModuleInstance instance;
+    std::uint64_t preparation{}, aggregate{}, revision{};
+    EPreparationScope scope{};
+    thread_ids::id_type thread{};
 };
 
 struct SInvocation
@@ -198,6 +210,8 @@ struct SExecutionProgress
     std::uint32_t work_complete{ 0u }; //  Domain cleanup complete; not permission to retire resources.
     std::uint32_t native_events_active{ 0u }, stop_requested{ 0u };
     std::uint32_t error_domain{ 0u }, error_code{ 0u };
+    std::uint64_t preparation{};
+    EPreparationDisposition disposition{};
     std::uint64_t next_wake_ns{ UINT64_MAX }; //  Maximum delay from this callback's return.
 };
 
@@ -224,9 +238,12 @@ struct SExecutionV1
     //  child descriptor remains immutable through the module binding lifetime.
     const SChildExecution* initial_child{ nullptr };
 
+    std::uint32_t invocation_size{ sizeof(SInvocation) }, progress_size{ sizeof(SExecutionProgress) }, intent_size{ sizeof(SExecutionIntent) };
+
     [[nodiscard]] bool is_valid() const noexcept
     {
-        if ((size != sizeof(SExecutionV1)) || (version != 1u) || ((flags & ~k_execution_native_events) != 0u))
+        if ((size != sizeof(SExecutionV1)) || (version != 1u) || (invocation_size != sizeof(SInvocation)) ||
+            (progress_size != sizeof(SExecutionProgress)) || (intent_size != sizeof(SExecutionIntent)) || ((flags & ~k_execution_native_events) != 0u))
         {
             return false;
         }

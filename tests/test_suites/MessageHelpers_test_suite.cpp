@@ -192,11 +192,11 @@ static void test_request_fields(TTestContext& ctx)
     TEST_EXPECT(ctx, prepare_save_request(pending, 11, {}, "output:/saved.json", settings));
     TEST_EXPECT(ctx, (pending.owner().payload<AssetSaveRequest>()->settings.format == EAssetFileFormat::json));
     pending = {};
-    TEST_EXPECT(ctx, prepare_module_request(pending, 12, module_ids::rendering, modules::EModuleAction::load, test_environment::module_filename("package:/bin/MorphicRendering").c_str()));
-    TEST_EXPECT(ctx, (pending.owner().payload<modules::ModuleRequest>()->module == module_ids::rendering));
+    TEST_EXPECT(ctx, prepare_module_request(pending, 12, module_ids::rendering, modules::EModuleAction::ensure));
+    TEST_EXPECT(ctx, (pending.owner().payload<modules::EnsureModuleRequest>()->selector.role == mount_point_ids::rendering));
     pending = {};
     TEST_EXPECT(ctx, prepare_module_request(pending, k_uncorrelated_slot, module_ids::executive, modules::EModuleAction::unload));
-    TEST_EXPECT(ctx, ((pending.owner().payload<modules::ModuleRequest>()->file.length() == 0u) && (pending.query_async_slot() == -1)));
+    TEST_EXPECT(ctx, ((pending.owner().payload<modules::UnloadModuleRequest>()->module == module_ids::executive) && (pending.query_async_slot() == -1)));
     pending = {};
     TEST_EXPECT(ctx, prepare_filesystem_request(pending, 13, "source:"));
     TEST_EXPECT(ctx, (std::strcmp(pending.owner().payload<filesystem::FilesystemRefreshRequest>()->root.cstring(), "source:") == 0));

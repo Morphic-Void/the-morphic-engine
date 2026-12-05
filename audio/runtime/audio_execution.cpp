@@ -60,7 +60,7 @@ bool CAudioExecution::reply(const connections::SToken token, const threading::CE
 
 void CAudioExecution::service() noexcept
 {
-    if (!m_enabled && !m_stopping)
+    if (!m_enabled && !m_work_closed && !m_stopping)
     {
         modules::SExecutionIntent intent;
         intent.kind = modules::SExecutionIntent::EKind::participate;
@@ -100,7 +100,7 @@ void CAudioExecution::receive(const threading::CErasedPodMsg& message, const con
     modules::ETestRunStatus rejection = modules::ETestRunStatus::invalid_request;
     if ((request.module == module_ids::audio) && (slot >= 0))
     {
-        if (m_stopping || m_failed) rejection = modules::ETestRunStatus::cancelled;
+        if (m_work_closed || m_stopping || m_failed) rejection = modules::ETestRunStatus::cancelled;
         else if (m_pending) rejection = modules::ETestRunStatus::busy;
         else
         {
@@ -133,6 +133,18 @@ modules::EExecutionStatus CAudioExecution::handle(const modules::SInvocation& in
             service();
             break;
         }
+        case modules::EExecutionEvent::admission_closed:
+        {
+            m_work_closed = true;
+            m_run.cancel();
+            service();
+            break;
+        }
+        case modules::EExecutionEvent::prepare_shutdown:
+        {
+            m_preparation = invocation.notification.preparation;
+            break;
+        }
         case modules::EExecutionEvent::stop:
         {
             m_stopping = true;
@@ -151,7 +163,7 @@ modules::EExecutionStatus CAudioExecution::handle(const modules::SInvocation& in
             modules::SExecutionIntent intent;
             intent.kind = modules::SExecutionIntent::EKind::consent;
             intent.connection = invocation.notification.connection;
-            intent.decision = (!invocation.notification.bulk.is_bulk() && (invocation.notification.peer == system_ids::executive)) ?
+            intent.decision = (!m_work_closed && !invocation.notification.bulk.is_bulk() && (invocation.notification.peer == system_ids::executive)) ?
                 connections::EStatus::success : connections::EStatus::rejected;
             if (!modules::accepted(m_communication.submit(intent))) m_failed = true;
             break;
@@ -183,6 +195,12 @@ modules::EExecutionStatus CAudioExecution::handle(const modules::SInvocation& in
         }
     }
     progress = {};
+    if (m_preparation)
+    {
+        progress.preparation = m_preparation;
+        const bool settled = !m_run.active() && !m_pending && !m_rejected;
+        progress.disposition = settled ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
+    }
     progress.ready = m_enabled ? 1u : 0u;
     progress.direct_input = (!m_rejected && !m_stopping && !m_failed) ? 1u : 0u;
     progress.work_complete = complete() ? 1u : 0u;

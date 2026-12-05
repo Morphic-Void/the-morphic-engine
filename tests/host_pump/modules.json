@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "modules": [
+    {"id": "executive.pump", "role": "executive", "file": "package:/bin/MorphicPumpExecutive.${module_extension}"},
+    {"id": "executive.pump-replacement", "role": "executive", "file": "package:/bin/MorphicPumpReplacement.${module_extension}"},
+    {"id": "rendering.pump-provider", "role": "rendering", "file": "package:/bin/MorphicPumpProvider.${module_extension}"},
+    {"id": "platform.native", "role": "platform", "file": "package:/bin/MorphicPlatform.${module_extension}"},
+    {"id": "platform.input-fixture", "role": "platform", "file": "package:/bin/MorphicInputPlatform.${module_extension}"}
+  ],
+  "defaults": {
+    "executive": "executive.pump",
+    "rendering": "rendering.pump-provider",
+    "platform": "platform.native"
+  }
+}

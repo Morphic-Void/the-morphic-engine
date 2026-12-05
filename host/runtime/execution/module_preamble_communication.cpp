@@ -153,7 +153,7 @@ modules::ESubmission CModulePreamble::submit_pod(const modules::SDestination& de
     }
     if (destination.kind == modules::SDestination::EKind::host)
     {
-        if (m_stopping && !threading::endpoint_settlement(message))
+        if ((m_stopping || m_closure.preparation) && !threading::endpoint_settlement(message))
         {
             return ESubmission::closed;
         }
@@ -226,7 +226,7 @@ modules::ESubmission CModulePreamble::submit_owner(const modules::SDestination& 
     {
         return ESubmission::invalid;
     }
-    if (m_stopping && !threading::endpoint_settlement(message))
+    if ((m_stopping || m_closure.preparation) && !threading::endpoint_settlement(message))
     {
         return ESubmission::closed;
     }

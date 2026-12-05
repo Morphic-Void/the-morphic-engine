@@ -183,7 +183,8 @@ void CHost::create_child(SClientRecord& requester, const modules::SChildExecutio
     //  Copy while the request's descriptor is pinned by its creation outcome.
     attempt.execution = *request.descriptor;
     attempt.outcome = EServiceStatus::closing;
-    if (module->state.stopping.load(std::memory_order_acquire) || requester.seal_pending || m_work_admission_closed)
+    if (module->aggregate || requester.closure.preparation || module->state.stopping.load(std::memory_order_acquire) ||
+        requester.seal_pending || m_work_admission_closed)
     {
         return;
     }
@@ -216,6 +217,7 @@ void CHost::create_child(SClientRecord& requester, const modules::SChildExecutio
         attempt.package->install_owner_wake(m_owner_wait.endpoint()) &&
         client.install_host_execution(m_maintenance.restrictions().reader()) &&
         attempt.package->install_batch_client(m_batch_pool.shared(), requester.module, module->binding);
+    if (prepared) m_module_service.progress_failures(client);
     if (!prepared || !attempt.package->startup())
     {
         client.phase = EClientPhase::stopped;
@@ -284,6 +286,59 @@ void CHost::receive_module_control(SClientRecord& client, const SLifecycleMessag
             create_child(client, message.child, message.correlation);
             return;
         }
+        case ELifecycle::prepare_child:
+        {
+            prepare_child(client, message);
+            return;
+        }
+        case ELifecycle::prepared:
+        {
+            if (!client.prepare_sent || (client.preparation.preparation != message.notification.preparation) ||
+                (client.instance.value != message.notification.instance.value)) break;
+            client.prepared = true;
+            // A prepared child may retire before another endpoint has output capacity.
+            for (SClientRecord* requester = first_client(); requester; requester = next_client(*requester))
+            {
+                if (requester->instance.value != client.instance.value)
+                {
+                    continue;
+                }
+                for (auto& outcome : requester->preparations)
+                {
+                    if (!outcome.terminal && (outcome.correlation >= 0) &&
+                        (outcome.target.value == client.identity.value) && (outcome.token == client.preparation.preparation))
+                    {
+                        outcome.terminal = true;
+                        outcome.status = EServiceStatus::success;
+                    }
+                }
+            }
+            m_turn_pending = true;
+            return;
+        }
+        case ELifecycle::membership_observed:
+        {
+            SModuleEndpoints* const module = module_endpoints(client.module);
+            if (!module || (module->coordinator.operator->() != &client) || !module->membership_sent ||
+                (module->aggregate != message.notification.aggregate) || (module->membership_revision != message.notification.revision)) break;
+            module->membership_observed = true;
+            m_turn_pending = true;
+            return;
+        }
+        case ELifecycle::prepare_result_observed:
+        {
+            for (auto& outcome : client.preparations)
+            {
+                if (outcome.sent && (outcome.correlation == message.correlation) &&
+                    (outcome.target.value == message.notification.first.value) && (outcome.token == message.notification.preparation))
+                {
+                    outcome = {};
+                    m_turn_pending = true;
+                    return;
+                }
+            }
+            break;
+        }
         case ELifecycle::stop_child:
         {
             SLifecycleMessage result;
@@ -299,8 +354,24 @@ void CHost::receive_module_control(SClientRecord& client, const SLifecycleMessag
                 }
                 if ((target->instance.value == client.instance.value) && target->thread)
                 {
-                    target->request_exit();
-                    result.notification.status = EServiceStatus::success;
+                    const SModuleEndpoints* const module = module_endpoints(client.module);
+                    if (module && module->aggregate && !module->state.stopping.load(std::memory_order_acquire))
+                    {
+                        result.notification.status = EServiceStatus::closing;
+                    }
+                    else
+                    {
+                        if (m_emergency_shutdown || (module && module->state.stopping.load(std::memory_order_acquire)))
+                        {
+                            target->request_exit();
+                        }
+                        else
+                        {
+                            prepare_execution(*target, 0u, modules::EExecutionStop::requested);
+                            target->stop_after_preparation = true;
+                        }
+                        result.notification.status = EServiceStatus::success;
+                    }
                 }
                 else result.notification.status = EServiceStatus::invalid_request;
                 break;
@@ -315,7 +386,18 @@ void CHost::receive_module_control(SClientRecord& client, const SLifecycleMessag
             {
                 break;
             }
-            stop_module(*module, modules::EExecutionStop::requested);
+            CModuleService::SRole* const role = m_module_service.role(
+                static_cast<std::uint32_t>(module_ids::ops::decode_id(client.module).raw_value()));
+            if (role && !m_module_service.protected_provider(role->instance) && ((role->phase == CModuleService::EPhase::ready) || (role->phase == CModuleService::EPhase::activating)))
+            {
+                role->self_shutdown = client.module == module_ids::executive;
+                m_module_service.phase(*role, CModuleService::EPhase::preparing);
+            }
+            return;
+        }
+        case ELifecycle::dependency_acknowledged:
+        {
+            m_module_service.acknowledge_failure(client, message.notification.dependency);
             return;
         }
         case ELifecycle::close_provider_admission:
@@ -394,6 +476,8 @@ void CHost::receive_module_control(SClientRecord& client, const SLifecycleMessag
 void CHost::progress_module_frontiers(SClientRecord& client) noexcept
 {
     if (!client.channel) return;
+    progress_preparation(client);
+    m_module_service.progress_failures(client);
     if (client.close_frontier_pending && (client.accounted_pods >= client.close_frontier.pods) &&
         (client.accounted_owners >= client.close_frontier.owners))
     {
@@ -409,9 +493,11 @@ void CHost::progress_module_frontiers(SClientRecord& client) noexcept
         result.frontier = client.close_frontier;
         if (client.terminal() || client.channel->host_control(result)) client.admission_notice_pending = false;
     }
-    if (client.seal_pending && !client.seal_acknowledged && (client.accounted_pods >= client.seal_boundary.pods) &&
+    const SModuleEndpoints* const module = module_endpoints(client.module);
+    const bool children_remain = module && (&*module->coordinator == &client) && !module->threads.is_empty();
+    if (!children_remain && client.seal_pending && !client.seal_acknowledged && (client.accounted_pods >= client.seal_boundary.pods) &&
         (client.accounted_owners >= client.seal_boundary.owners) && m_direct_connections.client_idle(client) &&
-        m_service_router.provider_borrows_retired(client) && !client.invocation_active)
+        m_service_router.provider_borrows_retired(client) && m_module_service.permits_seal(client) && !client.invocation_active)
     {
         //  This grants affine destruction, not just transport accounting. Borrow
         //  retirement includes the provider's notification leases and client
@@ -420,6 +506,206 @@ void CHost::progress_module_frontiers(SClientRecord& client) noexcept
         result.operation = ELifecycle::sealed;
         client.seal_acknowledged = client.terminal() || client.channel->host_control(result);
     }
+}
+
+void CHost::close_work(SClientRecord& client, const modules::EPreparationScope scope,
+    const modules::EExecutionStop reason) noexcept
+{
+    if (client.closure.preparation) return;
+    client.closure.preparation = allocate_identity();
+    client.closure.scope = scope;
+    client.closure.stop_reason = reason;
+    client.closure.first = client.identity;
+    client.closure.instance = client.instance;
+    m_module_service.withdraw(client);
+}
+
+void CHost::prepare_execution(SClientRecord& client, const std::uint64_t aggregate,
+    const modules::EExecutionStop reason) noexcept
+{
+    if (client.preparation.preparation) return;
+    const auto scope = aggregate ? modules::EPreparationScope::module : modules::EPreparationScope::execution;
+    close_work(client, scope, reason);
+    client.preparation = client.closure;
+    client.preparation.scope = scope;
+    client.preparation.preparation = allocate_identity();
+    client.preparation.aggregate = aggregate;
+    client.preparation.stop_reason = reason;
+}
+
+void CHost::prepare_child(SClientRecord& requester, const SLifecycleMessage& message) noexcept
+{
+    using services::EServiceStatus;
+    SClientRecord::SPrepareOutcome* record = nullptr;
+    for (auto& outcome : requester.preparations)
+    {
+        if (outcome.correlation < 0)
+        {
+            record = &outcome;
+            break;
+        }
+    }
+    if (!record)
+    {
+        requester.endpoint->fail(threading::EEndpointFailure::accounting_failure);
+        return;
+    }
+    record->correlation = message.correlation;
+    record->target = message.notification.first;
+    record->aggregate = message.notification.aggregate;
+    record->status = EServiceStatus::stale;
+    record->terminal = true;
+    SModuleEndpoints* const module = module_endpoints(requester.module);
+    if (!module) return;
+    if (record->aggregate && ((module->aggregate != record->aggregate) || (&*module->coordinator != &requester)))
+    {
+        record->status = EServiceStatus::invalid_request;
+        return;
+    }
+    for (std::int32_t i = module->threads.first_live(); i >= 0; i = module->threads.next_live(i))
+    {
+        SRequestedThread& child = *module->threads.get_object(i);
+        if (!child.client || (child.identity.value != record->target.value))
+        {
+            continue;
+        }
+        if (child.client->terminal()) return;
+        prepare_execution(*child.client, record->aggregate, requester.preparation.stop_reason);
+        record->token = child.client->preparation.preparation;
+        record->terminal = child.client->prepared;
+        record->status = EServiceStatus::success;
+        return;
+    }
+}
+
+void CHost::progress_preparation(SClientRecord& client) noexcept
+{
+    if (client.terminal() || !client.channel)
+    {
+        return;
+    }
+    if (client.prepared && client.stop_after_preparation)
+    {
+        const SModuleEndpoints* const module = module_endpoints(client.module);
+        if (module && (!module->aggregate || module->state.stopping.load(std::memory_order_acquire)))
+        {
+            client.stop_after_preparation = false;
+            client.request_exit();
+        }
+    }
+    SLifecycleMessage message;
+    if (client.closure.preparation && !client.closure_sent)
+    {
+        message.operation = ELifecycle::admission_closed;
+        message.notification = client.closure;
+        if (!client.channel->host_control(message)) return;
+        client.closure_sent = true;
+    }
+    if (client.preparation.preparation && !client.prepare_sent)
+    {
+        message.operation = ELifecycle::prepare_shutdown;
+        message.notification = client.preparation;
+        if (!client.channel->host_control(message)) return;
+        client.prepare_sent = true;
+    }
+    for (auto& record : client.preparations)
+    {
+        if ((record.correlation < 0) || record.sent)
+        {
+            continue;
+        }
+        if (!record.terminal)
+        {
+            record.status = services::EServiceStatus::native_failure;
+            record.terminal = true;
+            for (SClientRecord* target = first_client(); target; target = next_client(*target))
+            {
+                if ((target->identity.value == record.target.value) && !target->terminal() &&
+                    (target->preparation.preparation == record.token))
+                {
+                    record.terminal = target->prepared;
+                    record.status = services::EServiceStatus::success;
+                    break;
+                }
+            }
+        }
+        if (!record.terminal) continue;
+        message.operation = ELifecycle::child_prepare_result;
+        message.correlation = record.correlation;
+        message.notification.instance = client.instance;
+        message.notification.first = record.target;
+        message.notification.aggregate = record.aggregate;
+        message.notification.preparation = record.token;
+        message.notification.status = record.status;
+        record.sent = client.channel->host_control(message);
+    }
+}
+
+bool CHost::prepare_module(SModuleEndpoints& module, const modules::EExecutionStop reason) noexcept
+{
+    if (m_emergency_shutdown || module.coordinator->terminal())
+    {
+        return true;
+    }
+    SClientRecord& coordinator = *module.coordinator;
+    if (!module.aggregate) module.aggregate = allocate_identity();
+    prepare_execution(coordinator, module.aggregate, reason);
+    progress_preparation(coordinator);
+    bool membership_complete = true;
+    bool prepared = coordinator.prepared;
+    for (std::int32_t i = module.threads.first_live(); i >= 0; i = module.threads.next_live(i))
+    {
+        SRequestedThread& child = *module.threads.get_object(i);
+        if (!child.outcome_ready || !child.creation_sent)
+        {
+            membership_complete = false;
+            continue;
+        }
+        if (!child.client || (child.outcome != services::EServiceStatus::success))
+        {
+            continue;
+        }
+        close_work(*child.client, modules::EPreparationScope::module, reason);
+        if (!child.member_sent && coordinator.prepare_sent)
+        {
+            SLifecycleMessage member;
+            member.operation = ELifecycle::preparation_member;
+            member.notification.instance = module.state.instance;
+            member.notification.aggregate = module.aggregate;
+            member.notification.revision = module.membership_revision + 1u;
+            member.notification.first = child.identity;
+            member.notification.thread = child.thread;
+            member.notification.preparation = child.client->preparation.preparation;
+            if (coordinator.channel->host_control(member))
+            {
+                child.member_sent = true;
+                ++module.membership_revision;
+            }
+        }
+        membership_complete = membership_complete && child.member_sent;
+        prepared = prepared && child.client->prepared;
+    }
+    if (membership_complete && coordinator.prepare_sent && !module.membership_sent)
+    {
+        SLifecycleMessage settled;
+        settled.operation = ELifecycle::membership_settled;
+        settled.notification.aggregate = module.aggregate;
+        settled.notification.revision = module.membership_revision;
+        settled.notification.instance = module.state.instance;
+        module.membership_sent = coordinator.channel->host_control(settled);
+    }
+    for (SClientRecord* endpoint = first_client(); endpoint; endpoint = next_client(*endpoint))
+    {
+        if ((endpoint->instance.value != module.state.instance.value) || endpoint->terminal())
+        {
+            continue;
+        }
+        for (const auto& outcome : endpoint->preparations)
+        {
+            if (outcome.correlation >= 0) return false;
+        }
+    }
+    return prepared && module.membership_observed;
 }
 
 void CHost::stop_module(SModuleEndpoints& module, const modules::EExecutionStop reason) noexcept
@@ -452,6 +738,7 @@ bool CHost::retire_endpoint(SClientRecord& client) noexcept
             if (attempt.requester == &client) return false;
         }
     }
+    m_module_service.depart(client);
     m_direct_connections.close_client(client);
     m_service_router.stop_provider(client, true);
     m_service_router.retire_client(client);
@@ -573,13 +860,13 @@ void CHost::progress_threads(SModuleEndpoints& module) noexcept
     }
 }
 
-void CHost::start_pending_module() noexcept
+void CHost::start_pending_module(CModuleService::SRole& role) noexcept
 {
-    modules::CBoundModule* const binding = m_module_service.pending_binding();
+    modules::CBoundModule* const binding = &role.binding;
     if (!binding) return;
     const module_ids::id_type identity = binding->advertised_module_identity().advertised_module_id;
     const std::uint64_t index = module_ids::ops::decode_id(identity).raw_value();
-    const modules::SExecutionV1& capability = m_module_service.pending_execution();
+    const modules::SExecutionV1& capability = role.work.execution;
     if (!m_modules[index])
     {
         if (capability.flags & modules::k_execution_native_events)
@@ -588,15 +875,15 @@ void CHost::start_pending_module() noexcept
             {
                 if (existing && existing->pump && existing->pump->owns_native_queue())
                 {
-                    m_module_service.complete_thread_start(false);
+                    m_module_service.failed_activation(role);
                     return;
                 }
             }
         }
-        const std::uint64_t instance = allocate_identity(), endpoint = allocate_identity();
+        const std::uint64_t instance = role.instance.value, endpoint = allocate_identity();
         if (!instance || !endpoint || !m_modules[index].emplace())
         {
-            m_module_service.complete_thread_start(false);
+            m_module_service.failed_activation(role);
             return;
         }
         SModuleEndpoints& module = *m_modules[index];
@@ -605,7 +892,7 @@ void CHost::start_pending_module() noexcept
         if (!module.threads.initialise() || !module.coordinator.emplace(identity, endpoint, nullptr, module.state.instance))
         {
             m_modules[index].reset();
-            m_module_service.complete_thread_start(false);
+            m_module_service.failed_activation(role);
             return;
         }
         SClientRecord& client = *module.coordinator;
@@ -616,11 +903,11 @@ void CHost::start_pending_module() noexcept
                 client.endpoint->work_pending, identity, binding))
         {
             m_modules[index].reset();
-            m_module_service.complete_thread_start(false);
+            m_module_service.failed_activation(role);
             return;
         }
         client.endpoint->batch_client = &*client.endpoint->batch_owner;
-        const modules::SServiceProviderV1& advertisement = m_module_service.pending_service_provider();
+        const modules::SServiceProviderV1& advertisement = role.work.service_provider;
         module.provider = { &client, advertisement.contracts, advertisement.contract_count, false };
         module.pump->activate();
     }
@@ -629,7 +916,7 @@ void CHost::start_pending_module() noexcept
     {
         module.provider.installed = true;
         module.ready = true;
-        m_module_service.complete_thread_start(true);
+        m_module_service.activated(role);
         MV_LOG_RICH(info, "Host: Module %s execution activated", system_id_registry::lookup_module_name(identity));
     }
     else if (module.pump->failed() || module.coordinator->stop_requested || module.pump->stopped())
@@ -642,38 +929,28 @@ void CHost::start_pending_module() noexcept
             begin_emergency_shutdown();
         }
         stop_module(module, modules::EExecutionStop::creation_failure);
-        if (stop_module_thread(module_ids::ops::get_mount_point_id(identity))) m_module_service.complete_thread_start(false);
+        m_module_service.failed_activation(role);
     }
 }
 
-bool CHost::stop_module_thread(const mount_point_ids::id_type mount) noexcept
+bool CHost::stop_module_thread(CModuleService::SRole& role) noexcept
 {
     for (TInstance<SModuleEndpoints>& owned : m_modules)
     {
-        if (!owned || (module_ids::ops::get_mount_point_id(owned->coordinator->module) != mount))
+        if (!owned || (owned->coordinator->module != role.slot))
         {
             continue;
         }
         SModuleEndpoints& module = *owned;
         SClientRecord& client = *module.coordinator;
-        if (!client.stop_requested && m_service_router.provider_in_use(client) &&
-            (m_module_service.pending_purpose() == CModuleService::EPurpose::client))
-        {
-            m_module_service.fail_retained(modules::EModuleStatus::busy);
-            return false;
-        }
-        stop_module(module, (m_module_service.pending_action() == modules::EModuleAction::replace) ?
+        stop_module(module, role.successor ?
             modules::EExecutionStop::replacement : modules::EExecutionStop::shutdown);
         if (module.threads.is_empty() && client.process_retention_eligible())
         {
             //  The failed destroy is never retried. Keep the endpoint, its
             //  dependencies, subscription and binding in the retained graph.
             m_retain_runtime = true;
-            if ((m_module_service.needs_dispatch() || m_module_service.needs_thread_start()) &&
-                (m_module_service.pending_mount_point() == mount))
-            {
-                m_module_service.fail_retained(modules::EModuleStatus::unload_failed);
-            }
+            m_module_service.retained(role);
             return false;
         }
         if (!module.threads.is_empty() || !module.pump->stopped() || !retire_endpoint(client))
@@ -685,7 +962,7 @@ bool CHost::stop_module_thread(const mount_point_ids::id_type mount) noexcept
             if (module.pump->retained())
             {
                 m_retain_runtime = true;
-                m_module_service.fail_retained(modules::EModuleStatus::unload_failed);
+                m_module_service.retained(role);
             }
             return false;
         }
@@ -697,7 +974,6 @@ bool CHost::stop_module_thread(const mount_point_ids::id_type mount) noexcept
         module.pump.reset();
         module.coordinator.reset();
         owned.reset();
-        m_module_service.thread_stopped(mount);
         return true;
     }
     return true;
@@ -789,8 +1065,10 @@ void CHost::drain_client(SClientRecord& client) noexcept
     }
     if (client.execution_quiescent()) (void)retire_endpoint(client);
     const threading::EEndpointFailure failure = client.endpoint->failure.load(std::memory_order_acquire);
-    if ((failure != threading::EEndpointFailure::none) && !m_emergency_shutdown)
+    if (failure != threading::EEndpointFailure::none)
     {
+        m_module_service.unavailable(client.instance, modules::EModuleStatus::delivery_failed);
+        if (m_emergency_shutdown) return;
         MV_LOG(error, "Host: endpoint failure module {}, instance {}, endpoint {}, stage {}",
             client.module.raw_value(), client.instance.value, client.identity.value, static_cast<std::uint32_t>(failure));
         begin_emergency_shutdown();
@@ -816,6 +1094,7 @@ void CHost::pump_clients() noexcept
         }
         if (module.pump->failed() && !m_emergency_shutdown)
         {
+            m_module_service.unavailable(module.state.instance, modules::EModuleStatus::delivery_failed);
             MV_LOG(error, "Host: module coordinator failed, module {}, instance {}, endpoint {}",
                 module.coordinator->module.raw_value(), module.state.instance.value, module.coordinator->identity.value);
             begin_emergency_shutdown();

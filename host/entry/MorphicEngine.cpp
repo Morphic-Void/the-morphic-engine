@@ -38,7 +38,7 @@ int main(const int argc, char** const argv)
         return 2;
     }
     const char* const log_tag = (*config.log_tag != '\0') ? config.log_tag : nullptr;
-    const int host_result = host::host(log_tag, config.executive, config.log_directory, config.worker_count, config.batch_runner_count);
+    const int host_result = host::host(log_tag, config.inventory_locator, config.log_directory, config.worker_count, config.batch_runner_count);
     platform::system::set_current_process_priority(platform::system::EProcessPriority::AboveNormal);
     return host_result;
 }

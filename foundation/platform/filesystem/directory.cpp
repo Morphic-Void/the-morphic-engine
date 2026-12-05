@@ -163,6 +163,67 @@ EDirectoryQuery query_directory(const char* const path, const FDirectoryVisitor 
 #endif
 }
 
+// Resolve lexically: reading bootstrap must not depend on the inventory existing.
+bool resolve_relative_locator(const char* const bootstrap, const char* const locator,
+    char (&destination)[k_absolute_locator_capacity]) noexcept
+{
+    if (!bootstrap || !*bootstrap || !locator || !*locator)
+    {
+        return false;
+    }
+    const char* slash = std::strrchr(bootstrap, '/');
+#if defined(_WIN32)
+    const char* const backslash = std::strrchr(bootstrap, '\\');
+    if (backslash && (!slash || (slash < backslash))) slash = backslash;
+    const auto separator = [](const char c) noexcept { return (c == '\\') || (c == '/'); };
+    const bool drive = locator[1] == ':';
+    const bool drive_letter = ((locator[0] >= 'A') && (locator[0] <= 'Z')) || ((locator[0] >= 'a') && (locator[0] <= 'z'));
+    const bool absolute = (drive && drive_letter && separator(locator[2])) || (separator(locator[0]) && separator(locator[1]));
+    if (!absolute && (drive || separator(locator[0])))
+    {
+        return false;
+    }
+#else
+    const bool absolute = locator[0] == '/';
+#endif
+    const std::size_t directory = (!absolute && slash) ? static_cast<std::size_t>((slash + 1) - bootstrap) : 0u;
+    char joined[sizeof(destination)]{};
+    if ((directory + std::strlen(locator)) >= sizeof(joined))
+    {
+        return false;
+    }
+    std::memcpy(joined, bootstrap, directory);
+    std::memcpy(joined + directory, locator, std::strlen(locator) + 1u);
+#if defined(_WIN32)
+    wchar_t input[sizeof(joined)], resolved[sizeof(joined)];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, joined, -1, input, static_cast<int>(sizeof(joined))))
+    {
+        return false;
+    }
+    const DWORD length = GetFullPathNameW(input, static_cast<DWORD>(sizeof(joined)), resolved, nullptr);
+    return length && (length < sizeof(joined)) &&
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, resolved, -1, destination,
+            static_cast<int>(sizeof(destination)), nullptr, nullptr);
+#else
+    if (joined[0] == '/')
+    {
+        std::memcpy(destination, joined, std::strlen(joined) + 1u);
+        return true;
+    }
+    char cwd[sizeof(joined)];
+    if (!getcwd(cwd, sizeof(cwd))) return false;
+    const std::size_t prefix = std::strlen(cwd);
+    if ((prefix + std::strlen(joined) + 1u) >= sizeof(destination))
+    {
+        return false;
+    }
+    std::memcpy(destination, cwd, prefix);
+    destination[prefix] = '/';
+    std::memcpy(destination + prefix + 1u, joined, std::strlen(joined) + 1u);
+    return true;
+#endif
+}
+
 bool executable_directory(CSimpleString& destination) noexcept
 {
     CSimpleString filename;

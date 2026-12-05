@@ -108,7 +108,9 @@ struct SFixture
 void delivery_and_authentication(TTestContext& ctx)
 {
     SFixture f{ ctx };
+    TEST_EXPECT(ctx, (f.router.provider_in_use(f.provider) && !f.router.provider_has_obligations(f.provider)));
     f.submit(ctx, 1u); f.submit(ctx, 2u); f.submit(ctx, 3u);
+    TEST_EXPECT(ctx, f.router.provider_has_obligations(f.provider));
     TEST_EXPECT(ctx, ((f.client.pending() == 3u) && (f.client.reserved_replies == 3u)));
     f.client.discard(3u);
     SDispatchedCommand commands[3];
@@ -381,6 +383,7 @@ void run_platform_report_tests(tests::TTestContext& ctx);
 void run_platform_input_tests(tests::TTestContext& ctx);
 void run_provider_facade_tests(tests::TTestContext& ctx);
 void run_standard_coordinator_tests(tests::TTestContext& ctx);
+void run_dependency_delivery_tests(tests::TTestContext& ctx);
 
 static void run_service_router_tests(TTestContext& ctx)
 {
@@ -397,6 +400,7 @@ static void run_service_router_tests(TTestContext& ctx)
 int run_host_services_focused()
 {
     TTestContext ctx;
+    run_dependency_delivery_tests(ctx);
     run_provider_facade_tests(ctx);
     run_standard_coordinator_tests(ctx);
     run_service_router_tests(ctx);

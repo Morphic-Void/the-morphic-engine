@@ -22,6 +22,8 @@ namespace audio::module_binding
 
 //  Module-local configuration.
 static constexpr module_ids::id_type k_advertised_module_id{ module_ids::audio };
+static constexpr char k_implementation_name[]{ "audio.main" };
+static_assert(modules::valid_implementation_name(k_implementation_name, sizeof(k_implementation_name) - 1u));
 static constexpr std::uint32_t k_advertised_version_minor{ 0u };
 
 static modules::EBindingResult MV_STD_ABI_CALL query_function(
@@ -46,6 +48,15 @@ static constexpr modules::SModuleBindingConfig k_binding_config = MV_MODULE_BIND
 static modules::CModuleBindingContext s_binding{ k_binding_config };
 
 }   //  namespace audio::module_binding
+
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity_v1(
+    const std::uint32_t version, const std::uint32_t capacity, modules::SImplementationIdentity* const output) noexcept
+{
+    using namespace audio::module_binding;
+    static constexpr modules::SImplementationIdentity identity =
+        modules::implementation_identity(k_advertised_module_id, k_implementation_name);
+    return modules::advertise_implementation(identity, version, capacity, output);
+}
 
 MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_v1(
     modules::SBootstrapFunctions* const functions) noexcept

@@ -27,6 +27,12 @@ namespace platform::acceptance
 inline constexpr services::SServiceContract k_contract{ 0x7ffeu, 1u };
 [[nodiscard]] bool initialise(const modules::SExecutionContext& context) noexcept;
 void destroy() noexcept;
+[[nodiscard]] bool report_preparation_case() noexcept;
+[[nodiscard]] bool report_withdrawal_case() noexcept;
+[[nodiscard]] bool observed_global_closure() noexcept;
+[[nodiscard]] bool hold_admitted_schema() noexcept;
+[[nodiscard]] bool report_publication_result() noexcept;
+[[nodiscard]] bool withdrawal_issued(const modules::CCommunication& communication) noexcept;
 [[nodiscard]] const native::SReportAdapter& report_adapter() noexcept;
 [[nodiscard]] const native::SWindowAdapter& window_adapter() noexcept;
 [[nodiscard]] const native::SControllerAdapter& controller_adapter() noexcept;

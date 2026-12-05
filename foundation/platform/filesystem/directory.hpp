@@ -27,6 +27,11 @@ enum class EDirectoryQuery : std::uint8_t { complete = 0, open_failed, read_fail
 using FDirectoryVisitor = bool (*)(void* const, const char* const, const EDirectoryEntry) noexcept;
 [[nodiscard]] EDirectoryQuery query_directory(const char* const path, const FDirectoryVisitor visitor, void* const context) noexcept;
 
+// Resolve a native locator against its configuration file before engine allocation starts.
+inline constexpr std::size_t k_absolute_locator_capacity = 4096u;
+[[nodiscard]] bool resolve_relative_locator(const char* const bootstrap, const char* const locator,
+    char (&destination)[k_absolute_locator_capacity]) noexcept;
+
 //  Directory of the running process image, not argv[0] or the working directory.
 //  Queries the full executable filename into 1 KiB of typed stack storage.
 //  Truncation fails without changing destination; there is no growth fallback.

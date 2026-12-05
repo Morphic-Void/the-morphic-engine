@@ -94,7 +94,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Platform)'=='Win32'">
     <ClCompile><PreprocessorDefinitions>WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <Link><AdditionalOptions>/EXPORT:morphic_module_bootstrap_v1=_morphic_module_bootstrap_v1@4 %(AdditionalOptions)</AdditionalOptions></Link>
+    <Link><AdditionalOptions>/EXPORT:morphic_module_identity_v1=_morphic_module_identity_v1@12 /EXPORT:morphic_module_bootstrap_v1=_morphic_module_bootstrap_v1@4 %(AdditionalOptions)</AdditionalOptions></Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Platform)'=='Win32' And '$(FixtureRole)'!='Provider'">
     <Link><AdditionalOptions>/EXPORT:morphic_module_execution_v1=_morphic_module_execution_v1@8 %(AdditionalOptions)</AdditionalOptions></Link>
@@ -117,6 +117,7 @@
     <ClInclude Include="..\tests\host_pump\facility_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\schema_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\report_execution.hpp" />
+    <ClInclude Include="..\tests\host_pump\report_preparation_markers.hpp" />
     <ClInclude Include="..\tests\host_pump\native_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\fixture_types.hpp" />
     <ClInclude Include="..\tests\support\host_test_paths.hpp" />

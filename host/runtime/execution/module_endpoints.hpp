@@ -28,6 +28,7 @@ struct SRequestedThread
     TInstance<threading::CThreadPackage> package;
     TInstance<SClientRecord> client;
     services::EServiceStatus outcome{ services::EServiceStatus::busy };
+    bool member_sent{};
     bool outcome_ready{ false }, creation_sent{ false };
     bool ended_sent{ false }, retired{ false }, joined{ false };
     bool ready_observed{ false }, ready_sent{ false };
@@ -42,6 +43,8 @@ struct SModuleEndpoints
     SServiceProvider provider;
     TUnorderedCollection<SRequestedThread> threads;
     services::SClientToken designated_service;
+    std::uint64_t aggregate{}, membership_revision{};
+    bool membership_sent{}, membership_observed{};
     bool ready{ false };
 };
 

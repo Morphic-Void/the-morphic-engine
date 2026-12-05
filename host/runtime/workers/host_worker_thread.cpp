@@ -315,24 +315,19 @@ static EAssetStatus condition_document(const DocumentConditionRequest& request, 
 
 static modules::EModuleStatus perform_module_work(SModuleWork& work) noexcept
 {
-    const modules::ModuleRequest& request = *work.request;
-    work.function = nullptr;
     work.execution = {};
     work.service_provider = {};
-    if (work.previous != nullptr)
+    if (work.unloading)
     {
-        if (!work.previous->unbind())
+        if (!work.binding->unbind())
         {
             return modules::EModuleStatus::unload_failed;
         }
         MV_LOG_RICH(info, "Module unloaded on Host worker, mount %s",
-            system_id_registry::lookup_mount_point_name(module_ids::ops::get_mount_point_id(request.module)));
-    }
-    if ((request.action == modules::EModuleAction::unload) || work.cleanup_only)
-    {
+            system_id_registry::lookup_mount_point_name(module_ids::ops::get_mount_point_id(work.selection->slot)));
         return modules::EModuleStatus::success;
     }
-    if (work.physical_file == nullptr)
+    if (!work.physical_file.cstring() || !*work.physical_file.cstring())
     {
         return modules::EModuleStatus::binding_failed;
     }
@@ -340,46 +335,43 @@ static modules::EModuleStatus perform_module_work(SModuleWork& work) noexcept
     constexpr modules::SAdvertisedIdentity host_identity{
         module_ids::executable, { modules::k_binding_abi_major, 0u },
         modules::k_binding_abi_major, modules::k_binding_abi_major };
-    const platform::path::NativePath path = platform::path::makeNativePath(work.physical_file);
+    const platform::path::NativePath path = platform::path::makeNativePath(work.physical_file.cstring());
     modules::EModuleStatus status = modules::EModuleStatus::binding_failed;
-    if (path.is_ready() && work.next->bind(path, request.module, host_identity) &&
-        (work.next->advertised_module_identity().version.major == modules::k_binding_abi_major))
+    if (path.is_ready() && work.binding->bind(path, work.selection->slot, work.selection->identity, host_identity) &&
+        (work.binding->advertised_module_identity().version.major == modules::k_binding_abi_major))
     {
         status = modules::EModuleStatus::installation_failed;
-        if (work.next->install(*work.registry, request.module, work.memory_context,
+        if (work.binding->install(*work.registry, work.selection->slot, work.memory_context,
             system_context::sequence_counter, work.debug_service))
         {
             status = modules::EModuleStatus::success;
             modules::SCoreFunctions unsupported;
             modules::FModuleFunction unknown = nullptr;
-            if ((work.next->populate_core_functions(modules::k_binding_abi_major + 1u, unsupported) !=
+            if ((work.binding->populate_core_functions(modules::k_binding_abi_major + 1u, unsupported) !=
                     modules::EBindingResult::unsupported_version) || !unsupported.is_empty() ||
-                work.next->query_function(system_type_ids::undefined, unknown) || (unknown != nullptr))
+                work.binding->query_function(system_type_ids::undefined, unknown) || (unknown != nullptr))
             {
                 status = modules::EModuleStatus::binding_failed;
             }
-            if ((request.required_function != system_type_ids::undefined) &&
-                !work.next->query_function(request.required_function, work.function))
-            {
-                status = modules::EModuleStatus::function_unavailable;
-            }
-            const modules::EBindingResult execution = work.next->query_execution(work.execution);
-            const modules::EBindingResult provider = work.next->query_service_provider(work.service_provider);
+            const modules::EBindingResult execution = work.binding->query_execution(work.execution);
+            const modules::EBindingResult provider = work.binding->query_service_provider(work.service_provider);
             if ((provider != modules::EBindingResult::success) && (provider != modules::EBindingResult::unsupported_function))
             {
-                status = modules::EModuleStatus::function_unavailable;
+                status = modules::EModuleStatus::binding_failed;
             }
             if (execution != modules::EBindingResult::success)
             {
-                status = modules::EModuleStatus::function_unavailable;
+                status = modules::EModuleStatus::binding_failed;
             }
         }
     }
     if (status != modules::EModuleStatus::success)
     {
+        MV_LOG_RICH(info, "Module binding or installation failed: implementation %s, physical file %s, status %u",
+            work.selection->identity.name, work.physical_file.cstring(), static_cast<unsigned>(status));
         //  Failed installation must also release its native handle on this worker.
         //  Failure to unload keeps the record bound; the Host must not overwrite it.
-        if (!work.next->unbind())
+        if (!work.binding->unbind())
         {
             return modules::EModuleStatus::unload_failed;
         }
@@ -664,6 +656,22 @@ void CHostWorkerThread::operate() noexcept
                     }
                     break;
                 }
+                case k_type_id_v<InventoryReadRequest>.raw_value():
+                {
+                    InventoryReadRequest request;
+                    const bool received = inbound_msg.copy_payload_to(request);
+                    const char* const error = (received && request.inventory && request.image && request.locator) ?
+                        request.inventory->read(request.locator, *request.image) : "invalid inventory job";
+                    if (error) MV_LOG_RICH(error, "Module inventory rejected: %s", error);
+                    const auto completion = threading::make_pod_message(inbound_msg.query_async_slot(),
+                        InventoryReadResult{ error == nullptr });
+                    if (!deliver(completion))
+                    {
+                        m_failed = true;
+                        return;
+                    }
+                    break;
+                }
                 case k_type_id_v<ModuleWorkRequest>.raw_value():
                 {
                     MV_DETAIL("Worker module lifecycle request");
@@ -671,7 +679,7 @@ void CHostWorkerThread::operate() noexcept
                     ModuleWorkRequest request;
                     (void)inbound_msg.copy_payload_to(request);
                     ModuleWorkResult result;
-                    if ((request.work != nullptr) && (request.work->request != nullptr))
+                    if ((request.work != nullptr) && (request.work->selection != nullptr))
                     {
                         result.status = perform_module_work(*request.work);
                     }

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "modules": [
+    {"id": "executive.main", "role": "executive", "file": "package:/bin/MorphicExecutive.${module_extension}"},
+    {"id": "rendering.main", "role": "rendering", "file": "package:/bin/MorphicRendering.${module_extension}"},
+    {"id": "audio.main", "role": "audio", "file": "package:/bin/MorphicAudio.${module_extension}"},
+    {"id": "platform.native", "role": "platform", "file": "package:/bin/MorphicPlatform.${module_extension}"}
+  ],
+  "defaults": {
+    "executive": "executive.main",
+    "rendering": "rendering.main",
+    "audio": "audio.main",
+    "platform": "platform.native"
+  }
+}

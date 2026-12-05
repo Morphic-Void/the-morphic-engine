@@ -59,7 +59,7 @@ void CServiceRouter::register_facility(const FacilityRegisterRequest& request, c
         result.status = EServiceStatus::unsupported;
         const bool installed = declaration && declaration->client &&
             (declaration->client->instance.value == client.instance.value) && (declaration->client->module == client.module);
-        if (installed && client.thread && !departing(client) && !client.provider_closed && m_accepting)
+        if (installed && client.thread && !client.closure.preparation && !departing(client) && !client.provider_closed && m_accepting)
         {
             const modules::SDeclaredService* const entry = declaration->find_contract(request.contract);
             if (entry && (entry->dispatch == modules::EServiceDispatch::registered_facility))
@@ -67,7 +67,7 @@ void CServiceRouter::register_facility(const FacilityRegisterRequest& request, c
                 result.status = EServiceStatus::success;
             }
         }
-        else if (departing(client) || client.provider_closed || !m_accepting)
+        else if (client.closure.preparation || departing(client) || client.provider_closed || !m_accepting)
         {
             result.status = EServiceStatus::closing;
         }
@@ -118,7 +118,7 @@ void CServiceRouter::register_facility(const FacilityRegisterRequest& request, c
     }
 }
 
-EServiceStatus CServiceRouter::mutation(const SFacility* const record, const SClientRecord& client, const std::uint64_t expected_revision) const noexcept
+EServiceStatus CServiceRouter::mutation(const SFacility* const record, const SClientRecord& client, const std::uint64_t expected_revision, const std::uint64_t operation) const noexcept
 {
     if (!record || record->closing)
     {
@@ -128,7 +128,11 @@ EServiceStatus CServiceRouter::mutation(const SFacility* const record, const SCl
     {
         return EServiceStatus::foreign;
     }
-    if (!m_accepting || !active(*record))
+    if (!operation && (!m_accepting || client.closure.preparation))
+    {
+        return EServiceStatus::closing;
+    }
+    if (!active(*record))
     {
         return EServiceStatus::unavailable;
     }
@@ -151,7 +155,7 @@ void CServiceRouter::update_status(const FacilityStatusRequest& request, const s
     }
     if ((slot >= 0) && request.request.value && request.layout.matches<FacilityStatusRequest>() && request.status.valid())
     {
-        result.status = mutation(record, client, request.expected_revision);
+        result.status = mutation(record, client, request.expected_revision, 0u);
         if (result.status == EServiceStatus::success)
         {
             record->current.descriptor.status = request.status;
@@ -270,7 +274,7 @@ void CServiceRouter::publish_facility(threading::CErasedOwnerMsg& message, SClie
         record = facility(request->registration);
         if ((slot >= 0) && request->request.value && request->layout.matches<FacilityPublishRequest>() && request->status.valid())
         {
-            result.status = mutation(record, client, request->expected_revision);
+            result.status = mutation(record, client, request->expected_revision, request->operation);
             if (result.status == EServiceStatus::success)
             {
                 result.status = publish(*record, *request, result.completion);
@@ -312,7 +316,8 @@ void CServiceRouter::read_facility(const FacilityReadRequest& request, const std
             {
                 result.status = EServiceStatus::unsupported;
             }
-            else if (!record || !active(*record) || !m_accepting || departing(client))
+            else if (!m_accepting || client.closure.preparation || (record && record->worker && record->worker->closure.preparation)) result.status = EServiceStatus::closing;
+            else if (!record || !active(*record) || departing(client))
             {
                 result.status = EServiceStatus::unavailable;
             }
@@ -472,7 +477,7 @@ void CServiceRouter::progress_facilities() noexcept
         {
             continue;
         }
-        if (!m_accepting || record.worker->provider_closed || departing(*record.worker))
+        if (record.worker->provider_closed || departing(*record.worker))
         {
             retire_facility(record);
         }

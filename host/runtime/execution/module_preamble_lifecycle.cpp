@@ -27,9 +27,9 @@ CModulePreamble::SRequest* CModulePreamble::find_request(const std::int32_t corr
 
 CModulePreamble::SRequest* CModulePreamble::vacant_request() noexcept
 {
-    for (SRequest& request : m_requests)
+    for (std::uint32_t i = 0u; i < k_requests; ++i)
     {
-        if (!request.live) return &request;
+        if (!m_requests[i].live) return &m_requests[i];
     }
     return nullptr;
 }
@@ -96,7 +96,10 @@ modules::ESubmission CModulePreamble::submit_intent(const modules::SExecutionInt
         }
         case EKind::participate:
         {
-            if (m_stopping) return ESubmission::closed;
+            if (m_stopping || m_closure.preparation)
+            {
+                return ESubmission::closed;
+            }
             if (m_participation_requested || (intent.correlation < 0))
             {
                 return ESubmission::invalid;
@@ -106,17 +109,36 @@ modules::ESubmission CModulePreamble::submit_intent(const modules::SExecutionInt
         }
         case EKind::connect:
         case EKind::create_child:
+        case EKind::prepare_child:
         case EKind::stop_child:
         {
             if ((intent.correlation < 0) || find_request(intent.correlation))
             {
                 return ESubmission::invalid;
             }
-            if (m_stopping && (intent.kind != EKind::stop_child))
+            if ((m_stopping || m_closure.preparation) && (intent.kind != EKind::stop_child) && (intent.kind != EKind::prepare_child))
             {
                 return ESubmission::closed;
             }
-            request = vacant_request();
+            if ((intent.kind == EKind::prepare_child) || (intent.kind == EKind::stop_child))
+            {
+                if (!intent.endpoint.value)
+                {
+                    return ESubmission::invalid;
+                }
+                const std::uint32_t first = k_requests + ((intent.kind == EKind::stop_child) ? thread_ids::k_count : 0u);
+                for (std::uint32_t i = first; i < (first + thread_ids::k_count); ++i)
+                {
+                    SRequest& dedicated = m_requests[i];
+                    if (dedicated.live && (dedicated.child.value == intent.endpoint.value))
+                    {
+                        request = nullptr;
+                        break;
+                    }
+                    if (!request && !dedicated.live) request = &dedicated;
+                }
+            }
+            if (!request) request = vacant_request();
             if (!request) return ESubmission::busy;
             if (intent.kind == EKind::connect)
             {
@@ -142,7 +164,8 @@ modules::ESubmission CModulePreamble::submit_intent(const modules::SExecutionInt
                 {
                     return ESubmission::invalid;
                 }
-                message.operation = ELifecycle::stop_child;
+                message.operation = (intent.kind == EKind::prepare_child) ? ELifecycle::prepare_child : ELifecycle::stop_child;
+                message.notification.aggregate = intent.aggregate;
                 message.notification.first = intent.endpoint;
             }
             break;
@@ -161,6 +184,8 @@ modules::ESubmission CModulePreamble::submit_intent(const modules::SExecutionInt
     {
         request->live = true;
         request->kind = intent.kind;
+        request->child = intent.endpoint;
+        request->notification.aggregate = intent.aggregate;
         request->correlation = intent.correlation;
     }
     if (intent.kind == EKind::participate) m_participation_requested = true;
@@ -219,6 +244,60 @@ void CModulePreamble::consume_control(const SLifecycleMessage& message) noexcept
     SConnection* const connection = find_connection(message.notification.connection);
     switch (message.operation)
     {
+        case ELifecycle::dependency_unavailable:
+        {
+            for (SDependencyNotice& notice : m_dependency_notices)
+            {
+                if (notice.notification.dependency)
+                {
+                    continue;
+                }
+                notice.notification = message.notification;
+                notice.frontier = message.frontier.host_output;
+                notice.dispatch = m_event_pending = true;
+                return;
+            }
+            fail(threading::EEndpointFailure::lifecycle_failure);
+            return;
+        }
+        case ELifecycle::admission_closed:
+        {
+            m_closure = message.notification;
+            m_closure_pending = m_event_pending = true;
+            if (m_resources.batch_client) m_resources.batch_client->close_admission();
+            return;
+        }
+        case ELifecycle::prepare_shutdown:
+        {
+            if (!message.notification.preparation || m_preparation.preparation ||
+                (message.notification.instance.value != m_context.instance.value) ||
+                (message.notification.first.value != m_context.endpoint.value))
+            {
+                fail(threading::EEndpointFailure::lifecycle_failure);
+                return;
+            }
+            m_preparation = message.notification;
+            m_prepare_pending = m_event_pending = true;
+            return;
+        }
+        case ELifecycle::preparation_member:
+        {
+            const auto index = thread_ids::ops::decode_id(message.notification.thread).raw_value();
+            if (index >= thread_ids::k_count)
+            {
+                fail(threading::EEndpointFailure::lifecycle_failure);
+                return;
+            }
+            m_members[index].notification = message.notification;
+            m_members[index].dispatch = m_event_pending = true;
+            return;
+        }
+        case ELifecycle::membership_settled:
+        {
+            m_membership_settled = message.notification;
+            m_members_settled_pending = m_event_pending = true;
+            return;
+        }
         case ELifecycle::stop:
         {
             request_stop(message.notification.stop_reason);
@@ -361,6 +440,7 @@ void CModulePreamble::consume_control(const SLifecycleMessage& message) noexcept
         case ELifecycle::child_ready:
         case ELifecycle::child_ended:
         case ELifecycle::child_retired:
+        case ELifecycle::child_prepare_result:
         case ELifecycle::child_stop_result:
         {
             SRequest* const request = find_request(message.correlation);
@@ -420,6 +500,20 @@ void CModulePreamble::consume_control(const SLifecycleMessage& message) noexcept
             }
             else
             {
+                using EKind = modules::SExecutionIntent::EKind;
+                const bool preparing = message.operation == ELifecycle::child_prepare_result;
+                const bool stopping = message.operation == ELifecycle::child_stop_result;
+                if (request->result || (preparing && (request->kind != EKind::prepare_child)) ||
+                    (stopping && (request->kind != EKind::stop_child)) ||
+                    (!preparing && !stopping && (request->kind != EKind::connect)) ||
+                    ((preparing || stopping) && (request->child.value != message.notification.first.value)) ||
+                    (preparing && ((request->notification.aggregate != message.notification.aggregate) ||
+                        (message.notification.instance.value != m_context.instance.value) ||
+                        ((message.notification.status == services::EServiceStatus::success) && !message.notification.preparation))))
+                {
+                    fail(threading::EEndpointFailure::lifecycle_failure);
+                    return;
+                }
                 request->notification = message.notification;
                 request->notification.correlation = message.correlation;
                 request->result = true;
@@ -438,6 +532,33 @@ void CModulePreamble::consume_control(const SLifecycleMessage& message) noexcept
 void CModulePreamble::progress_controls() noexcept
 {
     SLifecycleMessage message;
+    for (SDependencyNotice& notice : m_dependency_notices)
+    {
+        if (!notice.acknowledge) continue;
+        message.operation = ELifecycle::dependency_acknowledged;
+        message.notification.dependency = notice.notification.dependency;
+        if (m_channel.preamble_control(message)) notice = {};
+    }
+    for (SRequest& request : m_requests)
+    {
+        if (!request.ack_prepare) continue;
+        message.operation = ELifecycle::prepare_result_observed;
+        message.correlation = request.correlation;
+        message.notification = request.notification;
+        if (m_channel.preamble_control(message)) request = {};
+    }
+    if (m_prepared_pending)
+    {
+        message.operation = ELifecycle::prepared;
+        message.notification = m_preparation;
+        if (m_channel.preamble_control(message)) m_prepared_pending = false;
+    }
+    if (m_membership_ack)
+    {
+        message.operation = ELifecycle::membership_observed;
+        message.notification = m_membership_settled;
+        if (m_channel.preamble_control(message)) m_membership_ack = false;
+    }
     if (m_ready_pending)
     {
         message.operation = ELifecycle::ready;
@@ -545,6 +666,56 @@ bool CModulePreamble::dispatch_notification() noexcept
     m_event_pending = false;
     modules::SInvocation invocation;
     invocation.time_budget_ns = remaining_budget();
+    if (m_closure_pending)
+    {
+        m_closure_pending = false;
+        invocation.event = modules::EExecutionEvent::admission_closed;
+        invocation.notification = m_closure;
+        (void)invoke(invocation);
+        return m_event_pending = true;
+    }
+    if (m_prepare_pending)
+    {
+        m_prepare_pending = false;
+        invocation.event = modules::EExecutionEvent::prepare_shutdown;
+        invocation.notification = m_preparation;
+        if (!m_execution.handle) m_prepare_returned = m_prepared_pending = true;
+        (void)invoke(invocation);
+        return m_event_pending = true;
+    }
+    SMember* next_member = nullptr;
+    for (SMember& member : m_members)
+    {
+        if (member.dispatch && (!next_member || (member.notification.revision < next_member->notification.revision))) next_member = &member;
+    }
+    if (next_member)
+    {
+        next_member->dispatch = false;
+        next_member->standard_request = !m_execution.handle;
+        invocation.event = modules::EExecutionEvent::preparation_member;
+        invocation.notification = next_member->notification;
+        (void)invoke(invocation);
+        return m_event_pending = true;
+    }
+    if (m_members_settled_pending)
+    {
+        m_members_settled_pending = false;
+        invocation.event = modules::EExecutionEvent::membership_settled;
+        invocation.notification = m_membership_settled;
+        m_membership_ack = invoke(invocation);
+        return m_event_pending = true;
+    }
+    for (SDependencyNotice& notice : m_dependency_notices)
+    {
+        if (notice.dispatch && (m_host_dispatched >= notice.frontier))
+        {
+            notice.dispatch = false;
+            invocation.event = modules::EExecutionEvent::dependency_unavailable;
+            invocation.notification = notice.notification;
+            notice.acknowledge = invoke(invocation);
+            return m_event_pending = true;
+        }
+    }
     if (m_participation_pending)
     {
         m_participation_pending = false;
@@ -628,6 +799,10 @@ bool CModulePreamble::dispatch_notification() noexcept
                 invocation.event = modules::EExecutionEvent::connection_result;
                 release = true;
             }
+            else if (request.kind == modules::SExecutionIntent::EKind::prepare_child)
+            {
+                invocation.event = modules::EExecutionEvent::child_prepare_result;
+            }
             else if (request.kind == modules::SExecutionIntent::EKind::stop_child)
             {
                 invocation.event = modules::EExecutionEvent::child_stop_result;
@@ -668,7 +843,7 @@ bool CModulePreamble::dispatch_notification() noexcept
                 if (release)
                 {
                     m_standard_retired = true;
-                    if (!m_stopping) fail(threading::EEndpointFailure::execution_failed);
+                    if (!m_stopping && !m_closure.preparation) fail(threading::EEndpointFailure::execution_failed);
                 }
             }
             if ((invocation.event == modules::EExecutionEvent::child_ready) && !request.ended && !m_standard_ended && !m_stopping)
@@ -678,13 +853,17 @@ bool CModulePreamble::dispatch_notification() noexcept
             if (invocation.event == modules::EExecutionEvent::child_ended)
             {
                 m_standard_ended = true;
-                m_module_stop_pending = true;
-                request_stop(modules::EExecutionStop::requested);
+                m_module_stop_pending = !m_stopping;
             }
             if (invocation.event == modules::EExecutionEvent::child_retired) m_standard_retired = true;
         }
         if (release) request = {};
-        (void)invoke(invocation);
+        const bool delivered = invoke(invocation);
+        if (invocation.event == modules::EExecutionEvent::child_prepare_result)
+        {
+            if (delivered) request.ack_prepare = true;
+            else request = {};
+        }
         return m_event_pending = true;
     }
     return false;
@@ -692,7 +871,31 @@ bool CModulePreamble::dispatch_notification() noexcept
 
 void CModulePreamble::progress_coordinator() noexcept
 {
-    if (!m_standard_requested && !m_stopping && m_execution.initial_child)
+    for (SMember& member : m_members)
+    {
+        if (m_stopping && member.notification.first.value && !member.stop_sent &&
+            (member.notification.first.value != m_standard_child.value))
+        {
+            modules::SExecutionIntent stop;
+            stop.kind = modules::SExecutionIntent::EKind::stop_child;
+            stop.endpoint = member.notification.first;
+            stop.correlation = static_cast<std::int32_t>(2u + thread_ids::k_count +
+                thread_ids::ops::decode_id(member.notification.thread).raw_value());
+            const modules::ESubmission status = submit_intent(stop);
+            if (modules::accepted(status)) member.stop_sent = true;
+            else if (status != modules::ESubmission::busy) fail(threading::EEndpointFailure::lifecycle_failure);
+        }
+        if (!member.standard_request) continue;
+        modules::SExecutionIntent intent;
+        intent.kind = modules::SExecutionIntent::EKind::prepare_child;
+        intent.endpoint = member.notification.first;
+        intent.aggregate = member.notification.aggregate;
+        intent.correlation = 2 + static_cast<std::int32_t>(thread_ids::ops::decode_id(member.notification.thread).raw_value());
+        const modules::ESubmission status = submit_intent(intent);
+        if (modules::accepted(status)) member.standard_request = false;
+        else if (status != modules::ESubmission::busy) fail(threading::EEndpointFailure::lifecycle_failure);
+    }
+    if (!m_standard_requested && !m_stopping && !m_closure.preparation && m_execution.initial_child)
     {
         modules::SExecutionIntent intent;
         intent.kind = modules::SExecutionIntent::EKind::create_child;
@@ -705,7 +908,7 @@ void CModulePreamble::progress_coordinator() noexcept
             fail(threading::EEndpointFailure::execution_failed);
         }
     }
-    if (!m_stopping && (!m_execution.initial_child || m_standard_ready) && !m_ready)
+    if (!m_stopping && !m_closure.preparation && !m_standard_ended && (!m_execution.initial_child || m_standard_ready) && !m_ready)
     {
         m_ready = m_ready_pending = true;
     }
@@ -724,7 +927,7 @@ void CModulePreamble::progress_coordinator() noexcept
     }
     m_progress.work_complete = (m_stopping && (!m_standard_requested || m_standard_retired)) ? 1u : 0u;
     m_progress.work_pending = (m_channel.lifecycle.to_host.writable_count() &&
-        ((!m_stopping && m_execution.initial_child && !m_standard_requested) ||
+        ((!m_stopping && !m_closure.preparation && m_execution.initial_child && !m_standard_requested) ||
             (m_stopping && m_standard_child.value && !m_standard_ended && !m_standard_retired && !m_standard_stop_sent))) ? 1u : 0u;
 }
 

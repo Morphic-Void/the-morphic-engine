@@ -49,12 +49,13 @@ private:
 struct SCommonEndpointFixture : host::SClientRecord
 {
     SCommonEndpointFixture(const module_ids::id_type module, const std::uint64_t identity,
-        const std::uint32_t capacity = host::k_module_pod_capacity) noexcept
+        const std::uint32_t capacity = host::k_module_pod_capacity,
+        const std::uint32_t fallback_limit = host::k_module_fifo_limit) noexcept
         : SClientRecord{ module, identity, nullptr, { identity + UINT64_C(0x100000000) } }, inbox{ *this }
     {
         const bool waiting = m_wake.initialise().code == platform::threading::EWaitError::none;
         owner_wake = m_wake.endpoint();
-        const bool initialised = waiting && initialise_execution(m_binding, {}, nullptr, capacity);
+        const bool initialised = waiting && initialise_execution(m_binding, {}, nullptr, capacity, fallback_limit);
         MV_ASSERT(initialised);
         (void)initialised;
     }

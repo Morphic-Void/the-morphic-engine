@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
+#include "tests/host_pump/report_preparation_markers.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/platform/report_messages.hpp"
@@ -39,10 +41,11 @@ struct SReportObservation
 class CReportExecution
 {
 public:
-    enum class EMode : unsigned { snapshot, cancel, shutdown, departure, injected, live };
+    enum class EMode : unsigned { snapshot, cancel, shutdown, departure, injected, live, prepare_finish, prepare_cancel };
     CReportExecution(const modules::CCommunication& communication, const bool replacement,
-        const char* const output_prefix = "") noexcept
-        : m_communication{ communication }, m_replacement{ replacement }, m_output_prefix{ output_prefix } {}
+        const char* const output_prefix = "", const modules::SModuleInstance own_instance = {},
+        const modules::SHostExecutionContext* const execution = nullptr) noexcept
+        : m_communication{ communication }, m_own_instance{ own_instance }, m_execution{ execution }, m_replacement{ replacement }, m_output_prefix{ output_prefix } {}
     bool start(const EMode mode) noexcept
     {
         if (m_active) return false;
@@ -53,6 +56,20 @@ public:
         return true;
     }
     bool active() const noexcept { return m_active; }
+    bool preparation_case() const noexcept { return (m_mode == EMode::prepare_finish) || (m_mode == EMode::prepare_cancel); }
+    void preparation_started(const std::uint64_t token) noexcept
+    {
+        if (!preparation_case()) return;
+        if (!m_shutdown || !historical_snapshot()) { unsafe(); return; }
+        m_preparation_token = token;
+        MV_LOG(info, "H2 consumer preparing token {} snapshot provider {} revision {} grant {}", token, m_p0.value, m_revision, m_views[1].acquisition.query_value());
+    }
+    void preparation_progress(modules::SExecutionProgress& progress) const noexcept
+    {
+        if (!m_preparation_token) return;
+        progress.preparation = m_preparation_token;
+        progress.disposition = m_settled ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
+    }
     bool failed() const noexcept { return m_failed; }
     bool live_ready() const noexcept { return m_live_done && !m_failed; }
     bool live_update_pending() const noexcept { return (m_mode == EMode::live) && (m_phase == EPhase::refresh) && m_report_waiting; }
@@ -89,6 +106,30 @@ public:
         {
             if ((acknowledged.route.value != m_route.value) || (acknowledged.opcode != k_refresh) ||
                 (acknowledged.status != services::EServiceStatus::success) || acknowledged.payload_size) unsafe();
+            return;
+        }
+        if (preparation_case() && ((slot == 270) || (slot == 271)))
+        {
+            services::FacilityReadResult read;
+            if (!message.copy_payload_to(read)) { unsafe(); return; }
+            if (slot == 270)
+            {
+                if ((read.status != services::EServiceStatus::success) || (++m_fill_received > 1025u)) unsafe();
+            }
+            else
+            {
+                if (m_fresh_rejected || (read.status != services::EServiceStatus::closing)) unsafe();
+                m_fresh_rejected = true;
+            }
+            return;
+        }
+        if (preparation_case() && (slot == 272))
+        {
+            services::ServiceReply close;
+            if (!message.copy_payload_to(close) || (close.route.value != m_route.value) ||
+                (close.request.value != m_sequence) || (close.status != services::EServiceStatus::success)) { unsafe(); return; }
+            m_route = {};
+            next(EPhase::unload);
             return;
         }
         if ((m_mode == EMode::injected) && (slot >= 267) && (slot <= 269))
@@ -135,6 +176,10 @@ public:
                 unsafe();
                 return;
             }
+            if (preparation_case())
+            {
+                MV_LOG(info, "H2 consumer release grant {} from snapshot {}", result.acquisition.query_value(), m_release_index);
+            }
             m_views[m_release_index] = {};
             if (!m_stopping)
             {
@@ -173,6 +218,18 @@ public:
                 fail();
                 return;
             }
+            if (preparation_case())
+            {
+                if (m_phase == EPhase::load) m_p0 = result.instance;
+                if ((m_phase == EPhase::unload) && (result.instance.value || !historical_snapshot())) { unsafe(); return; }
+                if (m_phase == EPhase::reload)
+                {
+                    if ((result.action != modules::EModuleAction::acquire) || !result.dependency || !result.instance.value ||
+                        (result.instance.value == m_p0.value) || !historical_snapshot()) { unsafe(); return; }
+                    MV_LOG(info, "H2 historical P0 {} acquired before unload; P1 {} edge {}", m_p0.value, result.instance.value, result.dependency);
+                }
+            }
+            if (result.instance.value) m_provider_instance = result.instance;
             next(m_after_module);
             return;
         }
@@ -242,7 +299,18 @@ public:
             runnable = !m_failed;
             return;
         }
-        if (m_report_waiting) return;
+        if (m_report_waiting)
+        {
+            if (preparation_case() && (m_phase == EPhase::refresh) && !m_shutdown)
+            {
+                if (preparation::marked("schema-admitted"))
+                {
+                    if (!pressured_shutdown()) unsafe();
+                }
+                else if (next_wake > 1000000u) next_wake = 1000000u;
+            }
+            return;
+        }
         if (!m_timing && (m_phase != EPhase::waiting))
         {
             m_timing = true;
@@ -258,13 +326,22 @@ public:
             case EPhase::load:
             case EPhase::reload:
             {
-                module(modules::EModuleAction::load, (m_phase == EPhase::load) ? EPhase::initial : EPhase::current);
+                const bool dependency = preparation_case() && (m_phase == EPhase::reload);
+                module(dependency ? modules::EModuleAction::acquire : modules::EModuleAction::ensure,
+                    (m_phase == EPhase::load) ? EPhase::initial : EPhase::current);
                 break;
             }
             case EPhase::unload:
             case EPhase::final_unload:
             {
-                module(modules::EModuleAction::unload, (m_phase == EPhase::unload) ? EPhase::unavailable : EPhase::self_stop);
+                module(modules::EModuleAction::unload, (m_phase == EPhase::unload) ?
+                    (preparation_case() ? EPhase::reload : EPhase::unavailable) : EPhase::self_stop);
+                break;
+            }
+            case EPhase::close_source:
+            {
+                m_pod = threading::make_pod_message(272, services::CloseServiceRequest{ m_route, { ++m_sequence } });
+                m_operation = EOperation::close;
                 break;
             }
             case EPhase::before_load:
@@ -282,7 +359,8 @@ public:
                 }
                 else if ((m_phase == EPhase::refresh) || (m_phase == EPhase::failed_update))
                 {
-                    m_pod = threading::make_pod_message(264, platform::reports::refresh(m_route, { ++m_sequence }));
+                    m_refresh_request = ++m_sequence;
+                    m_pod = threading::make_pod_message(264, platform::reports::refresh(m_route, { m_refresh_request }));
                 }
                 else
                 {
@@ -329,6 +407,10 @@ public:
             }
             case EPhase::release_all:
             {
+                if (preparation_case() && !m_preparation_token)
+                {
+                    break;
+                }
                 for (unsigned index = 0u; index < 5u; ++index)
                 {
                     if (m_views[index].acquisition)
@@ -339,6 +421,14 @@ public:
                 }
                 if (m_operation == EOperation::none)
                 {
+                    if (preparation_case())
+                    {
+                        m_settled = m_preparation_token && m_terminal && (m_fill_received == 1025u) && m_fresh_rejected;
+                        if (!m_settled) break;
+                        MV_LOG(info, "H2 consumer settled original result, {} FIFO replies and all acquisition releases", m_fill_received);
+                        next(EPhase::waiting);
+                        break;
+                    }
                     m_live_done = m_mode == EMode::live;
                     next(m_live_done ? EPhase::waiting : EPhase::final_unload);
                     runnable = !m_live_done;
@@ -370,10 +460,16 @@ private:
     enum class EPhase : unsigned
     {
         before_load, load, initial, refresh, unload, unavailable, reload, current,
-        release_all, final_unload, departure_update, departure_admission, self_stop, waiting, foreign, failed_update, retained, overlap
+        close_source, release_all, final_unload, departure_update, departure_admission, self_stop, waiting, foreign, failed_update, retained, overlap
     };
-    enum class EOperation : unsigned { none, module, report, release, departure, self, foreign };
+    enum class EOperation : unsigned { none, module, report, release, departure, self, foreign, close };
     const modules::CCommunication& m_communication;
+    modules::SModuleInstance m_own_instance, m_provider_instance;
+    const modules::SHostExecutionContext* const m_execution;
+    modules::SModuleInstance m_p0;
+    std::uint64_t m_preparation_token{}, m_revision{}, m_refresh_request{};
+    unsigned m_fill_received{};
+    bool m_shutdown{}, m_terminal{}, m_fresh_rejected{}, m_settled{};
     const bool m_replacement;
     const char* const m_output_prefix;
     EMode m_mode{ EMode::snapshot };
@@ -474,7 +570,8 @@ private:
         }
         else if (message.copy_payload_to(reply))
         {
-            if ((reply.route.value != m_route.value) || (reply.opcode != k_refresh))
+            if ((reply.route.value != m_route.value) || (reply.opcode != k_refresh) ||
+                (preparation_case() && (reply.request.value != m_refresh_request)))
             {
                 return false;
             }
@@ -562,25 +659,22 @@ private:
     }
     void module(const modules::EModuleAction action, const EPhase after, const bool self = false) noexcept
     {
-        m_owner = threading::make_owner_message<modules::ModuleRequest>(10);
-        modules::ModuleRequest* const request = m_owner.owner().payload<modules::ModuleRequest>();
-        if (!request)
-        {
-            fail();
-            return;
-        }
-        request->module = self ? module_ids::executive : module_ids::platform;
-        request->action = action;
+        modules::SModuleTransition transition;
+        transition.action = action;
+        transition.module = self ? module_ids::executive : module_ids::platform;
+        transition.expected = self ? m_own_instance : m_provider_instance;
         if (action != modules::EModuleAction::unload)
         {
-            const std::string file = test_environment::module_filename(self ? "package:/bin/MorphicPumpReplacement" :
-                ((m_mode == EMode::snapshot) ? "package:/bin/MorphicPlatform" : "package:/bin/MorphicInputPlatform"));
-            if (!request->file.set(file.c_str()))
+            const char* const name = self ? "executive.pump-replacement" :
+                ((m_mode == EMode::snapshot) ? "platform.native" : "platform.input-fixture");
+            if (!transition.selector.select_name(name, std::strlen(name)))
             {
                 fail();
                 return;
             }
         }
+        m_owner = modules::make_module_request(10, transition);
+        if (!m_owner.has_owner()) { fail(); return; }
         m_after_module = after;
         m_operation = self ? EOperation::self : EOperation::module;
     }
@@ -622,6 +716,47 @@ private:
             next(EPhase::failed_update);
             runnable = true;
         }
+    }
+    bool historical_snapshot() const noexcept
+    {
+        const SReportObservation& old = m_views[1];
+        return old.acquisition && old.descriptor && old.bytes.size() && (old.bytes.data()[0] == m_signature) &&
+            (old.descriptor->provider.value == m_p0.value) && (old.descriptor->revision == m_revision);
+    }
+    bool pressured_shutdown() noexcept
+    {
+        platform::threading::CWaitDeadline deadline;
+        if (deadline.set_after_milliseconds(8000u).code != platform::threading::EWaitError::none)
+        {
+            return false;
+        }
+        for (unsigned i = 0u; i < 1025u; ++i)
+        {
+            const auto filler = platform::reports::read(m_route, { ++m_sequence }, services::EFacilityRead::status_only);
+            if (!preparation::send(m_communication, deadline, 270, filler))
+            {
+                return false;
+            }
+        }
+        if (!preparation::consumed_through(m_communication, deadline) || !m_execution || !m_execution->stop.request() ||
+            !preparation::await_marker("global-closed", deadline)) return false;
+        m_shutdown = true;
+        const auto fresh = platform::reports::read(m_route, { ++m_sequence }, services::EFacilityRead::current_data);
+        if (!preparation::send(m_communication, deadline, 271, fresh) ||
+            !preparation::consumed_through(m_communication, deadline)) return false;
+        const services::CancelServiceRequest cancel{ m_route, { m_refresh_request } };
+        if ((m_mode == EMode::prepare_cancel) && (!preparation::send(m_communication, deadline, -1, cancel) ||
+            !preparation::consumed_through(m_communication, deadline))) return false;
+        if (!preparation::mark("resume-report") || !preparation::await_marker("publication-settled", deadline))
+        {
+            return false;
+        }
+        if ((m_mode == EMode::prepare_finish) && !preparation::send(m_communication, deadline, -1, cancel))
+        {
+            return false;
+        }
+        MV_LOG(info, "H2 closure and publication observed with 1025 ordinary results held; refresh {}", m_refresh_request);
+        return true;
     }
     bool save(const char* const name, const CByteConstView bytes) const
     {
@@ -670,6 +805,34 @@ private:
         {
             if (result.acquisition) release(0u, m_phase, true);
             else retry_poll();
+            return;
+        }
+        if (preparation_case())
+        {
+            if (m_phase == EPhase::initial)
+            {
+                if ((result.status != EStatus::success) || !result.descriptor || !result.bytes.size()) { unsafe(); return; }
+                m_signature = result.bytes.data()[0];
+                m_revision = result.descriptor->revision;
+                m_views[1] = result;
+                result = {};
+                next(EPhase::close_source);
+            }
+            else if (m_phase == EPhase::current)
+            {
+                if ((result.status != EStatus::success) || !result.acquisition) { unsafe(); return; }
+                release(0u, EPhase::refresh);
+            }
+            else if (m_phase == EPhase::refresh)
+            {
+                const bool success = m_mode == EMode::prepare_finish;
+                if (!m_shutdown || m_terminal || (success != static_cast<bool>(result.acquisition)) ||
+                    (result.status != (success ? EStatus::success : EStatus::interrupted))) { unsafe(); return; }
+                m_terminal = true;
+                MV_LOG(info, "H2 original terminal refresh {} grant {} success {}", m_refresh_request, result.acquisition.query_value(), success);
+                next(EPhase::release_all);
+            }
+            else unsafe();
             return;
         }
         if (m_mode == EMode::injected)

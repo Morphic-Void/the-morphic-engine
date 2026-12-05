@@ -18,7 +18,8 @@ import time
 REJECTED = ("bad-size", "bad-version", "bad-flags", "bad-callback",
             "bad-provider-size", "bad-provider-version", "bad-provider-flags", "bad-provider-count",
             "bad-provider-stride", "bad-provider-mode", "bad-provider-null", "bad-provider-contract", "bad-provider-duplicate", "bad-provider-query")
-CASES = ("facility", "normal", "sequence", "empty-provider", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
+PREPARATION_CASES = ("report-preparation-finish", "report-preparation-cancel")
+CASES = ("platform-report-preparation", "facility", "normal", "sequence", "empty-provider", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
          "platform-report-cancel", "platform-report-shutdown", "platform-report-departure") + REJECTED + (
          "mixed", "ordered-unload", "ordered-shutdown", "activation-failed", "activation-null", "unauthorised-native-stop", "unauthorised-native-events", "invalid-submission", "pump-failed",
          "deactivate-failed", "shutdown-pending", "replacement", "inbox-full", "emergency",
@@ -26,7 +27,59 @@ CASES = ("facility", "normal", "sequence", "empty-provider", "schema-process", "
          "borrow-normal", "borrow-cancel", "borrow-abandoned", "borrow-shutdown", "borrow-provider-failed",
          "notify-normal", "notify-cancel", "notify-abandoned", "notify-replacement", "notify-shutdown",
          "modal-normal", "modal-full", "modal-shutdown", "modal-activation")
-NATIVE_CASES = ("platform-native-move", "platform-native-size", "platform-native-menu", "platform-native-report")
+NATIVE_CASES = ("platform-native-move", "platform-native-size", "platform-native-menu", "platform-native-report", "platform-native-preparation")
+
+
+def verify_report_preparation(case, runtime, events, workers):
+    def one(pattern):
+        matches = list(re.finditer(r"^\[(\d+)\].*?" + pattern + r"$", events, re.MULTILINE))
+        if len(matches) != 1:
+            raise RuntimeError(f"{case}: expected one {pattern}; inspect {runtime}")
+        return matches[0]
+
+    def precedes(*matches):
+        sequence = [int(match[1]) for match in matches]
+        if any(before >= after for before, after in zip(sequence, sequence[1:])):
+            raise RuntimeError(f"{case}: invalid milestone order {sequence}; inspect {runtime}")
+
+    one(rf"Host: Background workers {workers}, dedicated conditioning workers {workers - 1}, reported hardware threads \d+")
+    worker = "bg_file_io" if workers == 1 else "bg_conditioning"
+    for marker in ("Host schema request conditioning", "Host schema output reclamation"):
+        placements = [line for line in events.splitlines() if marker in line]
+        if not placements or any(f"[executable:{worker}]" not in line for line in placements):
+            raise RuntimeError(f"{case}: expected {marker} on {worker}; inspect {runtime}")
+    prelude = one(r"H2 historical P0 (\d+) acquired before unload; P1 (\d+) edge ([1-9]\d*)")
+    p0, p1 = prelude[2], prelude[3]
+    if p0 == p1:
+        raise RuntimeError(f"{case}: repeated Platform instance; inspect {runtime}")
+    admitted = one(rf"H2 capture (\d+) instance {p1} schema accepted ([1-9]\d*) service request (\d+) operation ([1-9]\d*)")
+    capture, request = admitted[2], admitted[4]
+    finish = case == "report-preparation-finish"
+    revision = 2 if finish else 1
+    withdrawal = one(rf"Platform report withdrawal settled instance {p1} registration ([1-9]\d*)")
+    published = one(rf"H2 publication settled capture {capture} request ([1-9]\d*) revision {revision} withdrawal {str(not finish).lower()}")
+    pressured = one(rf"H2 closure and publication observed with 1025 ordinary results held; refresh {request}")
+    preparing = one(rf"H2 consumer preparing token ([1-9]\d*) snapshot provider {p0} revision 1 grant ([1-9]\d*)")
+    terminal = one(rf"H2 original terminal refresh {request} grant (\d+) success {str(finish).lower()}")
+    historical = one(rf"H2 consumer release grant {preparing[3]} from snapshot 1")
+    drained = one("H2 consumer settled original result, 1025 FIFO replies and all acquisition releases")
+    consumer_retired = one("Module unloaded on Host worker, mount executive")
+    provider_prepares = one(rf"H2 provider preparation instance {p1} token ([1-9]\d*)")
+    provider_stop = one(rf"H2 provider stop with all obligations settled instance {p1}")
+    source_release = one(rf"H2 provider release instance {p1} capture {capture} grant ([1-9]\d*) declaration false")
+    disposed = one(rf"Platform report disposal settled instance {p1} capture {capture} declaration false")
+    precedes(prelude, admitted, published, pressured, terminal, drained)
+    precedes(preparing, historical, drained, consumer_retired, provider_prepares, provider_stop)
+    precedes(admitted, source_release, disposed, provider_stop)
+    if finish:
+        delayed = one(rf"H2 delayed accepted publication {published[2]} before withdrawal ([1-9]\d*)")
+        late_release = one(rf"H2 consumer release grant {terminal[2]} from snapshot 0")
+        precedes(admitted, delayed, withdrawal, published, terminal, late_release, drained)
+    elif terminal[2] != "0":
+        raise RuntimeError(f"{case}: cancellation returned a grant; inspect {runtime}")
+    for role, count in (("executive", 1), ("platform", 2)):
+        if events.count(f"Module unloaded on Host worker, mount {role}") != count:
+            raise RuntimeError(f"{case}: expected {count} actual {role} retirements; inspect {runtime}")
 
 
 def main():
@@ -46,7 +99,9 @@ def main():
     repository = Path(__file__).resolve().parents[2]
     args.output_directory.mkdir(parents=True, exist_ok=True)
     manifest = repository / "development/root-manifest.json"
-    for case in args.cases:
+    selected = [scenario for case in args.cases for scenario in
+                (PREPARATION_CASES if case == "platform-report-preparation" else (case,))]
+    for case in selected:
         runtime = Path(tempfile.mkdtemp(prefix=f"{case}-{args.host_workers}-", dir=args.output_directory)).resolve()
         development = runtime / "development"
         development.mkdir()
@@ -54,7 +109,8 @@ def main():
         for root in json.loads(manifest.read_text(encoding="utf-8"))["roots"].values():
             (development / root["source"]).mkdir(parents=True, exist_ok=True)
         config = runtime / "bootstrap.cfg"
-        config.write_text("executive=package:/bin/MorphicPumpExecutive.${module_extension}\n"
+        shutil.copyfile(repository / "tests/host_pump/modules.json", runtime / "modules.json")
+        config.write_text("module-inventory=modules.json\n"
                           "log-tag=pump\n"
                           f"host-workers={args.host_workers}\n"
                           "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")
@@ -90,20 +146,22 @@ def main():
                 continue
             raise RuntimeError(f"{case}: unexpected diagnostic {line}; inspect {runtime}")
         if case not in REJECTED + ("activation-null", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
-                                   "platform-report-cancel", "platform-report-shutdown", "platform-report-departure") + NATIVE_CASES:
+                                   "platform-report-cancel", "platform-report-shutdown", "platform-report-departure") + NATIVE_CASES + PREPARATION_CASES:
             for marker in ("activation context and foreign-thread rejection passed", "begin stop", "stopped after continued progress"):
                 if marker not in events:
                     raise RuntimeError(f"{case}: missing {marker}; inspect {runtime}")
             terminal = "quiescent state retained" if case == "deactivate-failed" else "deactivated"
             if terminal not in events:
                 raise RuntimeError(f"{case}: missing {terminal}; inspect {runtime}")
+        if case in PREPARATION_CASES:
+            verify_report_preparation(case, runtime, events, args.host_workers)
         if case == "facility":
             for marker in ("Facility worker activated after both readiness gates",
                            "Facility consumer cancelled before master admission",
                            "Facility consumer drained the committed success after cancellation under full output",
                            "Facility consumer cancelled after master admission and observed later publication",
                            "Facility consumer verified independent bytes and descriptors after provider unload",
-                           "Module rendering endpoint retired", "Module unloaded on Host worker, mount render"):
+                           "Module rendering endpoint retired", "Module unloaded on Host worker, mount rendering"):
                 if events.count(marker) != 1:
                     raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")
         if case == "deactivate-failed":
@@ -113,7 +171,7 @@ def main():
                 if events.count(marker) != 1:
                     raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")
             for marker in ("Pump provider: deactivated", "Host: Module rendering endpoint retired",
-                           "Module unloaded on Host worker, mount render", "fatal shutdown could not prove quiescence"):
+                           "Module unloaded on Host worker, mount rendering", "fatal shutdown could not prove quiescence"):
                 if marker in events:
                     raise RuntimeError(f"{case}: unexpected {marker}; inspect {runtime}")
         if case in ("ordered-unload", "ordered-shutdown"):
@@ -125,7 +183,7 @@ def main():
                        "Ordered shutdown: child 1 retired with affine destruction",
                        "Pump provider: stopped after continued progress",
                        "Pump provider: deactivated",
-                       "Module unloaded on Host worker, mount render"]
+                       "Module unloaded on Host worker, mount rendering"]
             if case == "ordered-unload":
                 markers.append("Ordered shutdown: correlated provider unload succeeded")
             sequence = []
@@ -234,6 +292,9 @@ def main():
                     raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")
         if case == "platform-native-report" and "maximum window response ns" not in events:
             raise RuntimeError(f"Missing live refresh response sample; inspect {runtime}")
+        if case == "platform-native-preparation":
+            if events.count("observed modal unwind with live HWND, descriptor and notification") != 1:
+                raise RuntimeError(f"{case}: missing retained native lifetime observation; inspect {runtime}")
         if case in NATIVE_CASES:
             for marker in ("Platform native modal scope authenticated by Host",
                            "Platform native shutdown retired borrow and destroyed window",

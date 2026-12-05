@@ -23,7 +23,9 @@ enum class ELifecycle : std::uint32_t
     create_child, child_created, child_ready, child_ended, child_retired, stop_child, child_stop_result,
     ready, stop, close_provider_admission, provider_admission_closed, seal, sealed,
     participate, participated, connect, offer, decision, install, installed,
-    activate, activated, close, closing, quiescent, retired, connection_result, stop_module
+    activate, activated, close, closing, quiescent, retired, connection_result, stop_module,
+    dependency_unavailable, dependency_acknowledged, admission_closed, prepare_shutdown, prepared,
+    prepare_child, child_prepare_result, preparation_member, membership_settled, membership_observed, prepare_result_observed
 };
 
 struct SPublicationFrontier

@@ -1,3 +1,6 @@
 //  Domain SYSTEM erased-owner payload declarations.
 
-MV_ERASED_OWNER_PAYLOAD_WITH_STORAGE(modules::ModuleRequest, file)
+MV_ERASED_OWNER_PAYLOAD(modules::EnsureModuleRequest)
+MV_ERASED_OWNER_PAYLOAD(modules::AcquireModuleDependencyRequest)
+MV_ERASED_OWNER_PAYLOAD(modules::UnloadModuleRequest)
+MV_ERASED_OWNER_PAYLOAD(modules::ReplaceModuleRequest)

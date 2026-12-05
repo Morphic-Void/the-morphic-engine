@@ -9,6 +9,7 @@
 //
 //  Lifecycle acceptance-fixture request retention, cancellation and resource custody.
 
+#include "framework/module/module_requests.hpp"
 #include "tests/test_suites/ExecutionFixture_test_cases.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/execution_facade_fixture.hpp"
@@ -478,7 +479,7 @@ void lifecycle_executive_requests(tests::TTestContext& ctx)
         TEST_EXPECT(ctx, ((facade.accepted == 1u) && (facade.attempts == attempts)));
         if (!shutdown)
         {
-            TEST_EXPECT(ctx, ((facade.module == module_ids::rendering) && (facade.action == modules::EModuleAction::load) &&
+            TEST_EXPECT(ctx, ((facade.module == module_ids::rendering) && (facade.action == modules::EModuleAction::ensure) &&
                 (facade.correlation == 1)));
             modules::ModuleResult result;
             result.module = module_ids::rendering;
@@ -630,11 +631,12 @@ struct SLifecycleSaveFacade
                 ++self.saves;
             }
         }
-        else if (const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>())
+        else if (modules::is_module_request(message))
         {
-            self.valid &= (self.saves == 32u) && (message.query_async_slot() == 40) &&
-                (request->module == module_ids::rendering) &&
-                (request->action == (self.dispose ? modules::EModuleAction::load : modules::EModuleAction::unload));
+            modules::SModuleTransition request;
+            self.valid &= modules::read_module_request(message, request) && (self.saves == 32u) && (message.query_async_slot() == 40) &&
+                ((request.module == module_ids::rendering) || (request.selector.role == mount_point_ids::rendering)) &&
+                (request.action == (self.dispose ? modules::EModuleAction::ensure : modules::EModuleAction::unload));
             ++self.controls;
         }
         else self.valid = false;
@@ -725,7 +727,7 @@ void lifecycle_save_requests(tests::TTestContext& ctx)
         }
         TEST_EXPECT(ctx, !saves.receive(threading::make_pod_message(200, saved)));
         module.notice = modules::EModuleNotice::completed;
-        module.status = dispose ? modules::EModuleStatus::already_loaded : modules::EModuleStatus::success;
+        module.status = modules::EModuleStatus::success;
         module.available = dispose;
         TEST_EXPECT(ctx, saves.receive(threading::make_pod_message(40, module)));
         if (dispose)

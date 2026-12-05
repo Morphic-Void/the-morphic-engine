@@ -52,7 +52,7 @@ public:
     CHost& operator=(CHost&&) = delete;
     ~CHost() noexcept;
 
-    [[nodiscard]] int execute(const char* const log_tag, const char* const executive_file,
+    [[nodiscard]] int execute(const char* const log_tag, const char* const inventory_locator,
         const char* const log_directory, const std::uint32_t worker_count,
         const std::uint32_t batch_runner_count) noexcept;
     [[nodiscard]] bool retains_state() const noexcept { return m_retain_runtime; }
@@ -63,8 +63,6 @@ private:
     {
         starting = 0,
         running,
-        stopping_executive,
-        replacing_executive,
         shutting_down,
         complete
     };
@@ -73,13 +71,18 @@ private:
     static constexpr std::uint32_t k_expected_service_threads = 2u;
 
     void initialise_debug_service(const char* const log_tag, const char* const log_directory) noexcept;
-    [[nodiscard]] bool initialise_runtime(const char* const executive_file) noexcept;
+    [[nodiscard]] bool initialise_runtime(const char* const inventory_locator) noexcept;
     [[nodiscard]] bool start_threads() noexcept;
     [[nodiscard]] bool workers_failed() noexcept;
     [[nodiscard]] bool drain_worker(threading::CThreadPackage& package) noexcept;
     [[nodiscard]] std::uint64_t allocate_identity() noexcept;
     void create_child(SClientRecord& requester, const modules::SChildExecution& request, const std::int32_t correlation) noexcept;
     void progress_threads(SModuleEndpoints& module) noexcept;
+    void close_work(SClientRecord& client, const modules::EPreparationScope scope, const modules::EExecutionStop reason) noexcept;
+    void prepare_execution(SClientRecord& client, const std::uint64_t aggregate, const modules::EExecutionStop reason) noexcept;
+    void prepare_child(SClientRecord& requester, const SLifecycleMessage& message) noexcept;
+    void progress_preparation(SClientRecord& client) noexcept;
+    [[nodiscard]] bool prepare_module(SModuleEndpoints& module, const modules::EExecutionStop reason) noexcept;
     void stop_module(SModuleEndpoints& module, const modules::EExecutionStop reason) noexcept;
     [[nodiscard]] bool retire_endpoint(SClientRecord& client) noexcept;
     [[nodiscard]] SClientRecord* first_client() noexcept;
@@ -87,7 +90,7 @@ private:
     [[nodiscard]] SClientRecord* designated_client(const module_ids::id_type module) noexcept;
     [[nodiscard]] SClientRecord* endpoint_client(const system_ids::id_type address) noexcept;
     [[nodiscard]] SModuleEndpoints* module_endpoints(const module_ids::id_type module) noexcept;
-    void start_pending_module() noexcept;
+    void start_pending_module(CModuleService::SRole& role) noexcept;
     void pump_clients() noexcept;
     void drain_client(SClientRecord& client) noexcept;
     void drain_module_inputs() noexcept;
@@ -101,19 +104,18 @@ private:
     void progress_module_output(SClientRecord& client) noexcept;
     [[nodiscard]] SClientRecord* client_for(const threading::CThreadPackage& package) noexcept;
     [[nodiscard]] SClientRecord* module_client(const module_ids::id_type module) noexcept;
-    [[nodiscard]] bool stop_module_thread(const mount_point_ids::id_type mount) noexcept;
-    [[nodiscard]] bool defer_startup_module_request(const threading::CErasedOwnerMsg& message,
-        const SClientRecord& client) const noexcept;
+    [[nodiscard]] bool stop_module_thread(CModuleService::SRole& role) noexcept;
     void receive_request(threading::CErasedOwnerMsg& message, SClientRecord& executive) noexcept;
     void receive_message(const threading::CErasedPodMsg& message, SClientRecord& client) noexcept;
     [[nodiscard]] bool receive_endpoint_message(const threading::CErasedPodMsg& message, SClientRecord& client) noexcept;
     void request_refresh(threading::CErasedOwnerMsg& message, SClientRecord& executive) noexcept;
     void dispatch_refresh() noexcept;
+    void complete_inventory(const threading::CErasedPodMsg& message) noexcept;
     void complete_scan(threading::CErasedOwnerMsg& message) noexcept;
     void reply_refresh(SClientRecord& client, const std::int32_t slot, const filesystem::EFilesystemStatus status) noexcept;
     [[nodiscard]] bool refresh_output_ready(const SClientRecord& client) const noexcept;
     void retry_refresh_output() noexcept;
-    [[nodiscard]] bool filesystem_idle() const noexcept { return !m_initial_scan && (m_refresh_count == 0u); }
+    [[nodiscard]] bool filesystem_idle() const noexcept { return !m_inventory_in_flight && !m_initial_scan && (m_refresh_count == 0u); }
     void advance_lifecycle() noexcept;
     void executive_failure(const modules::EModuleStatus status) noexcept;
     void run() noexcept;
@@ -145,6 +147,9 @@ private:
     CAssetService m_asset_service;
     CBatchPool m_batch_pool;
     filesystem_image::CImage m_filesystem;
+    CModuleInventory m_inventory;
+    CSimpleString m_inventory_locator;
+    bool m_inventory_in_flight{};
     struct SRefresh
     {
         CErasedOwner owner;
@@ -166,9 +171,7 @@ private:
     bool m_batch_contract_failed{ false };
     platform::system::CPerfCountConversion m_perf_count_conversion;
 
-    //  Self-replacement owns its request until the outgoing Executive is joined.
     CModuleService m_module_service;
-    CErasedOwner m_executive_request;
     EPhase m_phase{ EPhase::starting };
     TInstance<SModuleEndpoints> m_modules[module_ids::k_count];
     CServiceRouter m_service_router;
@@ -198,7 +201,7 @@ private:
     std::uint32_t m_batch_runner_count{ 0u };
 };
 
-int host(const char* const log_tag, const char* const executive_file,
+int host(const char* const log_tag, const char* const inventory_locator,
     const char* const log_directory, const std::uint32_t worker_count,
     const std::uint32_t batch_runner_count) noexcept;
 

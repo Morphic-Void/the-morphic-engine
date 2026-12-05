@@ -81,6 +81,7 @@ private:
         modules::SExecutionNotification notification;
         services::SClientToken child;
         services::EServiceStatus ready_status{}, ended_status{}, retired_status{};
+        bool ack_prepare{};
         bool live{ false }, result{ false }, ready{ false }, ended{ false }, retired{ false };
     };
 
@@ -138,7 +139,23 @@ private:
     platform::threading::CPlatformThreadId m_native_owner;
     void* m_runtime{ nullptr };
     SConnection m_connections[k_connections];
-    SRequest m_requests[k_requests];
+    SRequest m_requests[k_requests + (thread_ids::k_count << 1u)];
+    struct SDependencyNotice
+    {
+        modules::SExecutionNotification notification;
+        std::uint64_t frontier{};
+        bool dispatch{}, acknowledge{};
+    };
+    SDependencyNotice m_dependency_notices[module_ids::k_count];
+    modules::SExecutionNotification m_closure, m_preparation, m_membership_settled;
+    struct SMember
+    {
+        modules::SExecutionNotification notification;
+        bool dispatch{}, standard_request{}, stop_sent{};
+    };
+    SMember m_members[thread_ids::k_count];
+    bool m_closure_pending{}, m_prepare_pending{}, m_prepared_pending{}, m_prepare_returned{};
+    bool m_members_settled_pending{}, m_membership_ack{};
     SPressureLane m_lanes[k_lanes];
     CPressureDiagnostic m_pressure, m_owner_pressure, m_control_pressure, m_self_pressure, m_starvation[k_lanes];
     std::uint64_t m_starvation_sources[k_lanes]{};

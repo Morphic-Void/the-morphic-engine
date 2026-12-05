@@ -244,6 +244,7 @@
     <ClCompile Include="..\host\config\module_extension.cpp" />
     <ClCompile Include="..\host\module\bound_module.cpp" />
     <ClCompile Include="..\host\filesystem\filesystem_image.cpp" />
+    <ClCompile Include="..\host\module\module_inventory.cpp" />
     <ClCompile Include="..\host\threading\CThreadPackage.cpp" />
     <ClCompile Include="..\host\runtime\host.cpp" />
     <ClCompile Include="..\host\runtime\workers\batch_pool.cpp" />
@@ -280,6 +281,7 @@
     <ClInclude Include="..\host\image\image_owner_payloads.def" />
     <ClInclude Include="..\host\image\image_messages.hpp" />
     <ClInclude Include="..\host\filesystem\filesystem_image.hpp" />
+    <ClInclude Include="..\host\module\module_inventory.hpp" />
     <ClInclude Include="..\host\assets\asset_storage.hpp" />
     <ClInclude Include="..\host\threading\CThreadPackage.hpp" />
     <ClInclude Include="..\host\runtime\host.hpp" />

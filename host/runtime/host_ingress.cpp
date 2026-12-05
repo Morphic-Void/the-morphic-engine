@@ -16,7 +16,7 @@ namespace host
 
 static std::uint32_t owner_reply_count(const threading::CErasedOwnerMsg& message) noexcept
 {
-    return (message.is_message_a<modules::ModuleRequest>() || message.is_message_a<SchemaProcessRequest>()) ? 2u : 1u;
+    return (modules::is_module_request(message) || message.is_message_a<SchemaProcessRequest>()) ? 2u : 1u;
 }
 
 bool CHost::module_pod_runnable(const SClientRecord& client) const noexcept
@@ -27,13 +27,13 @@ bool CHost::module_pod_runnable(const SClientRecord& client) const noexcept
     }
     const std::uint32_t replies = client_reply_count(client.pod_head);
     return !replies || client.terminal() || m_service_router.reserved_withdrawal(client.pod_head, client) ||
+            m_module_service.reserved_unsubscribe(client.pod_head, client) ||
         (client.output_turn.admission_allowed() && client.pending_replies->available(replies));
 }
 
 bool CHost::module_owner_runnable(const SClientRecord& client) const noexcept
 {
     if (!client.owner_head_live || client.owner_admission_failed || client.invocation_active ||
-        defer_startup_module_request(client.owner_head, client) ||
         (client.owner_head.is_message_a<SchemaProcessRequest>() && !m_asset_service.schema_ingress_available()))
     {
         return false;
@@ -114,7 +114,7 @@ void CHost::progress_module_output(SClientRecord& client) noexcept
             }
             case EOutputProducer::module:
             {
-                m_module_service.retry_output();
+                m_module_service.retry_output(client);
                 break;
             }
             case EOutputProducer::schema:
@@ -208,7 +208,8 @@ void CHost::drain_module_inputs() noexcept
             if (!drain_module_controls(controls)) break;
             if (!module_pod_runnable(client)) break;
             const std::uint32_t replies = client_reply_count(client.pod_head);
-            const bool reserved = client.terminal() || m_service_router.reserved_withdrawal(client.pod_head, client);
+            const bool reserved = client.terminal() || m_service_router.reserved_withdrawal(client.pod_head, client) ||
+            m_module_service.reserved_unsubscribe(client.pod_head, client);
             CRetainedReplies::CDispatch dispatch{ *client.pending_replies, (reserved ? 0u : replies),
                 client.output_turn.admission_allowed() };
             if (!dispatch || !client.reserve_replies(replies))

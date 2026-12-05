@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/communications/module_tests.hpp"
@@ -94,14 +95,23 @@ struct SLifecycleExecutiveFacade
     {
         SLifecycleExecutiveFacade& self = *static_cast<SLifecycleExecutiveFacade*>(cookie);
         ++self.attempts;
-        const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
-        self.valid &= (destination.kind == modules::SDestination::EKind::host) && request;
-        if (!request) return modules::ESubmission::invalid;
+        modules::SModuleTransition request;
+        const bool valid = modules::read_module_request(message, request);
+        self.valid &= (destination.kind == modules::SDestination::EKind::host) && valid;
+        if (!valid) return modules::ESubmission::invalid;
         if (modules::accepted(self.result))
         {
             ++self.accepted;
-            self.module = request->module;
-            self.action = request->action;
+            self.module = request.module;
+            if (request.action == modules::EModuleAction::ensure)
+            {
+                self.valid &= request.selector.kind == modules::EModuleSelection::exact;
+                if (std::strcmp(request.selector.name, "rendering.main") == 0) self.module = module_ids::rendering;
+                else if (std::strcmp(request.selector.name, "platform.native") == 0) self.module = module_ids::platform;
+                else if (std::strcmp(request.selector.name, "audio.main") == 0) self.module = module_ids::audio;
+                else self.valid = false;
+            }
+            self.action = request.action;
             self.correlation = message.query_async_slot();
             message = {};
         }

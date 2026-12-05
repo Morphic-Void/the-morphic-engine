@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "modules": [
+    {"id": "executive.main", "role": "executive", "file": "package:/bin/MorphicExecutive.${module_extension}"},
+    {"id": "rendering.main", "role": "rendering", "file": "package:/bin/MorphicRendering.${module_extension}"},
+    {"id": "audio.main", "role": "audio", "file": "package:/bin/MorphicAudio.${module_extension}"},
+    {"id": "platform.native", "role": "platform", "file": "package:/bin/MorphicPlatform.${module_extension}"},
+    {"id": "executive.lifecycle", "role": "executive", "file": "package:/bin/MorphicLifecycleExecutive.${module_extension}"},
+    {"id": "conditioning.service", "role": "conditioning", "file": "package:/bin/MorphicLifecycleService.${module_extension}"},
+    {"id": "conditioning.passive", "role": "conditioning", "file": "package:/bin/MorphicLifecyclePassive.${module_extension}"},
+    {"id": "rendering.failure", "role": "rendering", "file": "package:/bin/MorphicLifecycleRenderingFailure.${module_extension}"},
+    {"id": "rendering.disposal", "role": "rendering", "file": "package:/bin/MorphicLifecycleRenderingDisposal.${module_extension}"},
+    {"id": "rendering.missing-execution", "role": "rendering", "file": "package:/bin/MorphicLifecycleMissingExecution.${module_extension}"},
+    {"id": "executive.missing", "role": "executive", "file": "package:/bin/MorphicMissingExecutive.${module_extension}"},
+    {"id": "rendering.missing", "role": "rendering", "file": "package:/bin/MorphicMissingRendering.${module_extension}"}
+  ],
+  "defaults": {
+    "executive": "executive.lifecycle",
+    "rendering": "rendering.main",
+    "audio": "audio.main",
+    "conditioning": "conditioning.service"
+  }
+}

@@ -194,6 +194,16 @@ private:
 };
 #endif
 
+static constexpr char k_implementation_name[] =
+#if MV_PUMP_REPLACEMENT
+    "executive.pump-replacement"
+#elif MV_PUMP_EXECUTIVE
+    "executive.pump"
+#else
+    "rendering.pump-provider"
+#endif
+    ;
+static_assert(modules::valid_implementation_name(k_implementation_name, sizeof(k_implementation_name) - 1u));
 static constexpr std::uint32_t k_advertised_version_minor{0u};
 static EBindingResult MV_STD_ABI_CALL query_function(const system_type_id, const std::uint32_t, FModuleFunction* const function) noexcept
 {
@@ -205,6 +215,15 @@ static constexpr SModuleBindingConfig k_binding_config = MV_MODULE_BINDING_CONFI
 static CModuleBindingContext s_binding{k_binding_config};
 
 }   //  namespace pump_tests
+
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity_v1(
+    const std::uint32_t version, const std::uint32_t capacity, modules::SImplementationIdentity* const output) noexcept
+{
+    using namespace pump_tests;
+    static constexpr modules::SImplementationIdentity identity =
+        modules::implementation_identity(k_advertised_module_id, k_implementation_name);
+    return modules::advertise_implementation(identity, version, capacity, output);
+}
 
 MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_v1(modules::SBootstrapFunctions* const functions) noexcept
 {

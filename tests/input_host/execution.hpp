@@ -135,6 +135,7 @@ private:
     void capture_installation() noexcept;
 
     const modules::CCommunication communication;
+    modules::SModuleInstance module_instances[module_ids::k_count]{};
     const modules::SModuleInstance instance;
     const services::SClientToken endpoint;
     CSourceExecution source;

@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include "tests/host_pump/report_preparation_markers.hpp"
 #include "tests/input_host/platform_access.hpp"
 #include "platform/runtime/platform_runtime.hpp"
 #include "platform/runtime/input_acceptance.hpp"
@@ -73,6 +74,25 @@ static bool option(const char* const name, const char* const expected) noexcept
     return value && (std::strcmp(value, expected) == 0);
 #endif
 }
+bool report_withdrawal_case() noexcept { return option("MORPHIC_PUMP_CASE", "report-preparation-cancel"); }
+bool report_preparation_case() noexcept { return report_withdrawal_case() || option("MORPHIC_PUMP_CASE", "report-preparation-finish"); }
+bool observed_global_closure() noexcept
+{
+    return !report_preparation_case() || pump_tests::preparation::mark("global-closed");
+}
+bool hold_admitted_schema() noexcept
+{
+    platform::threading::CWaitDeadline deadline;
+    return (deadline.set_after_milliseconds(8000u).code == platform::threading::EWaitError::none) &&
+        pump_tests::preparation::mark("schema-admitted") && pump_tests::preparation::await_marker("resume-report", deadline);
+}
+bool report_publication_result() noexcept { return pump_tests::preparation::mark("publication-settled"); }
+bool withdrawal_issued(const modules::CCommunication& communication) noexcept
+{
+    platform::threading::CWaitDeadline deadline;
+    return (deadline.set_after_milliseconds(8000u).code == platform::threading::EWaitError::none) &&
+        pump_tests::preparation::consumed_through(communication, deadline);
+}
 static native::EReportStep report_step(native::SReportSession& session) noexcept
 {
     using namespace platform_report_v1;
@@ -100,7 +120,7 @@ static native::EReportStep report_step(native::SReportSession& session) noexcept
             return native::EReportStep::more;
         }
     }
-    if (!state.report_departure && (state.report_ordinal == 2u))
+    if (!state.report_departure && !report_preparation_case() && (state.report_ordinal == 2u))
     {
         session.failure = { reports::EStage::capture, reports::EReason::native_failure, reports::EErrorDomain::win32, 31u };
         return native::EReportStep::failed;
@@ -183,7 +203,7 @@ bool initialise(const modules::SExecutionContext& context) noexcept
     SState& state = *state_owner();
     state.report_hold = option("MORPHIC_PUMP_CASE", "platform-report-cancel") || option("MORPHIC_PUMP_CASE", "platform-report-shutdown");
     state.report_departure = option("MORPHIC_PUMP_CASE", "platform-report-departure");
-    state.report_case = state.report_hold || state.report_departure || option("MORPHIC_PUMP_CASE", "platform-report-injected");
+    state.report_case = report_preparation_case() || state.report_hold || state.report_departure || option("MORPHIC_PUMP_CASE", "platform-report-injected");
     state.native = option("MORPHIC_INPUT_SOURCE", "native");
     state.shared.tracing = !option("MORPHIC_INPUT_TRACE", "off");
     if (!state.conversion.init())

@@ -34,6 +34,7 @@ public:
     [[nodiscard]] bool bind(
         const platform::path::NativePath& path,
         const module_ids::id_type expected_advertised_module_id,
+        const SImplementationIdentity& expected,
         const SAdvertisedIdentity& peer_identity) noexcept;
     [[nodiscard]] bool install(
         const system_id_registry::SSystemRegistryView& system_registry,

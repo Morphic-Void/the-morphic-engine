@@ -18,6 +18,7 @@
 #include <cstdint>      //  std::uint32_t, std::uint64_t
 #include <type_traits>  //  std::is_standard_layout_v, std::is_trivially_copyable_v
 
+#include "framework/module/module_identity.hpp"
 #include "foundation/platform/platform_defines.hpp"
 #include "foundation/system/system_id_registry.hpp"
 #include "foundation/system/system_ids.hpp"
@@ -75,6 +76,37 @@ enum class EBindingResult : std::uint32_t
     unsupported_function,
     already_installed
 };
+
+inline constexpr char k_implementation_symbol_name[]{ "morphic_module_identity_v1" };
+using FModuleIdentity = EBindingResult(MV_STD_ABI_CALL*)(const std::uint32_t requested_version,
+    const std::uint32_t capacity, SImplementationIdentity* const output) noexcept;
+
+template<std::size_t N>
+[[nodiscard]] constexpr SImplementationIdentity implementation_identity(const module_ids::id_type slot,
+    const char (&name)[N]) noexcept
+{
+    static_assert((N > 1u) && (N <= k_implementation_name_capacity));
+    SImplementationIdentity identity;
+    identity.role = module_ids::ops::get_mount_point_id(slot);
+    identity.name_length = N - 1u;
+    for (std::size_t i = 0u; i < N; ++i) identity.name[i] = name[i];
+    return identity;
+}
+
+[[nodiscard]] inline EBindingResult advertise_implementation(const SImplementationIdentity& identity,
+    const std::uint32_t version, const std::uint32_t capacity, SImplementationIdentity* const output) noexcept
+{
+    if (version != 1u)
+    {
+        return EBindingResult::unsupported_version;
+    }
+    if (!output || (capacity < sizeof(identity)))
+    {
+        return EBindingResult::invalid_argument;
+    }
+    *output = identity;
+    return EBindingResult::success;
+}
 
 using FModuleFunction = void(MV_STD_ABI_CALL*)() noexcept;
 

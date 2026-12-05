@@ -54,14 +54,6 @@ void CHostMaintenance::poll_stop() noexcept
     {
         m_stop_requested = true;
     }
-    if (m_host.m_phase == CHost::EPhase::stopping_executive)
-    {
-        const auto* const transition = m_host.m_executive_request.payload<modules::ModuleRequest>();
-        if (!transition || (transition->action != modules::EModuleAction::replace))
-        {
-            m_stop_requested = true;
-        }
-    }
     for (std::uint32_t index = 0u; index < m_host.m_worker_count; ++index)
     {
         if (const auto* const worker = m_host.worker_package(index))
@@ -98,19 +90,11 @@ void CHost::apply_host_stop() noexcept
         return;
     }
     m_host_stop_applied = true;
-    m_direct_connections.close_all();
-    m_executive_request.destroy();
-    if (SModuleEndpoints* const executive = module_endpoints(module_ids::executive))
+    m_direct_connections.close_admission();
+    m_phase = EPhase::shutting_down;
+    for (SClientRecord* client = first_client(); client; client = next_client(*client))
     {
-        stop_module(*executive, modules::EExecutionStop::shutdown);
-        if (m_phase != EPhase::shutting_down)
-        {
-            m_phase = EPhase::stopping_executive;
-        }
-    }
-    else if (m_module_service.is_idle())
-    {
-        m_phase = EPhase::shutting_down;
+        close_work(*client, modules::EPreparationScope::global, modules::EExecutionStop::shutdown);
     }
 }
 
@@ -358,6 +342,10 @@ void CHostMaintenance::replay() noexcept
             if ((source.package == m_host.worker_package(0u)) && pod->message.is_payload_a<ModuleWorkResult>())
             {
                 m_host.m_module_service.complete(pod->message);
+            }
+            else if ((source.package == m_host.worker_package(0u)) && pod->message.is_payload_a<InventoryReadResult>())
+            {
+                m_host.complete_inventory(pod->message);
             }
             else
             {

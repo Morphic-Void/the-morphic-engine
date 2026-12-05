@@ -50,6 +50,8 @@ private:
     CResourceRequests m_requests;
     CTextureFlowTests m_tests;
     connections::SToken m_closing[16];
+    bool m_work_closed{};
+    std::uint64_t m_preparation{};
     bool m_codec{ false }, m_enabled{ false }, m_stopping{ false }, m_failed{ false }, m_continuation{ false };
 };
 
@@ -106,7 +108,7 @@ bool CRenderingExecution::complete() const noexcept
 void CRenderingExecution::service() noexcept
 {
     m_continuation = false;
-    if (!m_enabled && !m_stopping && !m_failed)
+    if (!m_enabled && !m_work_closed && !m_stopping && !m_failed)
     {
         modules::SExecutionIntent intent;
         intent.kind = modules::SExecutionIntent::EKind::participate;
@@ -172,6 +174,18 @@ modules::EExecutionStatus CRenderingExecution::dispatch(const modules::SInvocati
             service();
             break;
         }
+        case modules::EExecutionEvent::admission_closed:
+        {
+            m_work_closed = true;
+            m_tests.stop();
+            service();
+            break;
+        }
+        case modules::EExecutionEvent::prepare_shutdown:
+        {
+            m_preparation = invocation.notification.preparation;
+            break;
+        }
         case modules::EExecutionEvent::stop:
         {
             m_stopping = true;
@@ -189,7 +203,7 @@ modules::EExecutionStatus CRenderingExecution::dispatch(const modules::SInvocati
             modules::SExecutionIntent intent;
             intent.kind = modules::SExecutionIntent::EKind::consent;
             intent.connection = invocation.notification.connection;
-            intent.decision = (!invocation.notification.bulk.is_bulk() && (invocation.notification.peer == system_ids::executive)) ?
+            intent.decision = (!m_work_closed && !invocation.notification.bulk.is_bulk() && (invocation.notification.peer == system_ids::executive)) ?
                 connections::EStatus::success : connections::EStatus::rejected;
             if (!modules::accepted(m_communication.submit(intent))) m_failed = true;
             break;
@@ -240,6 +254,12 @@ modules::EExecutionStatus CRenderingExecution::dispatch(const modules::SInvocati
         }
     }
     progress = {};
+    if (m_preparation)
+    {
+        progress.preparation = m_preparation;
+        const bool settled = !m_requests.pending() && !m_requests.jobs_pending() && !m_tests.pending();
+        progress.disposition = settled ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
+    }
     progress.ready = (m_enabled && !m_failed) ? 1u : 0u;
     progress.direct_input = (m_tests.can_read() && !m_stopping && !m_failed) ? 1u : 0u;
     progress.work_pending = m_continuation ? 1u : 0u;

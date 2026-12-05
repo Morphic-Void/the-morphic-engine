@@ -8,13 +8,11 @@
 //
 //  Reads and validates a small bootstrap file without engine services.
 
-#include "host/config/module_extension.hpp"
 #include <cstdio>
 #include <cstring>
 #include <limits>
 
 #include "entry/bootstrap_config.hpp"
-#include "platform/module/binding.hpp"
 #include "runtime/workers/batch_pool.hpp"
 #include "runtime/workers/worker_policy.hpp"
 
@@ -80,7 +78,7 @@ namespace bootstrap_config_detail
 
 struct SSeen
 {
-    bool executive{ false };
+    bool inventory{ false };
     bool log_directory{ false };
     bool log_tag{ false };
     bool workers{ false };
@@ -100,16 +98,14 @@ struct SSeen
     }
     *equals = '\0';
     const char* const value = equals + 1;
-    if (std::strcmp(line, "executive") == 0)
+    if (std::strcmp(line, "module-inventory") == 0)
     {
-        char expanded[k_bootstrap_value_capacity]{};
-        if (seen.executive ||
-            !host::config::expand_module_extension(value, expanded, sizeof(expanded)) ||
-            !copy_value(config.executive, sizeof(config.executive), expanded))
+        if (seen.inventory || std::strstr(value, "${") ||
+            !copy_value(config.inventory_locator, k_bootstrap_value_capacity, value))
         {
-            return fail(error, number, "invalid or duplicate executive");
+            return fail(error, number, "invalid or duplicate module-inventory");
         }
-        seen.executive = true;
+        seen.inventory = true;
     }
     else if (std::strcmp(line, "log-directory") == 0)
     {
@@ -219,9 +215,13 @@ bool load_bootstrap_config(const char* const path, SBootstrapConfig& config, SBo
         }
         ++line_number;
     }
-    if (!seen.executive)
+    if (!seen.inventory)
     {
-        return bootstrap_config_detail::fail(error, 0u, "executive setting is required");
+        return bootstrap_config_detail::fail(error, 0u, "module-inventory setting is required");
+    }
+    if (!platform::filesystem::resolve_relative_locator(path, parsed.inventory_locator, parsed.inventory_locator))
+    {
+        return bootstrap_config_detail::fail(error, 0u, "invalid or oversized inventory locator");
     }
     config = parsed;
     return true;

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/services/service_protocol.hpp"
@@ -40,10 +41,10 @@ class CExecutiveExecution
 public:
     CExecutiveExecution(const modules::SExecutionContext& context, const char* const selected, const bool replacement,
         const char* const schema_handoff_path = "declaration-id.bin", const char* const report_output_prefix = "") noexcept
-        : m_communication{ *context.communication }, m_credits{ m_communication }, m_borrow{ m_communication },
+        : m_communication{ *context.communication }, m_own_instance{ context.instance }, m_credits{ m_communication }, m_borrow{ m_communication },
           m_notification{ m_communication }, m_modal{ m_communication, context.execution },
           m_schema{ m_communication, replacement, schema_handoff_path },
-          m_report{ m_communication, replacement, report_output_prefix }, m_native{ m_communication, context.execution }, m_replacement{ replacement }
+          m_report{ m_communication, replacement, report_output_prefix, context.instance, context.execution }, m_native{ m_communication, context.execution }, m_replacement{ replacement }
     {
         const std::size_t length = std::strlen(selected);
         if (length < sizeof(m_selected)) std::memcpy(m_selected, selected, (length + 1u));
@@ -65,8 +66,17 @@ public:
         {
             case modules::EExecutionEvent::start:
             case modules::EExecutionEvent::service_async:
+            case modules::EExecutionEvent::admission_closed:
+            case modules::EExecutionEvent::membership_settled:
+            case modules::EExecutionEvent::dependency_unavailable:
             case modules::EExecutionEvent::provider_admission_closed:
             {
+                break;
+            }
+            case modules::EExecutionEvent::prepare_shutdown:
+            {
+                m_native.prepare(invocation.notification.preparation);
+                m_report.preparation_started(invocation.notification.preparation);
                 break;
             }
             case modules::EExecutionEvent::message:
@@ -171,6 +181,8 @@ public:
         progress.work_pending = (!m_failed && !m_finished && m_runnable) || credit_runnable || borrow_runnable ||
             notification_runnable || modal_runnable || schema_runnable || report_runnable || native_runnable;
         progress.work_complete = complete();
+        m_report.preparation_progress(progress);
+        m_native.preparation_progress(progress);
         progress.next_wake_ns = ((m_failed || m_finished) && m_credits.quiescent() && m_borrow.domain_complete() &&
             m_notification.domain_complete() && m_modal.domain_complete() && m_schema.domain_complete() && m_report.domain_complete() &&
             m_native.domain_complete()) ? UINT64_MAX : remaining;
@@ -196,6 +208,7 @@ private:
     };
     enum class EOperation : unsigned { none, module, open, service, close, self };
     modules::CCommunication m_communication;
+    modules::SModuleInstance m_own_instance, m_provider_instance;
     CCreditExecution m_credits;
     CBorrowExecution m_borrow;
     CNotificationExecution m_notification;
@@ -269,12 +282,13 @@ private:
     bool report_scenario() const noexcept
     {
         return scenario("platform-report") || scenario("platform-report-cancel") || scenario("platform-report-shutdown") ||
-            scenario("platform-report-departure") || scenario("platform-report-injected");
+            scenario("platform-report-departure") || scenario("platform-report-injected") ||
+            scenario("report-preparation-finish") || scenario("report-preparation-cancel");
     }
     bool native_scenario() const noexcept
     {
         return scenario("platform-native-move") || scenario("platform-native-size") || scenario("platform-native-menu") ||
-            scenario("platform-native-report");
+            scenario("platform-native-report") || scenario("platform-native-preparation");
     }
     module_ids::id_type provider_module() const noexcept { return (scenario("platform-shell") || native_scenario()) ? module_ids::platform : module_ids::rendering; }
     void fail(const char* const reason, const platform::threading::WaitError error = {}) noexcept
@@ -327,20 +341,22 @@ private:
     bool begin_module(const modules::EModuleAction action, const modules::EModuleStatus expected,
         const bool self = false) noexcept
     {
-        m_owner = threading::make_owner_message<modules::ModuleRequest>(10);
-        modules::ModuleRequest* const request = m_owner.owner().payload<modules::ModuleRequest>();
-        if (!request) return false;
-        request->module = self ? module_ids::executive : provider_module();
-        request->action = action;
+        modules::SModuleTransition transition;
+        transition.action = (scenario("platform-native-preparation") && !self && (action == modules::EModuleAction::ensure)) ?
+            modules::EModuleAction::acquire : action;
+        transition.module = self ? module_ids::executive : provider_module();
+        transition.expected = self ? m_own_instance : m_provider_instance;
         if (action != modules::EModuleAction::unload)
         {
-            const std::string file = test_environment::module_filename(self ? "package:/bin/MorphicPumpReplacement" :
-                ((scenario("platform-shell") || native_scenario()) ? "package:/bin/MorphicPlatform" : "package:/bin/MorphicPumpProvider"));
-            if (!request->file.set(file.c_str()))
+            const char* const name = self ? "executive.pump-replacement" :
+                ((scenario("platform-shell") || native_scenario()) ? "platform.native" : "rendering.pump-provider");
+            if (!transition.selector.select_name(name, std::strlen(name)))
             {
                 return false;
             }
         }
+        m_owner = modules::make_module_request(10, transition);
+        if (!m_owner.has_owner()) return false;
         m_module_status = expected;
         m_operation = self ? EOperation::self : EOperation::module;
         m_slot = 10;
@@ -531,6 +547,7 @@ private:
             {
                 return false;
             }
+            if ((m_operation == EOperation::module) && result.instance.value) m_provider_instance = result.instance;
             if (!m_acknowledged)
             {
                 m_acknowledged = (result.notice == modules::EModuleNotice::acknowledged) &&
@@ -539,6 +556,9 @@ private:
             }
             if ((result.notice != modules::EModuleNotice::completed) || (result.status != m_module_status))
             {
+                MV_LOG(error, "Pump fixture: module result slot {} instance {} expected status {} got {} notice {}",
+                    m_slot, result.instance.value, static_cast<unsigned>(m_module_status), static_cast<unsigned>(result.status),
+                    static_cast<unsigned>(result.notice));
                 return false;
             }
         }
@@ -969,6 +989,7 @@ private:
                 CNativeExecution::EMode mode = CNativeExecution::EMode::move;
                 if (scenario("platform-native-size")) mode = CNativeExecution::EMode::size;
                 else if (scenario("platform-native-menu")) mode = CNativeExecution::EMode::menu;
+                else if (scenario("platform-native-preparation")) mode = CNativeExecution::EMode::preparation;
                 else if (scenario("platform-native-report")) mode = CNativeExecution::EMode::report;
                 if (!m_native.start(m_primary, mode)) return false;
                 next(EStage::native);
@@ -985,6 +1006,8 @@ private:
                 if (scenario("platform-report-cancel")) mode = CReportExecution::EMode::cancel;
                 else if (scenario("platform-report-shutdown")) mode = CReportExecution::EMode::shutdown;
                 else if (scenario("platform-report-departure")) mode = CReportExecution::EMode::departure;
+                else if (scenario("report-preparation-finish")) mode = CReportExecution::EMode::prepare_finish;
+                else if (scenario("report-preparation-cancel")) mode = CReportExecution::EMode::prepare_cancel;
                 else if (scenario("platform-report-injected")) mode = CReportExecution::EMode::injected;
                 if (!m_report.start(mode)) return false;
                 next(EStage::report);
@@ -1050,15 +1073,15 @@ private:
             }
             case EStage::load:
             {
-                const modules::EModuleStatus expected = rejected() ? modules::EModuleStatus::function_unavailable :
+                const modules::EModuleStatus expected = rejected() ? modules::EModuleStatus::binding_failed :
                     (activation_failure() ? modules::EModuleStatus::installation_failed :
-                        (m_replacement ? modules::EModuleStatus::already_loaded : modules::EModuleStatus::success));
-                prepared = begin_module(modules::EModuleAction::load, expected);
+                        modules::EModuleStatus::success);
+                prepared = begin_module(modules::EModuleAction::ensure, expected);
                 break;
             }
             case EStage::duplicate:
             {
-                prepared = begin_module(modules::EModuleAction::load, modules::EModuleStatus::already_loaded);
+                prepared = begin_module(modules::EModuleAction::ensure, modules::EModuleStatus::success);
                 break;
             }
             case EStage::open:
@@ -1131,7 +1154,7 @@ private:
             }
             case EStage::reload:
             {
-                prepared = begin_module(modules::EModuleAction::load, modules::EModuleStatus::success);
+                prepared = begin_module(modules::EModuleAction::ensure, modules::EModuleStatus::success);
                 break;
             }
             case EStage::fresh_open:

@@ -301,6 +301,7 @@ private:
     SRequest m_requests[1u + asset_acceptance::concurrent_save_count + 6u + 8u];
     std::uint64_t m_request_order{ 0u };
     CTimingAvailability m_timing;
+    bool m_work_closed{};
     bool m_started{ false }, m_enabled{ false }, m_connect_sent{ false }, m_stopping{ false };
     bool m_continuation{ false }, m_stop_sent{ false };
     connections::SToken m_test_connection;
@@ -367,17 +368,14 @@ bool CExecutiveExecution::load_test_module() noexcept
 {
     if (!start_budget(m_operation_watchdog)) return false;
     threading::CErasedOwnerMsg pending;
-    CSimpleString file;
-    const bool audio = m_test_module == module_ids::audio;
-    if (!platform::module::make_module_filename((audio ? "package:/bin/MorphicAudio" : "package:/bin/MorphicRendering"), file) ||
-        !request_preparation::prepare_module_request(pending, m_pending_slot,
-            m_test_module, modules::EModuleAction::load, file.cstring()) || !retain(std::move(pending)))
+    if (!request_preparation::prepare_module_request(pending, m_pending_slot,
+            m_test_module, modules::EModuleAction::ensure) || !retain(std::move(pending)))
     {
         fail(EFailure::submission, "module load submission");
         return false;
     }
     m_phase = EPhase::module_acknowledgement;
-    MV_LOG_RICH(info, "Executive: %s load requested", (audio ? "Audio" : "Rendering"));
+    MV_LOG_RICH(info, "Executive: %s load requested", ((m_test_module == module_ids::audio) ? "Audio" : "Rendering"));
     return true;
 }
 
@@ -406,14 +404,13 @@ bool CExecutiveExecution::accept_module_notice(const threading::CErasedPodMsg& m
         //  An Executive replacement may inherit an already running renderer.
         //  Accept only the chosen implementation, with a live service thread.
         if ((result.notice != modules::EModuleNotice::completed) || !result.available ||
-            ((result.status != modules::EModuleStatus::success) && (result.status != modules::EModuleStatus::already_loaded)))
+            (result.status != modules::EModuleStatus::success))
         {
             return false;
         }
         m_phase = EPhase::module_connect;
         ++m_pending_slot;
-        MV_LOG_RICH(info, "Executive: %s ready (%s)", ((m_test_module == module_ids::audio) ? "Audio" : "Rendering"),
-            ((result.status == modules::EModuleStatus::already_loaded) ? "already loaded" : "loaded"));
+        MV_LOG_RICH(info, "Executive: %s ready (loaded)", ((m_test_module == module_ids::audio) ? "Audio" : "Rendering"));
     }
     return true;
 }
@@ -1500,7 +1497,7 @@ void CExecutiveExecution::connection_event(const modules::SInvocation& invocatio
             modules::SExecutionIntent consent;
             consent.kind = modules::SExecutionIntent::EKind::consent;
             consent.connection = event.connection;
-            consent.decision = (!m_stopping && !event.bulk.is_bulk() &&
+            consent.decision = (!m_work_closed && !m_stopping && !event.bulk.is_bulk() &&
                 ((event.peer == modules::test_connections::address(module_ids::rendering)) ||
                     (event.peer == modules::test_connections::address(module_ids::audio)))) ?
                 connections::EStatus::success : connections::EStatus::rejected;
@@ -1512,7 +1509,10 @@ void CExecutiveExecution::connection_event(const modules::SInvocation& invocatio
         }
         case modules::EExecutionEvent::connection_result:
         {
-            if (m_stopping) break;
+            if (m_work_closed || m_stopping)
+            {
+                break;
+            }
             if ((m_phase != EPhase::module_connect) || !m_connect_sent || (event.correlation != m_pending_slot) ||
                 ((event.connection_status != connections::EStatus::success) && (event.connection_status != connections::EStatus::already_connected)) ||
                 !m_communication.query({ modules::SDestination::EKind::connection, {}, event.connection }).active)
@@ -1527,7 +1527,7 @@ void CExecutiveExecution::connection_event(const modules::SInvocation& invocatio
         }
         case modules::EExecutionEvent::connection_closing:
         {
-            if (!m_stopping && (event.connection.value == m_test_connection.value) && (m_phase != EPhase::module_retire))
+            if (!m_work_closed && !m_stopping && (event.connection.value == m_test_connection.value) && (m_phase != EPhase::module_retire))
             {
                 fail(EFailure::completion, "module test connection cancelled");
             }
@@ -1542,7 +1542,10 @@ void CExecutiveExecution::connection_event(const modules::SInvocation& invocatio
         }
         case modules::EExecutionEvent::connection_retired:
         {
-            if (m_stopping || m_failure_code || (event.connection.value != m_test_connection.value)) break;
+            if (m_work_closed || m_stopping || m_failure_code || (event.connection.value != m_test_connection.value))
+            {
+                break;
+            }
             if (m_phase != EPhase::module_retire)
             {
                 fail(EFailure::completion, "unexpected connection retirement");
@@ -1577,7 +1580,10 @@ void CExecutiveExecution::connection_event(const modules::SInvocation& invocatio
 void CExecutiveExecution::service() noexcept
 {
     m_continuation = false;
-    if (m_stopping || m_failure_code) return;
+    if (m_work_closed || m_stopping || m_failure_code)
+    {
+        return;
+    }
     if (!m_enabled)
     {
         modules::SExecutionIntent participate;
@@ -1740,6 +1746,13 @@ modules::EExecutionStatus CExecutiveExecution::dispatch(const modules::SInvocati
             service();
             break;
         }
+        case modules::EExecutionEvent::admission_closed:
+        {
+            m_work_closed = true;
+            m_continuation = false;
+            m_wait_remaining = UINT64_MAX;
+            break;
+        }
         case modules::EExecutionEvent::stop:
         {
             shutdown();
@@ -1747,7 +1760,12 @@ modules::EExecutionStatus CExecutiveExecution::dispatch(const modules::SInvocati
         }
         case modules::EExecutionEvent::message:
         {
-            if (m_stopping || m_failure_code) break;
+            // The outgoing Executive relinquishes outstanding acceptance work at
+            // closure. Host retains admitted grants until actual endpoint departure.
+            if (m_work_closed || m_stopping || m_failure_code)
+            {
+                break;
+            }
             if (!invocation.message) fail(EFailure::completion, "missing message");
             else if (check_budgets()) receive(invocation.source, *invocation.message);
             //  Retry is tolerated here. A new phase may have staged an unanchored

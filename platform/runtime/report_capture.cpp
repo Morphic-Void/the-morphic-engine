@@ -9,6 +9,7 @@
 //  Services the installation's report facility from declaration bootstrap through retirement.
 
 #include "runtime/report_capture.hpp"
+#include "runtime/input_acceptance.hpp"
 #include "framework/module/TExecutionInstance.hpp"
 #include "framework/platform/report_validation.hpp"
 #include "data_model/document_parser.hpp"
@@ -358,6 +359,21 @@ void CReportCapture::publish() noexcept
         request->operation = m_operation;
         request->status = encode_status({ m_capture, {}, ELastUpdate::succeeded, false });
     }
+#if defined(MV_INPUT_ACCEPTANCE)
+    if (m_operation && acceptance::report_withdrawal_case() && !m_withdrawing && !m_withdrawn)
+    {
+        services::FacilityWithdrawRequest withdrawal;
+        withdrawal.request = { UINT64_MAX };
+        withdrawal.registration = m_registration;
+        if (!post(withdrawal_slot, withdrawal)) return;
+        m_withdrawing = true;
+        if (!acceptance::withdrawal_issued(m_communication))
+        {
+            m_fatal = true;
+            return;
+        }
+    }
+#endif
     if (submit(m_communication.submit({}, std::move(m_envelope))))
     {
         m_phase = EPhase::await_publication;
@@ -607,6 +623,17 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
                     return false;
                 }
                 m_schema_accepted = true;
+#if defined(MV_INPUT_ACCEPTANCE)
+                if (m_operation && acceptance::report_preparation_case())
+                {
+                    MV_LOG(info, "H2 capture {} instance {} schema accepted {} service request {} operation {}", m_capture,
+                        m_instance.value, m_request, m_command.request.value, m_operation);
+                    if (!acceptance::hold_admitted_schema())
+                    {
+                        return false;
+                    }
+                }
+#endif
                 return true;
             }
             SchemaProcessResult result;
@@ -668,6 +695,36 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
             {
                 return false;
             }
+#if defined(MV_INPUT_ACCEPTANCE)
+            if (m_operation && acceptance::report_preparation_case())
+            {
+                const bool withdrew = acceptance::report_withdrawal_case();
+                if (withdrew == (result.status == EServiceStatus::success))
+                {
+                    return false;
+                }
+                if (!withdrew && !m_withdrawn)
+                {
+                    FacilityWithdrawRequest withdrawal;
+                    withdrawal.request = { UINT64_MAX };
+                    withdrawal.registration = m_registration;
+                    if (m_publication_delayed || !post(withdrawal_slot, withdrawal))
+                    {
+                        return false;
+                    }
+                    m_withdrawing = true;
+                    m_publication_delayed = true;
+                    m_delayed_publication = msg;
+                    MV_LOG(info, "H2 delayed accepted publication {} before withdrawal {}", result.request.value, withdrawal.request.value);
+                    return true;
+                }
+                MV_LOG(info, "H2 publication settled capture {} request {} revision {} withdrawal {}", m_capture, m_request, result.revision, withdrew);
+                if (!acceptance::report_publication_result())
+                {
+                    return false;
+                }
+            }
+#endif
             if (result.status == EServiceStatus::success)
             {
                 if (!result.revision || (result.revision == m_revision) ||
@@ -685,6 +742,11 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
                     m_instance.value, m_capture, m_revision, m_result.descriptor->bytes.size(), static_cast<unsigned>(result.completion), m_longest_turn);
             }
             else if ((result.status == EServiceStatus::busy) && !m_stopping) m_phase = EPhase::publish;
+            else if (m_withdrawing || m_withdrawn)
+            {
+                fail_capture({ EStage::publication, EReason::closing });
+                m_phase = EPhase::release_result;
+            }
             else fail_capture({ EStage::publication, m_stopping ? EReason::closing : EReason::transport_failed });
             return true;
         }
@@ -700,6 +762,14 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
             m_withdrawing = false;
             // Other accepted mutations may still carry the old registration identity.
             m_withdrawn = true;
+            MV_LOG(info, "Platform report withdrawal settled instance {} registration {}", m_instance.value, m_registration.value);
+#if defined(MV_INPUT_ACCEPTANCE)
+            if (m_publication_delayed)
+            {
+                m_publication_delayed = false;
+                return receive(m_delayed_publication);
+            }
+#endif
             return true;
         }
         case release_slot:
@@ -713,6 +783,13 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
             {
                 return false;
             }
+#if defined(MV_INPUT_ACCEPTANCE)
+            if (acceptance::report_preparation_case())
+            {
+                MV_LOG(info, "H2 provider release instance {} capture {} grant {} declaration {}", m_instance.value, m_capture,
+                    acquisition.query_value(), declaration);
+            }
+#endif
             acquisition = {};
             m_phase = declaration ? (m_stopping ? EPhase::idle : EPhase::register_service) : EPhase::dispose_result;
             return true;
@@ -737,6 +814,7 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
             {
                 return false;
             }
+            MV_LOG(info, "Platform report disposal settled instance {} capture {} declaration {}", m_instance.value, m_capture, declaration);
             asset = {};
             m_phase = EPhase::idle;
             return true;
@@ -872,8 +950,29 @@ modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& inv
     modules::SExecutionProgress& progress) noexcept
 {
     using modules::EExecutionEvent;
-    if (invocation.event == EExecutionEvent::stop)
+    if (invocation.event == EExecutionEvent::prepare_shutdown)
     {
+        m_preparation_token = invocation.notification.preparation;
+#if defined(MV_INPUT_ACCEPTANCE)
+        if (acceptance::report_preparation_case())
+        {
+            MV_LOG(info, "H2 provider preparation instance {} token {}", m_instance.value, m_preparation_token);
+        }
+#endif
+        stop();
+    }
+    else if (invocation.event == EExecutionEvent::stop)
+    {
+#if defined(MV_INPUT_ACCEPTANCE)
+        if (acceptance::report_preparation_case())
+        {
+            if (!retired() || m_publication_delayed)
+            {
+                return modules::EExecutionStatus::failed;
+            }
+            MV_LOG(info, "H2 provider stop with all obligations settled instance {}", m_instance.value);
+        }
+#endif
         m_host_stop = true;
         stop();
     }
@@ -892,6 +991,11 @@ modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& inv
     progress.ready = m_ready && !m_stopping;
     progress.work_pending = runnable();
     progress.work_complete = m_host_stop && retired();
+    if (m_preparation_token)
+    {
+        progress.preparation = m_preparation_token;
+        progress.disposition = retired() ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
+    }
     if (m_fatal && !m_failure_reported && retired())
     {
         m_failure_reported = true;

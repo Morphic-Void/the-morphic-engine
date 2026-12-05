@@ -35,6 +35,14 @@
 
 using tests::SDllAllocation;
 
+static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 64u : 40u));
+static_assert(sizeof(modules::SInvocation) == 208u);
+static_assert(sizeof(modules::SExecutionNotification) == 144u);
+static_assert(offsetof(modules::SExecutionNotification, preparation) == 104u);
+static_assert(sizeof(modules::SExecutionProgress) == 56u);
+static_assert(sizeof(modules::SExecutionIntent) == ((sizeof(void*) == 8u) ? 112u : 104u));
+static_assert(offsetof(modules::SExecutionIntent, aggregate) == ((sizeof(void*) == 8u) ? 104u : 96u));
+
 namespace preamble_test_types
 {
 struct SLocalPod { std::uint32_t value; };
@@ -677,6 +685,393 @@ struct SExecutionFixture
     }
 };
 
+struct SDependencyProbe
+{
+    std::uint32_t successes{}, failures{}, successes_at_failure{};
+    std::uint64_t edge{}, provider{};
+    bool valid{ true };
+    static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
+        void** const runtime) noexcept
+    {
+        *runtime = context->creation_context;
+        return modules::EExecutionStatus::success;
+    }
+    static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation,
+        modules::SExecutionProgress* const progress) noexcept
+    {
+        auto& probe = *static_cast<SDependencyProbe*>(runtime);
+        modules::ModuleResult result;
+        if ((invocation->event == modules::EExecutionEvent::message) && invocation->message->copy_payload_to(result) &&
+            (result.notice == modules::EModuleNotice::completed))
+        {
+            probe.valid &= (result.action == modules::EModuleAction::acquire) && (result.status == modules::EModuleStatus::success) &&
+                result.available && result.identity && result.dependency && (!probe.edge || (probe.edge == result.dependency));
+            probe.edge = result.dependency;
+            probe.provider = result.instance.value;
+            ++probe.successes;
+        }
+        if (invocation->event == modules::EExecutionEvent::dependency_unavailable)
+        {
+            ++probe.failures;
+            probe.successes_at_failure = probe.successes;
+            probe.valid &= probe.edge && (probe.edge == invocation->notification.dependency) &&
+                (probe.provider == invocation->notification.provider.value) &&
+                (invocation->notification.module_status == modules::EModuleStatus::delivery_failed);
+        }
+        progress->ready = 1u;
+        progress->work_complete = invocation->event == modules::EExecutionEvent::stop;
+        return modules::EExecutionStatus::success;
+    }
+    static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const) noexcept { return modules::EExecutionStatus::success; }
+};
+
+enum class EFailureTiming { before_issue, after_issue, terminal_before_issue, terminal_before_dispatch };
+
+void dependency_delivery(tests::TTestContext& ctx, const host::CModuleInventory& inventory, const EFailureTiming timing,
+    const std::uint32_t count)
+{
+    tests::TAllocationFailureFixture allocation;
+    memory::CMemoryAllocator allocator{ &allocation, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    host::CModuleService service{ allocator };
+    service.set_inventory(inventory);
+    platform::threading::COwnerWait wake;
+    TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
+    host::SClientRecord client{ module_ids::executive, 81u, nullptr, { 93u } };
+    client.owner_wake = wake.endpoint();
+    modules::CBoundModule binding;
+    modules::SBoundModuleTestAccess::install(binding);
+    const modules::SExecutionV1 execution{ sizeof(modules::SExecutionV1), 1u, 0u, &SDependencyProbe::create,
+        &SDependencyProbe::handle, &SDependencyProbe::destroy };
+    SDependencyProbe probe;
+    constexpr auto capacity = threading::transports::TRing<threading::CErasedPodMsg>::k_min_capacity;
+    const bool initialised = client.initialise_execution(binding, execution, &probe, capacity, 2u);
+    TEST_EXPECT(ctx, initialised);
+    if (!initialised) return;
+    TEST_EXPECT(ctx, client.preamble->activate());
+    client.preamble->process();
+    modules::SModuleTransition acquire;
+    acquire.action = modules::EModuleAction::acquire;
+    acquire.selector = modules::SModuleSelector::by_role(mount_point_ids::rendering);
+    for (std::uint32_t i = 0u; i < count; ++i)
+    {
+        host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 2u };
+        TEST_EXPECT(ctx, (dispatch && client.reserve_replies(2u)));
+        TEST_EXPECT(ctx, service.request(acquire, static_cast<std::int32_t>(i), client, false, false));
+    }
+    auto* const role = service.role(static_cast<std::uint32_t>(module_ids::rendering_index.raw_value()));
+    TEST_EXPECT(ctx, (role && (role->phase == modules::EModulePhase::loading)));
+    if (!role) return;
+    while (client.pending_replies->available(1u))
+    {
+        host::CRetainedReplies::CDispatch dispatch{ *client.pending_replies, 1u };
+        TEST_EXPECT(ctx, (dispatch && client.reserve_replies(1u)));
+        TEST_EXPECT(ctx, client.reply(threading::make_pod_message(20, services::OpenServiceResult{})));
+    }
+    TEST_EXPECT(ctx, (!client.channel->to_module.writable_count() && (client.pending_replies->size() == 2u)));
+    const std::uint64_t before = client.pending_replies->issued();
+    const auto& delivery = client.dependencies[module_ids::rendering_index.raw_value()];
+    service.activated(*role);
+    service.retry_output(client);
+    TEST_EXPECT(ctx, ((delivery.unissued == count) && !delivery.issued && (client.pending_replies->issued() == before)));
+    if (timing != EFailureTiming::after_issue)
+    {
+        service.unavailable(role->instance, modules::EModuleStatus::delivery_failed);
+        service.withdraw(client);
+        service.progress_failures(client);
+        TEST_EXPECT(ctx, !client.channel->lifecycle.to_preamble.readable_count());
+        client.preamble->process(0u);
+        TEST_EXPECT(ctx, (!probe.failures && !probe.successes && service.output_ready(client) &&
+            service.protected_provider(role->instance) && (delivery.unissued == count)));
+    }
+    if (timing != EFailureTiming::terminal_before_issue)
+    {
+        client.preamble->process();
+        client.flush_replies();
+        client.preamble->process();
+        for (std::uint32_t i = 0u; i < count; ++i)
+        {
+            service.retry_output(client);
+            TEST_EXPECT(ctx, ((delivery.issued == (before + i + 1u)) && (delivery.unissued == (count - i - 1u))));
+            if (timing == EFailureTiming::after_issue)
+            {
+                continue;
+            }
+            service.progress_failures(client);
+            if (delivery.unissued) TEST_EXPECT(ctx, !client.channel->lifecycle.to_preamble.readable_count());
+        }
+        service.unavailable(role->instance, modules::EModuleStatus::delivery_failed);
+        service.progress_failures(client);
+        // A zero-budget turn processes private lifecycle input but dispatches no ordinary POD.
+        TEST_EXPECT(ctx, (client.channel->lifecycle.to_preamble.readable_count() == 1u));
+        client.preamble->process(0u);
+        TEST_EXPECT(ctx, (!probe.failures && !probe.successes && !client.channel->lifecycle.to_preamble.readable_count()));
+    }
+    if ((timing == EFailureTiming::terminal_before_issue) || (timing == EFailureTiming::terminal_before_dispatch))
+    {
+        client.phase = host::EClientPhase::stopped;
+        service.retry_output(client);
+        service.depart(client);
+        TEST_EXPECT(ctx, (delivery.token && service.protected_provider(role->instance) && !probe.failures && !probe.successes));
+        client.terminal_before_drain = client.incoming_drained = true;
+        TEST_EXPECT(ctx, client.execution_quiescent());
+        service.depart(client);
+        TEST_EXPECT(ctx, (!delivery.token && service.protected_provider(role->instance) && !client.reserved_replies));
+    }
+    else
+    {
+        client.preamble->process();
+        host::SLifecycleMessage control;
+        std::uint32_t acknowledged = 0u;
+        while (client.channel->read_host_control(control))
+        {
+            if (control.operation == host::ELifecycle::dependency_acknowledged)
+            {
+                ++acknowledged;
+                service.acknowledge_failure(client, control.notification.dependency);
+            }
+        }
+        service.progress_failures(client);
+        TEST_EXPECT(ctx, (probe.valid && (probe.successes == count) && (probe.successes_at_failure == count) &&
+            (probe.failures == 1u) && (acknowledged == 1u) && delivery.acknowledged &&
+            !client.channel->lifecycle.to_preamble.readable_count() && !client.reserved_replies));
+    }
+    service.consumer_retired(client.instance);
+    TEST_EXPECT(ctx, !service.protected_provider(role->instance));
+}
+
+struct SPreparationPressureProbe
+{
+    modules::CCommunication communication;
+    modules::SExecutionV1 child;
+    std::uint32_t created{}, controls{};
+    threading::CEndpointResources* fail_last_wake{};
+    bool overflow{}, published_wake_failure{}, valid{ true };
+    static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
+        void** const runtime) noexcept
+    {
+        auto* const probe = static_cast<SPreparationPressureProbe*>(context->creation_context);
+        probe->communication = *context->communication;
+        *runtime = probe;
+        return modules::EExecutionStatus::success;
+    }
+    static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const call,
+        modules::SExecutionProgress* const progress) noexcept
+    {
+        using Kind = modules::SExecutionIntent::EKind;
+        auto& probe = *static_cast<SPreparationPressureProbe*>(runtime);
+        modules::SExecutionIntent intent;
+        if ((call->event == modules::EExecutionEvent::service_async) && !probe.overflow)
+        {
+            intent.kind = Kind::create_child;
+            intent.child = { &probe.child, nullptr, thread_ids::audio };
+            while (probe.created < 64u)
+            {
+                intent.correlation = static_cast<std::int32_t>(probe.created);
+                const auto posted = probe.communication.submit(intent);
+                if (posted == modules::ESubmission::busy)
+                {
+                    break;
+                }
+                if (!modules::accepted(posted))
+                {
+                    return modules::EExecutionStatus::failed;
+                }
+                ++probe.created;
+            }
+            if (probe.created == 64u)
+            {
+                intent.correlation = 64;
+                probe.overflow = probe.communication.submit(intent) == modules::ESubmission::busy;
+                probe.valid &= probe.overflow;
+            }
+        }
+        if (call->event == modules::EExecutionEvent::prepare_shutdown)
+        {
+            for (const Kind kind : { Kind::prepare_child, Kind::stop_child })
+            {
+                for (const std::uint64_t endpoint : { 11u, 12u })
+                {
+                    intent.kind = kind;
+                    intent.endpoint = { endpoint };
+                    intent.correlation = static_cast<std::int32_t>(100u + probe.controls);
+                    if (probe.fail_last_wake && (kind == Kind::stop_child) && (endpoint == 12u))
+                    {
+                        probe.fail_last_wake->owner_wake = {};
+                    }
+                    const auto status = probe.communication.submit(intent);
+                    if (!modules::accepted(status)) probe.valid = false;
+                    if (status == modules::ESubmission::published_wake_failed) probe.published_wake_failure = true;
+                    ++probe.controls;
+                }
+            }
+            progress->preparation = call->notification.preparation;
+            progress->disposition = modules::EPreparationDisposition::pending;
+        }
+        progress->ready = 1u;
+        progress->work_pending = !probe.overflow;
+        return modules::EExecutionStatus::success;
+    }
+};
+
+void preparation_capacity(tests::TTestContext& ctx, const bool fail_wake)
+{
+    platform::threading::COwnerWait wake;
+    TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
+    host::SClientRecord client{ module_ids::audio, 81u, nullptr, { 93u } };
+    client.owner_wake = wake.endpoint();
+    modules::CBoundModule binding;
+    modules::SBoundModuleTestAccess::install(binding);
+    SPreparationPressureProbe probe;
+    probe.child = { sizeof(modules::SExecutionV1), 1u, 0u, &SPreparationPressureProbe::create,
+        &SPreparationPressureProbe::handle, &SDependencyProbe::destroy };
+    TEST_EXPECT(ctx, client.initialise_execution(binding, probe.child, &probe));
+    if (!client.preamble) return;
+    if (fail_wake) probe.fail_last_wake = client.endpoint;
+    TEST_EXPECT(ctx, client.preamble->activate());
+    unsigned creations{};
+    for (unsigned turn = 0u; turn < 8u; ++turn)
+    {
+        client.preamble->process();
+        host::SLifecycleMessage message;
+        while (client.channel->read_host_control(message))
+        {
+            if (message.operation == host::ELifecycle::create_child) ++creations;
+        }
+    }
+    TEST_EXPECT(ctx, (probe.valid && probe.overflow && (creations == 64u)));
+    host::SLifecycleMessage prepare;
+    prepare.operation = host::ELifecycle::prepare_shutdown;
+    prepare.notification.preparation = 19u;
+    prepare.notification.first = client.identity;
+    prepare.notification.instance = client.instance;
+    TEST_EXPECT(ctx, client.channel->host_control(prepare));
+    client.preamble->process();
+    unsigned preparations{}, stops{};
+    host::SLifecycleMessage message;
+    while (client.channel->read_host_control(message))
+    {
+        if (message.operation == host::ELifecycle::prepare_child) ++preparations;
+        if (message.operation == host::ELifecycle::stop_child) ++stops;
+        TEST_EXPECT(ctx, (message.operation != host::ELifecycle::prepared));
+    }
+    TEST_EXPECT(ctx, (probe.valid && (probe.controls == 4u) && (preparations == 2u) && (stops == 2u)));
+    TEST_EXPECT(ctx, (probe.published_wake_failure == fail_wake));
+    const auto failure = client.endpoint->failure.load(std::memory_order_acquire);
+    TEST_EXPECT(ctx, (failure == (fail_wake ? threading::EEndpointFailure::wake_failed : threading::EEndpointFailure::none)));
+}
+
+void lost_binding_job(tests::TTestContext& ctx, const host::CModuleInventory& inventory, filesystem_image::CImage& image)
+{
+    tests::TAllocationFailureFixture allocation;
+    memory::CMemoryAllocator allocator{ &allocation, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    host::CModuleService service{ allocator };
+    service.set_inventory(inventory);
+    service.set_filesystem(image);
+    TEST_EXPECT(ctx, service.bootstrap());
+    auto* const role = service.role(static_cast<std::uint32_t>(module_ids::executive_index.raw_value()));
+    if (!role) return;
+    const auto instance = role->instance;
+    const auto* const selection = role->installed;
+    const threading::ThreadConfig config{ thread_ids::bg_file_io, module_ids::executable };
+    threading::CThreadPackage worker{ config, {} };
+    TEST_EXPECT(ctx, worker.resources().host_to_worker_msgs.initialise(32u));
+    service.dispatch(*role, worker, nullptr);
+    TEST_EXPECT(ctx, service.is_in_flight());
+    threading::CErasedPodMsg queued;
+    TEST_EXPECT(ctx, worker.resources().host_to_worker_msgs.read(queued));
+    // The worker accepted the exact binding job but left without returning its result.
+    service.worker_lost();
+    TEST_EXPECT(ctx, (service.failed() && !service.is_in_flight() &&
+        (role->phase == modules::EModulePhase::retained_failure) && (role->failure == modules::EModuleStatus::unload_failed)));
+    TEST_EXPECT(ctx, ((role->instance.value == instance.value) && (role->installed == selection) &&
+        !role->successor && !role->successor_instance.value));
+}
+
+void observation_rearming(tests::TTestContext& ctx, const host::CModuleInventory& inventory)
+{
+    tests::TAllocationFailureFixture allocation;
+    memory::CMemoryAllocator allocator{ &allocation, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    host::CModuleService service{ allocator };
+    service.set_inventory(inventory);
+    platform::threading::COwnerWait wake;
+    TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
+    host::SClientRecord observer{ module_ids::audio, 89u, nullptr, { 92u } };
+    observer.owner_wake = wake.endpoint();
+    modules::CBoundModule binding;
+    modules::SBoundModuleTestAccess::install(binding);
+    modules::SExecutionV1 execution;
+    TEST_EXPECT(ctx, observer.initialise_execution(binding, execution));
+    if (!observer.pending_replies) return;
+    const auto request = [&](const std::int32_t slot, const auto& value)
+    {
+        host::CRetainedReplies::CDispatch dispatch{ *observer.pending_replies, 1u };
+        TEST_EXPECT(ctx, (dispatch && observer.reserve_replies(1u)));
+        TEST_EXPECT(ctx, service.observe(threading::make_pod_message(slot, value), observer, false));
+    };
+    const auto snapshot = [&](const std::int32_t slot, const std::uint64_t revision)
+    {
+        threading::CErasedPodMsg message;
+        modules::ModuleStateResult result;
+        std::uint32_t rows{};
+        for (std::uint32_t index = 0u; index < module_ids::k_count; ++index)
+        {
+            service.retry_output(observer);
+            const bool received = observer.channel->read_preamble_pod(message);
+            TEST_EXPECT(ctx, (received && (message.query_async_slot() == slot)));
+            if (!received) break;
+            modules::ModuleStateRow row;
+            if (message.copy_payload_to(row))
+            {
+                TEST_EXPECT(ctx, ((row.revision == revision) && (row.module != module_ids::executable)));
+                ++rows;
+            }
+            else
+            {
+                TEST_EXPECT(ctx, (message.copy_payload_to(result) && (result.revision == revision) &&
+                    (result.rows == rows) && (rows == (module_ids::k_count - 1u))));
+            }
+        }
+        return result.subscription;
+    };
+    const std::uint64_t initial = service.revision();
+    request(10, modules::SubscribeModuleState{});
+    TEST_EXPECT(ctx, service.bootstrap());
+    const auto token = snapshot(10, initial);
+    TEST_EXPECT(ctx, token);
+    service.retry_output(observer);  // Leave the notice in ordinary transport.
+    const std::uint64_t unread = service.revision();
+    auto* const role = service.role(static_cast<std::uint32_t>(module_ids::executive_index.raw_value()));
+    if (!role) return;
+    service.phase(*role, modules::EModulePhase::activating);
+    const std::uint64_t newer = service.revision();
+    request(11, modules::ReadModuleState{ token, 0u });
+    threading::CErasedPodMsg message;
+    modules::ModuleStateChanged notice;
+    TEST_EXPECT(ctx, (observer.channel->read_preamble_pod(message) && message.copy_payload_to(notice) &&
+        (notice.subscription == token) && (notice.revision == unread)));
+    TEST_EXPECT(ctx, (snapshot(11, newer) == token));
+    service.phase(*role, modules::EModulePhase::ready);
+    request(12, modules::ReadModuleState{ token, newer });
+    TEST_EXPECT(ctx, (snapshot(12, service.revision()) == token));
+    service.phase(*role, modules::EModulePhase::preparing);
+    TEST_EXPECT(ctx, !service.output_ready(observer));  // A snapshot revision cannot acknowledge unread.
+    const auto acknowledged_at = service.revision();
+    request(13, modules::ReadModuleState{ token, unread });
+    service.phase(*role, modules::EModulePhase::stopping);
+    TEST_EXPECT(ctx, (snapshot(13, acknowledged_at) == token));
+    service.retry_output(observer);
+    TEST_EXPECT(ctx, (observer.channel->read_preamble_pod(message) && message.copy_payload_to(notice) &&
+        (notice.subscription == token) && (notice.revision == service.revision())));
+    TEST_EXPECT(ctx, !service.output_ready(observer));
+    request(14, modules::UnsubscribeModuleState{ token });
+    service.retry_output(observer);
+    modules::ModuleStateResult withdrawn;
+    TEST_EXPECT(ctx, (observer.channel->read_preamble_pod(message) && message.copy_payload_to(withdrawn) &&
+        (withdrawn.status == modules::EModuleStatus::success) && (withdrawn.subscription == token) && !observer.reserved_replies));
+    service.phase(*role, modules::EModulePhase::unloading);
+    TEST_EXPECT(ctx, !service.output_ready(observer));
+}
+
 void common_dispatch_and_frontiers(tests::TTestContext& ctx)
 {
     platform::threading::COwnerWait wake;
@@ -1119,7 +1514,7 @@ struct SExecutiveFacade
         SExecutiveFacade& self = *static_cast<SExecutiveFacade*>(cookie);
         ++self.owner_attempts;
         self.valid = self.valid && (destination.kind == modules::SDestination::EKind::host) &&
-            (message.owner().payload<modules::ModuleRequest>() != nullptr);
+            (message.owner().payload<modules::EnsureModuleRequest>() != nullptr);
         if (modules::accepted(self.result))
         {
             self.load_slot = message.query_async_slot();
@@ -1194,7 +1589,7 @@ void executive_dll_retries(tests::TTestContext& ctx)
         { modules::k_binding_abi_major, 0u }, modules::k_binding_abi_major, modules::k_binding_abi_major };
     const std::string filename = test_environment::binary_path(test_environment::module_filename("MorphicExecutive").c_str());
     const platform::path::NativePath path = platform::path::makeNativePath(filename.c_str());
-    const bool installed = path.is_ready() && binding.bind(path, module_ids::executive, host_identity) &&
+    const bool installed = path.is_ready() && binding.bind(path, module_ids::executive, modules::implementation_identity(module_ids::executive, "executive.main"), host_identity) &&
         binding.install(test_environment::system_registry_view(), module_ids::executive, &module_memory,
             system_context::sequence_counter, debug_service.operator->());
     TEST_EXPECT(ctx, installed);
@@ -1375,7 +1770,7 @@ void platform_fixture_report_stop(tests::TTestContext& ctx)
         { modules::k_binding_abi_major, 0u }, modules::k_binding_abi_major, modules::k_binding_abi_major };
     const std::string filename = test_environment::binary_path(test_environment::module_filename("MorphicInputPlatform").c_str());
     const platform::path::NativePath path = platform::path::makeNativePath(filename.c_str());
-    const bool installed = path.is_ready() && binding.bind(path, module_ids::platform, host_identity) &&
+    const bool installed = path.is_ready() && binding.bind(path, module_ids::platform, modules::implementation_identity(module_ids::platform, "platform.input-fixture"), host_identity) &&
         binding.install(test_environment::system_registry_view(), module_ids::platform, &module_memory,
             system_context::sequence_counter, debug_service.operator->());
     TEST_EXPECT(ctx, installed);
@@ -1601,8 +1996,40 @@ void serviced_driver(tests::TTestContext& ctx)
 
 }   //  namespace
 
+static bool read_test_inventory(tests::TTestContext& ctx, host::CModuleInventory& inventory, filesystem_image::CImage& image)
+{
+    CLiveDocument document;
+    const bool loaded = (filesystem_image::scan_manifest("development/root-manifest.json", document) ==
+        filesystem_image::EScanStatus::success) && image.adopt(std::move(document)) &&
+        !inventory.read("development/bootstrap/modules.json", image);
+    TEST_EXPECT(ctx, loaded);
+    return loaded;
+}
+
+void run_dependency_delivery_tests(tests::TTestContext& ctx)
+{
+    filesystem_image::CImage image;
+    host::CModuleInventory inventory;
+    if (!read_test_inventory(ctx, inventory, image))
+    {
+        return;
+    }
+    observation_rearming(ctx, inventory);
+    dependency_delivery(ctx, inventory, EFailureTiming::before_issue, 1u);
+    dependency_delivery(ctx, inventory, EFailureTiming::before_issue, 2u);
+    dependency_delivery(ctx, inventory, EFailureTiming::after_issue, 1u);
+    dependency_delivery(ctx, inventory, EFailureTiming::terminal_before_issue, 2u);
+    dependency_delivery(ctx, inventory, EFailureTiming::terminal_before_dispatch, 1u);
+}
+
 void run_module_preamble_tests(tests::TTestContext& ctx)
 {
+    run_dependency_delivery_tests(ctx);
+    preparation_capacity(ctx, false);
+    preparation_capacity(ctx, true);
+    filesystem_image::CImage image;
+    host::CModuleInventory inventory;
+    if (read_test_inventory(ctx, inventory, image)) lost_binding_job(ctx, inventory, image);
     run_lifecycle_fixture_tests(ctx);
     execution_boundary(ctx);
     provider_facade_requests(ctx);
@@ -1621,6 +2048,33 @@ void run_module_preamble_tests(tests::TTestContext& ctx)
     rejected_execution_roles(ctx);
     setup_allocation_rollback(ctx);
     serviced_driver(ctx);
+}
+
+int run_host_control_pressure_focused()
+{
+    tests::TTestContext ctx;
+    preparation_capacity(ctx, false);
+    preparation_capacity(ctx, true);
+    pressure_and_fairness(ctx);
+    retained_reply_storage(ctx);
+    finite_output_turns(ctx);
+    return ctx.report("Host module control pressure");
+}
+
+int run_host_binding_failure_focused()
+{
+    tests::TTestContext ctx;
+    filesystem_image::CImage image;
+    host::CModuleInventory inventory;
+    if (read_test_inventory(ctx, inventory, image)) lost_binding_job(ctx, inventory, image);
+    return ctx.report("Host binding worker failure");
+}
+
+int run_host_observation_focused()
+{
+    tests::TTestContext ctx;
+    run_dependency_delivery_tests(ctx);
+    return ctx.report("Host module observation and dependency delivery");
 }
 
 int run_module_preamble_focused()

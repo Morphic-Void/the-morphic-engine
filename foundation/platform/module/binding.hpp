@@ -51,7 +51,7 @@ public:
     ~CPlatformModule() noexcept;
 
     //  Binding
-    [[nodiscard]] bool bind(const platform::path::NativePath& path) noexcept;
+    [[nodiscard]] bool bind(const platform::path::NativePath& path, std::uint32_t* const native_error = nullptr) noexcept;
     [[nodiscard]] bool unbind() noexcept;
     //  Relinquishes handle ownership without unloading the native module.
     [[nodiscard]] void* release_without_unload() noexcept;

@@ -80,9 +80,10 @@ CPlatformModule& CPlatformModule::operator=(CPlatformModule&& other) noexcept
     return *this;
 }
 
-bool CPlatformModule::bind(const platform::path::NativePath& path) noexcept
+bool CPlatformModule::bind(const platform::path::NativePath& path, std::uint32_t* const native_error) noexcept
 {
     bool success = false;
+    if (native_error) *native_error = 0u;
 
     if ((m_native_handle == nullptr) && !path.is_empty())
     {
@@ -93,6 +94,10 @@ bool CPlatformModule::bind(const platform::path::NativePath& path) noexcept
         {
             m_native_handle = reinterpret_cast<void*>(handle);
             success = true;
+        }
+        else if (native_error)
+        {
+            *native_error = GetLastError();
         }
 #else
         void* handle = dlopen(path.data(), RTLD_NOW | RTLD_LOCAL);

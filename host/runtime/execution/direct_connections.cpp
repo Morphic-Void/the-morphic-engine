@@ -87,7 +87,7 @@ void CDirectConnections::register_client(SClientRecord& client, const std::int32
 {
     EStatus status = EStatus::success;
     if (slot < 0) status = EStatus::invalid_request;
-    else if (m_closed || client.stop_requested || client.terminal() || client.seal_pending || client.seal_acknowledged ||
+    else if (m_closed || client.closure.preparation || client.stop_requested || client.terminal() || client.seal_pending || client.seal_acknowledged ||
         (client.direct_connections == EDirectConnectionState::closing) ||
         (client.endpoint->module_state && client.endpoint->module_state->stopping.load(std::memory_order_acquire)))
     {
@@ -131,9 +131,10 @@ void CDirectConnections::request(SClientRecord& client, SClientRecord* const fir
     {
         rejection = EStatus::invalid_request;
     }
+    else if ((first && first->closure.preparation) || (second && second->closure.preparation)) rejection = EStatus::closing;
     else if (!request.bulk.is_bulk() && (request.version != 1u)) rejection = EStatus::version_mismatch;
     else if (!first || !second || !first->channel || !second->channel) rejection = EStatus::unavailable;
-    else if (m_closed || client.stop_requested || client.terminal() || client.seal_pending || client.seal_acknowledged ||
+    else if (m_closed || client.closure.preparation || client.stop_requested || client.terminal() || client.seal_pending || client.seal_acknowledged ||
         (client.direct_connections == EDirectConnectionState::closing))
     {
         rejection = EStatus::closing;

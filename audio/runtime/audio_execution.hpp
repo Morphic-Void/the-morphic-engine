@@ -31,6 +31,8 @@ private:
     threading::CErasedPodMsg m_rejected_reply;
     std::int32_t m_correlation{ -1 };
     bool m_pending{ false }, m_rejected{ false }, m_reported{ false };
+    std::uint64_t m_preparation{};
+    bool m_work_closed{};
     bool m_enabled{ false }, m_stopping{ false }, m_failed{ false };
 };
 

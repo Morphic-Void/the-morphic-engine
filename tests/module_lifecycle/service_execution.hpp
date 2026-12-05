@@ -119,6 +119,10 @@ public:
                 break;
             }
             case EExecutionEvent::service_async:
+            case EExecutionEvent::admission_closed:
+            case EExecutionEvent::prepare_shutdown:
+            case EExecutionEvent::membership_settled:
+            case EExecutionEvent::dependency_unavailable:
             case EExecutionEvent::provider_admission_closed:
             {
                 break;

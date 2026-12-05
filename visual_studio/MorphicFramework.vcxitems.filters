@@ -46,6 +46,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\services\service_borrow.hpp"><Filter>Framework\include\services</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\service_provider.hpp"><Filter>Framework\include\module</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_messages.hpp"><Filter>Framework\include\module</Filter></ClInclude>
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_requests.hpp"><Filter>Framework\include\module</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_identity.hpp"><Filter>Framework\include\module</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_binding_context.hpp"><Filter>Framework\include\module</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\module\module_binding.hpp"><Filter>Framework\include\module</Filter></ClInclude>

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "framework/module/module_requests.hpp"
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/filesystem/filesystem_messages.hpp"
@@ -134,6 +135,10 @@ public:
                 break;
             }
             case modules::EExecutionEvent::service_async:
+            case modules::EExecutionEvent::admission_closed:
+            case modules::EExecutionEvent::prepare_shutdown:
+            case modules::EExecutionEvent::membership_settled:
+            case modules::EExecutionEvent::dependency_unavailable:
             case modules::EExecutionEvent::provider_admission_closed:
             {
                 break;
@@ -314,6 +319,7 @@ public:
                 {
                     return false;
                 }
+                if (result.instance.value) m_renderer = result.instance;
                 if (!m_module_acknowledged)
                 {
                     m_module_acknowledged = result.notice == modules::EModuleNotice::acknowledged;
@@ -359,6 +365,7 @@ private:
     static constexpr const char* k_saved{ "dev-workspace:/acceptance/lifecycle-bundle.bdl" };
     modules::CCommunication m_communication;
     threading::CBatchClient* const m_batch;
+    modules::SModuleInstance m_renderer;
     threading::CErasedOwnerMsg m_owner;
     threading::CErasedPodMsg m_pod;
     AssetResult m_original, m_file, m_result, m_reference;
@@ -473,14 +480,21 @@ private:
     }
     bool module(const bool load) noexcept
     {
-        modules::ModuleRequest* const request = owner<modules::ModuleRequest>();
-        if (!request) return false;
+        modules::SModuleTransition transition;
+        transition.module = module_ids::rendering;
+        transition.action = load ? modules::EModuleAction::ensure : modules::EModuleAction::unload;
+        transition.expected = m_renderer;
+        if (load && !transition.selector.select_name("rendering.disposal", sizeof("rendering.disposal") - 1u))
+        {
+            return false;
+        }
+        m_owner = modules::make_module_request(++m_slot, transition);
+        m_pending = true;
+        m_closing = false;
         m_loading = load;
         m_module_acknowledged = false;
         m_reply = EReply::module;
-        request->module = module_ids::rendering;
-        request->action = load ? modules::EModuleAction::load : modules::EModuleAction::unload;
-        return !load || request->file.set(test_environment::module_filename("package:/bin/MorphicLifecycleRenderingDisposal").c_str());
+        return m_owner.has_owner();
     }
     bool rendering() noexcept
     {

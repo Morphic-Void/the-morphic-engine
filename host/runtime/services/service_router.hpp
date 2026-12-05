@@ -56,6 +56,7 @@ public:
     void stop_provider(SClientRecord& provider, const bool quiescent) noexcept;
     void retire_client(SClientRecord& client) noexcept;
     [[nodiscard]] bool client_idle(const SClientRecord& client) const noexcept;
+    [[nodiscard]] bool provider_has_obligations(const SClientRecord& provider) const noexcept;
     [[nodiscard]] bool provider_in_use(const SClientRecord& provider) const noexcept;
     [[nodiscard]] bool failed() const noexcept { return m_failed; }
 
@@ -80,7 +81,7 @@ private:
     [[nodiscard]] bool facility_output_ready(const SFacility& facility) const noexcept;
     void progress_facilities() noexcept;
     [[nodiscard]] services::EServiceStatus mutation(const SFacility* const facility, const SClientRecord& client,
-        const std::uint64_t expected_revision) const noexcept;
+        const std::uint64_t expected_revision, const std::uint64_t operation) const noexcept;
     [[nodiscard]] services::EServiceStatus publish(SFacility& facility, const services::FacilityPublishRequest& request,
         services::EFacilityCompletion& completion) noexcept;
 

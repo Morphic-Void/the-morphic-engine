@@ -76,6 +76,7 @@
     <ClCompile Include="..\host\config\module_extension.cpp"><Filter>Host\src\config</Filter></ClCompile>
     <ClCompile Include="..\host\module\bound_module.cpp"><Filter>Host\src\module</Filter></ClCompile>
     <ClCompile Include="..\host\filesystem\filesystem_image.cpp"><Filter>Host\src\filesystem</Filter></ClCompile>
+    <ClCompile Include="..\host\module\module_inventory.cpp"><Filter>Host\src\module</Filter></ClCompile>
     <ClCompile Include="..\host\threading\CThreadPackage.cpp"><Filter>Host\src\threading</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\BundleBuilder_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Bundle_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
@@ -221,6 +222,7 @@
     <ClInclude Include="..\host\image\image_owner_payloads.def"><Filter>Host\include\image</Filter></ClInclude>
     <ClInclude Include="..\host\image\image_messages.hpp"><Filter>Host\include\image</Filter></ClInclude>
     <ClInclude Include="..\host\filesystem\filesystem_image.hpp"><Filter>Host\include\filesystem</Filter></ClInclude>
+    <ClInclude Include="..\host\module\module_inventory.hpp"><Filter>Host\include\module</Filter></ClInclude>
     <ClInclude Include="..\host\assets\asset_storage.hpp"><Filter>Host\include\assets</Filter></ClInclude>
     <ClInclude Include="..\host\threading\CThreadPackage.hpp"><Filter>Host\include\threading</Filter></ClInclude>
     <ClInclude Include="..\host\runtime\host_cadence.hpp"><Filter>Host\include\runtime</Filter></ClInclude>

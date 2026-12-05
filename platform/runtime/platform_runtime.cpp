@@ -677,7 +677,7 @@ void CPlatformRuntime::leave_modal(const bool menu) noexcept
 
 bool CPlatformRuntime::cancelling() const noexcept
 {
-    return m_stopping || (m_window.snapshot.phase == EWindowPhase::closing);
+    return m_cancel_native || m_stopping || (m_window.snapshot.phase == EWindowPhase::closing);
 }
 
 bool CPlatformRuntime::maintain_native() noexcept
@@ -689,11 +689,7 @@ bool CPlatformRuntime::maintain_native() noexcept
     {
         native_failure(UINT32_MAX);
     }
-    if (result.cancel_native || result.shutdown_requested)
-    {
-        m_stopping = true;
-        close_window();
-    }
+    if (result.cancel_native) m_cancel_native = true;
     m_maintaining = false;
     return cancelling();
 }
@@ -723,11 +719,13 @@ void CPlatformRuntime::progress_window() noexcept
 
 bool CPlatformRuntime::stopped() const noexcept
 {
+    return (!m_prepare_token || m_ordinary_stop) && local_resources_settled() &&
+        (!m_report_requested || (m_report_retired && (!m_report_stop_sent || m_report_stop_result)));
+}
+
+bool CPlatformRuntime::local_resources_settled() const noexcept
+{
     if (m_command_count || !m_services.idle())
-    {
-        return false;
-    }
-    if (m_report_requested && (!m_report_retired || (m_report_stop_sent && !m_report_stop_result)))
     {
         return false;
     }
@@ -767,6 +765,13 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noe
     progress = {};
     progress.ready = (m_report_ready && !m_stopping && !m_failed) ? 1u : 0u;
     progress.work_complete = stopped() ? 1u : 0u;
+    if (m_prepare_token)
+    {
+        progress.preparation = m_prepare_token;
+        const bool prepared = m_membership_settled && (!m_report_member.value || m_report_prepared || m_report_retired) &&
+            local_resources_settled();
+        progress.disposition = prepared ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
+    }
     progress.work_pending = (m_window.native.handle && m_window.native.work_pending && !m_window.destruction_failed) ? 1u : 0u;
     if (m_configuration_runnable) progress.work_pending = 1u;
     if (m_desktop.runnable()) progress.work_pending = 1u;
@@ -791,13 +796,20 @@ static constexpr std::int32_t k_stop_report_child = 1;
 void CPlatformRuntime::service_report_child() noexcept
 {
     modules::SExecutionIntent intent;
-    if (m_started && !m_stopping && !m_report_requested)
+    if (m_prepare_report.value)
+    {
+        intent.kind = modules::SExecutionIntent::EKind::prepare_child;
+        intent.endpoint = m_prepare_report;
+        intent.aggregate = m_prepare_aggregate;
+        intent.correlation = 2;
+    }
+    else if (m_started && !m_stopping && !m_work_closed && !m_report_requested)
     {
         intent.kind = modules::SExecutionIntent::EKind::create_child;
         intent.correlation = k_create_report_child;
         intent.child = { &CReportCapture::descriptor(), &m_report_config, thread_ids::platform_report };
     }
-    else if (m_stopping && m_report_child.value && !m_report_retired && !m_report_stop_sent)
+    else if ((m_ordinary_stop || (m_failed && !m_prepare_token)) && m_report_child.value && !m_report_retired && !m_report_stop_sent)
     {
         intent.kind = modules::SExecutionIntent::EKind::stop_child;
         intent.correlation = k_stop_report_child;
@@ -807,7 +819,8 @@ void CPlatformRuntime::service_report_child() noexcept
     const modules::ESubmission status = m_communication.submit(intent);
     if (status == modules::ESubmission::busy) return;
     if (!modules::accepted(status)) m_failed = true;
-    else if (m_stopping) m_report_stop_sent = true;
+    else if (m_prepare_report.value) m_prepare_report = {};
+    else if (intent.kind == modules::SExecutionIntent::EKind::stop_child) m_report_stop_sent = true;
     else m_report_requested = true;
 }
 
@@ -825,9 +838,13 @@ void CPlatformRuntime::report_child_notice(const modules::SInvocation& invocatio
         if (notice.status != EServiceStatus::success)
         {
             m_report_retired = true;
-            if (!m_stopping) m_failed = true;
+            if (!m_stopping && !m_work_closed) m_failed = true;
         }
-        else m_report_child = notice.first;
+        else
+        {
+            m_report_child = notice.first;
+            if (m_report_member.value && (m_report_member.value != m_report_child.value)) m_failed = true;
+        }
         return;
     }
     if (!m_report_child.value || (notice.first.value != m_report_child.value))
@@ -991,8 +1008,17 @@ modules::EExecutionStatus CPlatformRuntime::handle(const modules::SInvocation& i
             result.work_pending = 1u;
             break;
         }
+        case modules::EExecutionEvent::prepare_shutdown:
+        {
+            m_prepare_token = invocation.notification.preparation;
+            m_prepare_aggregate = invocation.notification.aggregate;
+            begin_stop(result);
+            result.work_pending = 1u;
+            break;
+        }
         case modules::EExecutionEvent::stop:
         {
+            m_ordinary_stop = true;
             begin_stop(result);
             result.work_pending = 1u;
             break;
@@ -1006,6 +1032,40 @@ modules::EExecutionStatus CPlatformRuntime::handle(const modules::SInvocation& i
             report_child_notice(invocation);
             progress(result);
             result.work_pending = 1u;
+            break;
+        }
+        case modules::EExecutionEvent::admission_closed:
+        {
+            m_work_closed = true;
+#if defined(MV_INPUT_ACCEPTANCE)
+            if ((invocation.notification.scope == modules::EPreparationScope::global) && !acceptance::observed_global_closure()) m_failed = true;
+#endif
+            progress(result);
+            break;
+        }
+        case modules::EExecutionEvent::preparation_member:
+        {
+            if ((m_prepare_aggregate != invocation.notification.aggregate) ||
+                (m_report_child.value && (invocation.notification.first.value != m_report_child.value))) m_failed = true;
+            m_report_member = m_prepare_report = invocation.notification.first;
+            service_report_child();
+            progress(result);
+            break;
+        }
+        case modules::EExecutionEvent::membership_settled:
+        {
+            m_membership_settled = invocation.notification.aggregate == m_prepare_aggregate;
+            if (!m_membership_settled) m_failed = true;
+            progress(result);
+            break;
+        }
+        case modules::EExecutionEvent::child_prepare_result:
+        {
+            m_report_prepared = (invocation.notification.status == EServiceStatus::success) &&
+                (invocation.notification.first.value == m_report_member.value) &&
+                (invocation.notification.aggregate == m_prepare_aggregate) && invocation.notification.preparation;
+            if (!m_report_prepared) m_failed = true;
+            progress(result);
             break;
         }
         case modules::EExecutionEvent::provider_admission_closed:

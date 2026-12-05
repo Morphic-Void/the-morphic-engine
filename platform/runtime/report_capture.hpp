@@ -71,6 +71,7 @@ private:
     void publish() noexcept;
     void fail_capture(const reports::SFailure failure) noexcept;
     void settle_capture() noexcept;
+    std::uint64_t m_preparation_token{};
     void stop() noexcept;
     [[nodiscard]] bool runnable() const noexcept;
 
@@ -85,6 +86,10 @@ private:
     schema::CBakedDataBlock m_block;
     reports::CReportValidation m_validation;
     ::threading::CErasedOwnerMsg m_envelope;
+#if defined(MV_INPUT_ACCEPTANCE)
+    ::threading::CErasedPodMsg m_delayed_publication;
+    bool m_publication_delayed{};
+#endif
     TInstance<native::SReportSession> m_session;
     TInstance<CReportAuthor> m_author;
     TPodVector<platform_report_v1::PlatformDisplayModeValue> m_values;

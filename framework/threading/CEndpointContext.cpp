@@ -21,7 +21,7 @@ namespace threading
 
 bool endpoint_settlement(const CErasedPodMsg& message) noexcept
 {
-    return message.is_payload_a<services::CompleteServiceRequest>() ||
+    return message.is_payload_a<modules::UnsubscribeModuleState>() || message.is_payload_a<services::CompleteServiceRequest>() ||
         message.is_payload_a<services::CommitServiceResource>() ||
         message.is_payload_a<services::BeginServiceBorrowRetirement>() ||
         message.is_payload_a<services::FinishServiceBorrowRetirement>() ||
@@ -36,8 +36,8 @@ bool endpoint_settlement(const CErasedPodMsg& message) noexcept
 
 bool endpoint_settlement(const CErasedOwnerMsg& message) noexcept
 {
-    const modules::ModuleRequest* const request = message.owner().payload<modules::ModuleRequest>();
-    return message.is_message_a<modules::ModuleRequest>() && request && (request->action == modules::EModuleAction::unload);
+    const auto* const publication = message.owner().payload<services::FacilityPublishRequest>();
+    return message.is_message_a<services::FacilityPublishRequest>() && publication && publication->operation;
 }
 
 SEndpointPost CEndpointContext::publish(const CErasedPodMsg& message) noexcept

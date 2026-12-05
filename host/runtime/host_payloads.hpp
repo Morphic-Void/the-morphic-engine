@@ -197,6 +197,15 @@ namespace host { struct SModuleWork; }
 struct ModuleWorkRequest { host::SModuleWork* work{ nullptr }; };
 struct ModuleWorkResult { modules::EModuleStatus status{ modules::EModuleStatus::invalid_request }; };
 
+namespace host { class CModuleInventory; }
+struct InventoryReadRequest
+{
+    const char* locator{};
+    const filesystem_image::CImage* image{};
+    host::CModuleInventory* inventory{};
+};
+struct InventoryReadResult { bool valid{}; };
+
 struct FilesystemScanRequest { const filesystem_image::SRootScan* root{ nullptr }; };
 struct FilesystemScanResult
 {
