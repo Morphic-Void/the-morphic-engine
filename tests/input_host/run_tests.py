@@ -69,6 +69,9 @@ def main():
                       "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")
     env = dict(os.environ, MORPHIC_INPUT_CASE=args.case, MORPHIC_INPUT_SOURCE=args.source, MORPHIC_INPUT_TRACE=args.trace,
                MORPHIC_INPUT_RATE=str(args.rate), MORPHIC_INPUT_PIPES=str(args.pipes), MORPHIC_INPUT_DURATION=str(args.seconds))
+    if os.name == "nt" and args.source == "synthetic":
+        # Use the fixture's controlled display report during synthetic input tests.
+        env["MORPHIC_PUMP_CASE"] = "platform-report-injected"
     with (runtime / "console.log").open("w", encoding="utf-8") as console:
         prior_cpu = process_cpu_seconds(None) if os.name != "nt" else 0.0
         started = time.perf_counter()

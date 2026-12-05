@@ -750,14 +750,6 @@ void CHost::run_turn() noexcept
         begin_emergency_shutdown();
     }
 
-    if ((m_debug_service != nullptr) &&
-        (m_debug_service->read_shutdown_request() != debug_system::EShutdownReason::none) &&
-        (m_phase != EPhase::shutting_down))
-    {
-        m_runtime_failed = true;
-        m_phase = EPhase::shutting_down;
-    }
-
     bool workers_drained = true;
     for (std::int32_t slot = m_thread_packages.first_live(); slot >= 0; slot = m_thread_packages.next_live(slot))
     {

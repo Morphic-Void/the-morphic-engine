@@ -30,7 +30,20 @@ CASES = ("platform-report-preparation", "facility", "normal", "sequence", "empty
 NATIVE_CASES = ("platform-native-move", "platform-native-size", "platform-native-menu", "platform-native-report", "platform-native-preparation")
 
 
-def verify_report_preparation(case, runtime, events, workers):
+def verify_worker_count(case, runtime, events, requested):
+    configurations = re.findall(
+        r"\[executable:host\].* Host: Background workers ([12]), dedicated conditioning workers ([01]), "
+        r"reported hardware threads (\d+)$", events, re.MULTILINE)
+    if len(configurations) != 1:
+        raise RuntimeError(f"{case}: expected one effective Host worker configuration; inspect {runtime}")
+    workers, conditioning, hardware_threads = map(int, configurations[0])
+    expected = min(requested, 2 if hardware_threads >= 8 else 1)
+    if workers != expected or conditioning != workers - 1:
+        raise RuntimeError(f"{case}: invalid effective Host worker configuration {configurations[0]}; inspect {runtime}")
+    return workers
+
+
+def verify_report_preparation(case, runtime, events, worker):
     def one(pattern):
         matches = list(re.finditer(r"^\[(\d+)\].*?" + pattern + r"$", events, re.MULTILINE))
         if len(matches) != 1:
@@ -42,8 +55,6 @@ def verify_report_preparation(case, runtime, events, workers):
         if any(before >= after for before, after in zip(sequence, sequence[1:])):
             raise RuntimeError(f"{case}: invalid milestone order {sequence}; inspect {runtime}")
 
-    one(rf"Host: Background workers {workers}, dedicated conditioning workers {workers - 1}, reported hardware threads \d+")
-    worker = "bg_file_io" if workers == 1 else "bg_conditioning"
     for marker in ("Host schema request conditioning", "Host schema output reclamation"):
         placements = [line for line in events.splitlines() if marker in line]
         if not placements or any(f"[executable:{worker}]" not in line for line in placements):
@@ -153,8 +164,6 @@ def main():
             terminal = "quiescent state retained" if case == "deactivate-failed" else "deactivated"
             if terminal not in events:
                 raise RuntimeError(f"{case}: missing {terminal}; inspect {runtime}")
-        if case in PREPARATION_CASES:
-            verify_report_preparation(case, runtime, events, args.host_workers)
         if case == "facility":
             for marker in ("Facility worker activated after both readiness gates",
                            "Facility consumer cancelled before master admission",
@@ -195,22 +204,20 @@ def main():
                 sequence.append(values[0])
             if sequence != sorted(sequence) or len(set(sequence)) != len(sequence):
                 raise RuntimeError(f"{case}: coordinator/child retirement order invalid; inspect {runtime}")
-        if case in ("schema-process", "facility"):
-            configurations = re.findall(
-                r"\[executable:host\].* Host: Background workers ([12]), dedicated conditioning workers ([01]), reported hardware threads \d+$",
-                events, re.MULTILINE)
-            if len(configurations) != 1:
-                raise RuntimeError(f"{case}: expected one effective Host worker configuration; inspect {runtime}")
-            workers, conditioning = map(int, configurations[0])
-            if workers > args.host_workers or conditioning != workers - 1:
-                raise RuntimeError(f"{case}: invalid effective Host worker configuration {configurations[0]}; inspect {runtime}")
-            worker = "bg_conditioning" if conditioning else "bg_file_io"
-            for marker in ("Host schema request conditioning", "Host schema output reclamation"):
-                placements = [line for line in events.splitlines() if marker in line]
+        worker_summary = f"{args.host_workers} requested worker(s)"
+        if case in PREPARATION_CASES + ("schema-process", "facility"):
+            workers = verify_worker_count(case, runtime, events, args.host_workers)
+            worker_summary += f", {workers} effective"
+            worker = "bg_conditioning" if workers == 2 else "bg_file_io"
+            if case in PREPARATION_CASES:
+                verify_report_preparation(case, runtime, events, worker)
+            else:
                 expected_count = 3 if case == "facility" else 2
-                if len(placements) != expected_count or any(f"[executable:{worker}]" not in line for line in placements):
-                    raise RuntimeError(f"{case}: expected {expected_count} {marker} events on {worker} "
-                                       f"({workers} effective workers); inspect {runtime}")
+                for marker in ("Host schema request conditioning", "Host schema output reclamation"):
+                    placements = [line for line in events.splitlines() if marker in line]
+                    if len(placements) != expected_count or any(f"[executable:{worker}]" not in line for line in placements):
+                        raise RuntimeError(f"{case}: expected {expected_count} {marker} events on {worker} "
+                                           f"({workers} effective workers); inspect {runtime}")
         if case == "platform-report" and sys.platform == "win32":
             for original, historical in (("cold", "historical"), ("refresh", "historical-refresh")):
                 if (runtime / f"{original}.bsd").read_bytes() != (runtime / f"{historical}.bsd").read_bytes():
@@ -231,12 +238,16 @@ def main():
             raise RuntimeError(f"Shutdown progress missing; inspect {runtime}")
         if case == "shutdown-pending":
             markers = ("provider confirmed pending work before Executive exit request",
-                       "Pump provider: begin stop", "Pump provider: delayed operation completed",
-                       "cleanup reply received after Executive exit request")
-            if any(events.count(marker) != 1 for marker in markers):
-                raise RuntimeError(f"Shutdown pending-work handshake missing; inspect {runtime}")
-            positions = [events.index(marker) for marker in markers]
-            if not (positions[0] < positions[1] < positions[2] and positions[1] < positions[3]):
+                       "global admission closed with delayed operation pending", "Pump provider: delayed operation completed",
+                       "cleanup reply received after Executive exit request", "Pump provider: begin stop")
+            ordinals = []
+            for marker in markers:
+                matches = re.findall(r"^\[(\d+)\][^\n]*" + re.escape(marker), events, re.MULTILINE)
+                if len(matches) != 1:
+                    raise RuntimeError(f"Expected one {marker}; inspect {runtime}")
+                ordinals.append(int(matches[0]))
+            ready, closed, completed, received, stopped = ordinals
+            if not (ready < closed < completed < stopped and closed < received):
                 raise RuntimeError(f"Shutdown pending-work handshake out of order; inspect {runtime}")
         if case == "threaded-credits":
             pending = re.findall(r"Pump fixture: threaded stop received with ([1-9]\d*) results pending", events)
@@ -358,7 +369,7 @@ def main():
                     raise RuntimeError(f"{case}: notification native-retirement order invalid; inspect {runtime}")
         if (case == "activation-timeout" and elapsed < 4.5) or (case == "stop-timeout" and elapsed < 10.0):
             raise RuntimeError(f"{case}: deadline was not exercised ({elapsed}s); inspect {runtime}")
-        print(f"PASS {case} ({args.host_workers} requested worker(s)): {runtime}", flush=True)
+        print(f"PASS {case} ({worker_summary}): {runtime}", flush=True)
 
 
 if __name__ == "__main__":

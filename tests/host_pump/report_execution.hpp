@@ -123,13 +123,18 @@ public:
             }
             return;
         }
-        if (preparation_case() && (slot == 272))
+        if (slot == 272)
         {
             services::ServiceReply close;
-            if (!message.copy_payload_to(close) || (close.route.value != m_route.value) ||
-                (close.request.value != m_sequence) || (close.status != services::EServiceStatus::success)) { unsafe(); return; }
+            if ((m_operation != EOperation::close) || !m_sent || !message.copy_payload_to(close) ||
+                (close.route.value != m_route.value) || (close.request.value != m_sequence) ||
+                (close.notice != services::EServiceNotice::completed) || (close.status != services::EServiceStatus::success))
+            {
+                unsafe();
+                return;
+            }
             m_route = {};
-            next(EPhase::unload);
+            next(m_phase);
             return;
         }
         if ((m_mode == EMode::injected) && (slot >= 267) && (slot <= 269))
@@ -229,7 +234,7 @@ public:
                     MV_LOG(info, "H2 historical P0 {} acquired before unload; P1 {} edge {}", m_p0.value, result.instance.value, result.dependency);
                 }
             }
-            if (result.instance.value) m_provider_instance = result.instance;
+            m_provider = result.instance;
             next(m_after_module);
             return;
         }
@@ -334,14 +339,16 @@ public:
             case EPhase::unload:
             case EPhase::final_unload:
             {
-                module(modules::EModuleAction::unload, (m_phase == EPhase::unload) ?
-                    (preparation_case() ? EPhase::reload : EPhase::unavailable) : EPhase::self_stop);
-                break;
-            }
-            case EPhase::close_source:
-            {
-                m_pod = threading::make_pod_message(272, services::CloseServiceRequest{ m_route, { ++m_sequence } });
-                m_operation = EOperation::close;
+                if (m_route.value)
+                {
+                    m_pod = threading::make_pod_message(272, services::CloseServiceRequest{ m_route, { ++m_sequence } });
+                    m_operation = EOperation::close;
+                }
+                else
+                {
+                    module(modules::EModuleAction::unload, (m_phase == EPhase::unload) ?
+                        (preparation_case() ? EPhase::reload : EPhase::unavailable) : EPhase::self_stop);
+                }
                 break;
             }
             case EPhase::before_load:
@@ -460,11 +467,11 @@ private:
     enum class EPhase : unsigned
     {
         before_load, load, initial, refresh, unload, unavailable, reload, current,
-        close_source, release_all, final_unload, departure_update, departure_admission, self_stop, waiting, foreign, failed_update, retained, overlap
+        release_all, final_unload, departure_update, departure_admission, self_stop, waiting, foreign, failed_update, retained, overlap
     };
     enum class EOperation : unsigned { none, module, report, release, departure, self, foreign, close };
     const modules::CCommunication& m_communication;
-    modules::SModuleInstance m_own_instance, m_provider_instance;
+    modules::SModuleInstance m_own_instance;
     const modules::SHostExecutionContext* const m_execution;
     modules::SModuleInstance m_p0;
     std::uint64_t m_preparation_token{}, m_revision{}, m_refresh_request{};
@@ -662,7 +669,7 @@ private:
         modules::SModuleTransition transition;
         transition.action = action;
         transition.module = self ? module_ids::executive : module_ids::platform;
-        transition.expected = self ? m_own_instance : m_provider_instance;
+        transition.expected = self ? m_own_instance : m_provider;
         if (action != modules::EModuleAction::unload)
         {
             const char* const name = self ? "executive.pump-replacement" :
@@ -816,7 +823,7 @@ private:
                 m_revision = result.descriptor->revision;
                 m_views[1] = result;
                 result = {};
-                next(EPhase::close_source);
+                next(EPhase::unload);
             }
             else if (m_phase == EPhase::current)
             {

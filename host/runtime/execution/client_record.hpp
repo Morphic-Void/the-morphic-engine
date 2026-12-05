@@ -91,7 +91,8 @@ struct SClientRecord
         bool pending{ false };
     };
     static constexpr std::uint32_t ordinary_controls = 65u;
-    SControlOutcome control_outcomes[ordinary_controls + thread_ids::k_count];
+    static constexpr std::uint32_t total_controls = ordinary_controls + thread_ids::k_count;
+    SControlOutcome control_outcomes[total_controls];
     struct SDependencyDelivery
     {
         std::uint64_t token{}, issued{};

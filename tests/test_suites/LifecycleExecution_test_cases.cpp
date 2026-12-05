@@ -756,6 +756,12 @@ void lifecycle_save_requests(tests::TTestContext& ctx)
         };
         invoke(modules::EExecutionEvent::start);
         TEST_EXPECT(ctx, (progress.ready && !progress.work_pending && !facade.pods));
+        facade.pod_allowance = 2u;
+        invoke(modules::EExecutionEvent::admission_closed);
+        invoke(modules::EExecutionEvent::prepare_shutdown);
+        invoke(modules::EExecutionEvent::membership_settled);
+        TEST_EXPECT(ctx, (!progress.work_complete && !facade.pods));
+        facade.pod_allowance = 0u;
         invoke(modules::EExecutionEvent::stop);
         TEST_EXPECT(ctx, (!progress.work_complete && !progress.work_pending && !facade.pods));
         facade.pod_allowance = 1u;

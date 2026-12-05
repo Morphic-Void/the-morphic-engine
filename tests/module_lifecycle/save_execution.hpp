@@ -248,6 +248,9 @@ public:
             }
         }
         else if ((invocation.event != modules::EExecutionEvent::service_async) &&
+            (invocation.event != modules::EExecutionEvent::admission_closed) &&
+            (invocation.event != modules::EExecutionEvent::prepare_shutdown) &&
+            (invocation.event != modules::EExecutionEvent::membership_settled) &&
             (invocation.event != modules::EExecutionEvent::provider_admission_closed))
         {
             m_failed = true;

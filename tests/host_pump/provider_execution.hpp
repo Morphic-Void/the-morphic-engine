@@ -120,6 +120,15 @@ public:
                 break;
             }
             case modules::EExecutionEvent::admission_closed:
+            {
+                if (scenario("shutdown-pending") && (invocation.notification.scope == modules::EPreparationScope::global))
+                {
+                    m_failed |= !m_delay_probe_seen || !m_count;
+                    m_global_admission_closed = true;
+                    MV_LOG(info, "Pump provider: global admission closed with delayed operation pending");
+                }
+                break;
+            }
             case modules::EExecutionEvent::dependency_unavailable:
             case modules::EExecutionEvent::prepare_shutdown:
             case modules::EExecutionEvent::membership_settled:
@@ -298,6 +307,7 @@ private:
     unsigned m_test_phase{ 0u }, m_flooded{ 0u }, m_flood_received{ 0u };
     bool m_test_sent{ false }, m_module_acknowledged{ false };
     bool m_ready{ false }, m_stop{ false }, m_admission_requested{ false }, m_admission_closed{ false };
+    bool m_global_admission_closed{};
     bool m_failed{ false }, m_reported{ false }, m_failure_triggered{ false }, m_stopped_logged{ false }, m_runnable{ false };
     std::uint64_t m_next_wake{ UINT64_MAX };
 
@@ -696,9 +706,9 @@ private:
                 limit_wait(remaining);
                 return true;
             }
-            // Preserve the 100 ms delay and also require shutdown to have begun.
-            // Scheduler timing must not turn shutdown-pending into an idle stop.
-            if (scenario("shutdown-pending") && !m_stop)
+            // Global closure starts the drain. This admitted reply must settle
+            // before Host can prepare and stop the provider.
+            if (scenario("shutdown-pending") && !m_global_admission_closed)
             {
                 return true;
             }

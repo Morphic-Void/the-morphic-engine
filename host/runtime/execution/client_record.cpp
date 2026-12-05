@@ -62,7 +62,7 @@ void SClientRecord::retain_control(const SLifecycleMessage& message) noexcept
     if (terminal()) return;
     const bool stopping_child = message.operation == ELifecycle::child_stop_result;
     // Dedicated positions are independent of the ordinary facade correlations.
-    const std::uint32_t count = stopping_child ? static_cast<std::uint32_t>(std::size(control_outcomes)) : ordinary_controls;
+    const std::uint32_t count = stopping_child ? total_controls : ordinary_controls;
     for (std::uint32_t index = 0u; index < count; ++index)
     {
         SControlOutcome& outcome = control_outcomes[stopping_child ? (count - 1u - index) : index];

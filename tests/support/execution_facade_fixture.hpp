@@ -56,6 +56,7 @@ struct SLifecycleExecutiveFacade
     std::int32_t pod_slots[3]{};
     modules::EModuleAction action{};
     module_ids::id_type module{};
+    const char* rendering_implementation{ "rendering.main" };
     std::int32_t correlation{ -1 };
     bool valid{ true };
     static modules::ESubmission MV_STD_ABI_CALL pod(void* const cookie, const modules::SDestination& destination,
@@ -106,7 +107,7 @@ struct SLifecycleExecutiveFacade
             if (request.action == modules::EModuleAction::ensure)
             {
                 self.valid &= request.selector.kind == modules::EModuleSelection::exact;
-                if (std::strcmp(request.selector.name, "rendering.main") == 0) self.module = module_ids::rendering;
+                if (std::strcmp(request.selector.name, self.rendering_implementation) == 0) self.module = module_ids::rendering;
                 else if (std::strcmp(request.selector.name, "platform.native") == 0) self.module = module_ids::platform;
                 else if (std::strcmp(request.selector.name, "audio.main") == 0) self.module = module_ids::audio;
                 else self.valid = false;

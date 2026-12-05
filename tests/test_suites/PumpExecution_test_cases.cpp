@@ -163,7 +163,10 @@ struct SProviderExecutionTestAccess
     {
         return execution.m_delay.set_after_milliseconds(0u).code == platform::threading::EWaitError::none;
     }
-    static void stop(CProviderExecution& execution) noexcept { execution.m_stop = true; }
+    static void close_global_admission(CProviderExecution& execution) noexcept
+    {
+        execution.m_global_admission_closed = true;
+    }
     static bool pending(const CProviderExecution& execution) noexcept { return execution.m_count == 1u; }
     static bool settled(const CProviderExecution& execution) noexcept
     {
@@ -656,7 +659,7 @@ void pump_provider_pending(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, Access::advance(execution));
     TEST_EXPECT(ctx, (Access::pending(execution) && (facade.count == 1u)));
     TEST_EXPECT(ctx, !Access::receive(execution, threading::make_pod_message(-1, services::ServiceCommand{ 2u, &probe })));
-    Access::stop(execution);
+    Access::close_global_admission(execution);
     TEST_EXPECT(ctx, Access::advance(execution));
     TEST_EXPECT(ctx, ((facade.count == 2u) && facade.posts[1].copy_payload_to(completion) &&
         (completion.reply.request.value == 5u) && (completion.reply.opcode == 2u) &&
@@ -1933,8 +1936,10 @@ int run_pump_executive_focused()
     for (const modules::ESubmission accepted : { modules::ESubmission::accepted, modules::ESubmission::published_wake_failed })
     {
         SLifecycleExecutiveFacade facade;
+        facade.rendering_implementation = "rendering.pump-provider";
         const modules::CCommunication communication{ functions, &facade };
         modules::SExecutionContext context;
+        context.instance = { 1u };
         context.communication = &communication;
         pump_tests::CExecutiveExecution execution{ context, "bad-callback", false };
         modules::SInvocation invocation;
@@ -1965,7 +1970,7 @@ int run_pump_executive_focused()
         invocation.message = &message;
         invoke(modules::EExecutionEvent::message);
         result.notice = modules::EModuleNotice::completed;
-        result.status = modules::EModuleStatus::function_unavailable;
+        result.status = modules::EModuleStatus::binding_failed;
         message = threading::make_pod_message(10, result);
         facade.result = modules::ESubmission::busy;
         invoke(modules::EExecutionEvent::message);

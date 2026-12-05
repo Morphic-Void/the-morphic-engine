@@ -355,7 +355,7 @@ public:
         }
         return m_out.send(communication, runnable);
     }
-    bool ready_to_unload() const noexcept { return m_abandonment_proved; }
+    bool ready_to_unload() const noexcept { return m_route_closed; }
     bool finished() const noexcept { return m_releases == 4u; }
     bool after_unload() noexcept
     {
@@ -391,6 +391,16 @@ public:
         ServiceReply reply;
         if (message.copy_payload_to(reply))
         {
+            if (slot == 226)
+            {
+                if (m_route_closed || (reply.route.value != m_route.value) || (reply.request.value != m_request) ||
+                    (reply.notice != EServiceNotice::completed) || (reply.status != EServiceStatus::success))
+                {
+                    return false;
+                }
+                m_route_closed = true;
+                return true;
+            }
             if ((reply.route.value != m_route.value) || (reply.request.value != m_routed_request) || (reply.opcode != m_opcode))
             {
                 return false;
@@ -470,7 +480,7 @@ public:
                 else if (m_cancelled && (m_opcode == 3u) && (observed.revision == 3u) && (marker == 99u))
                 {
                     MV_LOG(info, "Facility consumer cancelled after master admission and observed later publication");
-                    m_abandonment_proved = true;
+                    m_out.pod(226, CloseServiceRequest{ m_route, { ++m_request } });
                 }
                 else
                 {
@@ -653,7 +663,7 @@ private:
     std::uint16_t m_opcode{ 1u };
     std::uint64_t m_fill_first{};
     std::uint32_t m_fill_drained{};
-    bool m_ack{}, m_cancel_sent{}, m_cancelled{}, m_abandonment_proved{}, m_pressure_pending{};
+    bool m_ack{}, m_cancel_sent{}, m_cancelled{}, m_route_closed{}, m_pressure_pending{};
 };
 
 }   //  namespace pump_tests

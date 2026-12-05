@@ -167,6 +167,16 @@ foreach ($case in $Cases) {
                 throw "$case did not retire the failed service and shut down Executive: $log"
             }
             $errors = @($errors | Where-Object { !$_.Contains($failure[0].Value) })
+            # A required service can fail while the Executive is still activating.
+            # Host then reports the failed bootstrap after retiring its endpoint.
+            if (($failedModule -eq 'executive') -and !$events.Contains('Host: Executive started after asynchronous binding')) {
+                $bootstrap = @($errors | Where-Object { $_ -match '\[error:event\] \[host\.cpp:\d+\] Executive module lifecycle failed, status 6$' })
+                if (($bootstrap.Count -ne 1) -or
+                    ((& $ordinal 'Executive module lifecycle failed, status 6') -le (& $ordinal "Host: Module executive endpoint retired, endpoint $endpoint"))) {
+                    throw "$case did not report the failed Executive bootstrap after retirement: $log"
+                }
+                $errors = @($errors | Where-Object { $_ -ne $bootstrap[0] })
+            }
             if ($case -eq 'normal-tests-malformed') {
                 if ([regex]::Matches($events, 'Lifecycle rendering: malformed test completion posted').Count -ne 1) {
                     throw "$case did not record exactly one accepted malformed reply: $log"
@@ -449,11 +459,29 @@ foreach ($case in $Cases) {
         if (($case -eq 'normal-startup') -and ($starts -ne 1)) { throw 'Normal Executive did not start exactly one renderer.' }
         if (($case -eq 'normal-bad-start') -and ($starts -ne 1)) { throw 'Failed renderer did not enter exactly one native execution.' }
         if ((($serviceFailure -and ($case -ne 'normal-bad-start')) -or ($case -in @('shutdown', 'shutdown-dependency'))) -and ($starts -ne 0)) { throw "$case unexpectedly started a renderer." }
-        if (($case -eq 'render-executive-replace') -and !$events.Contains('Executive: Rendering ready (already loaded)')) { throw 'Replacement Executive did not reuse the available renderer.' }
         if ($starts -ne $joins) { throw "$case left a rendering thread unjoined." }
-        if (($case -eq 'render-executive-replace') -and (($starts -ne 1) -or
-            ($events.IndexOf('Host: Module rendering service thread joined') -lt $events.IndexOf('Asset acceptance: 50 sequential and 32 concurrent operations passed')))) {
-            throw 'Rendering did not survive the Executive replacement and acceptance flow.'
+        if ($case -eq 'render-executive-replace') {
+            if (($starts -ne 1) -or ($events -notmatch '(?m)Host: Module rendering service thread started, endpoint ([1-9]\d*)\r?$')) {
+                throw 'Expected one rendering endpoint before Executive replacement.'
+            }
+            $renderer = $Matches[1]
+            if ($events -notmatch "(?m)Host: Module rendering service thread joined, endpoint $renderer\r?$") {
+                throw "Rendering endpoint $renderer did not join."
+            }
+            $started = & $ordinal 'Host: Module rendering service thread started'
+            $originalReady = & $ordinal 'Lifecycle fixture: operation 1 passed'
+            $replacing = & $ordinal 'Lifecycle fixture: Executive reached stop after self-transition admission'
+            $requested = & $ordinal 'Executive: Rendering load requested'
+            $acknowledged = & $ordinal 'Executive: Rendering load acknowledged'
+            $ready = & $ordinal 'Executive: Rendering ready'
+            $served = & $ordinal 'Rendering: encode_texture_ldr passed'
+            $accepted = & $ordinal 'Asset acceptance: 50 sequential and 32 concurrent operations passed'
+            $joined = & $ordinal 'Host: Module rendering service thread joined'
+            if (($started -ge $originalReady) -or ($originalReady -ge $replacing) -or ($replacing -ge $requested) -or
+                ($requested -ge $acknowledged) -or ($acknowledged -ge $ready) -or ($ready -ge $served) -or
+                ($served -ge $accepted) -or ($accepted -ge $joined)) {
+                throw "Rendering endpoint $renderer did not survive and serve the replacement Executive through acceptance."
+            }
         }
         if (($case -in @('ordinary', 'dependency', 'disposal', 'disposal-during-save', 'render-shutdown', 'render-shutdown-dependency', 'render-replace-dependency', 'render-executive-replace', 'render-drain', 'render-exit-disposal')) -and ($starts -eq 0)) {
             throw "$case did not start the real rendering thread."
