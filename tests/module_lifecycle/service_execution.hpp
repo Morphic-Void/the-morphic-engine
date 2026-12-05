@@ -206,7 +206,7 @@ private:
     }
     thread_ids::id_type local_thread() const noexcept
     {
-        return (m_scenario == EAcquisitionScenario::service) ? thread_ids::simulation : thread_ids::rendering;
+        return (m_scenario == EAcquisitionScenario::service) ? thread_ids::simulation : thread_ids::render_prep;
     }
     std::uint8_t pattern() const noexcept { return (m_scenario == EAcquisitionScenario::service) ? 0x6b : 0x5a; }
     bool disposal_pending() const noexcept

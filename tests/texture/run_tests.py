@@ -98,7 +98,7 @@ def main():
             events.index("Audio: Test complete after cleanup") < events.index("Executive: retain_raw passed")):
         raise RuntimeError("Incorrect Rendering/Audio/asset ordering")
     actual_cases = re.findall(
-        r"\[rendering:rendering\].*\[texture_flow_tests\.cpp:\d+\] Rendering: (\w+) passed", events)
+        r"\[rendering:render_prep\].*\[texture_flow_tests\.cpp:\d+\] Rendering: (\w+) passed", events)
     if sorted(actual_cases) != sorted(expected_cases):
         raise RuntimeError(f"Missing, duplicate or unexpected rendering cases: {actual_cases}")
     check_diagnostics(events, repository, runtime)
@@ -113,7 +113,7 @@ def main():
     if sizing is None:
         raise RuntimeError(f"Missing batch runner configuration; inspect {logs[0]}")
     queued = int(sizing[1]) != 0
-    thread = r"batch_runner_\d+" if queued else "rendering"
+    thread = r"batch_runner_\d+" if queued else "render_prep"
     # Entry breadcrumbs retain info-level visibility in Release. Their producer
     # identity proves the route without requiring filtered per-operation detail.
     for operation in ("encode begin", "transcode request", "transcode begin"):

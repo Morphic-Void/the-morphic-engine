@@ -38,6 +38,7 @@
 
 int run_schema_process_focused();
 int run_module_preamble_focused();
+int run_rendering_workers();
 int run_host_control_pressure_focused();
 int run_host_binding_failure_focused();
 int run_host_observation_focused();
@@ -362,6 +363,11 @@ int main(const int argc, char** const argv)
         if (std::strcmp(argv[i], "--lifecycle-service") == 0)
         {
             const int result = run_lifecycle_service_focused();
+            return test_environment::is_clean() ? result : 1;
+        }
+        if (std::strcmp(argv[i], "--rendering-workers") == 0)
+        {
+            const int result = run_rendering_workers();
             return test_environment::is_clean() ? result : 1;
         }
         if (std::strcmp(argv[i], "--texture-batch") == 0)

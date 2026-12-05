@@ -35,7 +35,7 @@ namespace test_connections
 [[nodiscard]] inline system_ids::id_type address(const module_ids::id_type module) noexcept
 {
     const thread_ids::id_type thread = (module == module_ids::executive) ? thread_ids::executive :
-        ((module == module_ids::rendering) ? thread_ids::rendering : thread_ids::audio);
+        ((module == module_ids::rendering) ? thread_ids::render_prep : thread_ids::audio);
     return system_ids::ops::make_system_id(module, thread);
 }
 

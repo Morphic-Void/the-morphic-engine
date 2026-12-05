@@ -21,6 +21,7 @@
 #include "framework/threading/CBatchWork.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "tests/module_lifecycle/save_execution.hpp"
+#include "tests/rendering_workers/fixture_progress.hpp"
 #include "tests/module_lifecycle/bundle_execution.hpp"
 #include "platform/threading/wait_deadline.hpp"
 #include "platform/threading/processor_relax.hpp"
@@ -182,6 +183,19 @@ public:
             }
             if ((m_operation == EOperation::none) && (!m_direct || m_participated)) next();
             publish();
+            if (m_operation == EOperation::worker_gate)
+            {
+                const modules::SModuleInstance instance = m_instances[module_ids::rendering_index.raw_value()];
+                const bool observed = scenario("render-workers-child-first") ?
+                    render_worker_tests::fixture_signal(instance, "child-prepared", false) :
+                    (render_worker_tests::fixture_signal(instance, "prep", false) &&
+                        render_worker_tests::fixture_signal(instance, "rendering", false));
+                if (observed)
+                {
+                    m_operation = EOperation::none;
+                    ++m_step;
+                }
+            }
             if (m_operation == EOperation::saves)
             {
                 m_failed |= !m_saves.advance();
@@ -235,6 +249,7 @@ public:
         {
             progress.next_wake_ns = 1000000u; // The held first item has no response wake yet.
         }
+        if ((m_operation == EOperation::worker_gate) && !m_stopping) progress.next_wake_ns = 1000000u;
         if ((m_operation == EOperation::bundle) && m_bundle.timed_poll() && !m_stopping)
         {
             progress.next_wake_ns = 1000000u;
@@ -259,7 +274,7 @@ public:
     bool complete() const noexcept { return m_stopping && !m_batch_active && m_bundle.quiescent(); }
 
 private:
-    enum class EOperation { none, module, transfer, dispose, self, batch, connect, test, retire, conversation, saves, bundle };
+    enum class EOperation { none, module, transfer, dispose, self, batch, connect, test, retire, conversation, saves, bundle, worker_gate };
     struct SBatchItem
     {
         std::uint32_t value{ 0u };
@@ -555,7 +570,7 @@ private:
     {
         if (m_failed || m_accepted || (m_operation == EOperation::none) ||
             (m_operation == EOperation::batch) || (m_operation == EOperation::conversation) ||
-            (m_operation == EOperation::saves) || (m_operation == EOperation::bundle))
+            (m_operation == EOperation::saves) || (m_operation == EOperation::bundle) || (m_operation == EOperation::worker_gate))
         {
             return;
         }
@@ -670,6 +685,34 @@ private:
         static constexpr char rendering[]{ "rendering.main" };
         static constexpr char missing[]{ "rendering.missing" };
         static constexpr char executive[]{ "executive.main" };
+        if (std::strncmp(m_selected, "render-workers-", 15u) == 0)
+        {
+            const bool startup = scenario("render-workers-startup");
+            const bool failure = scenario("render-workers-failure") || scenario("render-workers-link-failure");
+            const bool platform = scenario("render-workers-platform");
+            const bool child_first = scenario("render-workers-child-first");
+            if ((child_first && (m_step == 1u)) || (platform && ((m_step == 1u) || (m_step == 4u))))
+            {
+                if (platform && !render_worker_tests::fixture_signal(m_instances[module_ids::rendering_index.raw_value()], "use-platform", true))
+                {
+                    m_failed = true;
+                    return;
+                }
+                arm(EOperation::worker_gate, -1);
+            }
+            else if (!m_step || (startup && (m_step == 2u)) || (platform && (m_step == 3u)))
+            {
+                module(EModuleAction::ensure, startup ? rendering : "rendering.workers-fixture",
+                    static_cast<std::int32_t>(m_step + 1u), failure ? EModuleStatus::installation_failed : EModuleStatus::success,
+                    !failure && !scenario("render-workers-late-create"));
+            }
+            else if (!failure && !scenario("render-workers-late-create") && ((!platform && (m_step == 1u)) || ((platform || child_first) && (m_step == 2u)) || (startup && (m_step == 3u))))
+            {
+                module(EModuleAction::unload, nullptr, static_cast<std::int32_t>(m_step + 1u), EModuleStatus::success, false);
+            }
+            else stop();
+            return;
+        }
         if (std::strncmp(m_selected, "bundle", 6u) == 0)
         {
             if (!m_step)

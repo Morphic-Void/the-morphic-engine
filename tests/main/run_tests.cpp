@@ -182,6 +182,7 @@ void print_usage()
         "  --texture-service  Run Rendering resource and batch regressions\n"
         "  --module-preamble  Run common module execution regressions\n"
         "  --platform-execution  Run Windows acceptance DLL report-stop checks\n"
+        "  --rendering-workers  Run Rendering worker lifecycle checks\n"
         "  --texture-batch  Run Rendering batch checks\n"
         "  --platform-window  Run focused portable window/Host tests\n"
         "  --platform-input   Run synthetic portable input/Host tests\n"

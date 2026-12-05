@@ -17,6 +17,9 @@
 
 #include <cstdint>
 
+#include "rendering/module/types/local_types.hpp"
+#include "tests/rendering_workers/peer_messages.hpp"
+
 #include "host/assets/asset_repository.hpp"
 
 #include "host/runtime/host_payloads.hpp"

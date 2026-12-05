@@ -54,7 +54,7 @@ std::atomic<std::uint64_t> s_sequence_counter{ 0u };
 }
 
 static memory::CMemoryContext s_rendering_context(s_allocator,
-    system_ids::ops::make_system_id(module_ids::rendering, thread_ids::rendering));
+    system_ids::ops::make_system_id(module_ids::rendering, thread_ids::render_prep));
 
 bool install() noexcept
 {

@@ -147,7 +147,7 @@ foreach ($requested in @(0, 1, 2, 3, 9, 128)) {
     $batchExpected = [Math]::Min($batchRequested, $batchLimit)
     if (!$events.Contains("Host: Batch runners $batchExpected")) { throw "Unexpected batch runner sizing: $log" }
     $textureRoute = if ($batchExpected -eq 0) { 'completed inline' } else { 'queued' }
-    $textureThread = if ($batchExpected -eq 0) { 'rendering' } else { 'batch_runner_\d+' }
+    $textureThread = if ($batchExpected -eq 0) { 'render_prep' } else { 'batch_runner_\d+' }
     if ((($Configuration -eq 'Debug') -and !$events.Contains("Rendering: Texture batch $textureRoute")) -or
         ($directEvents -notmatch "\[rendering:$textureThread\].*Rendering Basis: encode begin") -or
         ($directEvents -notmatch "\[rendering:$textureThread\].*Rendering Basis: transcode request") -or

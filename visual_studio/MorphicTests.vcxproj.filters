@@ -331,6 +331,8 @@
   <ItemGroup>
     <ClCompile Include="..\rendering\runtime\texture_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\resource_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\render_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\texture_jobs.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\basis_codec.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\shader_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
@@ -395,5 +397,12 @@
     <ClCompile Include="..\platform\native\unsupported\controllers_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
     <ClCompile Include="..\platform\runtime\controller_input.cpp"><Filter>Platform\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\platform\runtime\controller_catalogue.cpp"><Filter>Platform\src\runtime</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Tests\rendering_workers"><UniqueIdentifier>{43215420-4811-4b23-8cbb-2dd804bc9e26}</UniqueIdentifier></Filter>
+    <ClCompile Include="..\tests\rendering_workers\controlled.cpp"><Filter>Tests\rendering_workers</Filter></ClCompile>
+    <ClInclude Include="..\tests\rendering_workers\coordinator_cases.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
+    <ClInclude Include="..\tests\rendering_workers\peer_messages.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
+    <ClInclude Include="..\tests\rendering_workers\peer_operations.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
   </ItemGroup>
 </Project>

@@ -63,6 +63,7 @@
       <PreprocessorDefinitions Condition="'$(FixtureRole)'=='RenderingFailure'">MV_LIFECYCLE_RENDERING_FAILURE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(FixtureRole)'=='RenderingDisposal'">MV_LIFECYCLE_RENDERING_DISPOSAL=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(FixtureRole)'=='Service'">MV_LIFECYCLE_SERVICE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(FixtureRole)'=='WorkerPlatform'">MV_LIFECYCLE_WORKER_PLATFORM=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(FixtureRole)'=='Passive'">MV_LIFECYCLE_PASSIVE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -104,7 +105,7 @@
   <ItemDefinitionGroup Condition="'$(Platform)'=='Win32' And '$(FixtureRole)'!='MissingIdentity'">
     <Link><AdditionalOptions>/EXPORT:morphic_module_identity_v1=_morphic_module_identity_v1@12 %(AdditionalOptions)</AdditionalOptions></Link>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Platform)'=='Win32' And ('$(FixtureRole)'=='Executive' Or '$(FixtureRole)'=='ExecutiveAlternative' Or '$(FixtureRole)'=='Service' Or '$(FixtureRole)'=='Passive' Or '$(FixtureRole)'=='RenderingFailure' Or '$(FixtureRole)'=='RenderingDisposal')">
+  <ItemDefinitionGroup Condition="'$(Platform)'=='Win32' And ('$(FixtureRole)'=='Executive' Or '$(FixtureRole)'=='ExecutiveAlternative' Or '$(FixtureRole)'=='Service' Or '$(FixtureRole)'=='Passive' Or '$(FixtureRole)'=='RenderingFailure' Or '$(FixtureRole)'=='RenderingDisposal' Or '$(FixtureRole)'=='WorkerPlatform')">
     <Link><AdditionalOptions>/EXPORT:morphic_module_execution_v1=_morphic_module_execution_v1@8 %(AdditionalOptions)</AdditionalOptions></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -117,6 +118,8 @@
     <ClInclude Include="..\tests\module_lifecycle\service_execution.hpp" />
     <ClInclude Include="..\tests\module_lifecycle\fixture_io.hpp" />
     <ClInclude Include="..\tests\module_lifecycle\executive_execution.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\fixture_progress.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\platform_fixture.hpp" />
     <ClInclude Include="..\tests\module_lifecycle\host_prerequisite_execution.hpp" />
     <ClInclude Include="..\tests\module_lifecycle\save_execution.hpp" />
     <ClInclude Include="..\tests\module_lifecycle\bundle_execution.hpp" />

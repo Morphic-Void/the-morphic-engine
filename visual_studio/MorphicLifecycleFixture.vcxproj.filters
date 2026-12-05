@@ -20,4 +20,9 @@
     <ClInclude Include="..\tests\module_lifecycle\local_types.hpp"><Filter>Tests\module_lifecycle</Filter></ClInclude>
     <ClInclude Include="..\tests\module_lifecycle\erased_owner_payloads.def"><Filter>Tests\module_lifecycle</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Tests\rendering_workers"><UniqueIdentifier>{43215420-4811-4b23-8cbb-2dd804bc9e26}</UniqueIdentifier></Filter>
+    <ClInclude Include="..\tests\rendering_workers\fixture_progress.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
+    <ClInclude Include="..\tests\rendering_workers\platform_fixture.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
+  </ItemGroup>
 </Project>

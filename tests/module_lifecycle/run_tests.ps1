@@ -25,25 +25,47 @@ $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 . (Join-Path $PSScriptRoot '../support/host_environment.ps1')
 . (Join-Path $PSScriptRoot '../support/host_diagnostics.ps1')
 $runtime = New-HostTestEnvironment -Repository $repository -Name "lifecycle-runtime-$suffix"
-if (!$Cases.Count -or @($Cases | Where-Object { !$_.StartsWith('host1a1-') }).Count) {
+$externalRoutingCases = @('tests-routing', 'tests-self-stop', 'tests-client-unload')
+if (!$Cases.Count -or @($Cases | Where-Object {
+    !$_.StartsWith('host1a1-') -and !$_.StartsWith('render-workers-') -and ($_ -notin $externalRoutingCases)
+}).Count) {
     New-BundleTestSources -Repository $repository -Runtime $runtime
 }
 
+$workerExits = @{
+    'render-workers-startup' = 0
+    'render-workers-drain' = 0
+    'render-workers-child-first' = 0
+    'render-workers-late-create' = 0
+    'render-workers-pressure' = 0
+    'render-workers-failure' = 1
+    'render-workers-link-failure' = 1
+    'render-workers-independent' = 0
+    'render-workers-platform' = 0
+}
 if (!$SkipBuild) {
     if (!$SkipSolutionBuild) {
         $solutionPlatform = if ($Platform -eq 'Win32') { 'x86' } else { $Platform }
         & $MSBuild (Join-Path $repository 'MorphicEngine.sln') /m "/p:Configuration=$Configuration" "/p:Platform=$solutionPlatform" /v:minimal
         if ($LASTEXITCODE -ne 0) { throw 'Solution build failed.' }
     }
-    foreach ($role in @('MissingIdentity', 'MissingExecution', 'RenderingFailure', 'RenderingDisposal', 'Service', 'Passive', 'Executive', 'ExecutiveAlternative')) {
+    foreach ($role in @('MissingIdentity', 'MissingExecution', 'RenderingFailure', 'RenderingDisposal', 'Service', 'Passive', 'Executive', 'ExecutiveAlternative', 'WorkerPlatform')) {
         & $MSBuild (Join-Path $repository 'visual_studio/MorphicLifecycleFixture.vcxproj') /m "/p:Configuration=$Configuration" "/p:Platform=$Platform" "/p:SolutionDir=$repository\" "/p:FixtureRole=$role" /v:minimal
         if ($LASTEXITCODE -ne 0) { throw "$role fixture build failed." }
+    }
+    if (!$Cases.Count -or @($Cases | Where-Object { $workerExits.ContainsKey($_) }).Count) {
+        & $MSBuild (Join-Path $repository 'visual_studio/MorphicRenderingWorkersFixture.vcxproj') /m:1 "/p:Configuration=$Configuration" "/p:Platform=$Platform" "/p:SolutionDir=$repository\" /p:BuildProjectReferences=false /p:PreferredToolArchitecture=x64 /v:minimal
+        if ($LASTEXITCODE -ne 0) { throw "Rendering worker fixture build failed." }
     }
 }
 
 if ($Cases.Count -eq 0) {
-    $Cases = @('audio-lifecycle', 'bundle', 'bundle-inline', 'bundle-batch-stop', 'bundle-late-reference', 'bundle-replace', 'bundle-shutdown', 'bundle-failures', 'bundle-rendering', 'batch', 'batch-inline', 'batch-exit', 'ordinary', 'dependency', 'disposal', 'disposal-during-save', 'shutdown', 'shutdown-dependency', 'replace', 'replace-dependency', 'replace-missing', 'bootstrap-missing', 'startup-failure', 'replace-startup-failure', 'execution-required', 'render-shutdown', 'render-shutdown-dependency', 'render-replace-dependency', 'render-executive-replace', 'render-drain', 'render-exit-disposal', 'normal-startup', 'normal-unavailable', 'normal-bad-start', 'normal-missing-execution', 'normal-tests-malformed', 'acquire-render-release', 'acquire-render-abandon', 'acquire-render-replace', 'tests-routing', 'tests-self-stop', 'tests-client-unload', 'service-lifecycle', 'service-shutdown', 'service-start-failure')
+    $Cases = @('audio-lifecycle', 'bundle', 'bundle-inline', 'bundle-batch-stop', 'bundle-late-reference', 'bundle-replace', 'bundle-shutdown', 'bundle-failures', 'bundle-rendering', 'batch', 'batch-inline', 'batch-exit', 'ordinary', 'dependency', 'disposal', 'disposal-during-save', 'shutdown', 'shutdown-dependency', 'replace', 'replace-dependency', 'replace-missing', 'bootstrap-missing', 'startup-failure', 'replace-startup-failure', 'execution-required', 'render-shutdown', 'render-shutdown-dependency', 'render-replace-dependency', 'render-executive-replace', 'render-drain', 'render-exit-disposal', 'normal-startup', 'normal-unavailable', 'normal-bad-start', 'normal-missing-execution', 'normal-tests-malformed', 'acquire-render-release', 'acquire-render-abandon', 'acquire-render-replace', 'tests-routing', 'tests-self-stop', 'tests-client-unload', 'service-lifecycle', 'service-shutdown', 'service-start-failure',
+        'render-workers-startup', 'render-workers-drain', 'render-workers-pressure', 'render-workers-failure', 'render-workers-independent', 'render-workers-platform')
 }
+if ($Cases -contains 'render-workers-drain') { $Cases += @('render-workers-child-first', 'render-workers-late-create') }
+if ($Cases -contains 'render-workers-failure') { $Cases += 'render-workers-link-failure' }
+. (Join-Path $PSScriptRoot '../rendering_workers/process_checks.ps1')
 if ($Cases -contains 'host1a1-acquisition') { $Cases += 'host1a1-pending-acquisition' }
 if ($Cases -contains 'host1a1-failure') { $Cases += @('replace-missing', 'replace-startup-failure') }
 . (Join-Path $PSScriptRoot 'inventory_cases.ps1')
@@ -81,13 +103,16 @@ foreach ($case in $Cases) {
             $inventory.defaults.rendering = ($inventory.modules | Where-Object { $_.file.StartsWith(('package:/bin/' + [IO.Path]::GetFileNameWithoutExtension($fixture) + '.')) }).id
         }
     }
-    $expectedExit = if ($serviceFailure -or $case.EndsWith('-missing') -or ($case.EndsWith('-failure') -and ($case -ne 'service-start-failure')) -or ($case -eq 'normal-tests-malformed') -or ($case -eq 'service-start-failure')) { 1 } else { 0 }
+    $expectedExit = if ($workerExits.ContainsKey($case)) { $workerExits[$case] } elseif ($serviceFailure -or $case.EndsWith('-missing') -or ($case.EndsWith('-failure') -and ($case -ne 'service-start-failure')) -or ($case -eq 'normal-tests-malformed') -or ($case -eq 'service-start-failure')) { 1 } else { 0 }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo.FileName = Join-Path $launchDirectory 'MorphicEngine.exe'
     $process.StartInfo.WorkingDirectory = $runtime
     $process.StartInfo.UseShellExecute = $false
     $process.StartInfo.CreateNoWindow = $true
     $configFile = Join-Path $runtime "bootstrap-$case.cfg"
+    if ($case -eq 'render-workers-platform') {
+        $inventory.defaults | Add-Member -NotePropertyName platform -NotePropertyValue 'platform.workers-fixture' -Force
+    }
     [IO.File]::WriteAllText((Join-Path $runtime "modules-$case.json"), ($inventory | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
     $configLines = @(
         "module-inventory=modules-$case.json",
@@ -102,15 +127,27 @@ foreach ($case in $Cases) {
     $process.StartInfo.Environment['MORPHIC_LIFECYCLE_CASE'] = $case
     try {
         if (!$process.Start()) { throw "Could not start $case." }
-        if (!$process.WaitForExit(30000)) {
+        $finished = $process.WaitForExit(30000)
+        if (!$finished) {
             $process.Kill()
-            throw "$case timed out."
+            $process.WaitForExit()
         }
+        if ($workerExits.ContainsKey($case)) {
+            [ordered]@{ case = $case; configuration = $Configuration; platform = $Platform; host_workers = $WorkerCount
+                pid = $process.Id; exit_code = $process.ExitCode; expected_exit = $expectedExit; timed_out = !$finished
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime "$case-process.json") -Encoding utf8
+        }
+        if (!$finished) { throw "$case timed out." }
         if ($process.ExitCode -ne $expectedExit) { throw "$case returned $($process.ExitCode), expected $expectedExit." }
         $log = Join-Path $runtime "development/logical-roots/test-logs/morphic_debug.$tag.p$($process.Id).log"
         $events = Get-Content -LiteralPath $log -Raw
         $directLog = Join-Path $runtime "development/logical-roots/test-logs/morphic_debug_direct.$tag.p$($process.Id).log"
         $events += Get-Content -LiteralPath $directLog -Raw
+        if ($workerExits.ContainsKey($case)) {
+            Assert-RenderingWorkerProcess -Case $case -Events $events -Log $log
+            Write-Output "$Configuration/$Platform $case passed (exit $($process.ExitCode)): $log"
+            continue
+        }
         # Compare global event ordinals; concurrent log drains may interleave lines.
         $ordinal = {
             param([string] $text)
@@ -456,19 +493,19 @@ foreach ($case in $Cases) {
                 throw 'Rendering acquisition did not survive Executive replacement.'
             }
         }
-        if (($case -eq 'normal-startup') -and ($starts -ne 1)) { throw 'Normal Executive did not start exactly one renderer.' }
+        if (($case -eq 'normal-startup') -and ($starts -ne 2)) { throw 'Normal Executive did not start both Rendering workers.' }
         if (($case -eq 'normal-bad-start') -and ($starts -ne 1)) { throw 'Failed renderer did not enter exactly one native execution.' }
         if ((($serviceFailure -and ($case -ne 'normal-bad-start')) -or ($case -in @('shutdown', 'shutdown-dependency'))) -and ($starts -ne 0)) { throw "$case unexpectedly started a renderer." }
         if ($starts -ne $joins) { throw "$case left a rendering thread unjoined." }
         if ($case -eq 'render-executive-replace') {
-            if (($starts -ne 1) -or ($events -notmatch '(?m)Host: Module rendering service thread started, endpoint ([1-9]\d*)\r?$')) {
-                throw 'Expected one rendering endpoint before Executive replacement.'
+            if (($starts -ne 2) -or ($events -notmatch '\[rendering:render_prep\][^\r\n]*Rendering worker started instance \d+ endpoint ([1-9]\d*) native \d+')) {
+                throw 'Expected both Rendering endpoints before Executive replacement.'
             }
             $renderer = $Matches[1]
             if ($events -notmatch "(?m)Host: Module rendering service thread joined, endpoint $renderer\r?$") {
                 throw "Rendering endpoint $renderer did not join."
             }
-            $started = & $ordinal 'Host: Module rendering service thread started'
+            $started = & $ordinal "Host: Module rendering service thread started, endpoint $renderer"
             $originalReady = & $ordinal 'Lifecycle fixture: operation 1 passed'
             $replacing = & $ordinal 'Lifecycle fixture: Executive reached stop after self-transition admission'
             $requested = & $ordinal 'Executive: Rendering load requested'
@@ -476,7 +513,7 @@ foreach ($case in $Cases) {
             $ready = & $ordinal 'Executive: Rendering ready'
             $served = & $ordinal 'Rendering: encode_texture_ldr passed'
             $accepted = & $ordinal 'Asset acceptance: 50 sequential and 32 concurrent operations passed'
-            $joined = & $ordinal 'Host: Module rendering service thread joined'
+            $joined = & $ordinal "Host: Module rendering service thread joined, endpoint $renderer"
             if (($started -ge $originalReady) -or ($originalReady -ge $replacing) -or ($replacing -ge $requested) -or
                 ($requested -ge $acknowledged) -or ($acknowledged -ge $ready) -or ($ready -ge $served) -or
                 ($served -ge $accepted) -or ($accepted -ge $joined)) {
@@ -517,7 +554,7 @@ foreach ($case in $Cases) {
             $serviceStarts = [regex]::Matches($events, 'Host: Module conditioning_general service thread started').Count
             $serviceJoins = [regex]::Matches($events, 'Host: Module conditioning_general service thread joined').Count
             $serviceCleanup = [regex]::Matches($events, 'Lifecycle service: acquisition and disposal drained').Count
-            if (($starts -ne 1) -or ($serviceStarts -ne $expectedServices) -or
+            if (($starts -ne 2) -or ($serviceStarts -ne $expectedServices) -or
                 ($serviceJoins -ne $serviceStarts) -or ($serviceCleanup -ne $serviceStarts)) {
                 throw 'Concurrent service lifecycle or acquisition cleanup incomplete.'
             }
@@ -541,20 +578,27 @@ foreach ($case in $Cases) {
                 throw 'Audio repeat/unload lifecycle incomplete.'
             }
         }
+        # The two real workers may join in either order. Only the RenderPrep
+        # endpoint owns the codec and must shut it down before its own join.
+        $prepEndpoints = @{}
+        foreach ($match in [regex]::Matches($events, '\[rendering:render_prep\][^\r\n]*Rendering worker participation instance \d+ endpoint (\d+) status 0')) {
+            $prepEndpoints[$match.Groups[1].Value] = $true
+        }
         $running = $false
         $exited = $false
         foreach ($line in ($events -split "`n")) {
             if ($line.Contains('Rendering Basis: initialization succeeded') -or $line.Contains('Rendering: Running')) {
-                if ($line -notmatch '\[rendering:rendering\]') { throw "$case used an unexpected rendering identity." }
+                if ($line -notmatch '\[rendering:render_prep\]') { throw "$case used an unexpected rendering identity." }
                 if ($running) { throw "$case started overlapping rendering threads." }
                 $running = $true
                 $exited = $false
             }
             if ($line.Contains('Rendering Basis: shut down') -or $line.Contains('Rendering: Exited')) {
-                if ($line -notmatch '\[rendering:rendering\]') { throw "$case cleaned up Rendering on an unexpected identity." }
+                if ($line -notmatch '\[rendering:render_prep\]') { throw "$case cleaned up Rendering on an unexpected identity." }
                 $exited = $true
             }
-            if ($line.Contains('Host: Module rendering service thread joined')) {
+            if (($line -match 'Host: Module rendering service thread joined, endpoint (\d+)') -and
+                (!$prepEndpoints.Count -or $prepEndpoints.ContainsKey($Matches[1]))) {
                 if (($case -ne 'normal-bad-start') -and (!$running -or !$exited)) { throw "$case joined before the rendering exit path completed." }
                 $running = $false
             }

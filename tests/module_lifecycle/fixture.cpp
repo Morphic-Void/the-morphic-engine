@@ -14,6 +14,7 @@
 #include <cstring>
 
 #include "tests/module_lifecycle/local_type_ids.hpp"
+#include "tests/rendering_workers/platform_fixture.hpp"
 #include "framework/module/module_binding_context.hpp"
 #include "framework/module/TExecutionInstance.hpp"
 #include "tests/module_lifecycle/service_execution.hpp"
@@ -28,6 +29,9 @@ namespace module_lifecycle_tests
 
 #if MV_LIFECYCLE_EXECUTIVE
 static constexpr auto k_advertised_module_id = module_ids::executive;
+
+#elif MV_LIFECYCLE_WORKER_PLATFORM
+static constexpr auto k_advertised_module_id = module_ids::platform;
 
 #elif MV_LIFECYCLE_SERVICE || MV_LIFECYCLE_PASSIVE
 static constexpr auto k_advertised_module_id = module_ids::conditioning_general;
@@ -46,6 +50,8 @@ static constexpr char k_implementation_name[] =
     "conditioning.service"
 #elif MV_LIFECYCLE_PASSIVE
     "conditioning.passive"
+#elif MV_LIFECYCLE_WORKER_PLATFORM
+    "platform.workers-fixture"
 #elif MV_LIFECYCLE_RENDERING_FAILURE
     "rendering.failure"
 #elif MV_LIFECYCLE_RENDERING_DISPOSAL
@@ -285,7 +291,7 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstra
     return module_lifecycle_tests::s_binding.bootstrap(functions);
 }
 
-#if MV_LIFECYCLE_EXECUTIVE || MV_LIFECYCLE_SERVICE || MV_LIFECYCLE_PASSIVE || MV_LIFECYCLE_RENDERING_FAILURE || MV_LIFECYCLE_RENDERING_DISPOSAL
+#if MV_LIFECYCLE_EXECUTIVE || MV_LIFECYCLE_SERVICE || MV_LIFECYCLE_PASSIVE || MV_LIFECYCLE_RENDERING_FAILURE || MV_LIFECYCLE_RENDERING_DISPOSAL || MV_LIFECYCLE_WORKER_PLATFORM
 MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_execution_v1(
     const std::uint32_t capacity, modules::SExecutionV1* const value) noexcept
 {
@@ -294,7 +300,9 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
         return modules::EBindingResult::invalid_argument;
     }
     *value = {};
-#if !MV_LIFECYCLE_PASSIVE
+#if MV_LIFECYCLE_WORKER_PLATFORM
+    *value = module_lifecycle_tests::worker_platform_execution();
+#elif !MV_LIFECYCLE_PASSIVE
     using module_lifecycle_tests::CNativeLifecycleExecution;
     static const modules::SExecutionV1 service{ sizeof(modules::SExecutionV1), 1u, 0u,
         &CNativeLifecycleExecution::create, &CNativeLifecycleExecution::handle, &CNativeLifecycleExecution::destroy };
@@ -303,7 +311,7 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
 #elif MV_LIFECYCLE_SERVICE
     static const modules::SChildExecution child{ &service, nullptr, thread_ids::simulation };
 #else
-    static const modules::SChildExecution child{ &service, nullptr, thread_ids::rendering };
+    static const modules::SChildExecution child{ &service, nullptr, thread_ids::render_prep };
 #endif
     value->initial_child = &child;
 #endif

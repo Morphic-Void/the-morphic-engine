@@ -13,16 +13,28 @@
 
 #include "framework/module/module_binding.hpp"
 
+#if defined(MV_RENDERING_WORKER_FIXTURE)
+#include "tests/rendering_workers/local_type_ids.hpp"
+#else
 #include "module/types/local_type_ids.hpp"
+#endif
 #include "runtime/rendering_execution.hpp"
 #include "framework/module/module_binding_context.hpp"
+
+#if defined(MV_RENDERING_WORKER_FIXTURE)
+namespace render_worker_tests { const modules::SExecutionV1& fixture_coordinator() noexcept; }
+#endif
 
 namespace rendering::module_binding
 {
 
 //  Module-local configuration.
 static constexpr module_ids::id_type k_advertised_module_id{ module_ids::rendering };
+#if defined(MV_RENDERING_WORKER_FIXTURE)
+static constexpr char k_implementation_name[]{ "rendering.workers-fixture" };
+#else
 static constexpr char k_implementation_name[]{ "rendering.main" };
+#endif
 static_assert(modules::valid_implementation_name(k_implementation_name, sizeof(k_implementation_name) - 1u));
 static constexpr std::uint32_t k_advertised_version_minor{ 0u };
 
@@ -69,9 +81,10 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
     {
         return modules::EBindingResult::invalid_argument;
     }
-    static const modules::SExecutionV1 service = rendering::rendering_execution();
-    static const modules::SChildExecution child{ &service, nullptr, thread_ids::rendering };
-    *execution = {};
-    execution->initial_child = &child;
+#if defined(MV_RENDERING_WORKER_FIXTURE)
+    *execution = render_worker_tests::fixture_coordinator();
+#else
+    *execution = rendering::rendering_coordinator();
+#endif
     return modules::EBindingResult::success;
 }

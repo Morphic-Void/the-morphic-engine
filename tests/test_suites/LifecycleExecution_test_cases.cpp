@@ -91,7 +91,7 @@ void lifecycle_rendering_conversation(tests::TTestContext& ctx)
 {
     tests::TModuleIdScope module_scope{ module_ids::rendering };
     const thread_ids::id_type previous = system_context::get_ambient_thread_id();
-    system_context::set_ambient_thread_id(thread_ids::rendering);
+    system_context::set_ambient_thread_id(thread_ids::render_prep);
     static const modules::SCommunicationV1 functions{ &SLifecycleServiceFacade::pod,
         &SLifecycleServiceFacade::owner, &SLifecycleServiceFacade::intent };
     for (const bool cancelled : { false, true })
@@ -207,7 +207,7 @@ void lifecycle_rendering_acquisition(tests::TTestContext& ctx)
 {
     tests::TModuleIdScope module_scope{ module_ids::rendering };
     const thread_ids::id_type previous = system_context::get_ambient_thread_id();
-    system_context::set_ambient_thread_id(thread_ids::rendering);
+    system_context::set_ambient_thread_id(thread_ids::render_prep);
     static const modules::SCommunicationV1 functions{ &SLifecycleServiceFacade::pod,
         &SLifecycleServiceFacade::owner, &SLifecycleServiceFacade::intent };
     for (const bool abandon : { false, true })

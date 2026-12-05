@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32"><Configuration>Debug</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Development|Win32"><Configuration>Development</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32"><Configuration>Release</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Development|x64"><Configuration>Development</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{0f239bb5-8144-4251-8450-971033dfc9d4}</ProjectGuid>
+    <RootNamespace>MorphicRenderingWorkersFixture</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Development'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\foundation;$(MSBuildThisFileDirectory)..\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <Import Project="MorphicEngineSettings.props" />
+  <Import Project="BasisUniversalSettings.props" />
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)build\bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>MorphicRenderingWorkersFixture</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>MV_RENDERING_WORKER_FIXTURE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\rendering;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ExceptionHandling>false</ExceptionHandling>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>Synchronization.lib;Ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=1;MV_COMPILED_INFORMATION_LEVEL=3;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Development'">
+    <ClCompile>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;MV_DEBUG_BUILD=1;MV_DEVELOPMENT_BUILD=1;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;MV_DEVELOPMENT_BUILD=0;MV_DEBUG_DEVELOPMENT_BUILD=0;MV_COMPILED_INFORMATION_LEVEL=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Platform)'=='Win32'">
+    <ClCompile><PreprocessorDefinitions>WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <Link><AdditionalOptions>/EXPORT:morphic_module_identity_v1=_morphic_module_identity_v1@12 /EXPORT:morphic_module_bootstrap_v1=_morphic_module_bootstrap_v1@4 /EXPORT:morphic_module_execution_v1=_morphic_module_execution_v1@8 %(AdditionalOptions)</AdditionalOptions></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\rendering\module\binding\rendering_binding.cpp" />
+    <ClCompile Include="..\tests\rendering_workers\local_type_ids.cpp" />
+    <ClCompile Include="..\tests\rendering_workers\fixture.cpp" />
+    <ClCompile Include="..\rendering\runtime\rendering_coordinator.cpp" />
+    <ClCompile Include="..\rendering\runtime\render_prep.cpp" />
+    <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp" />
+    <ClCompile Include="..\rendering\runtime\basis_codec.cpp" />
+    <ClCompile Include="..\rendering\runtime\texture_jobs.cpp" />
+    <ClCompile Include="..\rendering\runtime\shader_requests.cpp" />
+    <ClCompile Include="..\rendering\runtime\shader_reflection.cpp" />
+    <ClCompile Include="..\rendering\runtime\shader_conditioning.cpp" />
+    <ClCompile Include="..\rendering\runtime\spirv_reflect_adapter.cpp" />
+    <ClCompile Include="..\rendering\runtime\shader_compiler.cpp">
+      <AdditionalIncludeDirectories>$(ProjectDir)..\build\dependencies\dxc\inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\rendering\module\types\erased_owner_payloads.def" />
+    <ClInclude Include="..\tests\rendering_workers\local_type_ids.def" />
+    <ClInclude Include="..\tests\rendering_workers\local_type_ids.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\fixture_progress.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\lifecycle_gates.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\peer_messages.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\peer_operations.hpp" />
+    <ClInclude Include="..\tests\rendering_workers\shader_probe.hpp" />
+    <ClInclude Include="..\rendering\module\types\local_types.hpp" />
+    <ClInclude Include="..\rendering\runtime\rendering_execution.hpp" />
+    <ClInclude Include="..\rendering\runtime\render_worker.hpp" />
+    <ClInclude Include="..\rendering\runtime\render_prep.hpp" />
+    <ClInclude Include="..\rendering\runtime\platform_dependency.hpp" />
+    <ClInclude Include="..\rendering\runtime\texture_flow_tests.hpp" />
+    <ClInclude Include="..\rendering\runtime\basis_codec.hpp" />
+    <None Include="..\rendering\shaders\morphic_shader.hlsli" />
+    <ClInclude Include="..\rendering\runtime\shader_requests.hpp" />
+    <ClInclude Include="..\rendering\runtime\shader_reflection.hpp" />
+    <ClInclude Include="..\rendering\runtime\shader_conditioning.hpp" />
+    <ClInclude Include="..\rendering\runtime\shader_reflection_spirv.hpp" />
+    <ClInclude Include="..\rendering\runtime\shader_compiler.hpp" />
+    <ClInclude Include="..\rendering\runtime\texture_jobs.hpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="BasisUniversal.vcxproj">
+      <Project>{76F876E1-F81D-477E-8157-E11BBB48D032}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <GlobalPropertiesToRemove>FixtureRole</GlobalPropertiesToRemove>
+    </ProjectReference>
+    <ProjectReference Include="MorphicCore.vcxproj">
+      <Project>{753693E2-E2F8-4B3F-A601-BA6F16D453B1}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <GlobalPropertiesToRemove>FixtureRole</GlobalPropertiesToRemove>
+    </ProjectReference>
+    <ProjectReference Include="..\external\SuiteUTF\SuiteUTF.vcxproj">
+      <Project>{0BF5D948-138E-45A7-915F-AA8C3D6DBA08}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="MorphicPolicyValidator.vcxproj">
+      <Project>{9F240D42-75CB-4F16-A5B4-2B8D6A7E2C41}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="MorphicPolicy.targets" />
+  <Target Name="CheckDxcDependency" BeforeTargets="ClCompile">
+    <Error Condition="!Exists('$(ProjectDir)..\build\dependencies\dxc\inc\dxcapi.h')" Text="Run python tools/acquire_dxc.py before building shader support." />
+  </Target>
+  <Target Name="DeployDxc" AfterTargets="Build">
+    <PropertyGroup><DxcArchitecture Condition="'$(Platform)'=='Win32'">x86</DxcArchitecture><DxcArchitecture Condition="'$(Platform)'=='x64'">x64</DxcArchitecture></PropertyGroup>
+    <Copy SourceFiles="$(ProjectDir)..\build\dependencies\dxc\bin\$(DxcArchitecture)\dxcompiler.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <ItemGroup><DxcLicence Include="$(ProjectDir)..\build\dependencies\dxc\LICEN*.txt" /></ItemGroup>
+    <Copy SourceFiles="@(DxcLicence)" DestinationFolder="$(OutDir)dxc-licences" SkipUnchangedFiles="true" />
+  </Target>
+  <ImportGroup Label="ExtensionTargets" />
+  <ItemGroup>
+    <ClCompile Include="..\rendering\runtime\texture_requests.cpp" />
+    <ClCompile Include="..\rendering\runtime\resource_requests.cpp" />
+    <ClInclude Include="..\rendering\runtime\texture_requests.hpp" />
+    <ClInclude Include="..\rendering\runtime\resource_requests.hpp" />
+    <ClInclude Include="..\rendering\texture\texture_data.hpp" />
+    <ClInclude Include="..\rendering\texture\texture_requests.hpp" />
+    <ClInclude Include="..\rendering\shader\shader_data.hpp" />
+    <ClInclude Include="..\rendering\shader\shader_requests.hpp" />
+  </ItemGroup>
+</Project>
