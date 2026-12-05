@@ -80,6 +80,7 @@ struct SDirectEndpointDescriptor
     connections::SBulkConfiguration bulk;
     threading::transports::CBulkBufferProducerEndpoint* bulk_producer{ nullptr };
     threading::transports::CBulkBufferConsumerEndpoint* bulk_consumer{ nullptr };
+    connections::EPodAdmission pod_admission{ connections::EPodAdmission::registered_system };
 };
 
 }   //  namespace host

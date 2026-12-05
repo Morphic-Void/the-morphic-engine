@@ -146,6 +146,7 @@ modules::ESubmission CModulePreamble::submit_intent(const modules::SExecutionInt
                 message.first_address = intent.first;
                 message.second_address = intent.second;
                 message.notification.bulk = intent.bulk;
+                message.notification.pod_admission = intent.pod_admission;
                 message.notification.connection_version = intent.connection_version;
             }
             else if (intent.kind == EKind::create_child)
@@ -380,7 +381,8 @@ void CModulePreamble::consume_control(const SLifecycleMessage& message) noexcept
                 (descriptor->peer.value != connection->notification.first.value) ||
                 (descriptor->peer_address != connection->notification.peer) || !descriptor->admission ||
                 !descriptor->notification.is_valid() || !descriptor->peer_notification.is_valid() ||
-                !descriptor->bulk.matches(connection->notification.bulk))
+                !descriptor->bulk.matches(connection->notification.bulk) ||
+                (descriptor->pod_admission != connection->notification.pod_admission))
             {
                 fail(threading::EEndpointFailure::lifecycle_failure);
                 return;

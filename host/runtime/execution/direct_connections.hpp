@@ -23,6 +23,7 @@ struct SDirectRequest
     module_ids::id_type bulk_peer{};
     std::uint32_t version{ 1u };
     connections::SBulkConfiguration bulk;
+    connections::EPodAdmission pod_admission{ connections::EPodAdmission::registered_system };
 };
 
 class CDirectConnections
@@ -61,13 +62,14 @@ private:
     struct SRecord
     {
         SRecord(SClientRecord& first, SClientRecord& second, const std::uint32_t version,
-            const connections::SBulkConfiguration bulk) noexcept;
+            const connections::SBulkConfiguration bulk, const connections::EPodAdmission mode) noexcept;
         connections::SToken token;
         CDirectAdmission admission;
         std::uint32_t version;
         EPhase phase{ EPhase::offered };
         connections::EStatus reason{ connections::EStatus::cancelled };
         SSide sides[2];
+        const connections::EPodAdmission pod_admission;
         CModulePodPipe forward, reverse;
         connections::SBulkConfiguration bulk_configuration;
         threading::transports::CBulkBufferTransport bulk;

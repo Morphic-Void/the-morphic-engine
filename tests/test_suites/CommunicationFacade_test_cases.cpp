@@ -366,6 +366,7 @@ struct SFixture
                     request.second = message.second_address;
                     request.version = message.notification.connection_version;
                     request.bulk = message.notification.bulk;
+                    request.pod_admission = message.notification.pod_admission;
                     host::SClientRecord* const first = find(request.first);
                     host::SClientRecord* const second = find(request.second);
                     require(test, (first && second), "known fixture destinations");

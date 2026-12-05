@@ -129,7 +129,12 @@ modules::ESubmission CModulePreamble::submit_pod(const modules::SDestination& de
 {
     using modules::ESubmission;
     system_type_id type;
-    if (!valid_destination(destination) || !message.query_message_type_id().try_system_type_id(type))
+    if (!valid_destination(destination))
+    {
+        return ESubmission::invalid;
+    }
+    if (((destination.kind == modules::SDestination::EKind::self) || (destination.kind == modules::SDestination::EKind::host)) &&
+        !message.query_message_type_id().try_system_type_id(type))
     {
         return ESubmission::invalid;
     }
@@ -191,6 +196,9 @@ modules::ESubmission CModulePreamble::submit_pod(const modules::SDestination& de
     {
         return ESubmission::no_pipe;
     }
+    const bool valid_type = (descriptor.pod_admission == connections::EPodAdmission::same_module_structural) ?
+        message.query_message_type_id().is_valid() : message.query_message_type_id().try_system_type_id(type);
+    if (!valid_type) return ESubmission::invalid;
     const EModulePipePost result = descriptor.outgoing->post(message);
     if (result == EModulePipePost::invalid)
     {

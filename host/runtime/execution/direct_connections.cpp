@@ -26,8 +26,8 @@ static connections::SToken issue_token() noexcept
 }
 
 CDirectConnections::SRecord::SRecord(SClientRecord& first, SClientRecord& second,
-    const std::uint32_t value, const connections::SBulkConfiguration configuration) noexcept
-    : version{ value }, forward{ second.module }, reverse{ first.module }
+    const std::uint32_t value, const connections::SBulkConfiguration configuration, const connections::EPodAdmission mode) noexcept
+    : version{ value }, pod_admission{ mode }, forward{ second.module, mode }, reverse{ first.module, mode }
     , bulk_configuration{ configuration }
 {
     sides[0].client = &first;
@@ -127,7 +127,10 @@ void CDirectConnections::request(SClientRecord& client, SClientRecord* const fir
         ((request.bulk.producer == module_ids::id_type{}) && (request.bulk_peer == module_ids::id_type{}) &&
             system_ids::ops::is_valid_id(request.first) && system_ids::ops::is_valid_id(request.second) &&
             (request.first != request.second));
-    if ((slot < 0) || !request.version || !valid_bulk || (first && (first == second)))
+    const bool structural = request.pod_admission == connections::EPodAdmission::same_module_structural;
+    const bool valid_mode = (request.pod_admission == connections::EPodAdmission::registered_system) ||
+        (structural && !request.bulk.is_bulk());
+    if ((slot < 0) || !request.version || !valid_bulk || !valid_mode || (first && (first == second)))
     {
         rejection = EStatus::invalid_request;
     }
@@ -138,6 +141,18 @@ void CDirectConnections::request(SClientRecord& client, SClientRecord* const fir
         (client.direct_connections == EDirectConnectionState::closing))
     {
         rejection = EStatus::closing;
+    }
+    else if (structural && live_participant(*first) && live_participant(*second))
+    {
+        if (!first->identity.value || !second->identity.value || (first->identity.value == second->identity.value) ||
+            !first->instance.value || !second->instance.value || (address(*first) != request.first) || (address(*second) != request.second))
+        {
+            rejection = EStatus::unavailable;
+        }
+        else if ((first->module != second->module) || (first->instance.value != second->instance.value))
+        {
+            rejection = EStatus::invalid_request;
+        }
     }
     if (rejection != EStatus::success)
     {
@@ -167,7 +182,7 @@ void CDirectConnections::request(SClientRecord& client, SClientRecord* const fir
         {
             rejection = EStatus::version_mismatch;
         }
-        else if (!record.bulk_configuration.matches(request.bulk))
+        else if (!record.bulk_configuration.matches(request.bulk) || (record.pod_admission != request.pod_admission))
         {
             rejection = EStatus::configuration_mismatch;
         }
@@ -217,7 +232,7 @@ void CDirectConnections::request(SClientRecord& client, SClientRecord* const fir
             refuse(client, first, second, slot, EStatus::allocation_failed);
             return;
         }
-        const std::int32_t record_slot = m_records.emplace(*first, *second, request.version, request.bulk);
+        const std::int32_t record_slot = m_records.emplace(*first, *second, request.version, request.bulk, request.pod_admission);
         if (record_slot < 0)
         {
             refuse(client, first, second, slot, EStatus::allocation_failed);
@@ -325,6 +340,7 @@ bool CDirectConnections::install(SRecord& record) noexcept
             address(*side.client), address(*peer.client), sizeof(SDirectEndpointDescriptor), 1u, &record.admission,
             (index ? &record.reverse : &record.forward), (index ? &record.forward : &record.reverse),
             side.notification.reader(), peer.notification.endpoint(), record.bulk_configuration };
+        side.descriptor.pod_admission = record.pod_admission;
         if (record.bulk_configuration.is_bulk())
         {
             side.descriptor.outgoing = side.descriptor.incoming = nullptr;
@@ -519,6 +535,7 @@ void CDirectConnections::progress() noexcept
                 offer.notification.peer = address(peer);
                 offer.notification.connection_version = record.version;
                 offer.notification.bulk = record.bulk_configuration;
+                offer.notification.pod_admission = record.pod_admission;
                 side.offered = side.client->channel->host_control(offer);
             }
         }

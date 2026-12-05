@@ -20,6 +20,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     cases = [f"{transport}-{scenario}" for transport in ("pod", "bulk")
              for scenario in ("quiescence", "operation", "terminal", "exit")]
+    cases.append("pod-structural-operation")
     results = []
     for case in cases:
         started = time.monotonic()

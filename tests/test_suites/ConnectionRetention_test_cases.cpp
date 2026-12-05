@@ -275,7 +275,7 @@ enum class ECase { explicit_quiescence, admitted_operation, terminal, native_exi
 
 void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedger& ledger,
     const ECase scenario, const bool bulk, const bool receiver_first = false,
-    const bool defer_peer_quiescence = false)
+    const bool defer_peer_quiescence = false, const bool structural = false)
 {
     platform::system::CPerfCountConversion conversion;
     require(ctx, conversion.init(), "initialise worker clock");
@@ -288,7 +288,8 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
         platform::threading::EThreadPriority::Normal, &SWorker::run, &SWorker::prepare, &state };
     threading::CThreadPackage package{ config, conversion };
     host::SClientRecord first{ module_ids::executive, 901u, &package, { 1901u } };
-    host::SClientRecord second{ module_ids::rendering, 902u, nullptr, { 1902u } };
+    host::SClientRecord second{ (structural ? first.module : module_ids::rendering), 902u, nullptr,
+        { (structural ? first.instance.value : 1902u) } };
     initialise_endpoint(ctx, first, owner.endpoint(), memory);
     initialise_endpoint(ctx, second, owner.endpoint(), memory);
     host::CHostRestrictions restrictions;
@@ -321,6 +322,7 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
     TEST_EXPECT(ctx, (receive(ctx, first, host::ELifecycle::participated).notification.connection_status == connections::EStatus::success));
     TEST_EXPECT(ctx, (receive(ctx, second, host::ELifecycle::participated).notification.connection_status == connections::EStatus::success));
     host::SDirectRequest request;
+    if (structural) request.pod_admission = connections::EPodAdmission::same_module_structural;
     request.first = system_ids::ops::make_system_id(first.module, first.endpoint->thread_id);
     request.second = system_ids::ops::make_system_id(second.module, second.endpoint->thread_id);
     if (bulk)
@@ -510,9 +512,10 @@ int run_connection_retention_tests(const char* const case_name)
         return 1;
     }
     const char* const suffix = case_name + (bulk ? 5u : 4u);
+    const bool structural = !bulk && (std::strcmp(suffix, "structural-operation") == 0);
     ECase scenario;
     if (std::strcmp(suffix, "quiescence") == 0) scenario = ECase::explicit_quiescence;
-    else if (std::strcmp(suffix, "operation") == 0) scenario = ECase::admitted_operation;
+    else if (structural || (std::strcmp(suffix, "operation") == 0)) scenario = ECase::admitted_operation;
     else if (std::strcmp(suffix, "terminal") == 0) scenario = ECase::terminal;
     else if (std::strcmp(suffix, "exit") == 0) scenario = ECase::native_exit;
     else
@@ -526,7 +529,7 @@ int run_connection_retention_tests(const char* const case_name)
     memory::CMemoryContext memory{ allocator };
     {
         const tests::TMemoryContextScope scope{ &memory };
-        run_case(ctx, memory, ledger, scenario, bulk);
+        run_case(ctx, memory, ledger, scenario, bulk, false, false, structural);
         if (scenario == ECase::explicit_quiescence)
         {
             TEST_EXPECT(ctx, memory.is_attribution_empty());

@@ -431,6 +431,7 @@ void CHost::receive_module_control(SClientRecord& client, const SLifecycleMessag
             request.second = message.second_address;
             request.version = message.notification.connection_version;
             request.bulk = message.notification.bulk;
+            request.pod_admission = message.notification.pod_admission;
             SClientRecord* const first = endpoint_client(request.first);
             SClientRecord* const second = endpoint_client(request.second);
             if (request.bulk.is_bulk() && first && second)

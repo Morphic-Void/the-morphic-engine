@@ -78,6 +78,7 @@ struct SExecutionIntent
     services::SClientToken endpoint;
     SChildExecution child;
     std::uint64_t aggregate{};
+    connections::EPodAdmission pod_admission{ connections::EPodAdmission::registered_system };
 };
 
 struct SConnectionQuery
@@ -190,6 +191,8 @@ struct SExecutionNotification
     std::uint64_t preparation{}, aggregate{}, revision{};
     EPreparationScope scope{};
     thread_ids::id_type thread{};
+    //  Start beyond the prior notification's tail padding on every supported ABI.
+    alignas(std::uint64_t) connections::EPodAdmission pod_admission{ connections::EPodAdmission::registered_system };
 };
 
 struct SInvocation

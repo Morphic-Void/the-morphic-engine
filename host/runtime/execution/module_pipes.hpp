@@ -11,6 +11,7 @@
 #pragma once
 
 #include "framework/threading/messages/CErasedPodMsg.hpp"
+#include "framework/communications/connection_types.hpp"
 #include "foundation/threading/transports/TRingTransport.hpp"
 #include "foundation/containers/TPodFifo.hpp"
 #include "foundation/system/erased_transport_admission.hpp"
@@ -27,7 +28,9 @@ enum class EModulePipePost : std::uint8_t { published, full, invalid, not_ready 
 class CModulePodPipe
 {
 public:
-    explicit CModulePodPipe(const module_ids::id_type destination) noexcept : m_destination{ destination } {}
+    explicit CModulePodPipe(const module_ids::id_type destination,
+        const connections::EPodAdmission admission = connections::EPodAdmission::registered_system) noexcept
+        : m_destination{ destination }, m_admission{ admission } {}
 
     [[nodiscard]] bool initialise(memory::CMemoryContext& context,
         const std::uint32_t capacity = k_module_pod_capacity) noexcept
@@ -46,9 +49,13 @@ public:
     }
     [[nodiscard]] bool admits(const threading::CErasedPodMsg& message) const noexcept
     {
-        //  Host routing cannot interpret module-local payload identities.
+        if (m_admission == connections::EPodAdmission::same_module_structural)
+        {
+            return message.query_message_type_id().is_valid();
+        }
         system_type_id type;
-        return message.query_message_type_id().try_system_type_id(type) &&
+        return (m_admission == connections::EPodAdmission::registered_system) &&
+            message.query_message_type_id().try_system_type_id(type) &&
             erased_transport_admission::classify(message.query_message_type_id(), m_destination).is_admitted();
     }
     [[nodiscard]] bool ready() const noexcept { return m_ring.is_ready(); }
@@ -71,6 +78,7 @@ public:
 
 private:
     const module_ids::id_type m_destination;
+    const connections::EPodAdmission m_admission;
     threading::transports::TRing<threading::CErasedPodMsg> m_ring;
     std::uint32_t m_capacity{ 0u };
 };

@@ -19,6 +19,7 @@ def main():
     output = args.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=True)
     cases = ['pod-reciprocal', 'pod-rejected', 'bulk-first', 'bulk-second', 'invalid', 'unavailable', 'correlations', 'pod-delayed-closing', 'pod-delayed-closed', 'pod-delayed-successor', 'pod-replacement', 'bulk-delayed-closing', 'bulk-delayed-closed', 'bulk-delayed-successor', 'bulk-replacement']
+    cases.extend(["same-module", "distinct-instance", "changed-mode", "configured-wake-failure"])
     results = []
     for case in cases:
         started = time.monotonic()

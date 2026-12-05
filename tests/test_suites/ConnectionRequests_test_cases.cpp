@@ -13,10 +13,22 @@
 #include "tests/support/test_context.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/module_preamble_fixture.hpp"
+#include "tests/environment/local_type_ids.hpp"
 #include "host/runtime/execution/direct_connections.hpp"
 #include "host/runtime/host_restrictions.hpp"
 #include "framework/communications/module_tests.hpp"
 #include <cstring>
+
+namespace connection_request_types
+{
+struct SUnknownLocal { std::uint32_t value; };
+struct SUnknownSystem { std::uint32_t value; };
+}
+MV_REGISTER_LOCAL_TYPE(connection_request_types::SUnknownLocal,
+    local_type_ids::ops::encode_id(local_type_ids::ops::encode_index(1234u)));
+// morphic-policy: suppress-next-line GID002 reason="structural admission test requires an unregistered system identity"
+MV_REGISTER_SYSTEM_TYPE(connection_request_types::SUnknownSystem,
+    system_type_ids::ops::encode_id(system_type_ids::ops::encode_index(system_type_ids::k_count)));
 
 namespace
 {
@@ -105,6 +117,9 @@ struct SConnection
     system_ids::id_type address{};
     services::SClientToken endpoint;
     module_ids::id_type module{};
+    connections::EPodAdmission mode{};
+    type_id unsupported[2]{};
+    unsigned rejected{}, local{};
     unsigned available{ 0u }, closing{ 0u }, retired{ 0u }, received{ 0u }, shaped{ 0u };
     bool allow_ack{ true }, acknowledged{ false }, consent_sent{ false };
 };
@@ -152,12 +167,23 @@ struct SModule
         require(*test, (source.kind == connections::SSource::EKind::direct), "peer message retains direct source kind");
         SConnection& connection = slot(source.connection);
         require(*test, ((source.address == connection.address) && (source.endpoint.value == connection.endpoint.value)), "peer source preserves endpoint address and identity");
+        if (invocation.message->is_payload_a<test_environment::STestAssetSaveState>())
+        {
+            ++connection.local;
+            return;
+        }
         if (invocation.message->is_payload_a<services::OpenServiceResult>())
         {
             ++connection.shaped;
             return;
         }
         modules::RunTestsResult value;
+        if ((connection.mode == connections::EPodAdmission::same_module_structural) && !invocation.message->is_payload_a<modules::RunTestsResult>())
+        {
+            require(*test, (connection.rejected < 2u), "bounded unsupported-message journal");
+            connection.unsupported[connection.rejected++] = invocation.message->query_message_type_id();
+            return;
+        }
         require(*test, invocation.message->copy_payload_to(value), "direct payload type preserved");
         const unsigned sequence = connection.received;
         require(*test, ((invocation.message->query_async_slot() == static_cast<std::int32_t>(sequence)) &&
@@ -201,11 +227,14 @@ struct SModule
                 connection.token = invocation->notification.connection;
                 connection.address = invocation->notification.peer;
                 connection.endpoint = invocation->notification.first;
+                connection.mode = invocation->notification.pod_admission;
                 break;
             }
             case modules::EExecutionEvent::connection_available:
             {
-                ++self.slot(invocation->notification.connection).available;
+                SConnection& connection = self.slot(invocation->notification.connection);
+                require(*self.test, (connection.mode == invocation->notification.pod_admission), "activated mode matches offer");
+                ++connection.available;
                 break;
             }
             case modules::EExecutionEvent::connection_closing:
@@ -300,11 +329,9 @@ struct SFixture
     platform::threading::COwnerWait wake;
     modules::CBoundModule binding;
     SModule peers[4];
-    host::SClientRecord clients[4]{
-        { module_ids::executive, 971u, nullptr, { 1971u } },
-        { module_ids::rendering, 972u, nullptr, { 1972u } },
-        { module_ids::audio, 973u, nullptr, { 1973u } },
-        { module_ids::rendering, 974u, nullptr, { 1974u } } };
+    threading::CEndpointResources sibling{ module_ids::executable, module_ids::executive, thread_ids::executive };
+    threading::CEndpointResources successor{ module_ids::executable, module_ids::executive, thread_ids::executive };
+    host::SClientRecord clients[4];
     bool running[4]{}, mapped[4]{};
     modules::SExecutionNotification wire[4][128];
     unsigned publications[4]{}, submissions[4]{};
@@ -314,6 +341,12 @@ struct SFixture
     std::uint64_t ticks{ 0u };
     unsigned hold_request{ 4u }, held_source{ 4u };
     host::SLifecycleMessage held;
+    enum class EInstallFault { none, changed_mode, failed_wake };
+    EInstallFault install_fault{};
+    host::SDirectEndpointDescriptor altered;
+    platform::threading::COwnerWait uninitialised_wait;
+    std::atomic<std::uint32_t> pending{};
+    threading::CNotification failed_wake;
     unsigned watch_begin{ 0u }, watch_end{ 0u }, watch_pins[4]{};
     bool watching{ false };
 
@@ -323,8 +356,18 @@ struct SFixture
         return {};
     }
     SFixture(TTestContext& ctx, memory::CMemoryContext& context, SAllocations& ledger,
-        const bool delay_participation = false) : test{ ctx }, memory{ context }, allocations{ ledger }
+        const bool delay_participation = false, const bool siblings = false, const bool distinct_instance = false)
+        : test{ ctx }, memory{ context }, allocations{ ledger },
+          clients{ { module_ids::executive, 971u, nullptr, { 1971u } },
+              { (siblings ? module_ids::executive : module_ids::rendering), 972u, nullptr, { ((siblings && !distinct_instance) ? 1971u : 1972u) } },
+              { module_ids::audio, 973u, nullptr, { 1973u } },
+              { (siblings ? module_ids::executive : module_ids::rendering), 974u, nullptr, { (siblings ? 1971u : 1974u) } } }
     {
+        if (siblings)
+        {
+            clients[1].endpoint = &sibling;
+            clients[3].endpoint = &successor;
+        }
         require(test, (wake.initialise().code == platform::threading::EWaitError::none), "initialise fixture wake");
         modules::SBoundModuleTestAccess::install(binding);
         require(test, restrictions.begin_invocation(clients[0].instance, true), "begin deadline restriction");
@@ -361,7 +404,7 @@ struct SFixture
     }
     system_ids::id_type address(const unsigned index) const
     {
-        return system_ids::ops::make_system_id(clients[index].module, thread_ids::host);
+        return system_ids::ops::make_system_id(clients[index].module, clients[index].endpoint->thread_id);
     }
     host::SClientRecord* find(const system_ids::id_type value)
     {
@@ -384,6 +427,20 @@ struct SFixture
         while (count < 32u)
         {
             if (!channel.read_preamble_control(messages[count])) break;
+            if ((index == 0u) && (messages[count].operation == host::ELifecycle::install) && (install_fault != EInstallFault::none))
+            {
+                altered = *messages[count].descriptor;
+                if (install_fault == EInstallFault::changed_mode)
+                {
+                    altered.pod_admission = connections::EPodAdmission::registered_system;
+                }
+                else
+                {
+                    require(test, failed_wake.initialise(pending, { &uninitialised_wait }), "install controlled failing wake target");
+                    altered.peer_notification = failed_wake.endpoint();
+                }
+                messages[count].descriptor = &altered;
+            }
             if (messages[count].operation == host::ELifecycle::connection_result)
             {
                 require(test, (publications[index] < 128u), "bounded publication journal");
@@ -400,7 +457,13 @@ struct SFixture
         }
         clients[index].preamble->process();
         require(test, !channel.lifecycle.to_preamble.readable_count(), "observed batch consumed before next inspection");
-        require(test, !clients[index].preamble->failed(), "healthy preamble progression");
+        if (clients[index].preamble->failed())
+        {
+            const threading::EEndpointFailure reason = clients[index].endpoint->failure.load();
+            require(test, ((index == 0u) && (((install_fault == EInstallFault::changed_mode) && (reason == threading::EEndpointFailure::lifecycle_failure)) ||
+                ((install_fault == EInstallFault::failed_wake) && (reason == threading::EEndpointFailure::wake_failed)))),
+                "only the injected endpoint failure is allowed");
+        }
     }
     void route(const unsigned index, const host::SLifecycleMessage& message)
     {
@@ -424,6 +487,7 @@ struct SFixture
                 request.second = message.second_address;
                 request.version = message.notification.connection_version;
                 request.bulk = message.notification.bulk;
+                request.pod_admission = message.notification.pod_admission;
                 host::SClientRecord* const first = find(request.first);
                 host::SClientRecord* const second = find(request.second);
                 if (request.bulk.is_bulk() && first && second)
@@ -532,7 +596,8 @@ struct SFixture
     }
     modules::SExecutionIntent request(const unsigned source, const unsigned first, const unsigned second,
         const std::int32_t correlation, const connections::SBulkConfiguration bulk = {}, const std::uint32_t version = 1u,
-        const modules::ESubmission expected = modules::ESubmission::accepted)
+        const modules::ESubmission expected = modules::ESubmission::accepted,
+        const connections::EPodAdmission mode = connections::EPodAdmission::registered_system)
     {
         modules::SExecutionIntent intent;
         intent.kind = modules::SExecutionIntent::EKind::connect;
@@ -541,6 +606,7 @@ struct SFixture
         intent.correlation = correlation;
         intent.bulk = bulk;
         intent.connection_version = version;
+        intent.pod_admission = mode;
         invoke(source, [&](const modules::CCommunication& communication)
         {
             require(test, (communication.submit(intent) == expected), "request has expected synchronous outcome");
@@ -799,6 +865,16 @@ void invalid_requests(SFixture& fixture)
         fixture.result(0u, count++, 7, connections::EStatus::invalid_request, {}, 0u, 1u);
         fixture.totals(0u, count);
     }
+    const connections::EPodAdmission structural = connections::EPodAdmission::same_module_structural;
+    for (const connections::EPodAdmission mode : { structural, static_cast<connections::EPodAdmission>(UINT32_MAX) })
+    {
+        fixture.request(0u, 0u, 1u, 7, {}, 1u, modules::ESubmission::accepted, mode);
+        fixture.turns();
+        fixture.result(0u, count++, 7, connections::EStatus::invalid_request, {}, 0u, 1u);
+    }
+    fixture.request(0u, 0u, 1u, 7, { 129u, module_ids::executive }, 1u, modules::ESubmission::accepted, structural);
+    fixture.turns();
+    fixture.result(0u, count++, 7, connections::EStatus::invalid_request, {}, 0u, 1u);
     fixture.request(0u, 0u, 1u, 7, { 129u, module_ids::executive }, 0u);
     fixture.turns();
     fixture.result(0u, count++, 7, connections::EStatus::invalid_request, {}, 0u, 1u);
@@ -920,6 +996,147 @@ void delayed(SFixture& fixture, const bool bulk, const unsigned stage)
     }
 }
 
+void same_module(SFixture& fixture, const bool distinct_instance)
+{
+    using connections::EPodAdmission;
+    using connections::EStatus;
+    using modules::ESubmission;
+    constexpr EPodAdmission structural = EPodAdmission::same_module_structural;
+    constexpr EPodAdmission registered = EPodAdmission::registered_system;
+    const auto request = [&](const unsigned source, const unsigned first, const unsigned second, const EPodAdmission mode)
+    {
+        fixture.request(source, first, second, 7, {}, 1u, ESubmission::accepted, mode);
+        fixture.turns();
+    };
+    request(2u, 0u, 1u, structural);
+    if (distinct_instance)
+    {
+        fixture.result(2u, 0u, 7, EStatus::invalid_request, {}, 0u, 1u);
+        return;
+    }
+    const connections::SToken token = fixture.peers[0].slots[0].token;
+    require(fixture.test, (token.value && (fixture.peers[1].slots[0].token.value == token.value) &&
+        (fixture.peers[0].slots[0].mode == structural) && (fixture.peers[1].slots[0].mode == structural)),
+        "third-party requester offers structural mode to both exact siblings");
+    request(1u, 1u, 0u, registered);
+    fixture.result(1u, 0u, 7, EStatus::configuration_mismatch, {}, 1u, 0u);
+    request(1u, 1u, 0u, structural);
+    fixture.peers[0].allow_consent = true;
+    fixture.turns();
+    fixture.totals(2u, 0u);
+    fixture.peers[1].allow_consent = true;
+    fixture.turns();
+    fixture.result(2u, 0u, 7, EStatus::success, token, 0u, 1u);
+    fixture.result(1u, 1u, 7, EStatus::success, token, 1u, 0u);
+    fixture.active(0u, 1u, token);
+    request(2u, 1u, 0u, structural);
+    fixture.result(2u, 1u, 7, EStatus::already_connected, token, 1u, 0u);
+    request(2u, 0u, 1u, registered);
+    fixture.result(2u, 2u, 7, EStatus::configuration_mismatch, {}, 0u, 1u);
+
+    const threading::CErasedPodMsg local = threading::make_pod_message(5, test_environment::STestAssetSaveState{});
+    const threading::CErasedPodMsg unknown_local = threading::make_pod_message(6, connection_request_types::SUnknownLocal{});
+    const threading::CErasedPodMsg unknown_system = threading::make_pod_message(7, connection_request_types::SUnknownSystem{});
+    host::CModulePodPipe configured{ module_ids::executive, structural };
+    host::CModulePodPipe default_pipe{ module_ids::executive };
+    require(fixture.test, (configured.initialise(fixture.memory, 32u) && default_pipe.initialise(fixture.memory, 32u)), "initialise concrete rings");
+    const modules::SDestination direct{ modules::SDestination::EKind::connection, {}, token };
+    for (const threading::CErasedPodMsg& message : { local, unknown_local, unknown_system })
+    {
+        require(fixture.test, (configured.post(message) == host::EModulePipePost::published), "configured ring admits structurally valid identity");
+        require(fixture.test, (default_pipe.post(message) == host::EModulePipePost::invalid), "default ring rejects local and unregistered identity");
+        fixture.invoke(0u, [&](const modules::CCommunication& communication)
+        {
+            require(fixture.test, (communication.submit(direct, message) == ESubmission::accepted), "configured facade publishes");
+            require(fixture.test, (communication.submit({}, message) == ESubmission::invalid), "Host rejects local and unregistered identity");
+            require(fixture.test, (communication.submit({ modules::SDestination::EKind::self, {}, {} }, message) == ESubmission::invalid),
+                "self route retains system-only admission");
+        });
+    }
+    require(fixture.test, (configured.post({}) == host::EModulePipePost::invalid), "configured ring rejects malformed identity");
+    fixture.invoke(1u, [&](const modules::CCommunication& communication)
+    {
+        require(fixture.test, (communication.submit(direct, threading::CErasedPodMsg{}) == ESubmission::invalid),
+            "configured facade rejects malformed identity");
+    });
+    fixture.turns();
+    const SConnection& receiver = fixture.peers[1].slot(token);
+    require(fixture.test, ((receiver.local == 1u) && (receiver.rejected == 2u) &&
+        (receiver.unsupported[0] == unknown_local.query_message_type_id()) && (receiver.unsupported[1] == unknown_system.query_message_type_id())),
+        "receiver distinguishes supported local traffic from both unknown identities");
+    exchange(fixture, 1u, 0u, token);
+    fixture.peers[1].direct_input = false;
+    fixture.turns();
+    fixture.invoke(0u, [&](const modules::CCommunication& communication)
+    {
+        for (std::uint32_t index = 0u; index < host::k_module_pod_capacity; ++index)
+        {
+            require(fixture.test, (communication.submit(direct, local) == ESubmission::accepted), "configured ring accepts to capacity");
+        }
+        require(fixture.test, (communication.submit(direct, local) == ESubmission::busy), "full configured ring retains sender ownership");
+    });
+    fixture.peers[1].direct_input = true;
+    fixture.turns(host::k_module_pod_capacity);
+    fixture.invoke(0u, [&](const modules::CCommunication& communication)
+    {
+        require(fixture.test, (communication.submit(direct, local) == ESubmission::accepted), "retry accepted after receiver drained");
+    });
+    fixture.turns();
+    require(fixture.test, (receiver.local == (host::k_module_pod_capacity + 2u)), "all accepted messages arrive exactly once");
+    fixture.close(0u, token);
+    fixture.stop_one(1u);
+    fixture.start(3u);
+    fixture.turns();
+    fixture.peers[3].allow_consent = true;
+    const connections::SToken next = fixture.establish(3u, 8);
+    require(fixture.test, ((next.value != token.value) && (fixture.peers[3].slot(next).mode == registered)),
+        "new exact endpoint receives fresh consent and default policy");
+    fixture.invoke(0u, [&](const modules::CCommunication& communication)
+    {
+        require(fixture.test, (communication.submit(direct, local) == ESubmission::no_pipe), "stale structural authority retired");
+        const modules::SDestination replacement{ modules::SDestination::EKind::connection, {}, next };
+        for (const threading::CErasedPodMsg& message : { local, unknown_local, unknown_system })
+        {
+            require(fixture.test, (communication.submit(replacement, message) == ESubmission::invalid), "same-instance default facade rejects identity");
+        }
+    });
+    request(2u, 0u, 3u, structural);
+    fixture.result(2u, 3u, 7, EStatus::configuration_mismatch, {}, 0u, 3u);
+    exchange(fixture, 0u, 3u, next);
+}
+
+void configured_fault(SFixture& fixture, const bool changed_mode)
+{
+    fixture.install_fault = changed_mode ? SFixture::EInstallFault::changed_mode : SFixture::EInstallFault::failed_wake;
+    fixture.peers[0].allow_consent = fixture.peers[1].allow_consent = true;
+    fixture.request(2u, 0u, 1u, 7, {}, 1u, modules::ESubmission::accepted, connections::EPodAdmission::same_module_structural);
+    fixture.turns();
+    if (changed_mode)
+    {
+        require(fixture.test, (fixture.peers[0].slots[0].consent_sent && fixture.peers[1].slots[0].consent_sent &&
+            !fixture.peers[0].slots[0].available && !fixture.peers[1].slots[0].available), "a changed install cannot activate a consented token");
+    }
+    else
+    {
+        const connections::SToken token = fixture.altered.token;
+        fixture.active(0u, 1u, token);
+        fixture.invoke(0u, [&](const modules::CCommunication& communication)
+        {
+            const modules::SDestination destination{ modules::SDestination::EKind::connection, {}, token };
+            const threading::CErasedPodMsg local = threading::make_pod_message(47, test_environment::STestAssetSaveState{});
+            const modules::ESubmission result = communication.submit(destination, local);
+            require(fixture.test, ((result == modules::ESubmission::published_wake_failed) && modules::accepted(result)),
+                "signal failure reports ownership already transferred");
+            require(fixture.test, (fixture.altered.outgoing->readable_count() == 1u), "exactly one queued item survives failed wake");
+        });
+        //  Run the peer against its durable lane before routing the sender's close.
+        fixture.process(1u);
+        require(fixture.test, (fixture.peers[1].slot(token).local == 1u), "peer receives the single publication without replay");
+    }
+    require(fixture.test, fixture.clients[0].preamble->failed(), "the real Host preamble latches the injected failure");
+    fixture.turns();
+}
+
 void replacement(SFixture& fixture, const bool bulk)
 {
     const connections::SBulkConfiguration configuration = bulk ? connections::SBulkConfiguration{ 129u, module_ids::executive } : connections::SBulkConfiguration{};
@@ -974,6 +1191,10 @@ int run_connection_request_tests(const char* const case_name)
     const bool first = std::strcmp(case_name, "bulk-first") == 0;
     const bool second = std::strcmp(case_name, "bulk-second") == 0;
     const bool invalid = std::strcmp(case_name, "invalid") == 0;
+    const bool siblings = std::strcmp(case_name, "same-module") == 0;
+    const bool distinct = std::strcmp(case_name, "distinct-instance") == 0;
+    const bool changed_mode = std::strcmp(case_name, "changed-mode") == 0;
+    const bool failed_wake = std::strcmp(case_name, "configured-wake-failure") == 0;
     const bool unregistered = std::strcmp(case_name, "unavailable") == 0;
     const bool correlation = std::strcmp(case_name, "correlations") == 0;
     const bool bulk = std::strncmp(case_name, "bulk-", 5u) == 0;
@@ -983,7 +1204,7 @@ int run_connection_request_tests(const char* const case_name)
     const bool closed = std::strcmp(scenario, "delayed-closed") == 0;
     const bool successor = std::strcmp(scenario, "delayed-successor") == 0;
     const bool replace = std::strcmp(scenario, "replacement") == 0;
-    if (!success && !reject && !first && !second && !invalid && !unregistered && !correlation &&
+    if (!success && !reject && !first && !second && !invalid && !siblings && !distinct && !changed_mode && !failed_wake && !unregistered && !correlation &&
         !((bulk || pod) && (closing || closed || successor || replace)))
     {
         std::cerr << "Unknown connection-requests case: " << case_name << '\n';
@@ -995,10 +1216,12 @@ int run_connection_request_tests(const char* const case_name)
     memory::CMemoryContext memory{ allocator };
     {
         const tests::TMemoryContextScope scope{ &memory };
-        SFixture fixture{ ctx, memory, ledger, unregistered };
+        SFixture fixture{ ctx, memory, ledger, unregistered, (siblings || distinct || changed_mode || failed_wake), distinct };
         if (success || reject) reciprocal(fixture, reject);
         else if (first || second) bulk_negotiation(fixture, first ? 0u : 1u);
         else if (invalid) invalid_requests(fixture);
+        else if (siblings || distinct) same_module(fixture, distinct);
+        else if (changed_mode || failed_wake) configured_fault(fixture, changed_mode);
         else if (unregistered) unavailable(fixture);
         else if (correlation) correlations(fixture);
         else if (replace) replacement(fixture, bulk);

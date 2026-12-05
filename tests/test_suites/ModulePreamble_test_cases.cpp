@@ -36,11 +36,13 @@
 using tests::SDllAllocation;
 
 static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 64u : 40u));
-static_assert(sizeof(modules::SInvocation) == 208u);
-static_assert(sizeof(modules::SExecutionNotification) == 144u);
+static_assert(sizeof(modules::SInvocation) == 216u);
+static_assert(sizeof(modules::SExecutionNotification) == 152u);
+static_assert(offsetof(modules::SExecutionNotification, pod_admission) == 144u);
 static_assert(offsetof(modules::SExecutionNotification, preparation) == 104u);
 static_assert(sizeof(modules::SExecutionProgress) == 56u);
-static_assert(sizeof(modules::SExecutionIntent) == ((sizeof(void*) == 8u) ? 112u : 104u));
+static_assert(sizeof(modules::SExecutionIntent) == ((sizeof(void*) == 8u) ? 120u : 112u));
+static_assert(offsetof(modules::SExecutionIntent, pod_admission) == ((sizeof(void*) == 8u) ? 112u : 104u));
 static_assert(offsetof(modules::SExecutionIntent, aggregate) == ((sizeof(void*) == 8u) ? 104u : 96u));
 
 namespace preamble_test_types
@@ -342,6 +344,14 @@ void pressure_and_fairness(tests::TTestContext& ctx)
 
 void bounded_storage(tests::TTestContext& ctx)
 {
+    modules::SExecutionV1 layout;
+    TEST_EXPECT(ctx, layout.is_valid());
+    layout.invocation_size = 208u;
+    TEST_EXPECT(ctx, !layout.is_valid());
+    layout = {};
+    layout.intent_size = (sizeof(void*) == 8u) ? 112u : 104u;
+    TEST_EXPECT(ctx, !layout.is_valid());
+
     tests::TAllocationFailureFixture allocation;
     memory::CMemoryAllocator allocator{ &allocation, &tests::allocate_with_failure, &tests::deallocate_test_memory };
     memory::CMemoryContext context{ allocator, system_ids::host };

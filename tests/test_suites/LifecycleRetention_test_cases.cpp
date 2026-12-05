@@ -327,6 +327,7 @@ struct SFixture
                     request.first = message.first_address;
                     request.second = message.second_address;
                     request.bulk = message.notification.bulk;
+                    request.pod_admission = message.notification.pod_admission;
                     if (request.bulk.is_bulk()) request.bulk_peer = second.module;
                     connections.request(client, &first, &second, request, message.correlation, restrictions.reader());
                     break;
