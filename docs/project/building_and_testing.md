@@ -327,6 +327,15 @@ lifetime case was removed. Explicit invocation on other platforms reports that
 the fixture is unsupported and returns failure. The real Host lifecycle, pump
 and Input acceptance harnesses remain separate from these focused groups.
 
+## Vulkan headers
+
+Run `python tools/acquire_vulkan_headers.py` on Windows or
+`python3 tools/acquire_vulkan_headers.py` on Linux before building Rendering
+or MorphicTests. Use `--offline` to install from a cached, verified archive and
+`--verify` to check an existing installation. Both builds verify the same
+headers under `build/dependencies/vulkan-headers/include`. The operating
+system supplies the runtime loader when an operation requests an instance.
+
 ## Shader compiler dependency
 
 Before building, run `python tools/acquire_dxc.py` on Windows or

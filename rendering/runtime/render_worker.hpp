@@ -11,6 +11,7 @@
 #pragma once
 
 #include "runtime/rendering_execution.hpp"
+#include "runtime/worker_link.hpp"
 #include "runtime/platform_dependency.hpp"
 #include "rendering/module/types/local_types.hpp"
 #include "framework/module/TExecutionInstance.hpp"
@@ -24,7 +25,7 @@ namespace rendering
 static_assert(sizeof(RequestsClosed) == 1u);
 static_assert(threading::CErasedPodMsg::is_payload_compatible_with<RequestsClosed>());
 
-// The execution worker has no device or other domain resources in stage 1A.1.
+// Execution-side external services. Its sibling protocol owns the native context.
 struct SRenderingWork
 {
     static constexpr thread_ids::id_type k_thread = thread_ids::rendering;
@@ -37,13 +38,11 @@ struct SRenderingWork
     bool external(const connections::SToken, const threading::CErasedPodMsg&) noexcept { return false; }
 };
 
-// Only the fixture instantiation has correlated operations. Both instantiations
-// use the same worker handler, closure, sender authentication and marker path.
-struct SNoPeerWork
+struct SNoPeerWork : SPodPeerLifetime
 {
     explicit SNoPeerWork(const modules::SExecutionContext&) noexcept {}
     void close() noexcept {}
-    void lost() noexcept {}
+    void lost(const SWorkerLink&) noexcept {}
     bool pending() const noexcept { return false; }
     bool receive(const threading::CErasedPodMsg&, const bool) noexcept { return false; }
     bool service(const modules::CCommunication&, const connections::SToken, const bool, CPlatformDependency&) noexcept { return true; }
@@ -198,7 +197,11 @@ private:
                 return false;
             }
             link->phase = EPhase::active;
-            if (link->sibling) m_peer_active = true;
+            if (link->sibling)
+            {
+                m_peer_active = true;
+                m_work.activate({ link->token, m_endpoint, link->endpoint });
+            }
             MV_LOG(info, "Rendering worker active instance {} endpoint {} peer {} token {} POD admission {}",
                 m_configuration.instance.value, m_endpoint.value, link->endpoint.value, link->token.value,
                 static_cast<unsigned>(notice.pod_admission));
@@ -210,6 +213,14 @@ private:
             {
                 return false;
             }
+            if (link->sibling && link->authorised)
+            {
+                if (!m_work.retired({ link->token, m_endpoint, link->endpoint }))
+                {
+                    return false;
+                }
+                m_peer = {};
+            }
             *link = {};
             return true;
         }
@@ -219,10 +230,10 @@ private:
         link->phase = EPhase::closing;
         if (loss)
         {
+            m_work.lost({ link->token, m_endpoint, link->endpoint });
             m_peer_active = false;
             m_link_lost = true;
             close();
-            m_work.lost();
         }
         return !loss || orderly || m_stopping;
     }
@@ -247,6 +258,9 @@ private:
         }
         if (!link->sibling)
         {
+            bool handled{};
+            if (!m_work.handle_external(link->token, pod, handled)) return false;
+            if (handled) return true;
             return m_domain.external(link->token, pod);
         }
         if (pod.is_payload_a<RequestsClosed>())
@@ -358,6 +372,7 @@ private:
         }
         // A final resource or test completion can make an external link quiescent on this turn.
         const bool domain_ok = m_domain.service(continuation);
+        const bool local_ok = m_work.service_local(continuation);
         for (SLink& link : m_links)
         {
             modules::SExecutionIntent intent;
@@ -367,7 +382,9 @@ private:
                 intent.kind = Kind::consent;
                 intent.decision = link.authorised ? connections::EStatus::success : connections::EStatus::rejected;
             }
-            else if ((link.phase == EPhase::closing) && (link.sibling || !m_domain.pending()))
+            else if ((link.phase == EPhase::closing) && (link.sibling ?
+                (!link.authorised || m_work.local_quiescent({ link.token, m_endpoint, link.endpoint })) :
+                (!m_domain.pending() && !m_work.external_pending(link.token))))
             {
                 intent.kind = Kind::connection_quiescent;
             }
@@ -407,10 +424,12 @@ private:
             }
         }
         const bool dependency_ok = m_platform.progress(m_communication);
-        return domain_ok && dependency_ok;
+        return domain_ok && local_ok && dependency_ok;
     }
 
 public:
+    PeerWork& peer_work() noexcept { return m_work; }
+
     modules::EExecutionStatus dispatch(const modules::SInvocation& invocation, modules::SExecutionProgress& progress) noexcept
     {
         const bool failed_before = m_failed;

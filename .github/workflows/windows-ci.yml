@@ -48,6 +48,12 @@ jobs:
       - name: Acquire pinned DXC
         run: python tools/acquire_dxc.py
 
+      - name: Acquire pinned Vulkan headers
+        run: python tools/acquire_vulkan_headers.py
+
+      - name: Check Vulkan header cache rejection and offline reuse
+        run: python -B tests/vulkan_audit/test_acquisition.py
+
       - name: Check repository line endings
         run: ./tools/check_line_endings.ps1
 
@@ -81,6 +87,14 @@ jobs:
           python tests/owner_wait/run_tests.py `
             --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
             --output-directory build/ci/owner-wait
+          exit $LASTEXITCODE
+
+      - name: Test Vulkan bootstrap and protected instance access
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          python tests/vulkan_audit/run_tests.py --suite bootstrap-controlled `
+            --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+            --output-directory build/ci/vulkan-bootstrap
           exit $LASTEXITCODE
 
       - name: Test package lifetime with bounded subprocesses

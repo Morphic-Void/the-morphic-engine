@@ -331,6 +331,14 @@
   <ItemGroup>
     <ClCompile Include="..\rendering\runtime\texture_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\resource_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_loader.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\worker_link.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClCompile Include="..\rendering\runtime\render_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\texture_jobs.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
@@ -399,7 +407,12 @@
     <ClCompile Include="..\platform\runtime\controller_catalogue.cpp"><Filter>Platform\src\runtime</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <Filter Include="Tests\vulkan_audit" />
     <Filter Include="Tests\rendering_workers"><UniqueIdentifier>{43215420-4811-4b23-8cbb-2dd804bc9e26}</UniqueIdentifier></Filter>
+    <ClCompile Include="..\tests\vulkan_audit\bootstrap_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+    <ClCompile Include="..\tests\vulkan_audit\lifetime.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+    <ClInclude Include="..\tests\vulkan_audit\controlled.hpp"><Filter>Tests\vulkan_audit</Filter></ClInclude>
+    <ClInclude Include="..\tests\vulkan_audit\terminal_grant.hpp"><Filter>Tests\vulkan_audit</Filter></ClInclude>
     <ClCompile Include="..\tests\rendering_workers\controlled.cpp"><Filter>Tests\rendering_workers</Filter></ClCompile>
     <ClInclude Include="..\tests\rendering_workers\coordinator_cases.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
     <ClInclude Include="..\tests\rendering_workers\peer_messages.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>

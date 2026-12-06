@@ -15,6 +15,7 @@
 #include "debug/macros.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "tests/rendering_workers/peer_messages.hpp"
+#include "rendering/runtime/worker_link.hpp"
 
 namespace render_worker_tests
 {
@@ -24,7 +25,7 @@ static_assert(sizeof(PeerWorkResult) == 8u);
 static_assert(threading::CErasedPodMsg::is_payload_compatible_with<PeerWorkRequest>());
 static_assert(threading::CErasedPodMsg::is_payload_compatible_with<PeerWorkResult>());
 
-class CPeerOperations
+class CPeerOperations : public rendering::SPodPeerLifetime
 {
 public:
     [[nodiscard]] bool request(const std::uint32_t value) noexcept
@@ -50,7 +51,7 @@ public:
             if (!row.published) row = {};
         }
     }
-    void lost() noexcept
+    void lost(const rendering::SWorkerLink&) noexcept
     {
         close();
         for (SRecord& row : m_outgoing)

@@ -58,6 +58,16 @@ Windows and Linux Audio builds stage the full licence as
 Native operating-system/driver libraries and Linux audio-session services are
 system dependencies, not bundled Audio binaries.
 
+## Vulkan C headers
+
+Rendering and its tests compile against Khronos Vulkan-Headers SDK tag
+`vulkan-sdk-1.4.321.0`, commit `2cd90f9d20df57eac214c148f3aed885372ddcfe`.
+Run `python tools/acquire_vulkan_headers.py` before building. CMake and MSBuild
+verify the local installation. Distributions containing the headers must retain
+`LICENSE.md` and the Apache-2.0 and MIT texts in `LICENSES/`. The installed
+operating-system Vulkan loader supplies native dispatch on explicit use.
+[Acquisition tool](tools/acquire_vulkan_headers.py).
+
 ## Pinned sources and tools awaiting build integration
 
 These are selected and pinned, but are not currently linked into Morphic Engine.
@@ -71,11 +81,10 @@ each component is integrated.
 | Component | Intended use | Pin | Licence information to retain if distributed |
 | --- | --- | --- | --- |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Host KTX2/UASTC LDR encoding and transcoding | Git submodule [tag `v2_50`](https://github.com/BinomialLLC/basis_universal/releases/tag/v2_50), commit `9bebe16726b3a61c8c213eeee3b7cffb462ef34e` | [Apache 2.0](external/basis_universal/LICENSE), [NOTICE](external/basis_universal/NOTICE), and licences for bundled files actually used; the upstream [inventory](external/basis_universal/.reuse/dep5) lists Zstd as BSD 3-Clause. |
-| [Vulkan SDK](https://vulkan.lunarg.com/) | Rendering build toolchain on Windows and Linux, including Vulkan headers and shader tools | Version `1.4.363.0`; Vulkan-Headers tag `vulkan-sdk-1.4.363.0`, commit `6802bb4733b63ed5efd3adb308a6c885ef180ea1` | The SDK has multiple component licences. [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers/blob/vulkan-sdk-1.4.363.0/LICENSE.md) identifies Apache 2.0 and MIT. Record and supply notices for SDK components only if they are redistributed. |
+| [Vulkan SDK](https://vulkan.lunarg.com/) | Shader tool source reference | Version `1.4.363.0` | The SDK has multiple component licences. Retain notices for components redistributed. |
 | [SPIRV-Reflect](https://github.com/KhronosGroup/SPIRV-Reflect) | SPIR-V reflection; runtime or conditioning placement is undecided | Git submodule SDK tag `vulkan-sdk-1.4.363.0`, commit `f3e261fda74ca81b44d1941931c6b7b5fe236d0e` | [Apache 2.0](external/SPIRV-Reflect/LICENSE), if its source or compiled code is redistributed. |
 
-Rendering will use the operating system's Vulkan loader; the present plan does
-not bundle it. The SDK version pin does not require DXC in a release binary.
+The SDK version pin does not require DXC in a release binary.
 Using an SDK during development alone does not make every SDK component part of
 a Morphic binary distribution.
 

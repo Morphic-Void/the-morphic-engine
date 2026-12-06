@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\build\dependencies\vulkan-headers\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <Target Name="VerifyVulkanHeaders" BeforeTargets="ClCompile">
+    <Exec Command="python &quot;$(MSBuildThisFileDirectory)..\tools\acquire_vulkan_headers.py&quot; --verify" />
+  </Target>
+</Project>

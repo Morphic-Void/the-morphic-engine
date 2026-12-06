@@ -105,6 +105,10 @@
     <ClCompile Include="..\host\threading\CThreadPackage.cpp" />
     <ClCompile Include="..\tests\test_suites\BundleBuilder_test_suite.cpp" />
     <ClCompile Include="..\tests\test_suites\Bundle_test_suite.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\bootstrap_cases.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\lifetime.cpp" />
+    <ClInclude Include="..\tests\vulkan_audit\controlled.hpp" />
+    <ClInclude Include="..\tests\vulkan_audit\terminal_grant.hpp" />
     <ClCompile Include="..\tests\rendering_workers\controlled.cpp" />
     <ClInclude Include="..\tests\rendering_workers\coordinator_cases.hpp" />
     <ClInclude Include="..\tests\rendering_workers\peer_messages.hpp" />
@@ -425,11 +429,20 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="MorphicPolicy.targets" />
+  <Import Project="MorphicVulkanHeaders.targets" />
   <Import Project="MorphicGameInput.targets" />
   <ImportGroup Label="ExtensionTargets" />
   <ItemGroup>
     <ClCompile Include="..\rendering\runtime\texture_requests.cpp" />
     <ClCompile Include="..\rendering\runtime\resource_requests.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_loader.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp" />
+    <ClInclude Include="..\rendering\runtime\worker_link.hpp" />
     <ClCompile Include="..\rendering\runtime\render_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp" />
     <ClCompile Include="..\rendering\runtime\texture_jobs.cpp" />

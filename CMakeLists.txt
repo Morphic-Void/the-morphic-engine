@@ -130,7 +130,7 @@ target_compile_definitions(MorphicPumpReplacement PRIVATE MV_PUMP_EXECUTIVE=1 MV
 target_include_directories(MorphicHost PRIVATE
     "${CMAKE_SOURCE_DIR}/host/module/types" "${CMAKE_SOURCE_DIR}/host")
 target_include_directories(MorphicExecutive PRIVATE "${CMAKE_SOURCE_DIR}/executive")
-target_include_directories(MorphicRendering PRIVATE "${CMAKE_SOURCE_DIR}/rendering")
+target_include_directories(MorphicRendering PRIVATE "${CMAKE_SOURCE_DIR}/rendering" "${CMAKE_SOURCE_DIR}/rendering/module/types")
 target_include_directories(MorphicPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
 target_include_directories(MorphicInputPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
 target_compile_definitions(MorphicInputPlatform PRIVATE MV_INPUT_ACCEPTANCE=1)
@@ -146,6 +146,13 @@ target_include_directories(MorphicTests PRIVATE
 
 target_link_libraries(MorphicRendering PRIVATE BasisUniversal)
 target_link_libraries(MorphicTests PRIVATE BasisUniversal)
+set(vulkan_headers_check "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/acquire_vulkan_headers.py" --verify)
+execute_process(COMMAND ${vulkan_headers_check} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(MorphicVulkanHeadersCheck COMMAND ${vulkan_headers_check} VERBATIM)
+foreach(target IN ITEMS MorphicRendering MorphicTests)
+    add_dependencies(${target} MorphicVulkanHeadersCheck)
+    target_include_directories(${target} BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/build/dependencies/vulkan-headers/include")
+endforeach()
 set(dxc_root "${CMAKE_SOURCE_DIR}/build/dependencies/dxc")
 if(NOT EXISTS "${dxc_root}/include/dxc/dxcapi.h")
     message(FATAL_ERROR "Run python3 tools/acquire_dxc.py before configuring shader support.")
@@ -168,6 +175,9 @@ add_dependencies(MorphicTests MorphicExecutive MorphicRendering MorphicAudio Mor
     MorphicInputPlatform MorphicPumpProvider)
 
 enable_testing()
+add_test(NAME MorphicVulkanBootstrap COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/tests/vulkan_audit/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
+    --suite bootstrap-controlled --output-directory "${CMAKE_BINARY_DIR}/vulkan-bootstrap")
 add_test(NAME MorphicPolicyIncludes COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tools/tests/test_policy_includes.py" --binary "$<TARGET_FILE:MorphicPolicyValidator>")
 set_tests_properties(MorphicPolicyIncludes PROPERTIES TIMEOUT 60)

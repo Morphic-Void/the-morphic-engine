@@ -13,6 +13,8 @@
 #ifndef RENDERING_LOCAL_TYPES_HPP_INCLUDED
 #define RENDERING_LOCAL_TYPES_HPP_INCLUDED
 
+#include "rendering/runtime/vulkan_messages.hpp"
+
 namespace rendering
 {
 

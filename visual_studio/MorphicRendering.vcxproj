@@ -59,7 +59,7 @@
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\rendering;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\rendering;$(MSBuildThisFileDirectory)..\rendering\module\types;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <ExceptionHandling>false</ExceptionHandling>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -98,6 +98,14 @@
     <ClCompile Include="..\rendering\module\types\local_type_ids.cpp" />
     <ClCompile Include="..\rendering\runtime\rendering_execution.cpp" />
     <ClCompile Include="..\rendering\runtime\rendering_coordinator.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_loader.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp" />
+    <ClInclude Include="..\rendering\runtime\worker_link.hpp" />
     <ClCompile Include="..\rendering\runtime\render_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp" />
     <ClCompile Include="..\rendering\runtime\basis_codec.cpp" />
@@ -151,6 +159,7 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="MorphicPolicy.targets" />
+  <Import Project="MorphicVulkanHeaders.targets" />
   <Target Name="CheckDxcDependency" BeforeTargets="ClCompile">
     <Error Condition="!Exists('$(ProjectDir)..\build\dependencies\dxc\inc\dxcapi.h')" Text="Run python tools/acquire_dxc.py before building shader support." />
   </Target>

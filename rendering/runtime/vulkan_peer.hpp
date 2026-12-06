@@ -1,0 +1,124 @@
+
+//  Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+//  License: MIT (see LICENSE file in repository root)
+//
+//  File:    vulkan_peer.hpp
+//  Authors: Ritchie Brannan / OpenAI Codex
+//  Date:    06 Dec 26
+//
+//  Owner control and RenderPrep's protected Vulkan instance conversation.
+
+#pragma once
+
+#include "runtime/vulkan_instance.hpp"
+#include "runtime/worker_link.hpp"
+#include "runtime/platform_dependency.hpp"
+
+namespace rendering::vulkan
+{
+
+class COwnerPeer : public SPodPeerLifetime
+{
+public:
+    explicit COwnerPeer(const modules::SExecutionContext&) noexcept : m_loader{ native_loader() } {}
+    explicit COwnerPeer(const SLoader& loader) noexcept : m_loader{ loader } {}
+    COwnerPeer(const COwnerPeer&) = delete;
+    COwnerPeer& operator=(const COwnerPeer&) = delete;
+    ~COwnerPeer() noexcept;
+    void activate(const SWorkerLink& link) noexcept { m_link = link; }
+    void close() noexcept;
+    void lost(const SWorkerLink& link) noexcept;
+    bool local_quiescent(const SWorkerLink& link) const noexcept { return m_lost && m_link.matches(link); }
+    bool retired(const SWorkerLink& link) noexcept;
+    bool pending() const noexcept;
+    bool receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
+    bool service_local(bool& continuation) noexcept;
+    bool service(const modules::CCommunication& communication, const connections::SToken token, const bool,
+        CPlatformDependency&) noexcept;
+
+    // A caller reserves the terminal result by admitting one operation; take_result releases it.
+    EOutcome begin(const EControl operation, const std::uint64_t expected, const SConfig config) noexcept;
+    bool take_result(SMessage& result) noexcept;
+    SMessage context_status() const noexcept;
+    const SObservations* last_probe() const noexcept;
+    void cancel() noexcept;
+
+private:
+    enum class EPhase { idle, preflight, drain, create, created, result };
+    bool reclaim(void*& storage) noexcept;
+    bool discard_candidate() noexcept;
+    void finish(const EOutcome outcome) noexcept;
+    bool accept_access(const std::int32_t slot, const std::uint64_t generation) noexcept;
+    const SLoader& m_loader;
+    SWorkerLink m_link;
+    void* m_active{};
+    void* m_candidate{};
+    SObservations m_last_probe;
+    bool m_have_last_probe{};
+    std::uint64_t m_generation{}, m_next_generation{}, m_next_grant{}, m_grant{}, m_previous{};
+    EPhase m_phase{};
+    EControl m_operation{};
+    SMessage m_result, m_grant_reply, m_busy_reply;
+    std::int32_t m_busy_slot{ -1 };
+    std::int32_t m_control_slot{ -1 }, m_grant_slot{ -1 }, m_last_request{ -1 }, m_late_cancel_slot{ -1 };
+    bool m_cancel_seen{};
+    bool m_grant_output{}, m_exposed{}, m_closing_sent{}, m_cancelled{}, m_committed{}, m_closed{}, m_lost{};
+};
+
+class CPrepPeer final : public SPodPeerLifetime
+{
+public:
+    explicit CPrepPeer(const modules::SExecutionContext& context) noexcept : m_communication{ *context.communication } {}
+    CPrepPeer(const CPrepPeer&) = delete;
+    CPrepPeer& operator=(const CPrepPeer&) = delete;
+    void activate(const SWorkerLink& link) noexcept { m_link = link; }
+    void close() noexcept;
+    void lost(const SWorkerLink& link) noexcept;
+    bool local_quiescent(const SWorkerLink& link) const noexcept;
+    bool retired(const SWorkerLink& link) noexcept;
+    bool pending() const noexcept;
+    bool receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
+    bool service_local(bool& continuation) noexcept;
+    bool service(const modules::CCommunication& communication, const connections::SToken token, const bool,
+        CPlatformDependency&) noexcept;
+    bool handle_external(const connections::SToken token, const threading::CErasedPodMsg& message, bool& handled) noexcept;
+    bool external_pending(const connections::SToken token) const noexcept
+    {
+        return ((m_test != ETest::idle) && (token.value == m_test_client.value)) ||
+            (m_reject_client.value == token.value);
+    }
+    EOutcome control(const EControl operation, const std::uint64_t expected, const SConfig config) noexcept;
+    bool cancel_control() noexcept;
+    bool take_result(SMessage& result) noexcept;
+    EOutcome request_access(const std::uint64_t generation) noexcept;
+    // Runs synchronously on RenderPrep. The callback must drop derived views before returning.
+    using FQuery = bool (*)(void* const, const SAccess&) noexcept;
+    bool query(const FQuery call, void* const user) noexcept;
+    void return_access() noexcept;
+
+private:
+    enum class EControlPhase { idle, send, waiting, result };
+    enum class EAccessPhase { idle, send, waiting, held, returning };
+    bool advance_test(bool& continuation) noexcept;
+    const modules::CCommunication m_communication;
+    SWorkerLink m_link;
+    const SAccess* m_view{};
+    SMessage m_control, m_result;
+    std::int64_t m_next_slot{};
+    std::int32_t m_control_slot{ -1 }, m_access_slot{ -1 }, m_returned_slot{ -1 };
+    std::uint64_t m_generation{}, m_grant{}, m_returned_grant{}, m_returned_generation{};
+    EControlPhase m_control_phase{};
+    EAccessPhase m_access_phase{};
+    bool m_in_call{}, m_close_access{}, m_closing_seen{}, m_late_closing{}, m_closed{}, m_lost{};
+    bool m_cancel_requested{}, m_cancel_published{};
+    enum class ETest { idle, ensuring, acquiring, using_access, retiring, replying };
+    ETest m_test{};
+    connections::SToken m_test_client;
+    std::int32_t m_test_slot{ -1 };
+    bool m_test_ok{};
+    connections::SToken m_reject_client;
+    std::int32_t m_reject_slot{ -1 };
+    bool m_close_client{};
+};
+
+}   //  namespace rendering::vulkan

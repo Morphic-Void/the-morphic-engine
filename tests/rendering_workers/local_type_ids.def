@@ -3,4 +3,5 @@
     type_macro(rendering, rendering::CRenderingModuleTag) \
     type_macro(requests_closed, rendering::RequestsClosed) \
     type_macro(peer_request, render_worker_tests::PeerWorkRequest) \
-    type_macro(peer_result, render_worker_tests::PeerWorkResult)
+    type_macro(peer_result, render_worker_tests::PeerWorkResult) \
+    type_macro(vulkan_instance, rendering::vulkan::SMessage)

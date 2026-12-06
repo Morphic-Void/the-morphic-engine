@@ -50,6 +50,12 @@ jobs:
       - name: Acquire pinned DXC
         run: python3 tools/acquire_dxc.py
 
+      - name: Acquire pinned Vulkan headers
+        run: python3 tools/acquire_vulkan_headers.py
+
+      - name: Check Vulkan header cache rejection and offline reuse
+        run: python3 -B tests/vulkan_audit/test_acquisition.py
+
       - name: Install isolated headless audio test runtime
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio
 

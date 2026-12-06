@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cstring>
 #include <thread>
+#include "tests/environment/local_type_ids.hpp"
+#include "tests/vulkan_audit/terminal_grant.hpp"
 
 namespace
 {
@@ -160,6 +162,7 @@ struct SWorker
     std::atomic<bool> operate{ false }, admitted{ false }, operation_finish{ false }, operation_done{ false };
     std::atomic<bool> published{ false }, operation_signalled{ false };
     SExitGate tail;
+    vulkan_tests::CTerminalGrant* grant{};
 
     static bool MV_STD_ABI_CALL prepare(void* const cookie, const thread_ids::id_type thread_id,
         void* const resources) noexcept
@@ -177,6 +180,11 @@ struct SWorker
         threading::CThreadContext context{ *static_cast<threading::CThreadResources*>(data) };
         self.entered.store(true, std::memory_order_release);
         const bool finished = await([&] {
+            if (self.grant && self.grant->requested.load(std::memory_order_acquire))
+            {
+                if (!self.grant->borrow(*self.descriptor, self.finish)) std::_Exit(2);
+                return true;
+            }
             if (self.mark_terminal.load(std::memory_order_acquire) && !self.terminal.load())
             {
                 context.mark_exited();
@@ -275,13 +283,15 @@ enum class ECase { explicit_quiescence, admitted_operation, terminal, native_exi
 
 void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedger& ledger,
     const ECase scenario, const bool bulk, const bool receiver_first = false,
-    const bool defer_peer_quiescence = false, const bool structural = false)
+    const bool defer_peer_quiescence = false, const bool structural = false,
+    vulkan_tests::CTerminalGrant* const grant = nullptr)
 {
     platform::system::CPerfCountConversion conversion;
     require(ctx, conversion.init(), "initialise worker clock");
     platform::threading::COwnerWait owner;
     require(ctx, (owner.initialise().code == platform::threading::EWaitError::none), "initialise owner wake");
     SWorker state;
+    state.grant = grant;
     state.bulk = bulk;
     state.use_tail = scenario == ECase::native_exit;
     const threading::ThreadConfig config{ thread_ids::executive, module_ids::executive,
@@ -374,7 +384,14 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
         require(ctx, sender->peer_notification.signal(), "notify initial publication");
         if (bulk) held = acquire_payload(ctx, *receiver, true);
     }
-    if ((scenario == ECase::terminal) || (scenario == ECase::native_exit))
+    if (grant)
+    {
+        require(ctx, grant->publish(*receiver), "Rendering publishes retained grant on the structural Host route");
+        grant->requested.store(true, std::memory_order_release);
+        require(ctx, await([&] { return grant->borrowed.load(std::memory_order_acquire); }), "native peer holds grant");
+        std::cout << "native peer " << first.identity.value << " holds generation 1 grant 1 on token " << token.value << '\n';
+    }
+    else if ((scenario == ECase::terminal) || (scenario == ECase::native_exit))
     {
         state.mark_terminal.store(true, std::memory_order_release);
         require(ctx, await([&] { return state.terminal.load(std::memory_order_acquire); }), "publish terminal control state");
@@ -386,6 +403,11 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
     retained(ctx, connections, first, second, ledger);
     (void)receive(ctx, first, host::ELifecycle::closing);
     (void)receive(ctx, second, host::ELifecycle::closing);
+    if (grant)
+    {
+        require(ctx, grant->close(), "owner acknowledges local use while retaining exposed backing");
+        std::cout << "owner " << second.identity.value << " closed token " << token.value << " with grant still live\n";
+    }
     TEST_EXPECT(ctx, !sender->admission->available());
     {
         const host::CDirectOperation refused{ sender->admission };
@@ -443,8 +465,11 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
         connections.progress();
         retained(ctx, connections, first, second, ledger);
         TEST_EXPECT(ctx, !package.join_terminated_execution());
-        state.signal.store(true, std::memory_order_release);
-        require(ctx, await([&] { return state.signalled.load(std::memory_order_acquire); }), "late native notification succeeds");
+        if (!grant)
+        {
+            state.signal.store(true, std::memory_order_release);
+            require(ctx, await([&] { return state.signalled.load(std::memory_order_acquire); }), "late native notification succeeds");
+        }
         state.finish.store(true, std::memory_order_release);
         require(ctx, await([&] { return package.execution_ended(); }), "native entry returns");
         //  No native worker consumes lifecycle channels or submits Host ingress.
@@ -464,6 +489,7 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
             const bool exit_completed_at_return = state.tail.completed.load(std::memory_order_acquire);
             state.tail.returned.store(true, std::memory_order_release);
             require(ctx, exit_completed_at_return, "native exit completed before connection progression returned");
+            if (grant) std::cout << "Host completed native join while owner retained grant\n";
             controller.join();
             TEST_EXPECT(ctx, !ledger.premature_free);
             ledger.gate = nullptr;
@@ -487,7 +513,12 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
         TEST_EXPECT(ctx, !package.execution_ended());
         (void)receive(ctx, first, host::ELifecycle::retired);
     }
-    (void)receive(ctx, second, host::ELifecycle::retired);
+    const host::SLifecycleMessage retired = receive(ctx, second, host::ELifecycle::retired);
+    if (grant)
+    {
+        require(ctx, grant->retired(retired.notification.connection), "exact Host retirement permits owner destruction after join");
+        std::cout << "owner consumed retirement for token " << retired.notification.connection.value << " destroyed 1 unloaded 1\n";
+    }
     //  No descriptor, notification handle or view is dereferenced after retirement.
     connections.progress();
     host::SLifecycleMessage duplicate;
@@ -501,6 +532,21 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
     TEST_EXPECT(ctx, ((first.endpoint->failure.load() == threading::EEndpointFailure::none) &&
         (second.endpoint->failure.load() == threading::EEndpointFailure::none)));
 }
+}
+
+int run_vulkan_terminal_peer()
+{
+    TTestContext ctx;
+    SAllocationLedger ledger;
+    memory::CMemoryAllocator allocator{ &ledger, &SAllocationLedger::allocate, &SAllocationLedger::free };
+    memory::CMemoryContext memory{ allocator };
+    {
+        const tests::TMemoryContextScope scope{ &memory };
+        vulkan_tests::CTerminalGrant grant;
+        run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
+    }
+    TEST_EXPECT(ctx, memory.is_attribution_empty() && (ledger.allocated == ledger.freed));
+    return ctx.report("VulkanBootstrap");
 }
 
 int run_connection_retention_tests(const char* const case_name)

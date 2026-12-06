@@ -12,18 +12,19 @@
 #include "module/types/local_type_ids.hpp"
 #include "runtime/render_worker.hpp"
 #include "runtime/render_prep.hpp"
+#include "runtime/vulkan_peer.hpp"
 
 namespace rendering
 {
 
 const modules::SExecutionV1& rendering_execution() noexcept
 {
-    return TRenderWorker<SRenderingWork>::descriptor();
+    return TRenderWorker<SRenderingWork, vulkan::COwnerPeer>::descriptor();
 }
 
 const modules::SExecutionV1& render_prep_execution() noexcept
 {
-    return TRenderWorker<CRenderPrep>::descriptor();
+    return TRenderWorker<CRenderPrep, vulkan::CPrepPeer>::descriptor();
 }
 
 }   //  namespace rendering
