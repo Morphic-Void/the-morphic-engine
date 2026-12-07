@@ -31,7 +31,14 @@
 //  FileLoadResult identifies an owning reply whose payload is ByteStorage.
 //==============================================================================
 
-struct FileLoadRequest { const char* file; std::size_t alignment{ 16u }; };
+struct FileLoadRequest
+{
+    const char* file;
+    std::size_t alignment{ 16u };
+    std::uint64_t maximum_input_bytes{ 0u };
+    EAssetReadPolicy read_policy{ EAssetReadPolicy::default_policy };
+};
+static_assert(sizeof(FileLoadRequest) <= 48u);
 struct FileSaveRequest { const char* file; CByteConstView view; };
 
 struct FileLoadResult {};

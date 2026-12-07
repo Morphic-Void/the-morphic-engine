@@ -299,6 +299,9 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
     {
         return modules::EBindingResult::invalid_argument;
     }
+#if MV_LIFECYCLE_EXECUTIVE
+    const std::uint64_t supplied_contract = value->asset_message_contract;
+#endif
     *value = {};
 #if MV_LIFECYCLE_WORKER_PLATFORM
     *value = module_lifecycle_tests::worker_platform_execution();
@@ -320,6 +323,12 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
     std::size_t size{};
     if (getenv_s(&size, fault, sizeof(fault), "MORPHIC_INVENTORY_FIXTURE") == 0)
     {
+        if (std::strcmp(fault, "execution-old-size") == 0)
+        {
+            value->size = offsetof(modules::SExecutionV1, asset_message_contract);
+        }
+        if (std::strcmp(fault, "execution-contract-omitted") == 0) value->asset_message_contract = supplied_contract;
+        if (std::strcmp(fault, "execution-contract-wrong") == 0) value->asset_message_contract = 2u;
         if (std::strcmp(fault, "execution-layout") == 0) --value->size;
         if (std::strcmp(fault, "invocation-layout") == 0) --value->invocation_size;
         if (std::strcmp(fault, "intent-layout") == 0) --value->intent_size;

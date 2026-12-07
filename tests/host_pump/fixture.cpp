@@ -142,6 +142,11 @@ public:
         : m_provider{ context, selected() } {}
     static EExecutionStatus MV_STD_ABI_CALL create(const SExecutionContext* const context, void** const runtime) noexcept
     {
+        if (scenario("bad-old-size") || scenario("bad-contract-omitted") || scenario("bad-contract-wrong"))
+        {
+            MV_LOG(error, "Pump fixture: rejected asset contract reached provider create");
+            return EExecutionStatus::failed;
+        }
         if (!context || !runtime || !context->communication || (context->size != sizeof(*context)) || (context->version != 1u))
         {
             return EExecutionStatus::invalid_argument;
@@ -253,7 +258,20 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
     {
         return EBindingResult::invalid_argument;
     }
+    const std::uint64_t supplied_contract = value->asset_message_contract;
     *value = { sizeof(*value), 1u, 0u, &CProviderFixture::create, &CProviderFixture::handle, &CProviderFixture::destroy };
+    if (scenario("bad-old-size"))
+    {
+        value->size = offsetof(modules::SExecutionV1, asset_message_contract);
+    }
+    if (scenario("bad-contract-omitted"))
+    {
+        value->asset_message_contract = supplied_contract;
+    }
+    if (scenario("bad-contract-wrong"))
+    {
+        value->asset_message_contract = 2u;
+    }
     if (scenario("bad-size")) --value->size;
     if (scenario("bad-version")) ++value->version;
     if (scenario("bad-flags")) value->flags = 2u;

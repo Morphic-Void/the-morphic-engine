@@ -14,6 +14,8 @@
 
 #include "platform/filesystem/internal/file_utils.hpp"
 #include "platform/platform_defines.hpp"
+#include <cerrno>
+#include <limits>
 
 #if MV_PLATFORM_WINDOWS
     #include "platform/windows_include.hpp"
@@ -37,8 +39,10 @@ std::FILE* openFile(const path::NativePath& file_path, const EOpenMode mode) noe
         {
 #if MV_PLATFORM_WINDOWS
             static const wchar_t* const modes[] = {L"rb", L"wb", L"ab", L"wt", L"at"};
-            if (_wfopen_s(&handle, file_path.data(), modes[static_cast<std::uint8_t>(mode)]) != 0)
+            const errno_t error = _wfopen_s(&handle, file_path.data(), modes[mode_index]);
+            if (error != 0)
             {   //  file open failed, ensure that the handle is nullptr
+                errno = error;
                 handle = nullptr;
             }
 #else
@@ -50,16 +54,18 @@ std::FILE* openFile(const path::NativePath& file_path, const EOpenMode mode) noe
     return handle;
 }
 
-void removeFile(const path::NativePath& file_path) noexcept
+bool removeFile(const path::NativePath& file_path) noexcept
 {
     if (!file_path.is_empty())
     {
 #if MV_PLATFORM_WINDOWS
-        _wremove(file_path.data());
+        return _wremove(file_path.data()) == 0;
 #else
-        std::remove(file_path.data());
+        return std::remove(file_path.data()) == 0;
 #endif
     }
+    errno = EINVAL;
+    return false;
 }
 
 bool renameFile(const path::NativePath& src_path, const path::NativePath& dst_path) noexcept
@@ -106,7 +112,7 @@ bool flushToDisk(std::FILE* const handle) noexcept
     return false;
 }
 
-bool queryFileSize(std::FILE* const handle, std::size_t& size) noexcept
+bool queryFileSizeWide(std::FILE* const handle, std::uint64_t& size) noexcept
 {
     size = 0;
     if (handle != nullptr)
@@ -121,29 +127,38 @@ bool queryFileSize(std::FILE* const handle, std::size_t& size) noexcept
         {
 #if MV_PLATFORM_WINDOWS
             const __int64 tell = _ftelli64(handle);
+            if (tell < 0) return false;
             if (_fseeki64(handle, 0, SEEK_SET) == 0)
 #elif defined(_POSIX_VERSION) || defined(__APPLE__) || defined(__linux__)
             const off_t tell = ftello(handle);
+            if (tell < 0) return false;
             if (fseeko(handle, 0, SEEK_SET) == 0)
 #else
             const long tell = ftell(handle);
+            if (tell < 0) return false;
             if (fseek(handle, 0, SEEK_SET) == 0)
 #endif
             {
-                if (tell >= 0)
-                {
-                    static const std::uint64_t max64 = static_cast<std::uint64_t>(~static_cast<std::size_t>(0));
-                    std::uint64_t len64 = static_cast<std::uint64_t>(tell);
-                    if (len64 <= max64)
-                    {
-                        size = static_cast<std::size_t>(len64);
-                        return true;
-                    }
-                }
+                size = static_cast<std::uint64_t>(tell);
+                return true;
             }
         }
     }
     return false;
+}
+
+bool queryFileSize(std::FILE* const handle, std::size_t& size) noexcept
+{
+    size = 0u;
+    std::uint64_t wide = 0u;
+    if (!queryFileSizeWide(handle, wide)) return false;
+    if (wide > std::numeric_limits<std::size_t>::max())
+    {
+        errno = EOVERFLOW;
+        return false;
+    }
+    size = static_cast<std::size_t>(wide);
+    return true;
 }
 
 std::size_t getFileSize(std::FILE* const handle, const std::size_t pad) noexcept

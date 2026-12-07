@@ -220,6 +220,7 @@ struct SExecutionProgress
 
 inline constexpr char k_execution_symbol_name[]{ "morphic_module_execution_v1" };
 inline constexpr std::uint32_t k_execution_native_events = 1u;
+inline constexpr std::uint64_t k_asset_message_contract = 1u;
 
 struct SExecutionV1
 {
@@ -243,9 +244,17 @@ struct SExecutionV1
 
     std::uint32_t invocation_size{ sizeof(SInvocation) }, progress_size{ sizeof(SExecutionProgress) }, intent_size{ sizeof(SExecutionIntent) };
 
+    //  Starts beyond the entire preceding descriptor, including tail padding.
+    //  Check size before this field when the descriptor is module-owned.
+    alignas(8) std::uint64_t asset_message_contract{ k_asset_message_contract };
+
     [[nodiscard]] bool is_valid() const noexcept
     {
-        if ((size != sizeof(SExecutionV1)) || (version != 1u) || (invocation_size != sizeof(SInvocation)) ||
+        if ((size != sizeof(SExecutionV1)) || (version != 1u))
+        {
+            return false;
+        }
+        if ((asset_message_contract != k_asset_message_contract) || (invocation_size != sizeof(SInvocation)) ||
             (progress_size != sizeof(SExecutionProgress)) || (intent_size != sizeof(SExecutionIntent)) || ((flags & ~k_execution_native_events) != 0u))
         {
             return false;
@@ -259,6 +268,9 @@ struct SExecutionV1
 using FQueryExecution = EBindingResult(MV_STD_ABI_CALL*)(const std::uint32_t, SExecutionV1* const) noexcept;
 
 static_assert(std::is_standard_layout_v<SExecutionV1> && std::is_trivially_copyable_v<SExecutionV1>);
+static_assert(offsetof(SExecutionV1, asset_message_contract) == ((sizeof(void*) == 8u) ? 64u : 40u));
+static_assert(sizeof(SExecutionV1) == (offsetof(SExecutionV1, asset_message_contract) + 8u));
+static_assert(alignof(SExecutionV1) == 8u);
 static_assert(std::is_standard_layout_v<SExecutionContext> && std::is_trivially_copyable_v<SExecutionContext>);
 static_assert(std::is_standard_layout_v<SInvocation> && std::is_trivially_copyable_v<SInvocation>);
 static_assert(std::is_standard_layout_v<SExecutionIntent> && std::is_trivially_copyable_v<SExecutionIntent>);

@@ -35,6 +35,7 @@
 #include "tests/test_suites/ConnectionRequests_test_cases.hpp"
 #include "tests/test_suites/SchemaCompletion_test_cases.hpp"
 #include "tests/test_suites/SchemaPrepare_test_cases.hpp"
+#include "tests/test_suites/File_test_suite.hpp"
 
 int run_schema_process_focused();
 int run_module_preamble_focused();
@@ -48,6 +49,7 @@ int run_platform_execution_focused();
 int run_host_services_focused();
 int run_host_maintenance_focused();
 int run_bundle_request_focused();
+int run_backing_file_tests();
 int run_lifecycle_service_focused();
 int run_lifecycle_executive_focused();
 int run_pump_executive_focused();
@@ -227,6 +229,16 @@ int main(const int argc, char** const argv)
         if (std::strcmp(argv[i], "--bundle-requests") == 0)
         {
             const int result = run_bundle_request_focused();
+            return test_environment::is_clean() ? result : 1;
+        }
+        if (std::strcmp(argv[i], "--host-file") == 0)
+        {
+            const int result = run_backing_file_tests();
+            return test_environment::is_clean() ? result : 1;
+        }
+        if (std::strcmp(argv[i], "--native-files") == 0)
+        {
+            const int result = run_file_tests();
             return test_environment::is_clean() ? result : 1;
         }
         if (std::strcmp(argv[i], "--host-maintenance") == 0)

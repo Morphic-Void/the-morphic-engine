@@ -237,6 +237,7 @@
     <ClInclude Include="..\tests\support\document_helpers.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\report_fixture.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\schema_fixtures.hpp"><Filter>Tests\support</Filter></ClInclude>
+    <ClInclude Include="..\tests\host_file\native_cases.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\file_helpers.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_allocator.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_context.hpp"><Filter>Tests\support</Filter></ClInclude>

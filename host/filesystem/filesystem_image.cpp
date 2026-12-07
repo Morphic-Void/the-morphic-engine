@@ -268,20 +268,52 @@ static CNodeKey file_entry(const CLiveDocument& doc, const char* const file) noe
 }
 
 //  Walk the named hierarchy, inheriting bindings and permissions.
-static bool resolve_file(const CLiveDocument& doc, const char* const file, const bool writing, CSimpleString& physical) noexcept
+enum class EResolveIntent : std::uint8_t { read = 0, write, backing_file };
+
+static bool resolve_file(const CLiveDocument& doc, const char* const file, const EResolveIntent intent, CSimpleString& physical) noexcept
 {
+    const bool writing = intent == EResolveIntent::write;
+    const bool backing_file = intent == EResolveIntent::backing_file;
     const char* relative = nullptr;
     CNodeKey node = file_root(doc, file, relative);
     if (!node.is_valid()) { return false; }
     bool writable = flag(doc, node, "writable");
     if (!flag(doc, node, "inventory", true))
     {
+        if (backing_file)
+        {
+            CSimpleString parent;
+            if (!parent.set(text(doc, node, "source").cstring())) return false;
+            for (;;)
+            {
+                if (!platform::filesystem::directory_exists(parent.cstring()))
+                {
+                    return false;
+                }
+                const char* const slash = std::strchr(relative, '/');
+                if (slash == nullptr)
+                {
+                    return join(parent.cstring(), relative, physical);
+                }
+                CSimpleString component;
+                if (!component.set(relative, static_cast<std::size_t>(slash - relative)) ||
+                    !join(parent.cstring(), component.cstring(), parent))
+                {
+                    return false;
+                }
+                relative = slash + 1;
+            }
+        }
         return writing && writable && join(text(doc, node, "source").cstring(), relative, physical);
     }
     CSimpleString path;
     if (!path.set(text(doc, node, "source").cstring())) { return false; }
     for (;;)
     {
+        if (backing_file && !platform::filesystem::directory_exists(path.cstring()))
+        {
+            return false;
+        }
         const char* slash = std::strchr(relative, '/');
         CSimpleString component;
         if (!component.set(relative, slash ? static_cast<std::size_t>(slash - relative) : std::strlen(relative)))
@@ -294,7 +326,8 @@ static bool resolve_file(const CLiveDocument& doc, const char* const file, const
         node = doc.object_child(content, key.view());
         if (!node.is_valid())
         {
-            return writing && writable && (slash == nullptr) && join(path.cstring(), component.cstring(), physical);
+            return (backing_file || (writing && writable)) && (slash == nullptr) &&
+                join(path.cstring(), component.cstring(), physical);
         }
         if (!join(path.cstring(), physical_name(doc, node).cstring(), path)) { return false; }
         writable = flag(doc, node, "writable", writable);
@@ -302,6 +335,30 @@ static bool resolve_file(const CLiveDocument& doc, const char* const file, const
         if ((source.length() != 0u) && !path.set(source.cstring())) { return false; }
         if (slash == nullptr)
         {
+            if (backing_file && (source.length() != 0u))
+            {
+                //  A scanned package/bin file can retain its original source
+                //  beneath a redirected directory. Check that effective parent,
+                //  without requiring the final leaf to exist.
+                CSimpleString effective;
+                if (!normalized(path.cstring(), effective)) return false;
+                const char* const separator = std::strrchr(effective.cstring(), '/');
+                if (separator == nullptr) return false;
+                std::size_t parent_length = static_cast<std::size_t>(separator - effective.cstring());
+                if (parent_length == 0u) parent_length = 1u;
+#if MV_PLATFORM_WINDOWS
+                else if ((parent_length == 2u) && (effective.cstring()[1] == ':'))
+                {
+                    ++parent_length;
+                }
+#endif
+                CSimpleString parent;
+                if (!parent.set(effective.cstring(), parent_length) ||
+                    !platform::filesystem::directory_exists(parent.cstring()))
+                {
+                    return false;
+                }
+            }
             return is_file(doc, node) && (!writing || writable) && physical.set(path.cstring());
         }
         if (doc.value_type(child(doc, node, "content")) != ELiveValueType::object) { return false; }
@@ -619,7 +676,7 @@ bool CImage::adopt(CLiveDocument&& document) noexcept
 bool CImage::resolve(const char* const logical_file, const bool writing, CSimpleString& physical) const noexcept
 {
     if (binding_for_file(logical_file) != nullptr) { return false; }
-    return resolve_file(m_document, logical_file, writing, physical);
+    return resolve_file(m_document, logical_file, (writing ? EResolveIntent::write : EResolveIntent::read), physical);
 }
 
 const CImage::SFileState* CImage::state(const char* const file) const noexcept
@@ -704,7 +761,7 @@ bool CImage::written(const char* const logical_file, const char* const physical,
     //  exceptionally outlive a binding change, so preserve its actual target.
     CSimpleString expected, actual;
     if (!normalized(physical, actual)) { return false; }
-    if (!resolve_file(m_document, logical_file, false, expected) || !(expected.view() == actual.view()))
+    if (!resolve_file(m_document, logical_file, EResolveIntent::read, expected) || !(expected.view() == actual.view()))
     {
         if (!replace(m_document, entry, "source", m_document.create_string(actual.view()))) { return false; }
     }
@@ -774,8 +831,8 @@ bool CImage::integrate(const CLiveDocument& observation, const std::uint64_t sca
         {
             CSimpleString old_path;
             CSimpleString new_path;
-            if (!resolve_file(m_document, value->file.cstring(), false, old_path) ||
-                !resolve_file(candidate, value->file.cstring(), false, new_path)) { return false; }
+            if (!resolve_file(m_document, value->file.cstring(), EResolveIntent::read, old_path) ||
+                !resolve_file(candidate, value->file.cstring(), EResolveIntent::read, new_path)) { return false; }
             if ((old_path.view() == new_path.view()) && !asset_id(candidate, entry, value->asset)) { return false; }
         }
     }
@@ -965,9 +1022,24 @@ bool CImage::resolve(const char* const logical_file, const bool writing, SResolv
         candidate.offset = static_cast<std::size_t>(number(m_document, entry, "offset"));
         candidate.size = static_cast<std::size_t>(number(m_document, entry, "size"));
     }
-    else if (!resolve_file(m_document, logical_file, writing, candidate.physical_path)) { return false; }
+    else if (!resolve_file(m_document, logical_file, (writing ? EResolveIntent::write : EResolveIntent::read), candidate.physical_path)) { return false; }
     source = std::move(candidate);
     return true;
+}
+
+EBackingFileResolution CImage::resolve_backing_file(const char* const logical_file, CSimpleString& physical) const noexcept
+{
+    if (binding_for_file(logical_file) != nullptr)
+    {
+        return EBackingFileResolution::bundle_target;
+    }
+    CSimpleString candidate;
+    if (!resolve_file(m_document, logical_file, EResolveIntent::backing_file, candidate))
+    {
+        return EBackingFileResolution::failed;
+    }
+    physical = std::move(candidate);
+    return EBackingFileResolution::resolved;
 }
 
 static CNodeKey next_inventory_entry(const CLiveDocument& doc, const CNodeKey content, CNodeKey entry) noexcept

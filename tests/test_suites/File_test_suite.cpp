@@ -20,6 +20,7 @@
 #include "platform/filesystem/internal/file_utils.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "tests/support/test_context.hpp"
+#include "tests/host_file/native_cases.hpp"
 
 namespace file_tests
 {
@@ -164,6 +165,50 @@ static void test_short_reads(TTestContext& ctx)
     fs::removeFile(native);
 }
 
+static void test_detailed_native_outcomes(TTestContext& ctx)
+{
+    const std::string path = test_environment::test_output_path("bounded_file.bin");
+    const platform::path::NativePath native = platform::path::makeNativePath(path.c_str());
+    (void)fs::removeFile(native);
+    CByteBuffer buffer;
+    fs::SFileReadResult result = fs::loadFileDetailed(path.c_str(), buffer, 7u);
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::not_found) && !buffer.is_ready() &&
+        (result.diagnostic.operation == fs::EFileOperation::open) && result.diagnostic.is_valid()));
+    std::FILE* const empty = fs::openFile(native, fs::EOpenMode::BinaryWrite);
+    TEST_EXPECT(ctx, empty != nullptr);
+    if (empty == nullptr) return;
+    TEST_EXPECT(ctx, std::fclose(empty) == 0);
+    result = fs::loadFileDetailed(path.c_str(), buffer, 7u);
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::empty) && !buffer.is_ready() &&
+        (result.diagnostic.observed_bytes == 0u) &&
+        ((result.diagnostic.validity & fs::k_file_observed_known) != 0u)));
+    constexpr std::uint8_t payload[]{ 1u, 4u, 9u, 16u, 25u };
+    fs::SFileSaveDiagnostic save;
+    TEST_EXPECT(ctx, fs::saveFile(path.c_str(), CByteConstView{ payload, sizeof(payload) }, &save));
+    TEST_EXPECT(ctx, ((save.primary.operation == fs::EFileSaveOperation::none) &&
+        (save.cleanup.operation == fs::EFileSaveOperation::none)));
+    result = fs::loadFileDetailed(path.c_str(), buffer, 4u, std::numeric_limits<std::size_t>::max(),
+        std::numeric_limits<std::size_t>::max());
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::limit_exceeded) && !buffer.is_ready() &&
+        (result.diagnostic.observed_bytes == sizeof(payload)) && (result.diagnostic.allowed_bytes == 4u)));
+    result = fs::loadFileDetailed(path.c_str(), buffer, 5u, 3u, 128u);
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::success) && (buffer.size() == 8u) &&
+        (buffer.align() == 128u) && (std::memcmp(buffer.data(), payload, sizeof(payload)) == 0)));
+    result = fs::loadFileDetailed(path.c_str(), buffer, 0u, std::numeric_limits<std::size_t>::max());
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::allocation_failed) && !buffer.is_ready() &&
+        (result.diagnostic.operation == fs::EFileOperation::allocate)));
+    result = fs::loadFileDetailed("bad*path", buffer);
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::open_failed) && !buffer.is_ready() &&
+        (result.diagnostic.operation == fs::EFileOperation::resolve) &&
+        ((result.diagnostic.validity & fs::k_file_error_known) == 0u)));
+    constexpr std::uint8_t replacement[]{ 42u, 43u };
+    TEST_EXPECT(ctx, fs::saveFile(path.c_str(), CByteConstView{ replacement, sizeof(replacement) }, &save));
+    result = fs::loadFileDetailed(path.c_str(), buffer);
+    TEST_EXPECT(ctx, ((result.outcome == fs::EFileReadOutcome::success) && (buffer.size() == sizeof(replacement)) &&
+        (std::memcmp(buffer.data(), replacement, sizeof(replacement)) == 0)));
+    TEST_EXPECT(ctx, fs::removeFile(native));
+}
+
 }   //  namespace file_tests
 
 int run_file_tests()
@@ -172,5 +217,7 @@ int run_file_tests()
     file_tests::test_sizes_and_empty_files(ctx);
     file_tests::test_loading_into_storage(ctx);
     file_tests::test_short_reads(ctx);
+    file_tests::test_detailed_native_outcomes(ctx);
+    host_file_native_tests::run(ctx);
     return ctx.report("File");
 }

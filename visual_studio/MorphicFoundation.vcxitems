@@ -225,6 +225,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\file.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\directory.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\directory.hpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\file_diagnostics.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\file.hpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\internal\file_utils.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\internal\file_utils.hpp" />

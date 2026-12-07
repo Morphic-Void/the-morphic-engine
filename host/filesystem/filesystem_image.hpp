@@ -36,6 +36,7 @@ struct SRootScan
 [[nodiscard]] EScanStatus scan_root(const SRootScan& request, CLiveDocument& result) noexcept;
 
 enum class ERootState : std::uint8_t { missing = 0, directory, reserved, prepared, open, closed };
+enum class EBackingFileResolution : std::uint8_t { resolved = 0, failed, bundle_target };
 
 //  Numeric bundle ranges do not borrow storage. The Host must protect the owner
 //  before using them. binding identifies this image's particular reservation.
@@ -90,6 +91,7 @@ public:
     [[nodiscard]] std::uint64_t write_serial() const noexcept { return m_write_serial; }
     [[nodiscard]] bool resolve(const char* const logical_file, const bool writing, CSimpleString& physical) const noexcept;
     [[nodiscard]] bool resolve(const char* const logical_file, const bool writing, SResolvedSource& source) const noexcept;
+    [[nodiscard]] EBackingFileResolution resolve_backing_file(const char* const logical_file, CSimpleString& physical) const noexcept;
     [[nodiscard]] ERootState root_state(const char* const logical_root) const noexcept;
 
     //  Reserve first; prepare takes a privately constructed directory. Publication

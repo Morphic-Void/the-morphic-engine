@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include "containers/ByteBuffers.hpp"
+#include "platform/filesystem/file_diagnostics.hpp"
 
 namespace platform::filesystem
 {
@@ -42,10 +43,22 @@ bool loadFileInto(const char* const utf8_path, const CByteView& destination) noe
 //  Capacity is rounded to effective alignment and the entire unused tail is zeroed.
 CByteBuffer loadFile(const char* const utf8_path, const std::size_t pad = 0, const std::size_t alignment = 16u) noexcept;
 
+//  One opened stream supplies size, content and final end/length checks. The
+//  ceiling precedes address-space/allocation checks; zero means uncapped.
+//  Empty input has its own successful native outcome and no ready buffer.
+//  Failure clears all bytes. Observable length changes reject; same-length
+//  concurrent writes are not an atomic snapshot. The caller owns writer exclusion.
+[[nodiscard]] SFileReadResult loadFileDetailed(const char* const utf8_path, CByteBuffer& buffer,
+    const std::uint64_t maximum_input_bytes = 0u, const std::size_t pad = 0u,
+    const std::size_t alignment = 16u) noexcept;
+
 //  Will not write empty files.
 //  Semi-atomic file writing.
 //  On failure, best effort is made clean up partial writes.
-bool saveFile(const char* const utf8_path, const CByteConstView& view) noexcept;
+//  Optional bounded diagnostics preserve the primary failure and failed temp
+//  removal. Replacement success is final; no later failure is manufactured.
+bool saveFile(const char* const utf8_path, const CByteConstView& view,
+    SFileSaveDiagnostic* const diagnostic = nullptr) noexcept;
 
 }   //  namespace platform::filesystem
 

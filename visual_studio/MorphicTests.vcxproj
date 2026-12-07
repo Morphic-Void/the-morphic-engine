@@ -268,6 +268,7 @@
     <ClInclude Include="..\tests\support\document_helpers.hpp" />
     <ClInclude Include="..\tests\support\report_fixture.hpp" />
     <ClInclude Include="..\tests\support\schema_fixtures.hpp" />
+    <ClInclude Include="..\tests\host_file\native_cases.hpp" />
     <ClInclude Include="..\tests\support\file_helpers.hpp" />
     <ClInclude Include="..\tests\support\test_allocator.hpp" />
     <ClInclude Include="..\tests\support\test_context.hpp" />

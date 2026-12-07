@@ -27,6 +27,12 @@ enum class EDirectoryQuery : std::uint8_t { complete = 0, open_failed, read_fail
 using FDirectoryVisitor = bool (*)(void* const, const char* const, const EDirectoryEntry) noexcept;
 [[nodiscard]] EDirectoryQuery query_directory(const char* const path, const FDirectoryVisitor visitor, void* const context) noexcept;
 
+//  Tests one existing directory, rejecting a symlink/reparse point. Does not
+//  enumerate, create anything or test the existence of a final file leaf.
+//  Accepts the native POSIX root or Windows letter/colon/separator drive roots;
+//  this does not change file-path validation or add UNC/extended-path support.
+[[nodiscard]] bool directory_exists(const char* const path) noexcept;
+
 // Resolve a native locator against its configuration file before engine allocation starts.
 inline constexpr std::size_t k_absolute_locator_capacity = 4096u;
 [[nodiscard]] bool resolve_relative_locator(const char* const bootstrap, const char* const locator,

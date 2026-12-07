@@ -15,7 +15,12 @@
 #define ASSET_STORAGE_HPP_INCLUDED
 
 #include "foundation/containers/ByteBuffers.hpp"
+#include "foundation/platform/filesystem/file_diagnostics.hpp"
 
-struct ByteStorage { CByteBuffer buffer; };
+struct ByteStorage
+{
+    CByteBuffer buffer;
+    platform::filesystem::SFileReadResult file_result;
+};
 
 #endif  //  ASSET_STORAGE_HPP_INCLUDED

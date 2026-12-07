@@ -158,20 +158,57 @@ on the outgoing module; independent acquisitions do not block replacement.
 ## Loads and conditioning
 
 `AssetLoadRequest` owns the filename and selects the file format, requested byte
-alignment, JSON parse policy and TGA decode orientation. Every successful load
-returns a retained Host asset, possibly reusing the same cached identity.
+alignment, JSON parse policy and TGA decode orientation. Its size/version prefix
+must describe the current version-1 request. Every successful load returns a
+retained Host asset; the default read policy may reuse a cached identity.
 Filenames use logical roots, such as `dev-source:/test_input.tga` and
 `test-output:/result.json`. The [development filesystem image](../../development/README.md)
-defines lookup, write permission, refresh and cache-association rules. Loads
+defines lookup, write permission, refresh and cache-association rules. Default loads
 through these roots require an inventoried file; saves may create a new file below a discovered
-writable directory. The non-inventoried log roots are write-only through this
-interface, and their writes do not add file entries. Disposal removes the image's
+writable directory. The default policy cannot read non-inventoried log roots;
+their writes do not add file entries. Disposal removes the image's
 matching cache IDs without removing the files.
 TGA decode options deliberately do not distinguish cache entries in this stage.
 Cache hits must also provide the requested representation and byte alignment.
 Successful saves associate retained raw/raw, baked/baked and image/TGA pairs;
 JSON output is parsed afresh on loading. Complete bundles and converted output
 do not masquerade as ordinary raw or baked cached assets.
+
+`read_policy = EAssetReadPolicy::backing_file` requests fresh input from a
+directory-backed logical path. It follows redirects, accepts read-only roots and
+requires existing parent directories, but permits an absent final leaf so the
+native open can report actual absence. It neither creates directories nor reads,
+installs or replaces a cache association. Disposing its retained asset therefore
+does not disturb an ordinary cached asset for the same path. Bundle-backed targets
+and `native:` targets are invalid for this policy.
+
+`maximum_input_bytes = 0` leaves backing input uncapped; a positive value bounds
+the complete input before narrowing the native 64-bit length, allocation or
+conditioning. The default policy requires zero. Unknown policies and malformed
+request prefixes return `invalid_request`.
+
+Failed backing reads may return `not_found`, `empty_file`, `limit_exceeded`,
+`read_failed` or `allocation_failed` with `kind = file_diagnostic`. This alternative
+contains a 24-byte scalar diagnostic, an invalid asset identity and no borrowed
+view. Its validity bits distinguish unknown lengths/errors from known zero values;
+operation and error domain describe the captured native result. Consumers check
+`is_valid_file_diagnostic()` before reading it. Ordinary/default and bundle load
+failure mappings remain unchanged, except that an exactly authenticated empty
+file-result owner means `allocation_failed` for every file-load consumer.
+
+One opened handle supplies the initial length, bytes and final end/length checks.
+Short input and observable length changes fail without publishing partial bytes.
+This does not provide an atomic snapshot against concurrent same-length writes.
+The private `ByteStorage` owner carries the outcome and diagnostics alongside its
+buffer; raw retention keeps that same owner. Transfers and encoding do not use
+the file metadata. Native cleanup/secondary-close failures have bounded Host
+reporting without replacing the primary result or emitting another save reply.
+
+The execution descriptor's appended `asset_message_contract = 1` gates this
+request/result layout before module creation or asset traffic. The Host rejects
+old descriptor sizes before reading the appended field and rejects current-size
+descriptors that omit it or supply another contract. Child descriptors use the
+same gate. The generic 48-byte POD message capacity is unchanged.
 
 `AssetLoadRequest` additionally accepts `native:` followed by an absolute UTF-8
 native filename, such as `native:C:\Pictures\example.tga` or
@@ -213,8 +250,8 @@ the successfully loaded asset. The
 describes admission, construction, attachment and explicit release sequences.
 
 Baked loads request at least 32-byte alignment. Other loads preserve the file
-primitive's alignment policy and 16-byte floor. The existing primitive rejects
-empty files; these produce an explicit read failure.
+primitive's alignment policy and 16-byte floor. Empty files produce `read_failed`
+under the default policy and `empty_file` under the backing-file policy.
 
 All asset file reads and writes run on the Host file I/O worker. Asset live-document
 baking, JSON parsing/writing and TGA encoding/decoding run on the conditioning

@@ -24,6 +24,7 @@
 #include "tests/support/endpoint_fixture.hpp"
 #include "host/runtime/workers/host_worker_thread.hpp"
 #include "platform/filesystem/file.hpp"
+#include "platform/filesystem/directory.hpp"
 #include "platform/filesystem/internal/file_utils.hpp"
 #include "schema/baked_data_block.hpp"
 #include "schema/schema.hpp"
@@ -32,11 +33,15 @@
 #include "tests/environment/test_paths.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/support/file_helpers.hpp"
+#include "tests/support/document_helpers.hpp"
 #include "tests/support/byte_helpers.hpp"
 #include "tests/support/thread_helpers.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/input_schema.hpp"
 #include "tests/test_suites/BundleRequests_test_suite.hpp"
+#if MV_PLATFORM_WINDOWS
+#include "platform/windows_include.hpp"
+#endif
 
 namespace
 {
@@ -250,13 +255,15 @@ struct SFixture
         TEST_EXPECT(ctx, value && value->paths.file.set(file) && value->paths.root.set(root));
         request<BundleLoadRequest>(ctx, slot, std::move(owner));
     }
-    void load(TTestContext& ctx, const std::int32_t slot, const char* const file, const EAssetFileFormat format, const std::size_t alignment = 16u)
+    void load(TTestContext& ctx, const std::int32_t slot, const char* const file, const EAssetFileFormat format, const std::size_t alignment = 16u,
+        const EAssetReadPolicy read_policy = EAssetReadPolicy::default_policy)
     {
         auto owner = CErasedOwner::create<AssetLoadRequest>();
         auto* value = owner.payload<AssetLoadRequest>();
         TEST_EXPECT(ctx, value && value->file.set(file));
         value->format = format;
         value->alignment = alignment;
+        value->read_policy = read_policy;
         request<AssetLoadRequest>(ctx, slot, std::move(owner));
     }
     AssetResult result(TTestContext& ctx, const std::int32_t slot, const EAssetStatus status = EAssetStatus::success)
@@ -290,7 +297,8 @@ struct SFixture
     }
 };
 
-void test_worker_request_pressure(TTestContext& ctx, const bool dedicated)
+void test_worker_request_pressure(TTestContext& ctx, const bool dedicated,
+    const EAssetReadPolicy read_policy = EAssetReadPolicy::default_policy)
 {
     SFixture fixture{ false, true };
     const bool ready = fixture.initialise(dedicated);
@@ -303,7 +311,7 @@ void test_worker_request_pressure(TTestContext& ctx, const bool dedicated)
         if (dedicated) TEST_EXPECT(ctx, fixture.conditioning.post(filler));
     }
     TEST_EXPECT(ctx, (fixture.io.post(filler).status == threading::EEndpointPost::busy));
-    fixture.load(ctx, 1, "work:/Input/Raw", EAssetFileFormat::raw);
+    fixture.load(ctx, 1, "work:/Input/Raw", EAssetFileFormat::raw, 16u, read_policy);
     fixture.bake(ctx, 2);
     fixture.service.complete_disposals();
     TEST_EXPECT(ctx, !fixture.service.output_ready(fixture.client));
@@ -419,7 +427,8 @@ void test_worker_save_order(TTestContext& ctx, const bool return_capacity)
     TEST_EXPECT(ctx, fixture.service.is_idle());
 }
 
-void test_worker_pending_shutdown(TTestContext& ctx, const bool dedicated)
+void test_worker_pending_shutdown(TTestContext& ctx, const bool dedicated,
+    const EAssetReadPolicy read_policy = EAssetReadPolicy::default_policy)
 {
     SFixture fixture{ false, true };
     const bool ready = fixture.initialise(dedicated);
@@ -431,9 +440,9 @@ void test_worker_pending_shutdown(TTestContext& ctx, const bool dedicated)
         TEST_EXPECT(ctx, fixture.io.post(filler));
         if (dedicated) TEST_EXPECT(ctx, fixture.conditioning.post(filler));
     }
-    fixture.load(ctx, 100, "work:/Input/Raw", EAssetFileFormat::raw);
-    fixture.load(ctx, 101, "work:/Input/Data.json", EAssetFileFormat::raw);
-    fixture.load(ctx, 102, "work:/Input/Image.tga", EAssetFileFormat::raw);
+    fixture.load(ctx, 100, "work:/Input/Raw", EAssetFileFormat::raw, 16u, read_policy);
+    fixture.load(ctx, 101, "work:/Input/Data.json", EAssetFileFormat::raw, 16u, read_policy);
+    fixture.load(ctx, 102, "work:/Input/Image.tga", EAssetFileFormat::raw, 16u, read_policy);
     CErasedOwner owner = CErasedOwner::create<ImageAssetTransfer>();
     ImageAssetTransfer* const transfer = owner.payload<ImageAssetTransfer>();
     const bool allocated = transfer && transfer->storage.value.allocate(4u, 1u, 16u);
@@ -487,7 +496,7 @@ void test_worker_pending_shutdown(TTestContext& ctx, const bool dedicated)
     TEST_EXPECT(ctx, fixture.service.is_idle());
     //  Reconfiguration after settlement must not retain stale pending links.
     TEST_EXPECT(ctx, fixture.service.configure_workers(fixture.io, nullptr));
-    fixture.load(ctx, 104, "work:/Input/Raw", EAssetFileFormat::raw);
+    fixture.load(ctx, 104, "work:/Input/Raw", EAssetFileFormat::raw, 16u, read_policy);
     fixture.result(ctx, 104, EAssetStatus::delivery_failed);
     TEST_EXPECT(ctx, fixture.service.is_idle());
 }
@@ -1260,7 +1269,7 @@ void test_controlled_failures(TTestContext& ctx)
     auto loaded = CErasedOwner::create<ByteStorage>();
     auto* file = loaded.payload<ByteStorage>();
     TEST_EXPECT(ctx, file != nullptr);
-    file->buffer = platform::filesystem::loadFile((fixture.directory + "/Input/Document.baked").c_str(), 0u, 128u);
+    file->file_result = platform::filesystem::loadFileDetailed((fixture.directory + "/Input/Document.baked").c_str(), file->buffer, 0u, 0u, 128u);
     CBakedDocument prefix;
     TEST_EXPECT(ctx, file->buffer.is_ready() && file->buffer.align() == 128u &&
         prefix.reset(file->buffer.data(), fixture.document_size));
@@ -1335,7 +1344,7 @@ void test_completion_contracts(TTestContext& ctx)
                 auto owner = CErasedOwner::create<ByteStorage>();
                 auto* const loaded = owner.payload<ByteStorage>();
                 if (loaded == nullptr) { TEST_EXPECT(ctx, false); return; }
-                loaded->buffer = platform::filesystem::loadFile(load.file, 0u, load.alignment);
+                loaded->file_result = platform::filesystem::loadFileDetailed(load.file, loaded->buffer, load.maximum_input_bytes, 0u, load.alignment);
                 TEST_EXPECT(ctx, loaded->buffer.is_ready());
                 fixture.complete<FileLoadResult>(work, std::move(owner));
                 if (!fixture.take_work(work)) { TEST_EXPECT(ctx, false); return; }
@@ -1389,7 +1398,7 @@ void test_completion_contracts(TTestContext& ctx)
             else
             {
                 fixture.service.complete(reply, fixture.io);
-                fixture.result(ctx, 80, protocol < 2 ? EAssetStatus::read_failed :
+                fixture.result(ctx, 80, protocol < 2 ? EAssetStatus::allocation_failed :
                     ((protocol == 3) || (protocol == 4) ? EAssetStatus::conditioning_failed : EAssetStatus::allocation_failed));
                 TEST_EXPECT(ctx, !fixture.service.failed() && fixture.service.is_idle());
             }
@@ -1455,6 +1464,445 @@ void test_prepared_schema_service(TTestContext& ctx, const bool dedicated, const
     TEST_EXPECT(ctx, !fixture.service.failed());
 }
 
+void test_backing_file_root_parents(TTestContext& ctx)
+{
+    namespace fs = platform::filesystem;
+    using filesystem_image::EBackingFileResolution;
+    std::error_code error;
+    const std::filesystem::path working = std::filesystem::current_path(error);
+    TEST_EXPECT(ctx, !error);
+    const std::string directory = working.generic_string();
+    const std::string root = working.root_path().generic_string();
+    constexpr char leaf_name[] = "__morphic_stage1a4_root_parent_01a250c3_absent.bin";
+    const std::string leaf = root + leaf_name;
+    const std::string logical = std::string("work:/") + leaf_name;
+    TEST_EXPECT(ctx, (fs::directory_exists(root.c_str()) && !root.empty()));
+    TEST_EXPECT(ctx, platform::path::makeNativePath(root.c_str()).is_empty());
+    TEST_EXPECT(ctx, (!std::filesystem::exists(leaf, error) && !error));
+    const auto image_document = [&](const std::string& prefix, const std::string& override_source)
+    {
+        return std::string("{\"roots\":{\"work:\":{\"source\":\"") + prefix +
+            "\",\"writable\":false,\"content\":{\"" + leaf_name + "\":{" +
+            (override_source.empty() ? "" : ("\"source\":\"" + override_source + "\"")) + "}}}}}";
+    };
+    const auto resolves = [&](const std::string& physical, const bool retained, const bool expected)
+    {
+        CLiveDocument document;
+        filesystem_image::CImage image;
+        TEST_EXPECT(ctx, (tests::parse_document(image_document(directory, (retained ? "" : physical)), document) &&
+            image.adopt(std::move(document))));
+        //  written only records metadata here: no file is opened or written.
+        if (retained) TEST_EXPECT(ctx, image.written(logical.c_str(), physical.c_str(), 17u, 0u));
+        CSimpleString result;
+        TEST_EXPECT(ctx, result.set("unchanged"));
+        TEST_EXPECT(ctx, (image.resolve_backing_file(logical.c_str(), result) ==
+            (expected ? EBackingFileResolution::resolved : EBackingFileResolution::failed)));
+        TEST_EXPECT(ctx, (result.view() == CStringView{ expected ? physical.c_str() : "unchanged" }));
+        //  Default resolution keeps its existing metadata-only behavior.
+        TEST_EXPECT(ctx, (image.resolve(logical.c_str(), false, result) && (result.view() == CStringView{ physical.c_str() })));
+    };
+    for (const bool retained : { false, true }) resolves(leaf, retained, true);
+    CLiveDocument direct;
+    filesystem_image::CImage direct_image;
+    TEST_EXPECT(ctx, (tests::parse_document(image_document(root, ""), direct) && direct_image.adopt(std::move(direct))));
+    CSimpleString direct_path;
+    TEST_EXPECT(ctx, ((direct_image.resolve_backing_file(logical.c_str(), direct_path) == EBackingFileResolution::resolved) &&
+        (direct_path.view() == CStringView{ leaf.c_str() })));
+    const std::string absent_parent = root + "__morphic_stage1a4_root_parent_01a250c3_absent_dir";
+    TEST_EXPECT(ctx, (!std::filesystem::exists(absent_parent, error) && !error));
+    for (const bool retained : { false, true }) resolves((absent_parent + "/" + leaf_name), retained, false);
+    for (const char* const invalid : { "", "//", "///", "1:/", "./", "*" })
+    {
+        TEST_EXPECT(ctx, !fs::directory_exists(invalid));
+    }
+    TEST_EXPECT(ctx, !fs::directory_exists(nullptr));
+#if MV_PLATFORM_WINDOWS
+    const std::string backslash_root = root.substr(0u, 2u) + "\\";
+    TEST_EXPECT(ctx, fs::directory_exists(backslash_root.c_str()));
+    TEST_EXPECT(ctx, platform::path::makeNativePath(backslash_root.c_str()).is_empty());
+    for (const char* const invalid : { "C:", "//server/share/", "//?/C:/", "C://" })
+    {
+        TEST_EXPECT(ctx, !fs::directory_exists(invalid));
+    }
+    for (const std::string& invalid : { std::string("1:/"), std::string("//server/share/"), std::string("//?/C:/") })
+    {
+        resolves((invalid + leaf_name), false, false);
+    }
+    const DWORD drives = GetLogicalDrives();
+    TEST_EXPECT(ctx, (drives != 0u));
+    bool checked_absent_drive = false;
+    for (unsigned index = 0u; index < 26u; ++index)
+    {
+        if ((drives & (1u << index)) != 0u) continue;
+        const char absent_drive[]{ static_cast<char>('A' + index), ':', '/', '\0' };
+        TEST_EXPECT(ctx, !fs::directory_exists(absent_drive));
+        resolves((std::string(absent_drive) + leaf_name), false, false);
+        checked_absent_drive = true;
+        break;
+    }
+    TEST_EXPECT(ctx, checked_absent_drive);
+#endif
+    //  Only native queries and in-memory metadata operations occurred at roots.
+    TEST_EXPECT(ctx, (!std::filesystem::exists(leaf, error) && !error));
+}
+
+void test_backing_file_policy(TTestContext& ctx, const bool dedicated)
+{
+    using namespace platform::filesystem;
+    SFixture fixture;
+    const bool ready = fixture.initialise(dedicated);
+    TEST_EXPECT(ctx, ready);
+    if (!ready) return;
+    std::int32_t slot = 3000;
+    const auto load = [&](const char* const path, const EAssetReadPolicy policy, const std::uint64_t ceiling,
+        const EAssetStatus expected, const std::uint32_t size = sizeof(AssetLoadRequest), const std::uint32_t version = 1u)
+    {
+        CErasedOwner owner = CErasedOwner::create<AssetLoadRequest>();
+        AssetLoadRequest* const request = owner.payload<AssetLoadRequest>();
+        TEST_EXPECT(ctx, request != nullptr);
+        if (request == nullptr) return AssetResult{};
+        TEST_EXPECT(ctx, request->file.set(path));
+        request->read_policy = policy;
+        request->maximum_input_bytes = ceiling;
+        request->size = size;
+        request->version = version;
+        ++slot;
+        fixture.request<AssetLoadRequest>(ctx, slot, std::move(owner));
+        AssetResult result;
+        TEST_EXPECT(ctx, (fixture.receive(result, slot) && (result.status == expected)));
+        if ((policy == EAssetReadPolicy::backing_file) && (expected != EAssetStatus::invalid_request) &&
+            (expected != EAssetStatus::success))
+        {
+            TEST_EXPECT(ctx, result.is_valid_file_diagnostic());
+            TEST_EXPECT(ctx, (!result.asset && !result.byte_view().is_ready() && !result.document_view().is_ready() &&
+                !result.bundle_view().is_ready() && !result.image_view().is_ready() && (result.live_document() == nullptr)));
+        }
+        return result;
+    };
+    for (const EAssetReadPolicy policy : { EAssetReadPolicy::default_policy, EAssetReadPolicy::backing_file })
+    {
+        const bool backing = policy == EAssetReadPolicy::backing_file;
+        const AssetResult missing = load("work:/Input/Absent", policy, 0u,
+            (backing ? EAssetStatus::not_found : EAssetStatus::read_failed));
+        if (backing)
+        {
+            TEST_EXPECT(ctx, ((missing.views.file_diagnostic.operation == EFileOperation::open) &&
+                ((missing.views.file_diagnostic.validity & k_file_error_known) != 0u)));
+        }
+        const AssetResult empty = load("work:/Input/Zero", policy, 0u,
+            (backing ? EAssetStatus::empty_file : EAssetStatus::read_failed));
+        if (backing) TEST_EXPECT(ctx, empty.views.file_diagnostic.observed_bytes == 0u);
+        (void)load("unknown:/Input/Absent", policy, 0u, EAssetStatus::read_failed);
+    }
+    (void)load("work:/Input/Raw", EAssetReadPolicy::default_policy, 3u, EAssetStatus::invalid_request);
+    (void)load("work:/Input/Raw", static_cast<EAssetReadPolicy>(255u), 0u, EAssetStatus::invalid_request);
+    (void)load("work:/Input/Raw", EAssetReadPolicy::backing_file, 0u, EAssetStatus::invalid_request, 0u);
+    (void)load("work:/Input/Raw", EAssetReadPolicy::backing_file, 0u, EAssetStatus::invalid_request, sizeof(AssetLoadRequest), 2u);
+    const std::string native = "native:" + fixture.directory + "/Input/Raw";
+    (void)load(native.c_str(), EAssetReadPolicy::backing_file, 0u, EAssetStatus::invalid_request);
+    (void)load("work:/../Input/Raw", EAssetReadPolicy::backing_file, 0u, EAssetStatus::read_failed);
+    (void)load("work:/NoParent/Absent", EAssetReadPolicy::backing_file, 0u, EAssetStatus::read_failed);
+    const AssetResult limited = load("work:/Input/Raw", EAssetReadPolicy::backing_file, 2u, EAssetStatus::limit_exceeded);
+    TEST_EXPECT(ctx, ((limited.views.file_diagnostic.observed_bytes == 3u) && (limited.views.file_diagnostic.allowed_bytes == 2u)));
+    const AssetResult cached = load("work:/Input/Raw", EAssetReadPolicy::default_policy, 0u, EAssetStatus::success);
+    TEST_EXPECT(ctx, tests::write_test_file(fixture.directory + "/Input/Raw", "fresh", 5u));
+    const AssetResult fresh = load("work:/Input/Raw", EAssetReadPolicy::backing_file, 5u, EAssetStatus::success);
+    TEST_EXPECT(ctx, ((fresh.asset != cached.asset) && (fresh.byte_view().size() == 5u) &&
+        (std::memcmp(fresh.byte_view().data(), "fresh", 5u) == 0)));
+    TEST_EXPECT(ctx, (fixture.image.cached_asset("work:/Input/Raw", 0u) == cached.asset.query_value()));
+    fixture.dispose(ctx, fresh.asset);
+    const AssetResult still_cached = load("work:/Input/Raw", EAssetReadPolicy::default_policy, 0u, EAssetStatus::success);
+    TEST_EXPECT(ctx, ((still_cached.asset == cached.asset) && (still_cached.byte_view().size() == 3u)));
+    fixture.dispose(ctx, cached.asset);
+    const AssetResult uncapped = load("work:/Input/Raw", EAssetReadPolicy::backing_file, 0u, EAssetStatus::success);
+    TEST_EXPECT(ctx, uncapped.byte_view().size() == 5u);
+    fixture.dispose(ctx, uncapped.asset);
+
+    fixture.bake(ctx, ++slot);
+    const AssetResult bundle = fixture.result(ctx, slot);
+    (void)load("pack:/Raw", EAssetReadPolicy::backing_file, 0u, EAssetStatus::invalid_request);
+    (void)load("pack:/Raw", EAssetReadPolicy::default_policy, 1u, EAssetStatus::invalid_request);
+    fixture.request_disposal(ctx, { bundle.asset }, 99, fixture.client);
+    fixture.closed(ctx, bundle.asset);
+
+    //  The fresh read needs no write permission, and supports non-inventoried
+    //  roots only when every parent directory actually exists.
+    for (const bool inventory : { true, false })
+    {
+        filesystem_image::SRootScan scan;
+        CLiveDocument document;
+        TEST_EXPECT(ctx, (scan.logical_root.set("work:") && scan.physical_path.set(fixture.directory.c_str())));
+        scan.inventory = inventory;
+        scan.writable = false;
+        TEST_EXPECT(ctx, ((filesystem_image::scan_root(scan, document) == filesystem_image::EScanStatus::success) &&
+            fixture.image.adopt(std::move(document))));
+        const AssetResult readonly = load("work:/Input/Raw", EAssetReadPolicy::backing_file, 5u, EAssetStatus::success);
+        fixture.dispose(ctx, readonly.asset);
+        (void)load("work:/Input/Absent", EAssetReadPolicy::backing_file, 0u, EAssetStatus::not_found);
+        (void)load("work:/NoParent/Absent", EAssetReadPolicy::backing_file, 0u, EAssetStatus::read_failed);
+    }
+    const std::string redirected = fixture.directory + test_environment::module_filename("/Input/Redirect");
+    TEST_EXPECT(ctx, tests::write_test_file(redirected, "redirect", 8u));
+    const std::string original_parent = fixture.directory + "/bin";
+    const std::string original_leaf = original_parent + "/local.json";
+    std::error_code filesystem_error;
+    TEST_EXPECT(ctx, (std::filesystem::create_directory(original_parent, filesystem_error) && !filesystem_error));
+    TEST_EXPECT(ctx, tests::write_test_file(original_leaf, "local", 5u));
+    filesystem_image::SRootScan scan;
+    CLiveDocument document;
+    TEST_EXPECT(ctx, (scan.logical_root.set("work:") && scan.physical_path.set(fixture.directory.c_str()) &&
+        scan.redirect_directory.set((fixture.directory + "/Input").c_str())));
+    TEST_EXPECT(ctx, ((filesystem_image::scan_root(scan, document) == filesystem_image::EScanStatus::success) &&
+        fixture.image.adopt(std::move(document))));
+    const AssetResult redirected_result = load(test_environment::module_filename("work:/bin/Redirect").c_str(),
+        EAssetReadPolicy::backing_file, 8u, EAssetStatus::success);
+    TEST_EXPECT(ctx, ((redirected_result.byte_view().size() == 8u) &&
+        (std::memcmp(redirected_result.byte_view().data(), "redirect", 8u) == 0)));
+    fixture.dispose(ctx, redirected_result.asset);
+    //  scan_root preserves package/bin files with per-file source overrides
+    //  beneath the read-only redirected bin overlay.
+    const AssetResult local = load("work:/bin/local.json", EAssetReadPolicy::backing_file, 5u, EAssetStatus::success);
+    TEST_EXPECT(ctx, ((local.byte_view().size() == 5u) && (std::memcmp(local.byte_view().data(), "local", 5u) == 0)));
+    fixture.dispose(ctx, local.asset);
+    TEST_EXPECT(ctx, (std::filesystem::remove(original_leaf, filesystem_error) && !filesystem_error));
+    const AssetResult absent_leaf = load("work:/bin/local.json", EAssetReadPolicy::backing_file, 0u, EAssetStatus::not_found);
+    TEST_EXPECT(ctx, ((absent_leaf.views.file_diagnostic.operation == EFileOperation::open) &&
+        ((absent_leaf.views.file_diagnostic.validity & k_file_error_known) != 0u)));
+    TEST_EXPECT(ctx, (std::filesystem::remove(original_parent, filesystem_error) && !filesystem_error));
+    CSimpleString ordinary_physical;
+    TEST_EXPECT(ctx, (fixture.image.resolve("work:/bin/local.json", false, ordinary_physical) &&
+        (ordinary_physical.view() == CStringView{ original_leaf.c_str() })));
+    const AssetResult absent_parent = load("work:/bin/local.json", EAssetReadPolicy::backing_file, 0u, EAssetStatus::read_failed);
+    TEST_EXPECT(ctx, ((absent_parent.views.file_diagnostic.operation == EFileOperation::resolve) &&
+        ((absent_parent.views.file_diagnostic.validity & k_file_error_known) == 0u) &&
+        (absent_parent.views.file_diagnostic.domain == EFileErrorDomain::none)));
+    const AssetResult ordinary = load("work:/bin/local.json", EAssetReadPolicy::default_policy, 0u, EAssetStatus::read_failed);
+    TEST_EXPECT(ctx, ordinary.kind == EAssetKind::none);
+    const AssetResult overlay_remains = load(test_environment::module_filename("work:/bin/Redirect").c_str(),
+        EAssetReadPolicy::backing_file, 8u, EAssetStatus::success);
+    fixture.dispose(ctx, overlay_remains.asset);
+    TEST_EXPECT(ctx, (!fixture.service.failed() && fixture.service.is_idle()));
+}
+
+void test_backing_file_owner_outcomes(TTestContext& ctx)
+{
+    using namespace platform::filesystem;
+    for (const EAssetReadPolicy policy : { EAssetReadPolicy::default_policy, EAssetReadPolicy::backing_file })
+    {
+        for (const EAssetFileFormat format : { EAssetFileFormat::raw, EAssetFileFormat::baked, EAssetFileFormat::json, EAssetFileFormat::tga })
+        {
+            SFixture fixture{ true };
+            const bool ready = fixture.initialise(false);
+            TEST_EXPECT(ctx, ready);
+            if (!ready) return;
+            for (const EFileReadOutcome outcome : { EFileReadOutcome::none, EFileReadOutcome::open_failed, EFileReadOutcome::read_failed,
+                EFileReadOutcome::close_failed, EFileReadOutcome::allocation_failed, EFileReadOutcome::limit_exceeded })
+            {
+                CErasedOwner owner = CErasedOwner::create<AssetLoadRequest>();
+                AssetLoadRequest* const request = owner.payload<AssetLoadRequest>();
+                TEST_EXPECT(ctx, (request && request->file.set("work:/Input/Raw")));
+                if (!request) return;
+                request->format = format;
+                request->read_policy = policy;
+                request->maximum_input_bytes = ((policy == EAssetReadPolicy::backing_file) &&
+                    (outcome == EFileReadOutcome::limit_exceeded)) ? 16u : 0u;
+                fixture.request<AssetLoadRequest>(ctx, 4000, std::move(owner));
+                threading::CErasedPodMsg work;
+                TEST_EXPECT(ctx, fixture.take_work(work));
+                FileLoadRequest borrowed;
+                TEST_EXPECT(ctx, (work.copy_payload_to(borrowed) && (std::strstr(borrowed.file, "Input") != nullptr)));
+                CErasedOwner completion;
+                if (outcome != EFileReadOutcome::none)
+                {
+                    completion = CErasedOwner::create<ByteStorage>();
+                    ByteStorage* const loaded = completion.payload<ByteStorage>();
+                    TEST_EXPECT(ctx, loaded != nullptr);
+                    if (!loaded) return;
+                    loaded->file_result.outcome = outcome;
+                    SFileDiagnostic& diagnostic = loaded->file_result.diagnostic;
+                    diagnostic.observed_bytes = 0x100000001ull;
+                    diagnostic.allowed_bytes = borrowed.maximum_input_bytes;
+                    diagnostic.validity = k_file_observed_known | k_file_allowed_known;
+                    if (outcome == EFileReadOutcome::open_failed)
+                    {
+                        diagnostic.observed_bytes = 0u;
+                        diagnostic.validity = k_file_allowed_known;
+                    }
+                    diagnostic.operation = (outcome == EFileReadOutcome::close_failed) ? EFileOperation::close :
+                        ((outcome == EFileReadOutcome::allocation_failed) ? EFileOperation::allocate :
+                            ((outcome == EFileReadOutcome::limit_exceeded) ? EFileOperation::size :
+                                ((outcome == EFileReadOutcome::open_failed) ? EFileOperation::open : EFileOperation::read)));
+                    if (outcome == EFileReadOutcome::allocation_failed) diagnostic.allowed_bytes = 0u;
+                    if ((outcome == EFileReadOutcome::open_failed) || (outcome == EFileReadOutcome::read_failed) ||
+                        (outcome == EFileReadOutcome::close_failed))
+                    {
+                        diagnostic.native_error = (outcome == EFileReadOutcome::open_failed) ? 13u : 5u;
+                        diagnostic.domain = EFileErrorDomain::errno_value;
+                        diagnostic.validity |= k_file_error_known;
+                    }
+                }
+                fixture.complete<FileLoadResult>(work, std::move(completion));
+                AssetResult result;
+                TEST_EXPECT(ctx, fixture.receive(result, 4000));
+                const EAssetStatus expected = (outcome == EFileReadOutcome::none) ? EAssetStatus::allocation_failed :
+                    ((policy == EAssetReadPolicy::default_policy) ? EAssetStatus::read_failed :
+                        ((outcome == EFileReadOutcome::allocation_failed) ? EAssetStatus::allocation_failed :
+                            ((outcome == EFileReadOutcome::limit_exceeded) ? EAssetStatus::limit_exceeded : EAssetStatus::read_failed)));
+                TEST_EXPECT(ctx, ((result.status == expected) && !result.asset));
+                if (policy == EAssetReadPolicy::backing_file)
+                {
+                    TEST_EXPECT(ctx, result.is_valid_file_diagnostic());
+                    const bool unknown_size = (outcome == EFileReadOutcome::none) || (outcome == EFileReadOutcome::open_failed);
+                    TEST_EXPECT(ctx, result.views.file_diagnostic.observed_bytes == (unknown_size ? 0u : 0x100000001ull));
+                }
+                else TEST_EXPECT(ctx, result.kind == EAssetKind::none);
+                TEST_EXPECT(ctx, (!fixture.service.failed() && fixture.service.is_idle()));
+            }
+        }
+    }
+}
+
+void test_file_diagnostic_output_pressure(TTestContext& ctx)
+{
+    using namespace platform::filesystem;
+    SFixture fixture{ true };
+    const bool ready = fixture.initialise(false);
+    TEST_EXPECT(ctx, ready);
+    if (!ready) return;
+    const threading::CErasedPodMsg filler = threading::make_pod_message(-1, AssetResult{});
+    for (unsigned count = 0u; count < 32u; ++count)
+    {
+        TEST_EXPECT(ctx, fixture.client.post(filler));
+    }
+    TEST_EXPECT(ctx, !fixture.client.post(filler));
+    fixture.load(ctx, 4010, "work:/Input/Raw", EAssetFileFormat::raw, 16u, EAssetReadPolicy::backing_file);
+    threading::CErasedPodMsg work;
+    TEST_EXPECT(ctx, fixture.take_work(work));
+    CErasedOwner owner = CErasedOwner::create<ByteStorage>();
+    ByteStorage* const loaded = owner.payload<ByteStorage>();
+    TEST_EXPECT(ctx, loaded != nullptr);
+    if (loaded == nullptr) return;
+    loaded->file_result.outcome = EFileReadOutcome::close_failed;
+    SFileDiagnostic diagnostic;
+    diagnostic.observed_bytes = 0x100000001ull;
+    diagnostic.validity = k_file_observed_known | k_file_allowed_known | k_file_error_known;
+    diagnostic.operation = EFileOperation::close;
+    diagnostic.domain = EFileErrorDomain::errno_value;
+    diagnostic.native_error = 5u;
+    loaded->file_result.diagnostic = diagnostic;
+    fixture.complete<FileLoadResult>(work, std::move(owner));
+    TEST_EXPECT(ctx, (!fixture.service.is_idle() && fixture.service.output_ready(fixture.client)));
+    for (unsigned count = 0u; count < 32u; ++count)
+    {
+        threading::CErasedPodMsg message;
+        TEST_EXPECT(ctx, (fixture.client.channel->read_preamble_pod(message) && (message.query_async_slot() == -1)));
+    }
+    AssetResult result;
+    TEST_EXPECT(ctx, (fixture.receive(result, 4010) && result.is_valid_file_diagnostic() &&
+        (result.status == EAssetStatus::read_failed) &&
+        (std::memcmp(&result.views.file_diagnostic, &diagnostic, sizeof(diagnostic)) == 0)));
+    TEST_EXPECT(ctx, (fixture.service.is_idle() && !fixture.service.failed()));
+    threading::CErasedPodMsg duplicate;
+    TEST_EXPECT(ctx, !fixture.client.channel->read_preamble_pod(duplicate));
+}
+
+void test_file_diagnostic_layout(TTestContext& ctx)
+{
+    using namespace platform::filesystem;
+    SFileDiagnostic diagnostic;
+    diagnostic.operation = EFileOperation::allocate;
+    AssetResult result;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::allocation_failed);
+    TEST_EXPECT(ctx, result.is_valid_file_diagnostic());
+    const threading::CErasedPodMsg pod = threading::make_pod_message(1234, result);
+    AssetResult copied;
+    TEST_EXPECT(ctx, (pod.copy_payload_to(copied) && copied.is_valid_file_diagnostic() &&
+        (copied.views.file_diagnostic.validity == 0u)));
+    for (unsigned fault = 0u; fault < 11u; ++fault)
+    {
+        AssetResult bad = result;
+        switch (fault)
+        {
+            case 0u: bad.status = EAssetStatus::success; break;
+            case 1u: bad.asset = CAssetId{ 1u }; break;
+            case 2u: bad.document_findings = 1u; break;
+            case 3u: bad.views.file_diagnostic.reserved = 1u; break;
+            case 4u: bad.views.file_diagnostic.validity = 8u; break;
+            case 5u: bad.views.file_diagnostic.domain = static_cast<EFileErrorDomain>(255u); break;
+            case 6u: bad.views.file_diagnostic.operation = static_cast<EFileOperation>(255u); break;
+            case 7u: bad.views.file_diagnostic.observed_bytes = 1u; break;
+            case 8u: bad.views.file_diagnostic.allowed_bytes = 1u; break;
+            case 9u: bad.views.file_diagnostic.native_error = 1u; break;
+            default: bad.views.file_diagnostic.operation = EFileOperation::none; break;
+        }
+        TEST_EXPECT(ctx, !bad.is_valid_file_diagnostic());
+    }
+    diagnostic = {};
+    diagnostic.operation = EFileOperation::open;
+    diagnostic.domain = EFileErrorDomain::errno_value;
+    diagnostic.native_error = 13u; // Access denial must never validate as missing.
+    diagnostic.validity = k_file_error_known;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::not_found);
+    TEST_EXPECT(ctx, !result.is_valid_file_diagnostic());
+    diagnostic.native_error = 2u;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::not_found);
+    TEST_EXPECT(ctx, result.is_valid_file_diagnostic());
+    result.set_file_diagnostic(diagnostic, EAssetStatus::read_failed);
+    TEST_EXPECT(ctx, !result.is_valid_file_diagnostic());
+    diagnostic.native_error = 13u;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::read_failed);
+    TEST_EXPECT(ctx, result.is_valid_file_diagnostic());
+    diagnostic.validity |= k_file_observed_known;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::read_failed);
+    TEST_EXPECT(ctx, !result.is_valid_file_diagnostic());
+    diagnostic = {};
+    diagnostic.observed_bytes = 0x100000001ull;
+    diagnostic.allowed_bytes = 0x100000000ull;
+    diagnostic.validity = k_file_observed_known | k_file_allowed_known;
+    diagnostic.operation = EFileOperation::size;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::limit_exceeded);
+    const threading::CErasedPodMsg wide = threading::make_pod_message(1235, result);
+    TEST_EXPECT(ctx, (wide.copy_payload_to(copied) && copied.is_valid_file_diagnostic() &&
+        (copied.views.file_diagnostic.observed_bytes == 0x100000001ull)));
+    diagnostic.operation = EFileOperation::read;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::read_failed);
+    TEST_EXPECT(ctx, !result.is_valid_file_diagnostic());
+    diagnostic.operation = EFileOperation::size;
+    diagnostic.allowed_bytes = diagnostic.observed_bytes;
+    result.set_file_diagnostic(diagnostic, EAssetStatus::limit_exceeded);
+    TEST_EXPECT(ctx, !result.is_valid_file_diagnostic());
+    constexpr std::uint8_t bytes[]{ 1u, 2u };
+    result = {};
+    result.asset = CAssetId{ 1u };
+    result.status = EAssetStatus::success;
+    result.set_raw_view(memory::CMemoryConstView{ bytes, sizeof(bytes), 1u, 1u });
+    const threading::CErasedPodMsg success = threading::make_pod_message(1236, result);
+    TEST_EXPECT(ctx, (success.copy_payload_to(copied) && (copied.byte_view().data() == bytes) &&
+        (copied.byte_view().size() == sizeof(bytes)) && !copied.is_valid_file_diagnostic()));
+
+    modules::SExecutionV1 descriptor;
+    TEST_EXPECT(ctx, descriptor.is_valid());
+    descriptor.size = offsetof(modules::SExecutionV1, asset_message_contract);
+    TEST_EXPECT(ctx, !descriptor.is_valid());
+    descriptor = {};
+    descriptor.asset_message_contract = 0u;
+    TEST_EXPECT(ctx, !descriptor.is_valid());
+    descriptor.asset_message_contract = 2u;
+    TEST_EXPECT(ctx, !descriptor.is_valid());
+    std::printf("File layouts: diagnostic=%zu views=%zu result=%zu request=%zu descriptor=%zu contract_offset=%zu\n",
+        sizeof(SFileDiagnostic), sizeof(AssetViews), sizeof(AssetResult), sizeof(AssetLoadRequest),
+        sizeof(modules::SExecutionV1), offsetof(modules::SExecutionV1, asset_message_contract));
+    std::printf("Request offsets: size=%zu version=%zu file=%zu format=%zu alignment=%zu policy=%zu decode=%zu read_policy=%zu maximum=%zu align=%zu\n",
+        offsetof(AssetLoadRequest, size), offsetof(AssetLoadRequest, version), offsetof(AssetLoadRequest, file),
+        offsetof(AssetLoadRequest, format), offsetof(AssetLoadRequest, alignment), offsetof(AssetLoadRequest, policy),
+        offsetof(AssetLoadRequest, decode_top_down), offsetof(AssetLoadRequest, read_policy),
+        offsetof(AssetLoadRequest, maximum_input_bytes), alignof(AssetLoadRequest));
+    std::printf("Result offsets: asset=%zu views=%zu kind=%zu status=%zu policy=%zu findings=%zu align=%zu\n",
+        offsetof(AssetResult, asset), offsetof(AssetResult, views), offsetof(AssetResult, kind),
+        offsetof(AssetResult, status), offsetof(AssetResult, document_policy), offsetof(AssetResult, document_findings),
+        alignof(AssetResult));
+}
+
 }   // namespace
 
 void run_schema_service_cases(tests::TTestContext& ctx);
@@ -1502,4 +1950,20 @@ int run_bundle_request_focused()
     TTestContext ctx;
     run_bundle_request_cases(ctx);
     return ctx.report("BundleRequestsCurrent");
+}
+
+int run_backing_file_tests()
+{
+    TTestContext ctx;
+    test_file_diagnostic_layout(ctx);
+    test_backing_file_root_parents(ctx);
+    test_backing_file_policy(ctx, false);
+    test_backing_file_policy(ctx, true);
+    test_backing_file_owner_outcomes(ctx);
+    test_file_diagnostic_output_pressure(ctx);
+    test_worker_request_pressure(ctx, false, EAssetReadPolicy::backing_file);
+    test_worker_request_pressure(ctx, true, EAssetReadPolicy::backing_file);
+    test_worker_pending_shutdown(ctx, false, EAssetReadPolicy::backing_file);
+    test_worker_pending_shutdown(ctx, true, EAssetReadPolicy::backing_file);
+    return ctx.report("BackingFile");
 }

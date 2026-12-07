@@ -16,6 +16,7 @@ import time
 
 
 REJECTED = ("bad-size", "bad-version", "bad-flags", "bad-callback",
+            "bad-old-size", "bad-contract-omitted", "bad-contract-wrong",
             "bad-provider-size", "bad-provider-version", "bad-provider-flags", "bad-provider-count",
             "bad-provider-stride", "bad-provider-mode", "bad-provider-null", "bad-provider-contract", "bad-provider-duplicate", "bad-provider-query")
 PREPARATION_CASES = ("report-preparation-finish", "report-preparation-cancel")

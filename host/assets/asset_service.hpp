@@ -218,6 +218,7 @@ private:
         EAssetRetention retention{ EAssetRetention::source };
         bool save_requested{ false };
         bool load_requested{ false };
+        bool backing_file{ false };
 
         const char* file{ nullptr };
         const char* logical_file{ nullptr };    //  Backed by request_owner; null for native loads.
@@ -273,6 +274,7 @@ private:
         threading::CThreadPackage& worker, threading::CThreadPackage* const expected_worker) noexcept;
 
     void complete_file_load(const std::int32_t slot) noexcept;
+    [[nodiscard]] bool file_load_ready(const std::int32_t slot) noexcept;
     void begin_conditioning_load(const std::int32_t slot, const CByteConstView bytes) noexcept;
     void complete_bundle(const std::int32_t slot) noexcept;
     [[nodiscard]] EAssetStatus reserve_bundle(const CStringView root, std::uint64_t& binding) noexcept;

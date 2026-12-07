@@ -35,7 +35,7 @@
 
 using tests::SDllAllocation;
 
-static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 64u : 40u));
+static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 72u : 48u));
 static_assert(sizeof(modules::SInvocation) == 216u);
 static_assert(sizeof(modules::SExecutionNotification) == 152u);
 static_assert(offsetof(modules::SExecutionNotification, pod_admission) == 144u);
@@ -1512,6 +1512,90 @@ void standard_coordinator_controls(tests::TTestContext& ctx)
     }
 }
 
+void rejected_child_contracts(tests::TTestContext& ctx)
+{
+    for (unsigned fault = 0u; fault < 3u; ++fault)
+    {
+        platform::threading::COwnerWait wake;
+        TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
+        threading::SModuleEndpointState module;
+        threading::CEndpointResources resources{ module_ids::executable, module_ids::audio, thread_ids::host };
+        resources.identity = { 751u };
+        resources.instance = { 851u };
+        resources.owner_wake = wake.endpoint();
+        resources.module_state = &module;
+        host::CModuleChannel channel{ resources };
+        TEST_EXPECT(ctx, channel.initialise(*memory::get_ambient_memory_context(), 32u, 32u));
+        modules::CBoundModule binding;
+        modules::SBoundModuleTestAccess::install(binding);
+        modules::SExecutionV1 child_execution;
+        child_execution.create = &CPeerExecution::create;
+        child_execution.handle = &CPeerExecution::dispatch;
+        child_execution.destroy = &CPeerExecution::destroy;
+        if (fault == 0u)
+        {
+            child_execution.size = offsetof(modules::SExecutionV1, asset_message_contract);
+        }
+        else
+        {
+            child_execution.asset_message_contract = (fault == 1u) ? 0u : 2u;
+        }
+        const modules::SChildExecution child{ &child_execution, nullptr, thread_ids::audio };
+        modules::SExecutionV1 execution;
+        execution.initial_child = &child;
+        host::CModulePreamble preamble{ resources, channel, binding, execution, *memory::get_ambient_memory_context() };
+        TEST_EXPECT(ctx, preamble.activate());
+        unsigned creates = 0u, ready = 0u, seals = 0u, closures = 0u;
+        for (unsigned turn = 0u; turn < 12u; ++turn)
+        {
+            preamble.process();
+            host::SLifecycleMessage message;
+            while (channel.read_host_control(message))
+            {
+                host::SLifecycleMessage response;
+                switch (message.operation)
+                {
+                    case host::ELifecycle::create_child:
+                    {
+                        ++creates;
+                        break;
+                    }
+                    case host::ELifecycle::ready:
+                    {
+                        ++ready;
+                        break;
+                    }
+                    case host::ELifecycle::close_provider_admission:
+                    {
+                        ++closures;
+                        response.operation = host::ELifecycle::provider_admission_closed;
+                        TEST_EXPECT(ctx, channel.host_control(response));
+                        break;
+                    }
+                    case host::ELifecycle::seal:
+                    {
+                        ++seals;
+                        response.operation = host::ELifecycle::sealed;
+                        TEST_EXPECT(ctx, channel.host_control(response));
+                        break;
+                    }
+                    case host::ELifecycle::stop_module:
+                    {
+                        break;
+                    }
+                    default:
+                    {
+                        TEST_EXPECT(ctx, false);
+                        break;
+                    }
+                }
+            }
+        }
+        TEST_EXPECT(ctx, (preamble.failed() && preamble.destroyed() && (creates == 0u) && (ready == 0u) &&
+            (seals == 1u) && (closures == 1u)));
+    }
+}
+
 struct SExecutiveFacade
 {
     modules::ESubmission result{ modules::ESubmission::busy };
@@ -2042,6 +2126,7 @@ void run_module_preamble_tests(tests::TTestContext& ctx)
     if (read_test_inventory(ctx, inventory, image)) lost_binding_job(ctx, inventory, image);
     run_lifecycle_fixture_tests(ctx);
     execution_boundary(ctx);
+    rejected_child_contracts(ctx);
     provider_facade_requests(ctx);
     provider_pending_lifetimes(ctx);
     pressure_diagnostics(ctx);

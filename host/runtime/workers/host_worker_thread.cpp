@@ -702,12 +702,22 @@ void CHostWorkerThread::operate() noexcept
                     auto outbound_msg = threading::make_owner_message<FileLoadResult>(inbound_msg.query_async_slot());
                     if (ByteStorage* const result = outbound_msg.owner().payload<ByteStorage>())
                     {
-                        result->buffer = platform::filesystem::loadFile(request.file, 0u, request.alignment);
+                        result->file_result = platform::filesystem::loadFileDetailed(request.file, result->buffer,
+                            request.maximum_input_bytes, 0u, request.alignment);
                     }
                     const ByteStorage* const loaded = outbound_msg.owner().payload<ByteStorage>();
-                    if ((loaded == nullptr) || !loaded->buffer.is_ready())
+                    using platform::filesystem::EFileReadOutcome;
+                    const bool expected_empty = (request.read_policy == EAssetReadPolicy::backing_file) &&
+                        (loaded != nullptr) && ((loaded->file_result.outcome == EFileReadOutcome::not_found) ||
+                            (loaded->file_result.outcome == EFileReadOutcome::empty));
+                    if (!expected_empty && ((loaded == nullptr) || (loaded->file_result.outcome != EFileReadOutcome::success)))
                     {
                         MV_LOG_RICH(error, "File load failed: %s", ((request.file != nullptr) ? request.file : "<null path>"));
+                    }
+                    if ((loaded != nullptr) && (loaded->file_result.secondary.operation != platform::filesystem::EFileOperation::none))
+                    {
+                        MV_LOG(error, "File load secondary close failure: domain {}, native error {}",
+                            static_cast<std::uint32_t>(loaded->file_result.secondary.domain), loaded->file_result.secondary.native_error);
                     }
                     if (!deliver(std::move(outbound_msg)))
                     {
@@ -724,10 +734,20 @@ void CHostWorkerThread::operate() noexcept
                     FileSaveRequest request;
                     (void)inbound_msg.copy_payload_to(request);
                     FileSaveResult result;
-                    result.success = platform::filesystem::saveFile(request.file, request.view);
+                    platform::filesystem::SFileSaveDiagnostic diagnostic;
+                    result.success = platform::filesystem::saveFile(request.file, request.view, &diagnostic);
                     if (!result.success)
                     {
                         MV_LOG_RICH(error, "File save failed: %s", ((request.file != nullptr) ? request.file : "<null path>"));
+                        if ((diagnostic.secondary.operation != platform::filesystem::EFileSaveOperation::none) ||
+                            (diagnostic.cleanup.operation != platform::filesystem::EFileSaveOperation::none))
+                        {
+                            MV_LOG(error, "File save secondary: primary {}/{}/{}; secondary {}/{}/{}; remove {}/{}",
+                                static_cast<std::uint32_t>(diagnostic.primary.operation), static_cast<std::uint32_t>(diagnostic.primary.domain),
+                                diagnostic.primary.native_error, static_cast<std::uint32_t>(diagnostic.secondary.operation),
+                                static_cast<std::uint32_t>(diagnostic.secondary.domain),
+                                diagnostic.secondary.native_error, static_cast<std::uint32_t>(diagnostic.cleanup.domain), diagnostic.cleanup.native_error);
+                        }
                     }
                     const auto outbound_msg = threading::make_pod_message(inbound_msg.query_async_slot(), result);
                     if (!deliver(outbound_msg))

@@ -691,7 +691,7 @@ void CAssetService::finish_operation(const std::int32_t slot, const EAssetStatus
     if ((status == EAssetStatus::success) && (m_filesystem != nullptr))
     {
         bool updated = true;
-        if (operation.load_requested && (operation.logical_file != nullptr))
+        if (operation.load_requested && !operation.backing_file && (operation.logical_file != nullptr))
         {
             updated = m_filesystem->loaded(operation.logical_file, operation.retained_asset.query_value(),
                 static_cast<std::uint64_t>(operation.load_format), operation.working_views.document_findings,
@@ -715,7 +715,8 @@ void CAssetService::finish_operation(const std::int32_t slot, const EAssetStatus
             MV_CRITICAL_EVENT("Host: Filesystem cache update failed");
         }
     }
-    AssetResult result = operation.retained_asset ? operation.working_views : AssetResult{};
+    AssetResult result = (operation.retained_asset || (operation.working_views.kind == EAssetKind::file_diagnostic)) ?
+        operation.working_views : AssetResult{};
     result.asset = operation.retained_asset;
     result.status = status;
     result.document_policy = operation.working_views.document_policy;
@@ -1080,6 +1081,18 @@ void CAssetService::request(threading::CErasedOwnerMsg& message, SClientRecord& 
 
     if (const AssetLoadRequest* const load = operation.request_owner.payload<AssetLoadRequest>())
     {
+        if ((load->size != sizeof(AssetLoadRequest)) || (load->version != 1u))
+        {
+            finish_operation(slot, EAssetStatus::invalid_request);
+            return;
+        }
+        if ((load->read_policy > EAssetReadPolicy::backing_file) ||
+            ((load->read_policy == EAssetReadPolicy::default_policy) && (load->maximum_input_bytes != 0u)))
+        {
+            finish_operation(slot, EAssetStatus::invalid_request);
+            return;
+        }
+        operation.backing_file = load->read_policy == EAssetReadPolicy::backing_file;
         operation.load_requested = true;
         operation.file = load->file.cstring();
         operation.load_format = load->format;
@@ -1091,6 +1104,11 @@ void CAssetService::request(threading::CErasedOwnerMsg& message, SClientRecord& 
         if ((load->file.length() >= 7u) &&
             host::mount_rules::is_native_mount(CStringView{ operation.file, 7u }))
         {
+            if (operation.backing_file)
+            {
+                finish_operation(slot, EAssetStatus::invalid_request);
+                return;
+            }
             const CStringView native{ operation.file + 7u, load->file.length() - 7u };
             if (!absolute_native_file(native))
             {
@@ -1107,72 +1125,99 @@ void CAssetService::request(threading::CErasedOwnerMsg& message, SClientRecord& 
         else
         {
             operation.logical_file = operation.file;
-            filesystem_image::SResolvedSource resolved;
-            if ((m_filesystem == nullptr) || !m_filesystem->resolve(operation.logical_file, false, resolved))
+            if (operation.backing_file)
             {
-                finish_operation(slot, EAssetStatus::read_failed);
-                return;
-            }
-            operation.source_binding = resolved.binding;
-            operation.physical_file = std::move(resolved.physical_path);
-            if ((resolved.binding != 0u) && (load->alignment > bundle::k_alignment))
-            {
-                finish_operation(slot, EAssetStatus::invalid_request);
-                return;
-            }
-            if (resolved.binding == 0u) operation.file = operation.physical_file.cstring();
-            operation.admission_serial = m_filesystem->write_serial();
-            const CAssetId cached = m_assets.find_identity(m_filesystem->cached_asset(operation.logical_file, static_cast<std::uint64_t>(load->format)));
-            if (CAssetRecord* const record = disposal_pending(cached) ? nullptr : m_assets.resolve(cached))
-            {
-                AssetResult views;
-                describe_views((*record), views);
-                const std::uint32_t findings = m_filesystem->cached_findings(operation.logical_file);
-                const bool json = (load->format == EAssetFileFormat::json);
-                const std::size_t minimum_alignment = (load->format == EAssetFileFormat::baked) ? 32u : 16u;
-                const bool adequate_alignment = !views.byte_view().is_ready() ||
-                    (views.byte_view().align() >= std::max(load->alignment, minimum_alignment));
-                if (matches_load_format(views.kind, load->format) && adequate_alignment && (!json || (findings != UINT32_MAX)))
+                const filesystem_image::EBackingFileResolution resolved = (m_filesystem != nullptr) ?
+                    m_filesystem->resolve_backing_file(operation.logical_file, operation.physical_file) :
+                    filesystem_image::EBackingFileResolution::failed;
+                if (resolved == filesystem_image::EBackingFileResolution::bundle_target)
                 {
-                    if (json)
+                    finish_operation(slot, EAssetStatus::invalid_request);
+                    return;
+                }
+                if (resolved != filesystem_image::EBackingFileResolution::resolved)
+                {
+                    AssetFileDiagnostic diagnostic;
+                    diagnostic.operation = platform::filesystem::EFileOperation::resolve;
+                    diagnostic.allowed_bytes = load->maximum_input_bytes;
+                    diagnostic.validity = platform::filesystem::k_file_allowed_known;
+                    operation.working_views.set_file_diagnostic(diagnostic, EAssetStatus::read_failed);
+                    finish_operation(slot, EAssetStatus::read_failed);
+                    return;
+                }
+                operation.file = operation.physical_file.cstring();
+            }
+            else
+            {
+                filesystem_image::SResolvedSource resolved;
+                if ((m_filesystem == nullptr) || !m_filesystem->resolve(operation.logical_file, false, resolved))
+                {
+                    finish_operation(slot, EAssetStatus::read_failed);
+                    return;
+                }
+                operation.source_binding = resolved.binding;
+                operation.physical_file = std::move(resolved.physical_path);
+                if ((resolved.binding != 0u) && (load->alignment > bundle::k_alignment))
+                {
+                    finish_operation(slot, EAssetStatus::invalid_request);
+                    return;
+                }
+                if (resolved.binding == 0u) operation.file = operation.physical_file.cstring();
+                operation.admission_serial = m_filesystem->write_serial();
+                const CAssetId cached = m_assets.find_identity(m_filesystem->cached_asset(operation.logical_file, static_cast<std::uint64_t>(load->format)));
+                if (CAssetRecord* const record = disposal_pending(cached) ? nullptr : m_assets.resolve(cached))
+                {
+                    AssetResult views;
+                    describe_views((*record), views);
+                    const std::uint32_t findings = m_filesystem->cached_findings(operation.logical_file);
+                    const bool json = (load->format == EAssetFileFormat::json);
+                    const std::size_t minimum_alignment = (load->format == EAssetFileFormat::baked) ? 32u : 16u;
+                    const bool adequate_alignment = !views.byte_view().is_ready() ||
+                        (views.byte_view().align() >= std::max(load->alignment, minimum_alignment));
+                    if (matches_load_format(views.kind, load->format) && adequate_alignment && (!json || (findings != UINT32_MAX)))
                     {
-                        const CDocumentPolicyResult policy = document_policy::evaluate(findings, load->policy);
-                        operation.working_views.document_policy = policy.status;
-                        operation.working_views.document_findings = findings;
-                        if (!policy.accepted())
+                        if (json)
                         {
-                            finish_operation(slot, EAssetStatus::policy_rejected);
-                            return;
+                            const CDocumentPolicyResult policy = document_policy::evaluate(findings, load->policy);
+                            operation.working_views.document_policy = policy.status;
+                            operation.working_views.document_findings = findings;
+                            if (!policy.accepted())
+                            {
+                                finish_operation(slot, EAssetStatus::policy_rejected);
+                                return;
+                            }
+                            views.document_policy = policy.status;
+                            views.document_findings = findings;
                         }
-                        views.document_policy = policy.status;
-                        views.document_findings = findings;
+                        operation.retained_asset = cached;
+                        operation.working_views = views;
+                        finish_operation(slot, EAssetStatus::success);
+                        return;
                     }
-                    operation.retained_asset = cached;
-                    operation.working_views = views;
-                    finish_operation(slot, EAssetStatus::success);
+                }
+                if (resolved.binding != 0u)
+                {
+                    const auto status = begin_bundle_file(resolved, memory::condition_alignment(std::max(load->alignment, std::size_t{ 16u })), operation.bundle_input);
+                    if (status != EAssetStatus::success)
+                    {
+                        finish_operation(slot, status);
+                        return;
+                    }
+                    if ((load->format == EAssetFileFormat::raw) || (load->format == EAssetFileFormat::baked))
+                    {
+                        operation.working_views = retain_bundle_file(operation.bundle_input, load->format);
+                        operation.retained_asset = operation.working_views.asset;
+                        const auto result = operation.working_views.status;
+                        finish_operation(slot, (result == EAssetStatus::invalid_request) ? EAssetStatus::conditioning_failed : result);
+                    }
+                    else begin_conditioning_load(slot, operation.bundle_input.bytes());
                     return;
                 }
-            }
-            if (resolved.binding != 0u)
-            {
-                const auto status = begin_bundle_file(resolved, memory::condition_alignment(std::max(load->alignment, std::size_t{ 16u })), operation.bundle_input);
-                if (status != EAssetStatus::success)
-                {
-                    finish_operation(slot, status);
-                    return;
-                }
-                if ((load->format == EAssetFileFormat::raw) || (load->format == EAssetFileFormat::baked))
-                {
-                    operation.working_views = retain_bundle_file(operation.bundle_input, load->format);
-                    operation.retained_asset = operation.working_views.asset;
-                    const auto result = operation.working_views.status;
-                    finish_operation(slot, (result == EAssetStatus::invalid_request) ? EAssetStatus::conditioning_failed : result);
-                }
-                else begin_conditioning_load(slot, operation.bundle_input.bytes());
-                return;
             }
         }
-        FileLoadRequest request{ operation.file, ((load->format == EAssetFileFormat::baked) ? std::max(load->alignment, std::size_t{ 32u }) : load->alignment) };
+        FileLoadRequest request{ operation.file,
+            ((load->format == EAssetFileFormat::baked) ? std::max(load->alignment, std::size_t{ 32u }) : load->alignment),
+            load->maximum_input_bytes, load->read_policy };
         const auto outbound = threading::make_pod_message(slot, request);
         if ((m_file_io == nullptr) || !post_operation(m_file_io, outbound))
         {
@@ -1446,7 +1491,7 @@ bool CAssetService::accept_worker_result(SOperation& operation, threading::CEras
         return false;
     }
     //  Each owning worker protocol permits an empty allocation-failure reply.
-    //  Domain handlers preserve their existing ordinary failure/status mapping.
+    //  File handlers distinguish this from a nonempty carrier's read failure.
     operation.worker_result_owner = message.take_owner();
     return true;
 }
@@ -1506,15 +1551,60 @@ void CAssetService::complete(threading::CErasedOwnerMsg& message, threading::CTh
     MV_CRITICAL_EVENT("Host: Asset completion does not match the active phase at slot {}", slot);
 }
 
+bool CAssetService::file_load_ready(const std::int32_t slot) noexcept
+{
+    using namespace platform::filesystem;
+    SOperation& operation = *m_operations.get_object(slot);
+    const ByteStorage* const loaded = operation.worker_result_owner.payload<ByteStorage>();
+    EAssetStatus failure = EAssetStatus::read_failed;
+    AssetFileDiagnostic diagnostic;
+    if (loaded == nullptr)
+    {
+        //  Only reached after exact source, slot, message and owner authentication.
+        failure = EAssetStatus::allocation_failed;
+        diagnostic.operation = EFileOperation::allocate;
+    }
+    else
+    {
+        const SFileReadResult& result = loaded->file_result;
+        if ((result.outcome == EFileReadOutcome::success) && loaded->buffer.is_ready())
+        {
+            return true;
+        }
+        diagnostic = result.diagnostic;
+        if ((result.outcome == EFileReadOutcome::none) || (result.outcome == EFileReadOutcome::success) ||
+            (result.outcome > EFileReadOutcome::close_failed) || !diagnostic.is_valid())
+        {
+            m_failed = true;
+            MV_CRITICAL_EVENT("Host: Invalid file outcome at slot {}", slot);
+            diagnostic = {};
+            diagnostic.operation = EFileOperation::read;
+        }
+        else if (operation.backing_file)
+        {
+            switch (result.outcome)
+            {
+                case EFileReadOutcome::not_found: failure = EAssetStatus::not_found; break;
+                case EFileReadOutcome::empty: failure = EAssetStatus::empty_file; break;
+                case EFileReadOutcome::limit_exceeded: failure = EAssetStatus::limit_exceeded; break;
+                case EFileReadOutcome::allocation_failed: failure = EAssetStatus::allocation_failed; break;
+                default: break;
+            }
+        }
+    }
+    if (operation.backing_file)
+    {
+        operation.working_views.set_file_diagnostic(diagnostic, failure);
+    }
+    finish_operation(slot, failure);
+    return false;
+}
+
 void CAssetService::complete_file_load(const std::int32_t slot) noexcept
 {
+    if (!file_load_ready(slot)) return;
     SOperation& operation = *m_operations.get_object(slot);
     ByteStorage* const loaded = operation.worker_result_owner.payload<ByteStorage>();
-    if ((loaded == nullptr) || !loaded->buffer.is_ready())
-    {
-        finish_operation(slot, EAssetStatus::read_failed);
-        return;
-    }
     if (operation.load_format == EAssetFileFormat::raw)
     {
         operation.candidate_owner = std::move(operation.worker_result_owner);
@@ -1567,12 +1657,8 @@ void CAssetService::complete_bundle(const std::int32_t slot) noexcept
     SOperation& operation = *m_operations.get_object(slot);
     if (operation.phase == EPhase::bundle_loading)
     {
+        if (!file_load_ready(slot)) return;
         ByteStorage* const loaded = operation.worker_result_owner.payload<ByteStorage>();
-        if ((loaded == nullptr) || !loaded->buffer.is_ready())
-        {
-            finish_operation(slot, EAssetStatus::read_failed);
-            return;
-        }
         operation.bundle_preparation.loaded = std::move(loaded->buffer);
     }
     else

@@ -372,6 +372,9 @@
     </ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\threading\awake_clock.hpp"><Filter>Foundation\include\platform\threading</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\threading\CNotification.hpp"><Filter>Foundation\include\threading</Filter></ClInclude>
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\file_diagnostics.hpp">
+      <Filter>Foundation\include\platform\filesystem</Filter>
+    </ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\foundation\platform\filesystem\file.hpp">
       <Filter>Foundation\include\platform\filesystem</Filter>
     </ClInclude>

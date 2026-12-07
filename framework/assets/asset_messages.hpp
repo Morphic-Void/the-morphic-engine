@@ -29,6 +29,7 @@
 #include "foundation/image/image_view.hpp"
 #include "foundation/system/erased_owner_registration.hpp"
 #include "foundation/system/system_type_registration.hpp"
+#include "foundation/platform/filesystem/file_diagnostics.hpp"
 
 //==============================================================================
 //  Client-to-Host asset requests and shared settings
@@ -38,6 +39,7 @@
 
 enum class EAssetFileFormat : std::uint8_t { raw = 0, baked, json, tga };
 enum class EAssetRetention : std::uint8_t { discard = 0, source, baked };
+enum class EAssetReadPolicy : std::uint8_t { default_policy = 0, backing_file };
 
 enum class EAssetStatus : std::uint8_t
 {
@@ -50,7 +52,10 @@ enum class EAssetStatus : std::uint8_t
     policy_rejected,
     write_failed,
     delivery_failed,
-    busy
+    busy,
+    not_found,
+    empty_file,
+    limit_exceeded
 };
 
 struct AssetSaveSettings
@@ -103,6 +108,7 @@ using LiveAssetTransfer = TAssetTransferRequest<CLiveDocument>;
 
 struct AssetLoadRequest
 {
+    std::uint32_t size{ sizeof(AssetLoadRequest) }, version{ 1u };
     //  Logical image path, or native: followed by an absolute UTF-8 native path.
     //  Native loads use normal conditioning/retention without image caching.
     CSimpleString file;
@@ -110,7 +116,14 @@ struct AssetLoadRequest
     std::size_t alignment{ 16u };
     CDocumentParseOptions policy{};
     bool decode_top_down{ true };
+    EAssetReadPolicy read_policy{ EAssetReadPolicy::default_policy };
+    std::uint64_t maximum_input_bytes{ 0u };
 };
+
+static_assert(std::is_standard_layout_v<AssetLoadRequest>);
+static_assert(offsetof(AssetLoadRequest, size) == 0u);
+static_assert(offsetof(AssetLoadRequest, version) == 4u);
+static_assert(offsetof(AssetLoadRequest, file) == 8u);
 
 //  This envelope owns the filename, but only borrows the retained source asset.
 struct AssetSaveRequest
@@ -238,7 +251,9 @@ struct AssetDisposeResult
 
 struct BundleDisposedNotification { CAssetId asset{}; };
 
-enum class EAssetKind : std::uint8_t { none = 0, raw, image, baked, live, bundle = 7 };
+enum class EAssetKind : std::uint8_t { none = 0, raw, image, baked, live, file_diagnostic, bundle = 7 };
+
+using AssetFileDiagnostic = platform::filesystem::SFileDiagnostic;
 
 struct BakedAssetView
 {
@@ -253,6 +268,7 @@ union AssetViews
     bundle::CBundleView bundle;
     const image::CImageView* image;
     CLiveDocument* live;
+    AssetFileDiagnostic file_diagnostic;
 
     AssetViews() noexcept : bytes{} {}
     explicit AssetViews(const memory::CMemoryConstView& value) noexcept : bytes{ value } {}
@@ -260,6 +276,7 @@ union AssetViews
     explicit AssetViews(const bundle::CBundleView& value) noexcept : bundle{ value } {}
     explicit AssetViews(const image::CImageView* const value) noexcept : image{ value } {}
     explicit AssetViews(CLiveDocument* const value) noexcept : live{ value } {}
+    explicit AssetViews(const AssetFileDiagnostic& value) noexcept : file_diagnostic{ value } {}
 };
 
 struct AssetResult
@@ -270,6 +287,94 @@ struct AssetResult
     EAssetStatus status{ EAssetStatus::invalid_request };
     EDocumentPolicyStatus document_policy{ EDocumentPolicyStatus::unexamined };
     std::uint32_t document_findings{ 0u };
+
+    void set_file_diagnostic(const AssetFileDiagnostic& value, const EAssetStatus failure) noexcept
+    {
+        asset = {};
+        views = AssetViews{ value };
+        kind = EAssetKind::file_diagnostic;
+        status = failure;
+        document_policy = EDocumentPolicyStatus::unexamined;
+        document_findings = 0u;
+    }
+
+    [[nodiscard]] bool is_valid_file_diagnostic() const noexcept
+    {
+        using namespace platform::filesystem;
+        if ((kind != EAssetKind::file_diagnostic) || asset ||
+            (document_policy != EDocumentPolicyStatus::unexamined) || (document_findings != 0u))
+        {
+            return false;
+        }
+        const AssetFileDiagnostic& diagnostic = views.file_diagnostic;
+        if (!diagnostic.is_valid()) return false;
+        const bool observed = (diagnostic.validity & k_file_observed_known) != 0u;
+        const bool allowed = (diagnostic.validity & k_file_allowed_known) != 0u;
+        const bool native_error = (diagnostic.validity & k_file_error_known) != 0u;
+        //  ENOENT is 2 on the supported CRT/POSIX ABIs. Win32 supplies
+        //  ERROR_FILE_NOT_FOUND (2) or ERROR_PATH_NOT_FOUND (3).
+        const bool native_absence = ((diagnostic.domain == EFileErrorDomain::errno_value) && (diagnostic.native_error == 2u)) ||
+            ((diagnostic.domain == EFileErrorDomain::win32) &&
+                ((diagnostic.native_error == 2u) || (diagnostic.native_error == 3u)));
+        switch (status)
+        {
+            case EAssetStatus::not_found:
+            {
+                return (diagnostic.operation == EFileOperation::open) && !observed && native_error && native_absence;
+            }
+            case EAssetStatus::empty_file:
+            {
+                return (diagnostic.operation == EFileOperation::none) && observed &&
+                    (diagnostic.observed_bytes == 0u) && !native_error;
+            }
+            case EAssetStatus::limit_exceeded:
+            {
+                return (diagnostic.operation == EFileOperation::size) && observed && allowed &&
+                    (diagnostic.allowed_bytes != 0u) && (diagnostic.observed_bytes > diagnostic.allowed_bytes) && !native_error;
+            }
+            case EAssetStatus::allocation_failed:
+            {
+                return (diagnostic.operation == EFileOperation::allocate) && !native_error &&
+                    (!observed || !allowed || (diagnostic.allowed_bytes == 0u) ||
+                        (diagnostic.observed_bytes <= diagnostic.allowed_bytes));
+            }
+            case EAssetStatus::read_failed:
+            {
+                if (observed && allowed && (diagnostic.allowed_bytes != 0u) &&
+                    (diagnostic.observed_bytes > diagnostic.allowed_bytes))
+                {
+                    return false;
+                }
+                if (diagnostic.operation == EFileOperation::resolve)
+                {
+                    return !observed && !native_error;
+                }
+                if (diagnostic.operation == EFileOperation::open)
+                {
+                    return !observed && native_error && !native_absence;
+                }
+                if (diagnostic.operation == EFileOperation::size)
+                {
+                    return !observed && native_error;
+                }
+                if (diagnostic.operation == EFileOperation::close)
+                {
+                    return observed && native_error;
+                }
+                return (diagnostic.operation == EFileOperation::read) ||
+                    (diagnostic.operation == EFileOperation::length_check);
+            }
+            default:
+            {
+                return false;
+            }
+        }
+    }
+
+    [[nodiscard]] AssetFileDiagnostic file_diagnostic() const noexcept
+    {
+        return is_valid_file_diagnostic() ? views.file_diagnostic : AssetFileDiagnostic{};
+    }
 
     void set_raw_view(const memory::CMemoryConstView& value) noexcept
     {
@@ -330,6 +435,18 @@ struct AssetResult
         return (kind == EAssetKind::live) ? views.live : nullptr;
     }
 };
+
+static_assert(std::is_standard_layout_v<AssetViews> && std::is_trivially_copyable_v<AssetViews>);
+static_assert(std::is_standard_layout_v<AssetResult> && std::is_trivially_copyable_v<AssetResult>);
+static_assert(sizeof(AssetResult) <= 48u);
+static_assert(alignof(AssetResult) == 8u);
+static_assert(offsetof(AssetResult, asset) == 0u);
+static_assert(offsetof(AssetResult, views) == 8u);
+static_assert(offsetof(AssetResult, kind) == (8u + sizeof(AssetViews)));
+static_assert(offsetof(AssetResult, status) == (offsetof(AssetResult, kind) + 1u));
+static_assert(offsetof(AssetResult, document_policy) == (offsetof(AssetResult, kind) + 2u));
+static_assert(offsetof(AssetResult, document_findings) == (offsetof(AssetResult, kind) + 4u));
+static_assert(sizeof(AssetResult) == (offsetof(AssetResult, document_findings) + 4u));
 
 //  Type bindings precede owning-payload eligibility.
 MV_REGISTER_SYSTEM_TYPE(RawAssetTransfer, system_type_ids::raw_asset_transfer);

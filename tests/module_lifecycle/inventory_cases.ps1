@@ -21,7 +21,7 @@ function Test-ModuleInventory([string] $Engine, [string] $Runtime, [int] $Worker
     foreach ($fault in @('descriptor-size', 'descriptor-version', 'descriptor-tail')) {
         $cases[$fault] = @($valid, 1, 'descriptor')
     }
-    foreach ($fault in @('execution-layout', 'invocation-layout', 'intent-layout', 'progress-layout')) {
+    foreach ($fault in @('execution-layout', 'execution-old-size', 'execution-contract-omitted', 'execution-contract-wrong', 'invocation-layout', 'intent-layout', 'progress-layout')) {
         $cases[$fault] = @($valid, 1, 'abi')
     }
     $name = 'A' + ('_-.' * 42)

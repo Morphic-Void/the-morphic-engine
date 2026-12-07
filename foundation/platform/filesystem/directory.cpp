@@ -24,6 +24,36 @@
 namespace platform::filesystem
 {
 
+bool directory_exists(const char* const path) noexcept
+{
+    if (path == nullptr) return false;
+#if MV_PLATFORM_WINDOWS
+    //  A drive root is a directory locator, not a file name. Keep this exact
+    //  exception local; makeNativePath still rejects roots, UNC and extended paths.
+    const bool drive_letter = ((path[0] >= 'A') && (path[0] <= 'Z')) || ((path[0] >= 'a') && (path[0] <= 'z'));
+    DWORD attributes = INVALID_FILE_ATTRIBUTES;
+    if (drive_letter && (std::strlen(path) == 3u) && (path[1] == ':') && ((path[2] == '/') || (path[2] == '\\')))
+    {
+        const wchar_t root[]{ static_cast<wchar_t>(path[0]), L':', L'\\', L'\0' };
+        attributes = GetFileAttributesW(root);
+    }
+    else
+    {
+        const platform::path::NativePath native = platform::path::makeNativePath(path);
+        if (native.is_empty()) return false;
+        attributes = GetFileAttributesW(native.data());
+    }
+    return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0u) &&
+        ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0u);
+#else
+    const bool root = std::strcmp(path, "/") == 0;
+    const platform::path::NativePath native = root ? platform::path::NativePath{} : platform::path::makeNativePath(path);
+    if (!root && native.is_empty()) return false;
+    struct stat information{};
+    return (lstat((root ? "/" : native.data()), &information) == 0) && S_ISDIR(information.st_mode);
+#endif
+}
+
 #if MV_PLATFORM_WINDOWS
 static bool utf8(const wchar_t* const source, const int length, CSimpleString& destination) noexcept
 {
