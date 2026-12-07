@@ -9922,6 +9922,212 @@ static void test_schema_lookup_and_cursor_paths(TTestContext& ctx)
                     baseline, sizeof(baseline), alternative, sizeof(alternative), matches, error) && matches);
         }
     }
+
+    //  Declaration order differs from both name order and physical layout. The
+    //  small cases distinguish a proven prefix from omissions and late fallback.
+    const std::string selection_cases = R"({
+        "full":{"z":1,"a":2,"m":3,"y":0},
+        "shuffle":{"z":1,"a":2,"y":0,"m":3},
+        "prefix":{"z":1,"a":2},"empty":{},
+        "leading":{"a":2,"m":3,"y":0},
+        "interior":{"z":1,"m":3,"y":0},
+        "late":{"z":1,"a":2,"y":0},
+        "unknown":{"z":1,"a":2,"nope":3},
+        "extra":{"z":1,"a":2,"m":3,"y":0,"nope":3},
+        "precedence":{"z":"bad","a":2,"nope":3}})";
+    const std::string selection_schema = R"({"types":{
+        "structures":{
+            "Ordered":{"detail":{"size":4},"members":[
+                {"z":{"type":"u8","offset":2}},
+                {"a":{"type":"u8","offset":0}},
+                {"m":{"type":"u8","offset":3}},
+                {"y":{"type":"u8","offset":1}}]},
+            "Empty":{"detail":{"size":0,"alignment":1},"members":[]}},
+        "bit_structures":{"Bits":{"storage":"u8","members":[
+            {"z":{"type":"u8","mask":48}},
+            {"a":{"type":"u8","mask":3}},
+            {"m":{"type":"u8","mask":192}},
+            {"y":{"type":"u8","mask":12}}]}}},"instances":)" + selection_cases + '}';
+    CLiveDocument selection_live;
+    CBakedDocumentBlock selection_block;
+    const bool selection_ready = tests::parse_document(selection_schema, selection_live) &&
+        document_translation::bake(selection_live, selection_block);
+    TEST_EXPECT(ctx, selection_ready);
+    if (!selection_ready) return;
+
+    //  Every component name in this independent domain has a different ID.
+    //  Earlier IDs deliberately name other object entries, making numerical
+    //  equality with a schema name testable in all four live/baked pairings.
+    std::string independent_text = "{";
+    for (unsigned i = 0u; i < 64u; ++i)
+    {
+        if (i) independent_text += ',';
+        const std::string name = "A" + std::to_string(i);
+        independent_text += '"' + name + "\":{\"" + name + "\":1}";
+    }
+    independent_text += ",\"instances\":" + selection_cases + '}';
+    CLiveDocument independent_live;
+    CBakedDocumentBlock independent_block;
+    const bool independent_ready = tests::parse_document(independent_text, independent_live) &&
+        document_translation::bake(independent_live, independent_block);
+    TEST_EXPECT(ctx, independent_ready);
+    if (!independent_ready) return;
+
+    struct SSelectionCase { const char* name; unsigned present; bool unknown; };
+    const SSelectionCase cases[]{
+        { "full", 15u, false }, { "shuffle", 15u, false },
+        { "prefix", 3u, false }, { "empty", 0u, false },
+        { "leading", 14u, false }, { "interior", 13u, false },
+        { "late", 11u, false }, { "unknown", 0u, true },
+        { "extra", 0u, true }, { "precedence", 0u, true }
+    };
+    const char* const names[]{ "z", "a", "m", "y" };
+    constexpr std::uint8_t values[]{ 1u, 2u, 3u, 0u };
+    constexpr unsigned offsets[]{ 2u, 0u, 3u, 1u };
+    constexpr unsigned shifts[]{ 4u, 0u, 6u, 2u };
+    constexpr std::uint8_t baseline[]{ 0xa5u, 0xb6u, 0xc7u, 0xd8u };
+    for (unsigned backing = 0u; backing < 2u; ++backing)
+    {
+        const CTypesDocumentQuery query = backing ? CTypesDocumentQuery{ selection_block.document() } :
+            CTypesDocumentQuery{ selection_live };
+        CResolvedTypes selected_schema;
+        SDiagnostic schema_error;
+        const bool resolved = selected_schema.resolve(query, schema_error);
+        TEST_EXPECT(ctx, resolved);
+        if (!resolved) continue;
+        const CTypesIndex ordered = selected_schema.find_type(CStringView{ "Ordered" });
+        TEST_EXPECT(ctx, (selected_schema.physical_member_at(ordered, 0u) == selected_schema.member_at(ordered, 1u)));
+        for (unsigned domain = 0u; domain < 3u; ++domain)
+        {
+            const detail::CDocumentRead read = (domain == 0u) ?
+                (backing ? detail::CDocumentRead{ selection_block.document() } : detail::CDocumentRead{ selection_live }) :
+                ((domain == 1u) ? detail::CDocumentRead{ independent_live } : detail::CDocumentRead{ independent_block.document() });
+            const detail::SOccurrence inputs = read.object_child(read.root(), CStringView{ "instances" });
+            for (const bool bits : { false, true })
+            {
+                const CTypesIndex selected_type = bits ? selected_schema.find_type(CStringView{ "Bits" }) : ordered;
+                const ECategory category = bits ? ECategory::bit_structure : ECategory::structure;
+                const std::size_t size = bits ? 1u : 4u;
+                CTypesIndex components[4];
+                CPropertyNameId component_names[4];
+                for (unsigned i = 0u; i < 4u; ++i)
+                {
+                    if (bits)
+                    {
+                        SField field;
+                        components[i] = selected_schema.field_at(selected_type, i);
+                        TEST_EXPECT(ctx, selected_schema.field(components[i], field));
+                        component_names[i] = field.name;
+                    }
+                    else
+                    {
+                        SMember member;
+                        components[i] = selected_schema.member_at(selected_type, i);
+                        TEST_EXPECT(ctx, selected_schema.member(components[i], member));
+                        component_names[i] = member.name;
+                    }
+                    const CPropertyNameId input_name = read.find_property_name_id(CStringView{ names[i] });
+                    TEST_EXPECT(ctx, (selected_schema.name(component_names[i]) == read.property_name(input_name)) &&
+                        ((component_names[i] == input_name) == (domain == 0u)));
+                }
+                detail::CObjectSelection selector;
+                for (const SSelectionCase& test : cases)
+                {
+                    const detail::SOccurrence input = read.object_child(inputs, CStringView{ test.name });
+                    detail::SValueDiagnostic error;
+                    const bool prepared = selector.prepare(selected_schema, read, selected_type, category, input, error);
+                    TEST_EXPECT(ctx, (prepared == !test.unknown));
+                    if (test.unknown)
+                    {
+                        const detail::SOccurrence unknown = read.object_child(input, CStringView{ "nope" });
+                        TEST_EXPECT(ctx, (error.reason == EReason::unknown_property) &&
+                            (error.occurrence == unknown) && (error.type == selected_type));
+                        std::uint8_t rejected[4]{};
+                        TEST_EXPECT(ctx, !detail::construct_value(work_budget, selected_schema, read, selected_type,
+                            input, rejected, size, detail::EConstructionMode::complete_bulk_data, error) &&
+                            (error.reason == EReason::unknown_property) && (error.occurrence == unknown) &&
+                            (error.type == selected_type));
+                        continue;
+                    }
+                    if (!prepared) continue;
+                    std::uint8_t expected[4]{}, inherited[4];
+                    std::memcpy(inherited, baseline, sizeof(inherited));
+                    for (unsigned i = 0u; i < 4u; ++i)
+                    {
+                        const bool present = (test.present & (1u << i)) != 0u;
+                        TEST_EXPECT(ctx, !selector.child({}));
+                        TEST_EXPECT(ctx, (selector.child(components[i]) ==
+                            (present ? read.object_child(input, CStringView{ names[i] }) : detail::SOccurrence{})));
+                        if (!present) continue;
+                        if (bits)
+                        {
+                            const unsigned mask = 3u << shifts[i];
+                            const unsigned value = static_cast<unsigned>(values[i]) << shifts[i];
+                            expected[0] = static_cast<std::uint8_t>(expected[0] | value);
+                            inherited[0] = static_cast<std::uint8_t>((inherited[0] & ~mask) | value);
+                        }
+                        else
+                        {
+                            expected[offsets[i]] = values[i];
+                            inherited[offsets[i]] = values[i];
+                        }
+                    }
+                    TEST_EXPECT(ctx, !selector.child(components[3]) && !selector.child({}));
+                    std::uint8_t bytes[4]{}, alternative[4]{};
+                    TEST_EXPECT(ctx, detail::construct_value(work_budget, selected_schema, read, selected_type, input,
+                        bytes, size, detail::EConstructionMode::instance, error) && (std::memcmp(bytes, expected, size) == 0));
+                    TEST_EXPECT(ctx, detail::construct_alternative(work_budget, selected_schema, read, selected_type,
+                        input, baseline, size, alternative, size, error) && (std::memcmp(alternative, inherited, size) == 0));
+                    bool matches{};
+                    TEST_EXPECT(ctx, detail::check_value(work_budget, selected_schema, read, selected_type, input,
+                        bytes, size, detail::EConstructionMode::instance, matches, error) && matches);
+                    if (test.present != 15u)
+                    {
+                        TEST_EXPECT(ctx, !detail::construct_value(work_budget, selected_schema, read, selected_type,
+                            input, bytes, size, detail::EConstructionMode::complete_bulk_data, error) &&
+                            (error.reason == EReason::missing_property) && (error.occurrence == input) &&
+                            (error.type == selected_type));
+                    }
+                    else
+                    {
+                        TEST_EXPECT(ctx, detail::construct_value(work_budget, selected_schema, read, selected_type,
+                            input, bytes, size, detail::EConstructionMode::complete_bulk_data, error) &&
+                            (std::memcmp(bytes, expected, size) == 0));
+                    }
+                }
+
+                //  Reuse after a rejected prepare must discard both a prior
+                //  sorted index and any partially matched canonical prefix.
+                detail::SValueDiagnostic error;
+                const detail::SOccurrence full = read.object_child(inputs, CStringView{ "full" });
+                TEST_EXPECT(ctx, selector.prepare(selected_schema, read, selected_type, category, full, error) &&
+                    (selector.child(components[0]) == read.first_child(full)));
+                if (domain != 0u)
+                {
+                    const CStringView collision_name = read.property_name(component_names[0]);
+                    const detail::SOccurrence collision = read.object_child(read.root(), collision_name);
+                    const detail::SOccurrence child = read.first_child(collision);
+                    TEST_EXPECT(ctx, collision && child && (read.name_id(child) == component_names[0]) &&
+                        !(read.name(child) == selected_schema.name(component_names[0])));
+                    TEST_EXPECT(ctx, !selector.prepare(selected_schema, read, selected_type, category, collision, error) &&
+                        (error.reason == EReason::unknown_property) && (error.occurrence == child) &&
+                        (error.type == selected_type));
+                }
+            }
+            const CTypesIndex empty_type = selected_schema.find_type(CStringView{ "Empty" });
+            const detail::SOccurrence empty = read.object_child(inputs, CStringView{ "empty" });
+            detail::CObjectSelection empty_selector;
+            detail::SValueDiagnostic error;
+            TEST_EXPECT(ctx, empty_selector.prepare(selected_schema, read, empty_type, ECategory::structure, empty, error) &&
+                !empty_selector.child({}));
+            TEST_EXPECT(ctx, detail::construct_value(work_budget, selected_schema, read, empty_type, empty,
+                nullptr, 0u, detail::EConstructionMode::complete_bulk_data, error));
+            const detail::SOccurrence full = read.object_child(inputs, CStringView{ "full" });
+            TEST_EXPECT(ctx, !empty_selector.prepare(selected_schema, read, empty_type, ECategory::structure, full, error) &&
+                (error.reason == EReason::unknown_property) && (error.occurrence == read.first_child(full)) &&
+                (error.type == empty_type));
+        }
+    }
 }
 
 static void test_unused_storage_cached_preflight(TTestContext& ctx)

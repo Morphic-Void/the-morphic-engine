@@ -322,6 +322,54 @@ CTypesIndex CObjectSelection::component(const SOccurrence source) const noexcept
     return selected_component(*m_schema, *m_document, m_type, m_category, source);
 }
 
+CTypesIndex CObjectSelection::component_at(const std::size_t ordinal) const noexcept
+{
+    if (ordinal > UINT32_MAX) return {};
+    return (m_category == ECategory::bit_structure) ?
+        m_schema->field_at(m_type, static_cast<std::uint32_t>(ordinal)) :
+        m_schema->member_at(m_type, static_cast<std::uint32_t>(ordinal));
+}
+
+bool CObjectSelection::probe_component(const SOccurrence source, const std::size_t ordinal,
+    CTypesIndex& selected) const noexcept
+{
+    selected = {};
+    const CTypesIndex candidate = component_at(ordinal);
+    if (!candidate) return data_healthy();
+    CPropertyNameId name;
+    if (m_category == ECategory::bit_structure)
+    {
+        SField field;
+        if (!m_schema->field(candidate, field))
+        {
+            return data_healthy();
+        }
+        name = field.name;
+    }
+    else
+    {
+        SMember member;
+        if (!m_schema->member(candidate, member))
+        {
+            return data_healthy();
+        }
+        name = member.name;
+    }
+    const CStringView expected = m_schema->name(name);
+    if (!data_healthy()) return false;
+    const CStringView supplied = m_document->name(source);
+    if (!data_healthy() || !data_work())
+    {
+        return false;
+    }
+    if (expected.length() != supplied.length()) return true;
+    //  Getters retain their access charges; this accounts for the new comparison.
+    //  Names belong to independent document domains, so compare their contents.
+    if (!data_bytes(expected.length())) return false;
+    if (expected == supplied) selected = candidate;
+    return true;
+}
+
 bool CObjectSelection::prepare(const CResolvedTypes& schema, const CDocumentRead& document,
     const CTypesIndex type, const ECategory category, const SOccurrence source, SValueDiagnostic& diagnostic) noexcept
 {
@@ -333,6 +381,7 @@ bool CObjectSelection::prepare(const CResolvedTypes& schema, const CDocumentRead
     m_next = 0u;
     m_selected = {};
     m_cursor = {};
+    m_canonical = false;
     const auto fail = [&diagnostic](const EReason reason, const SOccurrence at, const CTypesIndex selected)
     {
         if (diagnostic.reason == EReason::none) diagnostic = { reason, at, selected };
@@ -340,13 +389,40 @@ bool CObjectSelection::prepare(const CResolvedTypes& schema, const CDocumentRead
     };
     CTypesIndex previous;
     bool ordered = true;
+    bool canonical = true;
+    std::size_t ordinal{};
+    if (!data_healthy())
+    {
+        return fail(EReason::storage_limit, source, type);
+    }
     for (SOccurrence child = m_document->first_child(source); child.is_valid(); child = m_document->next_sibling(child))
     {
-        if (!m_document->is_object_entry(child))
+        const bool object_entry = m_document->is_object_entry(child);
+        if (!data_healthy())
+        {
+            return fail(EReason::storage_limit, child, type);
+        }
+        if (!object_entry)
         {
             return fail(EReason::invalid_input, child, type);
         }
-        const CTypesIndex selected = component(child);
+        CTypesIndex selected;
+        if (canonical)
+        {
+            if (!probe_component(child, ordinal, selected))
+            {
+                return fail(EReason::storage_limit, child, type);
+            }
+            canonical = selected.is_valid();
+            ++ordinal;
+        }
+        //  A mismatch is still this same child. Keep the proven prefix's order
+        //  bookkeeping, but never resume probing or canonical replay after it.
+        if (!canonical) selected = component(child);
+        if (!data_healthy())
+        {
+            return fail(EReason::storage_limit, child, type);
+        }
         if (!selected)
         {
             return fail(EReason::unknown_property, child, type);
@@ -354,42 +430,73 @@ bool CObjectSelection::prepare(const CResolvedTypes& schema, const CDocumentRead
         ordered &= selected.query_value() > previous.query_value();
         previous = selected;
     }
+    if (!data_healthy())
+    {
+        return fail(EReason::storage_limit, source, type);
+    }
+    m_canonical = canonical;
 
     //  Both document representations guarantee unique object names. Ordered
     //  selections need only a forward cursor; unordered input gets one sorted
     //  index so misses and reverse order cannot cause repeated sibling scans.
     if (!ordered)
     {
-        if (!m_named.reserve(m_document->child_count(source)))
+        const std::uint32_t count = m_document->child_count(source);
+        if (!data_healthy())
+        {
+            return fail(EReason::storage_limit, source, type);
+        }
+        if (!m_named.reserve(count))
         {
             return fail(EReason::allocation_failed, source, type);
         }
         for (SOccurrence child = m_document->first_child(source); child.is_valid(); child = m_document->next_sibling(child))
         {
-            if (!m_named.push_back({ component(child), child }))
+            const CTypesIndex selected = component(child);
+            if (!data_healthy())
+            {
+                return fail(EReason::storage_limit, child, type);
+            }
+            if (!m_named.push_back({ selected, child }))
             {
                 return fail(EReason::allocation_failed, source, type);
             }
+        }
+        if (!data_healthy())
+        {
+            return fail(EReason::storage_limit, source, type);
         }
         if (!schema::detail::data_sort(m_named.data(), (m_named.data() + m_named.size()),
             [](const SNamedInput& a, const SNamedInput& b)
             {
                 return a.selected.query_value() < b.selected.query_value();
-            })) return fail(EReason::storage_limit, source, type);
+            }))
+        {
+            return fail(EReason::storage_limit, source, type);
+        }
         m_cursor = m_named[0u].source;
         m_selected = m_named[0u].selected;
     }
     else
     {
         m_cursor = m_document->first_child(source);
-        if (m_cursor.is_valid()) m_selected = component(m_cursor);
+        if (m_cursor.is_valid())
+        {
+            m_selected = m_canonical ? component_at(0u) : component(m_cursor);
+        }
+    }
+    if (!data_healthy())
+    {
+        m_cursor = {};
+        m_selected = {};
+        return fail(EReason::storage_limit, source, type);
     }
     return true;
 }
 
 SOccurrence CObjectSelection::child(const CTypesIndex selected) noexcept
 {
-    if (!selected || (m_selected != selected))
+    if (!data_healthy() || !selected || (m_selected != selected))
     {
         return {};
     }
@@ -397,13 +504,21 @@ SOccurrence CObjectSelection::child(const CTypesIndex selected) noexcept
     if (m_named.size())
     {
         ++m_next;
-        m_cursor = m_next < m_named.size() ? m_named[m_next].source : SOccurrence{};
-        m_selected = m_next < m_named.size() ? m_named[m_next].selected : CTypesIndex{};
+        m_cursor = (m_next < m_named.size()) ? m_named[m_next].source : SOccurrence{};
+        m_selected = (m_next < m_named.size()) ? m_named[m_next].selected : CTypesIndex{};
     }
     else
     {
         m_cursor = m_document->next_sibling(m_cursor);
-        m_selected = m_cursor.is_valid() ? component(m_cursor) : CTypesIndex{};
+        if (m_canonical) ++m_next;
+        m_selected = m_cursor.is_valid() ?
+            (m_canonical ? component_at(m_next) : component(m_cursor)) : CTypesIndex{};
+    }
+    if (!data_healthy())
+    {
+        m_cursor = {};
+        m_selected = {};
+        return {};
     }
     return result;
 }

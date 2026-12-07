@@ -402,6 +402,280 @@ void nested_operation_scopes(tests::TTestContext& context)
         (schema::detail::data_active() == prior_active));
 }
 
+struct SSelectionWork
+{
+    std::uint64_t preparation{}, replay{};
+};
+
+bool selection_children(schema::detail::CObjectSelection& selection, const schema::CResolvedTypes& types,
+    const schema::CTypesIndex type, const CNodeKey (&expected)[3])
+{
+    bool matches = true;
+    for (std::uint32_t ordinal = 0u; ordinal < 3u; ++ordinal)
+    {
+        const schema::detail::SOccurrence child = selection.child(types.member_at(type, ordinal));
+        matches &= child == schema::detail::SOccurrence{ expected[ordinal] };
+    }
+    return matches && schema::detail::data_healthy();
+}
+
+SSelectionWork selection_work(tests::TTestContext& context, const schema::CResolvedTypes& types,
+    const schema::CTypesIndex type, const CLiveDocument& input, const CNodeKey (&expected)[3])
+{
+    const schema::SDataOperationLimits limits;
+    schema::detail::CDataOperation operation{ limits };
+    SSelectionWork result;
+    {
+        const schema::detail::CDataOperationScope scope{ operation };
+        const schema::detail::CDocumentRead document{ input };
+        {
+            schema::detail::CObjectSelection selection;
+            schema::detail::SValueDiagnostic diagnostic;
+            const bool prepared = selection.prepare(types, document, type, schema::ECategory::structure,
+                schema::detail::SOccurrence{ input.root() }, diagnostic);
+            result.preparation = limits.work_credits - operation.value_work().remaining();
+            TEST_EXPECT(context, prepared && (diagnostic.reason == schema::EReason::none));
+            if (prepared)
+            {
+                TEST_EXPECT(context, selection_children(selection, types, type, expected));
+            }
+            result.replay = limits.work_credits - operation.value_work().remaining() - result.preparation;
+        }
+        TEST_EXPECT(context, schema::detail::data_healthy() && operation.memory_context().is_attribution_empty());
+    }
+    return result;
+}
+
+void selection_budget_boundaries(tests::TTestContext& context, const schema::CResolvedTypes& types,
+    const schema::CTypesIndex type, const CLiveDocument& input, const CNodeKey (&expected)[3],
+    const SSelectionWork work)
+{
+    const std::uint64_t total = work.preparation + work.replay;
+    TEST_EXPECT(context, (work.preparation > 0u) && (total < 4096u));
+    if (!total || (total >= 4096u))
+    {
+        return;
+    }
+    std::uint64_t preparation_failures{}, replay_failures{};
+    //  Every integer allowance includes cuts inside multi-credit name probes,
+    //  both name getters, comparison, the final sibling and cursor advancement.
+    for (std::uint64_t allowance = 0u; allowance <= total; ++allowance)
+    {
+        schema::SDataOperationLimits limits;
+        limits.work_credits = allowance;
+        schema::detail::CDataOperation operation{ limits };
+        {
+            const schema::detail::CDataOperationScope scope{ operation };
+            const schema::detail::CDocumentRead document{ input };
+            {
+                schema::detail::CObjectSelection selection;
+                schema::detail::SValueDiagnostic diagnostic;
+                const bool prepared = selection.prepare(types, document, type, schema::ECategory::structure,
+                    schema::detail::SOccurrence{ input.root() }, diagnostic);
+                TEST_EXPECT(context, (prepared == (allowance >= work.preparation)));
+                const bool complete = prepared && selection_children(selection, types, type, expected);
+                TEST_EXPECT(context, (complete == (allowance == total)));
+                if (!complete)
+                {
+                    if (prepared) ++replay_failures;
+                    else ++preparation_failures;
+                    schema::SDataOperationDiagnostic error;
+                    operation.diagnose(error);
+                    TEST_EXPECT(context, (error.reason == schema::EDataOperationReason::limit_exceeded) &&
+                        (error.limit == schema::EDataOperationLimit::work_credits) &&
+                        (error.allowed == allowance) && (error.requested > allowance) &&
+                        operation.value_work().rejected() && !schema::detail::data_healthy());
+                    //  Clearing the command diagnostic and resetting the selector
+                    //  cannot recover the exhausted operation, even for zero work.
+                    operation.command();
+                    TEST_EXPECT(context, schema::detail::data_work(0u) && !schema::detail::data_healthy());
+                    diagnostic = {};
+                    TEST_EXPECT(context, !selection.prepare(types, document, type, schema::ECategory::structure,
+                        schema::detail::SOccurrence{ input.root() }, diagnostic) &&
+                        !selection.child(types.member_at(type, 0u)));
+                    operation.diagnose(error);
+                    TEST_EXPECT(context, (error.reason == schema::EDataOperationReason::limit_exceeded) &&
+                        (error.limit == schema::EDataOperationLimit::work_credits) && (error.allowed == allowance));
+                }
+                else
+                {
+                    TEST_EXPECT(context, !operation.value_work().remaining() && !operation.value_work().rejected() &&
+                        schema::detail::data_healthy());
+                }
+            }
+            TEST_EXPECT(context, operation.memory_context().is_attribution_empty());
+        }
+    }
+    TEST_EXPECT(context, (preparation_failures == work.preparation) && (replay_failures == work.replay));
+}
+
+void canonical_selection_metering(tests::TTestContext& context)
+{
+    const std::size_t lengths[]{ 63u, 64u, 65u, 127u, 128u, 129u };
+    SSelectionWork previous;
+    std::uint64_t previous_chunks{};
+    for (const std::size_t length : lengths)
+    {
+        const std::string first_name(length, 'a');
+        std::string last_name = first_name;
+        last_name.back() = 'z';
+        const std::string declarations = R"({"types":{"structures":{"Row":{"members":[{"prefix":{"type":"u32"}},{")" +
+            first_name + R"(":{"type":"u32"}},{")" + last_name + R"(":{"type":"u32"}}]}}}})";
+        CLiveDocument definitions, canonical, fallback, shuffled;
+        schema::CResolvedTypes types;
+        schema::SDiagnostic diagnostic;
+        const bool ready = tests::parse_document(declarations, definitions) && types.resolve(definitions, diagnostic) &&
+            tests::parse_document((R"({"prefix":11,")" + first_name + R"(":22})"), canonical) &&
+            tests::parse_document((R"({"prefix":11,")" + last_name + R"(":33})"), fallback) &&
+            tests::parse_document((R"({"prefix":11,")" + last_name + R"(":33,")" + first_name + R"(":22})"), shuffled);
+        TEST_EXPECT(context, ready);
+        if (!ready) return;
+        const schema::CTypesIndex type = types.find_type(CStringView{ "Row" });
+        const CNodeKey canonical_children[]{ canonical.object_child(canonical.root(), CStringView{ "prefix" }),
+            canonical.object_child(canonical.root(), CStringView{ first_name.data(), first_name.size() }), CNodeKey{} };
+        const CNodeKey fallback_children[]{ fallback.object_child(fallback.root(), CStringView{ "prefix" }), CNodeKey{},
+            fallback.object_child(fallback.root(), CStringView{ last_name.data(), last_name.size() }) };
+        const CNodeKey shuffled_children[]{ shuffled.object_child(shuffled.root(), CStringView{ "prefix" }),
+            shuffled.object_child(shuffled.root(), CStringView{ first_name.data(), first_name.size() }),
+            shuffled.object_child(shuffled.root(), CStringView{ last_name.data(), last_name.size() }) };
+        TEST_EXPECT(context, type && canonical_children[0u] && canonical_children[1u] &&
+            fallback_children[0u] && fallback_children[2u] && shuffled_children[0u] &&
+            shuffled_children[1u] && shuffled_children[2u]);
+        const SSelectionWork canonical_work = selection_work(context, types, type, canonical, canonical_children);
+        const SSelectionWork fallback_work = selection_work(context, types, type, fallback, fallback_children);
+        TEST_EXPECT(context, (canonical_work.preparation < fallback_work.preparation) &&
+            (canonical_work.replay > 0u) && (canonical_work.replay < fallback_work.replay));
+        const std::uint64_t chunks = (static_cast<std::uint64_t>(length) >> 6u) + ((length & 63u) ? 1u : 0u);
+        if (previous_chunks)
+        {
+            //  Each extra byte-work chunk is charged by both name getters and
+            //  the exact comparison. Replay has no name lookup/comparison work.
+            TEST_EXPECT(context, (canonical_work.preparation ==
+                (previous.preparation + (3u * (chunks - previous_chunks)))));
+            TEST_EXPECT(context, (canonical_work.replay == previous.replay));
+        }
+        previous = canonical_work;
+        previous_chunks = chunks;
+        if (length != 65u) continue;
+        selection_budget_boundaries(context, types, type, canonical, canonical_children, canonical_work);
+        selection_budget_boundaries(context, types, type, fallback, fallback_children, fallback_work);
+        const SSelectionWork shuffled_work = selection_work(context, types, type, shuffled, shuffled_children);
+        selection_budget_boundaries(context, types, type, shuffled, shuffled_children, shuffled_work);
+
+        schema::detail::CDataOperation operation{ {} };
+        const schema::detail::CDataOperationScope scope{ operation };
+        const schema::detail::CDocumentRead canonical_query{ canonical }, shuffled_query{ shuffled };
+        {
+            schema::detail::CObjectSelection selection;
+            //  Reset from the allocating index path to canonical replay, then
+            //  back again, under one healthy operation and unchanged documents.
+            for (unsigned pass = 0u; pass < 4u; ++pass)
+            {
+                const bool ordered = (pass & 1u) != 0u;
+                schema::detail::SValueDiagnostic error;
+                const bool prepared = selection.prepare(types, (ordered ? canonical_query : shuffled_query), type,
+                    schema::ECategory::structure,
+                    schema::detail::SOccurrence{ ordered ? canonical.root() : shuffled.root() }, error);
+                TEST_EXPECT(context, prepared && (error.reason == schema::EReason::none) &&
+                    selection_children(selection, types, type, (ordered ? canonical_children : shuffled_children)));
+            }
+        }
+        TEST_EXPECT(context, schema::detail::data_healthy() && operation.memory_context().is_attribution_empty());
+    }
+}
+
+void canonical_export_work_rollback(tests::TTestContext& context)
+{
+    schema::CBakedDataBlock source;
+    schema::CDataBlockView view;
+    if (!fixture(context, source, view)) return;
+    const CByteConstView original = source.file_bytes();
+    const std::vector<std::uint8_t> before(original.data(), (original.data() + original.size()));
+    schema::SDataOperationDiagnostic error;
+    CBakedDocumentBlock expected;
+    const bool exported = schema::export_data(view, {}, expected, error);
+    TEST_EXPECT(context, exported);
+    if (!exported) return;
+    schema::SDataOperationLimits limits;
+    std::uint64_t lower{}, upper = limits.work_credits;
+    while (lower < upper)
+    {
+        limits.work_credits = lower + ((upper - lower) >> 1u);
+        CBakedDocumentBlock probe;
+        if (schema::export_data(view, limits, probe, error)) upper = limits.work_credits;
+        else
+        {
+            TEST_EXPECT(context, (error.reason == schema::EDataOperationReason::limit_exceeded) &&
+                (error.limit == schema::EDataOperationLimit::work_credits) && !probe.is_ready() && !probe.buffer_capacity());
+            lower = limits.work_credits + 1u;
+        }
+    }
+    TEST_EXPECT(context, (upper > 0u));
+    if (!upper) return;
+    tests::TAllocationFailureFixture allocations;
+    memory::CMemoryAllocator allocator{ &allocations, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext memory{ allocator };
+    {
+        const tests::TMemoryContextScope memory_scope{ &memory };
+        {
+            CBakedDocumentBlock output;
+            limits.work_credits = upper - 1u;
+            TEST_EXPECT(context, !schema::export_data(view, limits, output, error) && !output.is_ready() &&
+                !output.buffer_capacity() && (error.reason == schema::EDataOperationReason::limit_exceeded) &&
+                (error.limit == schema::EDataOperationLimit::work_credits) && (error.allowed == limits.work_credits) &&
+                (error.requested > limits.work_credits) && memory.is_attribution_empty());
+            TEST_EXPECT(context, view.is_ready() && (source.file_bytes().size() == before.size()) &&
+                (std::memcmp(source.file_bytes().data(), before.data(), before.size()) == 0));
+            limits.work_credits = upper;
+            const bool retried = schema::export_data(view, limits, output, error);
+            TEST_EXPECT(context, retried && (error.reason == schema::EDataOperationReason::none) &&
+                (output.bytes().size() == expected.bytes().size()) &&
+                (std::memcmp(output.bytes().data(), expected.bytes().data(), expected.bytes().size()) == 0));
+            if (retried)
+            {
+                schema::CSchema restored;
+                schema::SSchemaDiagnostic authored;
+                schema::CBakedDataBlock rebuilt;
+                schema::CDataBlockView checked;
+                const bool rebound = restored.copy_from(schema::CSchemaDocumentQuery{ output.document() }, authored) &&
+                    restored.bake(rebuilt, authored) && checked.bind(rebuilt, {}, error);
+                TEST_EXPECT(context, rebound);
+                if (rebound)
+                {
+                    //  Independent authored values catch a self-consistent but
+                    //  incomplete export: text, boolean bits, scalar and span target.
+                    schema::CDataValueView root, title, groups, group, leaves, leaf, label, flag, value;
+                    schema::SDataTextView title_text, label_text;
+                    schema::SDataRangeView group_range, leaf_range;
+                    schema::SDataEntryInfo target;
+                    CByteConstView flag_bytes, value_bytes;
+                    const bool located = checked.value(checked.find_instance(CStringView{ "Report" }, CStringView{ "root" }), 0u, root) &&
+                        checked.member(root, CStringView{ "title" }, title) && checked.text(title, title_text) &&
+                        checked.member(root, CStringView{ "groups" }, groups) && checked.span(groups, group_range) &&
+                        checked.element(group_range, 1u, group) && checked.member(group, CStringView{ "leaves" }, leaves) &&
+                        checked.span(leaves, leaf_range) && checked.entry(leaf_range.collection, target) &&
+                        checked.element(leaf_range, 0u, leaf) && checked.member(leaf, CStringView{ "label" }, label) &&
+                        checked.text(label, label_text) && checked.member(leaf, CStringView{ "flag" }, flag) &&
+                        checked.bytes(flag, flag_bytes) && checked.member(leaf, CStringView{ "value" }, value) &&
+                        checked.bytes(value, value_bytes);
+                    TEST_EXPECT(context, located);
+                    if (located)
+                    {
+                        TEST_EXPECT(context, (title_text.stored_text == CStringView{ "Inherited" }) && !title_text.absent &&
+                            (group_range.count == 2u) && (leaf_range.first == 1u) && (leaf_range.count == 2u) &&
+                            (target.name == CStringView{ "leaves" }) && (label_text.stored_text == CStringView{ "B" }) &&
+                            !label_text.absent && (flag_bytes.size() == 1u) && (flag_bytes.data()[0u] == 0u) &&
+                            (value_bytes.size() == 4u) && (schema::read_scalar_bits(value_bytes.data(), 4u) == 2u));
+                    }
+                }
+            }
+        }
+        TEST_EXPECT(context, memory.is_attribution_empty() && !allocations.failed);
+    }
+    TEST_EXPECT(context, (source.file_bytes().size() == before.size()) &&
+        (std::memcmp(source.file_bytes().data(), before.data(), before.size()) == 0));
+}
+
 void shared_checked_state_limits(tests::TTestContext& context)
 {
     schema::CBakedDataBlock source, distinct;
@@ -1318,6 +1592,8 @@ void run_schema_reference_validation_cases(tests::TTestContext& context)
     rollback_and_limits(context);
     owner_lifetimes(context);
     nested_operation_scopes(context);
+    canonical_selection_metering(context);
+    canonical_export_work_rollback(context);
     shared_checked_state_limits(context);
     queries_have_no_lifetime_budget(context);
     allocation_failures(context);

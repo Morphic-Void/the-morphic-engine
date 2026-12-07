@@ -89,8 +89,9 @@ template<class TReason>
 }
 
 //  Traverse named selections in schema declaration order. Already ordered
-//  objects use a forward cursor without allocations; shuffled objects get an
-//  operation-local sorted index. Query children in increasing declaration order;
+//  objects use a forward cursor without allocations; canonical prefixes also
+//  avoid repeated name lookup. Shuffled objects get an operation-local sorted
+//  index. Query children in increasing declaration order;
 //  the selected object and schema must remain unchanged during the traversal.
 class CObjectSelection
 {
@@ -102,10 +103,15 @@ public:
 private:
     struct SNamedInput { CTypesIndex selected; SOccurrence source; };
     [[nodiscard]] CTypesIndex component(const SOccurrence source) const noexcept;
+    [[nodiscard]] CTypesIndex component_at(const std::size_t ordinal) const noexcept;
+    //  False means failure; a successful probe with no selected index is a mismatch.
+    [[nodiscard]] bool probe_component(const SOccurrence source, const std::size_t ordinal,
+        CTypesIndex& selected) const noexcept;
     const CResolvedTypes* m_schema{};
     const CDocumentRead* m_document{};
     CTypesIndex m_type, m_selected;
     ECategory m_category{};
+    bool m_canonical{};
     SOccurrence m_cursor;
     TPodVector<SNamedInput> m_named;
     std::size_t m_next{};
