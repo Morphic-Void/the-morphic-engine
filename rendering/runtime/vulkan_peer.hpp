@@ -13,6 +13,7 @@
 #include "runtime/vulkan_instance.hpp"
 #include "runtime/worker_link.hpp"
 #include "runtime/platform_dependency.hpp"
+#include "runtime/vulkan_audit_capture.hpp"
 
 namespace rendering::vulkan
 {
@@ -68,7 +69,7 @@ private:
 class CPrepPeer final : public SPodPeerLifetime
 {
 public:
-    explicit CPrepPeer(const modules::SExecutionContext& context) noexcept : m_communication{ *context.communication } {}
+    explicit CPrepPeer(const modules::SExecutionContext& context) noexcept : m_communication{ *context.communication }, m_audit{ context } {}
     CPrepPeer(const CPrepPeer&) = delete;
     CPrepPeer& operator=(const CPrepPeer&) = delete;
     void activate(const SWorkerLink& link) noexcept { m_link = link; }
@@ -95,12 +96,21 @@ public:
     using FQuery = bool (*)(void* const, const SAccess&) noexcept;
     bool query(const FQuery call, void* const user) noexcept;
     void return_access() noexcept;
+    CAuditCapture& audit() noexcept { return m_audit; }
+    bool host(const threading::CErasedPodMsg& message, bool& handled) noexcept
+    {
+        handled = CAuditCapture::owns_slot(message.query_async_slot());
+        return !handled || m_audit.host(message);
+    }
 
 private:
+    friend class CAuditCapture;
     enum class EControlPhase { idle, send, waiting, result };
     enum class EAccessPhase { idle, send, waiting, held, returning };
     bool advance_test(bool& continuation) noexcept;
     const modules::CCommunication m_communication;
+    CAuditCapture m_audit;
+    CPlatformDependency* m_dependency{};
     SWorkerLink m_link;
     const SAccess* m_view{};
     SMessage m_control, m_result;
@@ -111,11 +121,17 @@ private:
     EAccessPhase m_access_phase{};
     bool m_in_call{}, m_close_access{}, m_closing_seen{}, m_late_closing{}, m_closed{}, m_lost{};
     bool m_cancel_requested{}, m_cancel_published{};
-    enum class ETest { idle, ensuring, acquiring, using_access, retiring, replying };
+    enum class ETest { idle, ensuring, acquiring, auditing_current, auditing_refresh, auditing_shutdown, using_access, retiring, replying };
     ETest m_test{};
     connections::SToken m_test_client;
     std::int32_t m_test_slot{ -1 };
     bool m_test_ok{};
+    SConfig m_audit_test_config;
+    std::uint64_t m_audit_test_request{};
+    std::uint64_t m_audit_cancel_ready_ns{};
+    unsigned m_audit_stop{};
+    bool m_hold_audit{};
+    bool m_audit_platform_ready{};
     connections::SToken m_reject_client;
     std::int32_t m_reject_slot{ -1 };
     bool m_close_client{};

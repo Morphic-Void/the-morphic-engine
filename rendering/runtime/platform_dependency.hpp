@@ -56,6 +56,7 @@ public:
         m_wanted = false;
         m_envelope = {};
         m_state = modules::accepted(status) ? EState::pending : EState::unavailable;
+        if (status == modules::ESubmission::closed) close();
         return (status == modules::ESubmission::accepted) || (status == modules::ESubmission::closed);
     }
     [[nodiscard]] bool consume(const threading::CErasedPodMsg& message) noexcept
@@ -102,6 +103,8 @@ public:
         }
     }
     [[nodiscard]] bool pending() const noexcept { return m_state == EState::pending; }
+    [[nodiscard]] bool closed() const noexcept { return m_closed; }
+    [[nodiscard]] EState state() const noexcept { return m_state; }
     [[nodiscard]] bool available() const noexcept { return !m_closed && (m_state == EState::ready); }
     [[nodiscard]] modules::SModuleInstance provider() const noexcept { return m_provider; }
     [[nodiscard]] std::uint64_t dependency() const noexcept { return m_dependency; }

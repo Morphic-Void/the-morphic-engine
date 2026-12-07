@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -284,25 +285,92 @@ static bool read_fixture(const std::filesystem::path& path, const std::filesyste
     return written.report.succeeded() && write_bytes(inspection, written.output.data(), written.report.logical_text_byte_size);
 }
 
-static bool write_platform_layout(const std::filesystem::path& output)
+// One fresh export per process; the runner retains and fingerprints the native
+// test artifact and compares the full output against normal production inspection.
+// Exit 2 denotes only an expected work-limit rejection with no published output.
+static int audit_export_budget(const std::filesystem::path& path, const char* const ceiling,
+    const std::filesystem::path& inspection)
+{
+    schema::SDataOperationLimits limits;
+    std::uint64_t credits{};
+    const char* const end = ceiling + std::strlen(ceiling);
+    const std::from_chars_result parsed = std::from_chars(ceiling, end, credits);
+    std::error_code path_error;
+    if ((parsed.ec != std::errc{}) || (parsed.ptr != end) || (credits > limits.work_credits) ||
+        std::filesystem::exists(inspection, path_error) || path_error)
+    {
+        return 1;
+    }
+    std::ifstream input(path, (std::ios::binary | std::ios::ate));
+    const std::streamoff size = input.tellg();
+    if ((size <= 0) || (static_cast<std::uint64_t>(size) > limits.result_bytes))
+    {
+        return 1;
+    }
+    input.seekg(0);
+    CByteBuffer bytes;
+    if (!bytes.allocate(static_cast<std::size_t>(size), 128u) || !bytes.set_size(static_cast<std::size_t>(size)))
+    {
+        return 1;
+    }
+    input.read(reinterpret_cast<char*>(bytes.data()), size);
+    if (!input.good()) return 1;
+    CBakedDocumentBlock generic, exported;
+    schema::CBakedDataBlock block;
+    schema::SDataBlockDiagnostic storage_error;
+    schema::SDataOperationDiagnostic error;
+    schema::CDataBlockView view;
+    if (!generic.adopt_buffer(std::move(bytes)) || !block.adopt_local(std::move(generic), storage_error) ||
+        !view.bind(block, {}, error))
+    {
+        return 1;
+    }
+    limits.work_credits = credits;
+    std::cout << "AuditExportLimits " << limits.inspected_source_bytes << ' ' << limits.owned_bytes << ' '
+        << limits.result_bytes << ' ' << limits.document_nodes << ' ' << limits.records << ' ' << limits.depth << '\n';
+    const bool success = schema::export_data(view, limits, exported, error);
+    const bool unpublished = !exported.is_ready() && !exported.buffer_capacity();
+    const bool work_limit = (error.reason == schema::EDataOperationReason::limit_exceeded) &&
+        (error.limit == schema::EDataOperationLimit::work_credits) && (error.allowed == credits) && (error.requested > credits);
+    std::cout << "AuditExportBudget ceiling " << credits << " success " << success << " work_limit " << work_limit
+        << " reason " << static_cast<unsigned>(error.reason) << " limit " << static_cast<unsigned>(error.limit)
+        << " requested " << error.requested << " allowed " << error.allowed << " published_bytes " << exported.bytes().size()
+        << " unpublished " << unpublished << '\n';
+    if (!success)
+    {
+        return (work_limit && unpublished) ? 2 : 1;
+    }
+    CDocumentWriteOptions options;
+    options.mode = EDocumentWriteMode::strict_json;
+    const CDocumentWriteResult written = document_writer::write(exported.document(), options);
+    return (written.report.succeeded() && write_bytes(inspection, written.output.data(), written.report.logical_text_byte_size)) ? 0 : 1;
+}
+
+static bool write_report_layout(const std::filesystem::path& output, const bool audit)
 {
     static constexpr char declarations[] =
 #include "../framework/platform/report_types.inl"
+    ;
+    static constexpr char audit_declarations[] =
+#include "../rendering/runtime/vulkan_audit_types.inl"
     ;
     CLiveDocument document;
     schema::CResolvedTypes types;
     schema::SDiagnostic diagnostic;
     CByteBuffer header;
-    const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(declarations), sizeof(declarations) - 1u, 1u };
+    const char* const source = audit ? audit_declarations : declarations;
+    const std::string space = audit ? "rendering_audit_v1" : "platform_report_v1";
+    const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(source),
+        audit ? (sizeof(audit_declarations) - 1u) : (sizeof(declarations) - 1u), 1u };
     if (!document_parser::parse(bytes, document).accepted() || !types.resolve(document, diagnostic) ||
-        !schema::generate_cpp(types, CStringView{ "platform_report_v1" }, header, diagnostic))
+        !schema::generate_cpp(types, CStringView{ space.c_str() }, header, diagnostic))
     {
         std::cerr << "Platform report layout generation failed, schema reason "
             << static_cast<unsigned>(diagnostic.reason) << '\n';
         return false;
     }
     std::string result(reinterpret_cast<const char*>(header.data()), header.size() - 1u);
-    result += "\n#include <cstddef>\n\nnamespace platform_report_v1\n{\n";
+    result += "\n#include <cstddef>\n\nnamespace " + space + "\n{\n";
     for (std::uint32_t i = 0u; i < types.definition_count(); ++i)
     {
         const schema::CTypesIndex index = types.definition_at(i);
@@ -316,7 +384,10 @@ static bool write_platform_layout(const std::filesystem::path& output)
         for (std::uint32_t m = 0u; m < type.count; ++m)
         {
             schema::SMember member;
-            if (!types.member(types.member_at(index, m), member)) return false;
+            if (!types.member(types.member_at(index, m), member))
+            {
+                return false;
+            }
             const CStringView field = types.name(member.name);
             result += "static_assert(offsetof(" + record + ", " + std::string(field.cstring(), field.length()) +
                 ") == " + std::to_string(member.offset) + "u);\n";
@@ -333,9 +404,16 @@ int main(const int argc, char** const argv)
     memory::CMemoryContext memory{ allocator };
     (void)memory::set_module_memory_context(&memory);
     bool success{};
-    if ((argc == 3) && (std::strcmp(argv[1], "platform-layout") == 0))
+    int expected_exit{};
+    const bool budget_probe = (argc == 5) && (std::strcmp(argv[1], "audit-export-budget") == 0);
+    if (budget_probe)
     {
-        success = write_platform_layout(argv[2]);
+        expected_exit = audit_export_budget(argv[2], argv[3], argv[4]);
+        success = (expected_exit == 0) || (expected_exit == 2);
+    }
+    else if ((argc == 3) && ((std::strcmp(argv[1], "platform-layout") == 0) || (std::strcmp(argv[1], "audit-layout") == 0)))
+    {
+        success = write_report_layout(argv[2], std::strcmp(argv[1], "audit-layout") == 0);
     }
     else if ((argc == 4) && ((std::strcmp(argv[1], "read") == 0) || (std::strcmp(argv[1], "inspect-platform") == 0)))
     {
@@ -362,9 +440,14 @@ int main(const int argc, char** const argv)
     else
     {
         std::cerr << "Usage: MorphicSchemaFixture <output-directory> [64|1024] | read <input.bsd> <inspection.json>"
-            " | inspect-platform <input.bsd> <inspection.json> | platform-layout <output.inl>\n";
+            " | inspect-platform <input.bsd> <inspection.json> | platform-layout <output.inl> | audit-layout <output.inl>"
+            " | audit-export-budget <input.bsd> <credits> <inspection.json>\n";
     }
     success = success && memory.is_attribution_empty() && !counts.current;
+    if (budget_probe)
+    {
+        std::cout << "AuditExportCleanup current " << counts.current << " live " << memory.get_live_allocation_count() << '\n';
+    }
     (void)memory::set_module_memory_context(nullptr);
-    return success ? 0 : 1;
+    return success ? expected_exit : 1;
 }

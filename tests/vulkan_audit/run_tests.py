@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
 # License: MIT (see LICENSE file in repository root)
-"""Qualify the stage 1A.2 bootstrap using isolated, watchdog-bounded processes."""
+"""Qualify bootstrap and live audit with separate controlled and native evidence."""
 
 import argparse
 import hashlib
@@ -13,10 +13,79 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.dont_write_bytecode = True
+import field_inventory
 
 ROOT = Path(__file__).resolve().parents[2]
 LIFETIME = ("retry", "native-text", "held-transition", "held-cancel", "held-prepare", "late-grant", "return-busy", "grant-lost", "return-lost",
             "held-loss", "owner-marker-first", "prep-marker-first", "terminal-peer")
+
+
+def strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def read_json(path):
+    def invalid_constant(value):
+        raise ValueError(f"Non-JSON number: {value}")
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=strict_object, parse_constant=invalid_constant)
+
+
+def platform_equivalence(before, combined):
+    original = read_json(before)
+    for category, declarations in original["types"].items():
+        for name, declaration in declarations.items():
+            assert combined["types"][category][name] == declaration, name
+    for category in ("instances", "data"):
+        original_values = original.get(category, {})
+        copied_values = {name: values for name, values in combined.get(category, {}).items() if name.startswith("Platform")}
+        assert copied_values == original_values, category
+
+
+def audit_sample(path):
+    report = read_json(path)
+    header = report["instances"]["RenderingAuditHeader"]["rendering_audit"]["declaration"]
+    assert header["version"] == 1 and header["profile"] == "vulkan_device_audit_v1"
+    assert header["inventory_complete"] and header["begin_ns"] <= header["end_ns"]
+    assert header["native_calls"] <= header["bounds"]["calls"] == 8192
+    assert header["diagnostic_errors"] == header["diagnostic_invalid_text"] == 0
+    data = report["data"]
+    def rows(typ, name):
+        return data.get(typ, {}).get(name, {}).get("data", [])
+    devices = rows("VulkanAuditDevice", "vulkan_devices")
+    properties = rows("VulkanAuditPhysicalDeviceProperties", "vulkan_properties")
+    features = rows("VulkanAuditPhysicalDeviceFeatures", "vulkan_features")
+    formats = rows("VulkanAuditFormat", "vulkan_formats")
+    queries = rows("VulkanAuditQuery", "vulkan_queries")
+    expected = field_inventory.expected()
+    for i, device in enumerate(devices):
+        assert device["id"] == i + 1
+        assert set(properties[i]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceProperties"]}
+        assert set(properties[i]["limits"]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceLimits"]}
+        assert set(properties[i]["sparseProperties"]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceSparseProperties"]}
+        assert set(features[i]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceFeatures"]}
+        assert properties[i]["deviceName"] and properties[i]["apiVersion"] > 0
+        assert [row["format"] for row in formats[i * 11:(i + 1) * 11]] == [37, 43, 44, 50, 124, 125, 126, 127, 128, 129, 130]
+        groups = {row["kind"]: row for row in queries if row["subject"] == i + 1}
+        assert set(groups) == {"properties", "features", "identity", "driver", "maintenance", "queues", "memory",
+                               "extensions", "formats", "shaders", "surface", "image", "budget"}
+        assert all(groups[name]["status"] == "not_requested" for name in ("surface", "image", "budget"))
+        assert all(not groups[name]["has_vk_result"] for name in ("properties", "features", "queues", "memory", "formats"))
+    assert len(properties) == len(features) == len(devices)
+    if os.name == "nt":
+        platform = report["instances"]["PlatformReportHeader"]["report"]["declaration"]
+        assert header["platform_status"] == "success" and header["platform_revision"] > 0
+        assert platform["platform_instance"] == header["platform_provider"]
+        assert platform["capture_id"] == header["platform_capture"]
+        mode = path.stem.removeprefix("vulkan-audit-")
+        platform_equivalence(path.with_name(f"platform-before-{mode}.json"), report)
+    return header, [dict(name=prop["deviceName"], api=prop["apiVersion"], driver_version=prop["driverVersion"],
+                         device_uuid=device["identity"]["deviceUUID"], driver=device["driver"]) for prop, device in zip(properties, devices)]
 
 
 def run(command, directory, log, environment, watchdog):
@@ -51,6 +120,9 @@ def native(args, output, watchdog):
     environment = os.environ.copy()
     selector = f"{args.profile}-{args.validation}"
     environment["MORPHIC_VULKAN_BOOTSTRAP_TEST"] = selector
+    if args.suite == "audit-native":
+        environment["MORPHIC_VULKAN_AUDIT_TEST"] = ("stop-cancel" if args.shutdown == "cancelled-refresh" else
+            ("capture" if args.shutdown == "none" else "stop-" + args.shutdown))
     record = run([args.host.resolve(), config], runtime, runtime / "console.log", environment, watchdog)
     record["selection"] = selector
     logs = sorted((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
@@ -73,6 +145,9 @@ def native(args, output, watchdog):
               r"Vulkan unloaded \S+ owner (\d+)", r"Rendering worker destroyed instance",
               r"Host: Module rendering service thread joined"]
     matches = [re.search(pattern, ordered) for pattern in checks]
+    if args.suite == "audit-native":
+        checks[4] = r"Vulkan audit returned vkGetPhysicalDeviceProperties2"
+        matches[4] = re.search(checks[4], ordered)
     record["missing"] = [pattern for pattern, match in zip(checks, matches) if match is None]
     record["passed"] = False
     if not record["missing"]:
@@ -105,45 +180,245 @@ def native(args, output, watchdog):
             profile = {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_get_surface_capabilities2"} <= enabled
             profile &= bool({"VK_KHR_surface_maintenance1", "VK_EXT_surface_maintenance1"} & enabled)
         record["passed"] = bool(record["exit_code"] == 0 and identities and owner and order and settings and profile and pair)
+    if args.suite == "audit-native" and args.shutdown != "none":
+        stage = {"query": 1, "platform": 2, "schema": 3, "cancelled-refresh": 4}[args.shutdown]
+        held = re.search(rf"Vulkan audit shutdown fixture stage {stage} pending phase (\d+) capture (\d+)", ordered)
+        settled = re.search(rf"Vulkan audit terminal capture {held[2]} outcome 2 published 0 cleanup 1", ordered) if held else None
+        record["shutdown_stage"] = args.shutdown
+        record["native_operations_controlled_scheduling"] = True
+        record["passed"] &= bool(held and settled and held.start() < settled.start())
+        if held and settled:
+            record["passed"] &= all(settled.start() < event.start() for event in prepared)
+        if args.shutdown == "platform":
+            baseline = re.search(r"Vulkan audit shutdown baseline capture (\d+) provider (\d+) capture (\d+) revision (\d+)", ordered)
+            grant = re.search(rf"Vulkan audit Platform grant capture {held[2]} acquisition (\d+) provider (\d+) capture (\d+) revision (\d+)", ordered) if held else None
+            record["refresh_after_current"] = bool(baseline and grant and held and baseline.start() < held.start() and
+                baseline[2] == grant[2] and int(grant[3]) > int(baseline[3]) and int(grant[4]) > int(baseline[4]))
+            released = re.search(rf"Vulkan audit released acquisition {grant[1]} capture {held[2]} source 1", ordered) if grant else None
+            record["passed"] &= record["refresh_after_current"] and bool(released and settled and released.start() < settled.start())
+        if args.shutdown == "cancelled-refresh":
+            baseline = re.search(r"Vulkan audit shutdown baseline capture (\d+) provider (\d+) capture (\d+) revision (\d+)", ordered)
+            cancel = re.search(r"Vulkan audit cancelled-refresh fixture capture (\d+) awake ns (\d+)", ordered)
+            terminal = re.search(rf"Vulkan audit refresh terminal capture {held[2]} route (\d+) request (\d+) status 10", ordered) if held else None
+            busy = list(re.finditer(rf"Vulkan audit close capture {held[2]} route (\d+) request (\d+) status busy", ordered)) if held else []
+            closed = re.search(rf"Vulkan audit close capture {held[2]} route (\d+) request (\d+) status (0|8)\b", ordered) if held else None
+            native = re.search(rf"Platform report instance {baseline[2]} capture {int(baseline[3]) + 1} native begin (\d+) end (\d+) calls (\d+)", ordered) if baseline else None
+            master = list(re.finditer(rf"Platform report instance {baseline[2]} capture {int(baseline[3]) + 1} (schema status|published revision|failed at stage)\b", ordered)) if baseline else []
+            hit = bool(baseline and cancel and terminal and busy and closed and native and master and settled)
+            if hit:
+                requests = [int(event[2]) for event in busy] + [int(closed[2])]
+                hit &= (baseline.start() < cancel.start() < terminal.start() < busy[0].start() < closed.start() < settled.start()
+                        and cancel[1] == held[2] and int(native[1]) > 0 and int(native[1]) <= int(cancel[2])
+                        and int(native[3]) > 0 and any(event.start() > busy[0].start() for event in master)
+                        and all(event[1] == terminal[1] for event in [*busy, closed])
+                        and requests == sorted(set(requests)) and requests[0] > int(terminal[2]))
+            record["cancelled_refresh_provider_drain"] = bool(hit)
+            record["semantic_busy_closes"] = len(busy)
+            record["passed"] &= bool(hit)
+    elif args.suite == "audit-native":
+        samples = []
+        headers = []
+        for mode in ("current", "refresh"):
+            path = runtime / f"vulkan-audit-{mode}.json"
+            if not path.is_file():
+                record["passed"] = False
+                continue
+            try:
+                header, devices = audit_sample(path)
+                headers.append(header)
+                report = path.with_suffix(".bsd")
+                samples.append(dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(), devices=devices,
+                                    report_path=str(report), report_sha256=hashlib.sha256(report.read_bytes()).hexdigest()))
+            except (KeyError, AssertionError, ValueError, OSError) as error:
+                record["passed"] = False
+                record.setdefault("sample_failures", []).append(f"{path}: {type(error).__name__}: {error}")
+        record["samples"] = samples
+        if len(headers) == 2:
+            record["passed"] &= headers[1]["capture"] > headers[0]["capture"]
+            if os.name == "nt":
+                record["passed"] &= headers[1]["platform_revision"] > headers[0]["platform_revision"]
+                record["passed"] &= headers[1]["platform_capture"] > headers[0]["platform_capture"]
+        else:
+            record["passed"] = False
+    if args.suite == "audit-native":
+        # Match every received obligation by capture and acquisition, including
+        # successful results that arrive after the fixture holds pending work.
+        sources = list(re.finditer(r"Vulkan audit Platform grant capture (\d+) acquisition (\d+) provider \d+ capture \d+ revision \d+", ordered))
+        schema_grants = list(re.finditer(r"Vulkan audit schema grant capture (\d+) acquisition (\d+) temporary (\d+)", ordered))
+        releases = list(re.finditer(r"Vulkan audit released acquisition (\d+) capture (\d+) source ([01])", ordered))
+        disposals = list(re.finditer(r"Vulkan audit disposed temporary (\d+) capture (\d+)", ordered))
+        expected = {(m[1], m[2], "1"): m.start() for m in sources}
+        expected.update({(m[1], m[2], "0"): m.start() for m in schema_grants})
+        actual = {(m[2], m[1], m[3]): m.start() for m in releases}
+        disposal_events = {(m[2], m[1]): m.start() for m in disposals}
+        balanced = (len(expected) == len(sources) + len(schema_grants) == len(releases) == len(actual)
+                    and expected.keys() == actual.keys()
+                    and all(expected[key] < actual[key] for key in expected)
+                    and len(disposals) == len(schema_grants))
+        for grant in schema_grants:
+            released = actual.get((grant[1], grant[2], "0"))
+            disposed = disposal_events.get((grant[1], grant[3]))
+            balanced &= released is not None and disposed is not None and released < disposed
+        record["balanced_acquisitions"] = bool(balanced)
+        record["platform_acquisitions"] = len(sources)
+        record["schema_acquisitions"] = len(schema_grants)
+        record["passed"] &= bool(balanced)
     return [record]
+
+
+def export_budget(args, output, watchdog):
+    source = args.input_report.resolve()
+    reference = args.reference_json.resolve()
+    original = source.read_bytes()
+    expected = reference.read_bytes()
+    source_hash = hashlib.sha256(original).hexdigest()
+    reference_hash = hashlib.sha256(expected).hexdigest()
+    binary_hash = hashlib.sha256(args.binary.read_bytes()).hexdigest()
+    maximum = 4194304
+    records, observed = [], {}
+    details = dict(input=str(source), input_sha256=source_hash, input_bytes=len(original),
+                   reference=str(reference), reference_sha256=reference_hash, default_ceiling=maximum,
+                   provenance=read_json(reference)["instances"]["RenderingAuditHeader"]["rendering_audit"]["declaration"],
+                   boundary_convention="Minimum successful complete-operation ceiling; not an internal consumed/remaining counter.")
+    directory = Path(tempfile.mkdtemp(prefix="budget-", dir=output))
+    limits = None
+
+    def trial(ceiling):
+        nonlocal limits
+        assert source.read_bytes() == original and reference.read_bytes() == expected, "input changed before trial"
+        assert hashlib.sha256(args.binary.read_bytes()).hexdigest() == binary_hash, "fixture binary changed"
+        stem = f"trial-{len(records):02}-{ceiling}"
+        inspection = directory / (stem + ".json")
+        log = directory / (stem + ".log")
+        record = run([args.binary.resolve(), "audit-export-budget", source, str(ceiling), inspection], ROOT, log, None, watchdog)
+        record.update(ceiling=ceiling, passed=False, input_sha256=source_hash)
+        records.append(record)
+        text = log.read_text(encoding="utf-8", errors="strict")
+        bound = re.search(r"^AuditExportLimits (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$", text, re.M)
+        result = re.search(r"^AuditExportBudget ceiling (\d+) success ([01]) work_limit ([01]) reason (\d+) limit (\d+) "
+                           r"requested (\d+) allowed (\d+) published_bytes (\d+) unpublished ([01])$", text, re.M)
+        assert not record["timed_out"] and record["exit_code"] in (0, 2) and bound and result, "invalid or incomplete trial"
+        current_limits = tuple(map(int, bound.groups()))
+        if limits is None:
+            limits = current_limits
+            details["other_limits"] = dict(zip(("inspected_source_bytes", "owned_bytes", "result_bytes",
+                                               "document_nodes", "records", "depth"), limits))
+        assert current_limits == limits == (67108864, 67108864, 16777216, 262144, 262144, 256), "limits changed"
+        values = list(map(int, result.groups()))
+        assert values[0] == ceiling and "AuditExportCleanup current 0 live 0" in text, "identity or cleanup failure"
+        succeeded = bool(values[1])
+        record.update(export_succeeded=succeeded, work_limit=bool(values[2]), reason=values[3], limit=values[4],
+                      requested=values[5], allowed=values[6], published_bytes=values[7], unpublished=bool(values[8]), cleanup=True)
+        assert succeeded == (record["exit_code"] == 0), "exit/result mismatch"
+        if succeeded:
+            actual = inspection.read_bytes()
+            assert actual == expected and values[7] > 0 and not values[8], "complete production output differs"
+            record.update(output=str(inspection), output_sha256=hashlib.sha256(actual).hexdigest())
+        else:
+            assert values[2] and values[5] > ceiling == values[6] and values[7] == 0 and values[8], "not clean work-limit rejection"
+            assert not inspection.exists(), "failed trial published output"
+        assert source.read_bytes() == original and reference.read_bytes() == expected, "input changed after trial"
+        record["post_input_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+        for previous, accepted in observed.items():
+            assert not ((succeeded and not accepted and previous >= ceiling) or
+                        (not succeeded and accepted and previous <= ceiling)), "nonmonotonic budget outcomes"
+        observed[ceiling] = succeeded
+        record["passed"] = True
+        return succeeded
+
+    try:
+        assert trial(maximum), "normal default-budget export failed"
+        assert not trial(0), "zero-budget operation unexpectedly succeeded"
+        for ceiling in (maximum >> 3, maximum >> 2, maximum >> 1, (maximum >> 2) * 3, (maximum >> 3) * 7):
+            trial(ceiling)
+        lower = max(n for n, success in observed.items() if not success)
+        upper = min(n for n, success in observed.items() if success)
+        while upper - lower > 1:
+            middle = lower + ((upper - lower) >> 1)
+            if trial(middle):
+                upper = middle
+            else:
+                lower = middle
+        # Repeat the boundary in fresh processes, including reverse outcome order.
+        assert trial(upper) and not trial(lower)
+        if upper < maximum:
+            assert trial(upper + 1)
+        details.update(minimum_successful_ceiling=upper, adjacent_failed_ceiling=lower,
+                       empirical_budget_margin=maximum - upper, observed_monotonic=True)
+    except (AssertionError, ValueError, OSError) as error:
+        details["failure"] = str(error)
+        if records:
+            records[-1]["passed"] = False
+        else:
+            records.append(dict(command=[], console=str(directory), exit_code=None, timed_out=False, passed=False))
+    return records, details
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native"), required=True)
+    parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native", "audit-controlled", "audit-native", "audit-budget"), required=True)
     binary = parser.add_mutually_exclusive_group(required=True)
     binary.add_argument("--binary", type=Path)
     binary.add_argument("--host", type=Path)
     parser.add_argument("--profile", choices=("core", "presentation"), default="core")
     parser.add_argument("--validation", choices=("off", "required", "synchronisation"), default="off")
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--shutdown", choices=("none", "query", "platform", "schema", "cancelled-refresh"), default="none")
+    parser.add_argument("--case", help="Run one named controlled case")
+    parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native Core qualification")
     parser.add_argument("--watchdog", type=int)
+    parser.add_argument("--input-report", type=Path, help="Immutable native audit test artifact for audit-budget")
+    parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
     parser.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
-    real = args.suite == "bootstrap-native"
+    real = args.suite in ("bootstrap-native", "audit-native")
+    budget = args.suite == "audit-budget"
+    if budget != bool(args.input_report and args.reference_json) or (not budget and (args.input_report or args.reference_json)):
+        parser.error("audit-budget requires both --input-report and --reference-json; these options apply only to that suite")
+    if budget and args.case:
+        parser.error("--case does not apply to audit-budget")
+    if real and args.case:
+        parser.error("--case applies only to controlled suites")
+    if real and os.name != "nt" and (not args.allow_linux_native or args.profile != "core"):
+        parser.error("Linux native qualification requires --allow-linux-native and --profile core")
     if real != bool(args.host) or (args.watchdog is not None and args.watchdog < 1):
         parser.error("native requires --host, controlled and lifetime require --binary, and watchdog must be positive")
     output = args.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=True)
     watchdog = args.watchdog or (120 if real else 30)
+    extra = {}
     if real:
         records = native(args, output, watchdog)
+    elif budget:
+        records, extra["budget"] = export_budget(args, output, watchdog)
     else:
         records = []
-        cases = LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME)
+        audit = args.suite == "audit-controlled"
+        if audit:
+            log = output / "field-inventory.log"
+            inventory = run([sys.executable, "-B", ROOT / "tests/vulkan_audit/field_inventory.py", output / "field-inventory.json"],
+                            ROOT, log, None, watchdog)
+            inventory["passed"] = inventory["exit_code"] == 0 and "206 pinned members, 6 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
+            records.append(inventory)
+        cases = ("query", "ownership", "status", "selection", "section", "modes", "admission", "close", *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
+        if args.case:
+            if args.case not in cases:
+                parser.error("unknown controlled case: " + args.case)
+            cases = (args.case,)
         for case in cases:
             log = output / (case + ".log")
-            record = run([args.binary.resolve(), "--vulkan-bootstrap", case,
+            record = run([args.binary.resolve(), "--vulkan-audit" if audit else "--vulkan-bootstrap", case,
                           f"--output-directory={output}", "--log-tag=vulkan-bootstrap"], ROOT, log, None, watchdog)
             record["passed"] = record["exit_code"] == 0 and bool(re.search(
-                r"^VulkanBootstrap: [1-9]\d* passed, 0 failed$", log.read_text(encoding="utf-8", errors="replace"), re.M))
+                rf"^{'VulkanAudit' if audit else 'VulkanBootstrap'}: [1-9]\d* passed, 0 failed$", log.read_text(encoding="utf-8", errors="replace"), re.M))
             records.append(record)
     executable = (args.host or args.binary).resolve()
     identities = {str(executable): hashlib.sha256(executable.read_bytes()).hexdigest()}
     if real:
-        module = executable.with_name("MorphicRendering" + (".dll" if os.name == "nt" else ".so"))
-        identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
-    (output / "results.json").write_text(json.dumps(dict(binaries=identities, processes=records), indent=2) + "\n", encoding="utf-8")
+        for name in ("MorphicRendering", "MorphicPlatform", "MorphicExecutive", "MorphicAudio"):
+            module = executable.with_name(name + (".dll" if os.name == "nt" else ".so"))
+            identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
+    (output / "results.json").write_text(json.dumps(dict(binaries=identities, processes=records, **extra), indent=2) + "\n", encoding="utf-8")
     for record in records:
         print(f"{'PASS' if record['passed'] else 'FAIL'} exit={record['exit_code']} timeout={record['timed_out']} {record['console']}")
     return 0 if all(record["passed"] for record in records) else 1

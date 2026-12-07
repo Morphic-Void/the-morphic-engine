@@ -46,6 +46,8 @@ struct SAccess
     SConfig config;
     const struct SObservations* observations{};
     PFN_vkEnumeratePhysicalDevices enumerate{};
+    const void* diagnostic_context{};
+    bool (*diagnostics)(const void* const, struct SDiagnosticSnapshot&) noexcept{};
 };
 
 struct SDiagnostic
@@ -56,9 +58,16 @@ struct SDiagnostic
     char name[128]{}, text[2049]{};
 };
 
+struct SDiagnosticSnapshot
+{
+    std::uint64_t total{}, errors{}, truncated{}, dropped{}, invalid_text{}, pending{};
+    TPodVector<SDiagnostic> records;
+};
+
 struct SObservations
 {
     std::uint32_t loader_api{}, requested_api{};
+    std::uint32_t layer_attempts{}, global_attempts{}, validation_attempts{}, discovery_calls{};
     static constexpr std::uint32_t ceiling = VK_API_VERSION_1_3;
     TPodVector<VkLayerProperties> layers;
     TPodVector<VkExtensionProperties> global, validation;
@@ -93,6 +102,7 @@ private:
     EOutcome dispatch() noexcept;
     void record(const VkDebugUtilsMessageSeverityFlagBitsEXT severity, const VkDebugUtilsMessageTypeFlagsEXT type,
         const VkDebugUtilsMessengerCallbackDataEXT& data) noexcept;
+    static bool snapshot_diagnostics(const void* const context, SDiagnosticSnapshot& output) noexcept;
     enum class EProbe { open, version, layers_count, layers_fill, global_count, global_fill, layer_count, layer_fill, configure, ready };
     const SLoader& m_loader;
     const SConfig m_config;
@@ -110,6 +120,7 @@ private:
     VkDebugUtilsMessengerEXT m_messenger{};
     PFN_vkDestroyDebugUtilsMessengerEXT m_destroy_messenger{};
     TPodVector<SDiagnostic> m_records;
+    std::atomic<bool> m_record_ready[256]{};
     std::atomic<std::uint64_t> m_total{}, m_errors{}, m_truncated{}, m_dropped{}, m_invalid_text{};
 };
 

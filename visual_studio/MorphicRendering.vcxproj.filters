@@ -65,4 +65,17 @@
     <ClInclude Include="..\rendering\shader\shader_data.hpp"><Filter>Rendering\include\shader</Filter></ClInclude>
     <ClInclude Include="..\rendering\shader\shader_requests.hpp"><Filter>Rendering\include\shader</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_report.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_capture.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_query.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_report.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_capture.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_native_text.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_selection.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_members.def"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_types.inl"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl"><Filter>Rendering\include\runtime</Filter></ClInclude>
+  </ItemGroup>
 </Project>

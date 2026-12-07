@@ -15,6 +15,7 @@
 #include "framework/communications/module_tests.hpp"
 #include "platform/threading/awake_clock.hpp"
 #include <cstdlib>
+#include <cstdio>
 
 namespace rendering::vulkan
 {
@@ -107,6 +108,7 @@ void CPrepPeer::return_access() noexcept
 {
     m_close_access = true;
     if (m_in_call) return;
+    m_audit.invalidate();
     m_view = nullptr;
     if (m_access_phase == EAccessPhase::send) m_access_phase = EAccessPhase::idle;
     if (m_access_phase == EAccessPhase::held) m_access_phase = EAccessPhase::returning;
@@ -115,6 +117,7 @@ void CPrepPeer::return_access() noexcept
 void CPrepPeer::close() noexcept
 {
     m_closed = true;
+    m_audit.close();
     return_access();
     if (m_control_phase == EControlPhase::send)
     {
@@ -158,7 +161,7 @@ bool CPrepPeer::retired(const SWorkerLink& link) noexcept
 bool CPrepPeer::pending() const noexcept
 {
     return (m_control_phase != EControlPhase::idle) || (m_access_phase != EAccessPhase::idle) ||
-        (m_test != ETest::idle) || m_reject_client.value;
+        (m_test != ETest::idle) || m_reject_client.value || m_audit.pending();
 }
 
 bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool) noexcept
@@ -226,8 +229,9 @@ bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool) noexcep
 }
 
 bool CPrepPeer::service(const modules::CCommunication& communication, const connections::SToken token, const bool,
-    CPlatformDependency&) noexcept
+    CPlatformDependency& dependency) noexcept
 {
+    m_dependency = &dependency;
     const modules::SDestination dest{ modules::SDestination::EKind::connection, {}, token };
     if ((m_control_phase == EControlPhase::waiting) && m_cancel_requested && !m_cancel_published)
     {
@@ -344,9 +348,64 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
     }
     m_test_client = token;
     m_test_slot = pod.query_async_slot();
+    bool audit{};
+#if MV_PLATFORM_WINDOWS
+    char audit_selection[16]{};
+    std::size_t audit_length{};
+    if (getenv_s(&audit_length, audit_selection, sizeof(audit_selection), "MORPHIC_VULKAN_AUDIT_TEST") != 0)
+    {
+        return false;
+    }
+    audit = audit_length && (std::strcmp(audit_selection, "capture") == 0);
+#else
+    const char* const audit_selection = std::getenv("MORPHIC_VULKAN_AUDIT_TEST");
+    audit = audit_selection && (std::strcmp(audit_selection, "capture") == 0);
+#endif
+    m_audit_stop = 0u;
+    m_hold_audit = false;
+    m_audit_platform_ready = false;
+    m_audit_cancel_ready_ns = 0u;
+    if (audit_selection)
+    {
+        if (std::strcmp(audit_selection, "stop-query") == 0) m_audit_stop = 1u;
+        else if (std::strcmp(audit_selection, "stop-platform") == 0) m_audit_stop = 2u;
+        else if (std::strcmp(audit_selection, "stop-schema") == 0) m_audit_stop = 3u;
+        else if (std::strcmp(audit_selection, "stop-cancel") == 0) m_audit_stop = 4u;
+    }
+    audit |= m_audit_stop != 0u;
+    if (audit)
+    {
+        m_audit_test_config = config;
+        m_audit_test_request = 1u;
+        const EDisplayMode display = ((m_audit_stop == 2u) || (m_audit_stop == 4u)) ? EDisplayMode::current :
+            (m_audit_stop ? EDisplayMode::none : EDisplayMode::current);
+        m_test_ok = valid && (m_audit.capture({ 1u, config, display }) == EAuditOutcome::success);
+        m_test = m_test_ok ? (m_audit_stop ? ETest::auditing_shutdown : ETest::auditing_current) : ETest::replying;
+        return true;
+    }
     m_test_ok = valid && (control(EControl::ensure, 0u, config) == EOutcome::success);
     m_test = m_test_ok ? ETest::ensuring : ETest::replying;
     return true;
+}
+
+static bool write_audit_fixture_bytes(const char* const name, const CByteConstView bytes) noexcept
+{
+    FILE* file{};
+#if MV_PLATFORM_WINDOWS
+    (void)fopen_s(&file, name, "wb");
+#else
+    file = std::fopen(name, "wb");
+#endif
+    if (!file) return false;
+    const bool written = std::fwrite(bytes.data(), 1u, bytes.size(), file) == bytes.size();
+    const bool closed = std::fclose(file) == 0;
+    return written && closed;
+}
+
+static bool write_audit_fixture(const char* const name, const CDocumentWriteResult& inspection) noexcept
+{
+    return inspection.report.succeeded() && write_audit_fixture_bytes(name,
+        { inspection.output.data(), inspection.report.logical_text_byte_size, 1u });
 }
 
 bool CPrepPeer::advance_test(bool& continuation) noexcept
@@ -382,6 +441,131 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
                 m_test = ETest::replying;
                 continuation = true;
             }
+            break;
+        }
+        case ETest::auditing_shutdown:
+        {
+            using EPhase = CAuditCapture::EPhase;
+            const EPhase phase = m_audit.m_phase;
+            const SAuditFacts& facts = m_audit.m_query.facts();
+            const bool query = (m_audit_stop == 1u) && (phase == EPhase::query) && facts.devices.size() && facts.devices[0].identity_queried;
+            const bool platform = (m_audit_stop == 2u) && m_audit_platform_ready &&
+                (((phase == EPhase::reading) && m_audit.m_acknowledged) || (phase == EPhase::validate_source));
+            const bool schema = (m_audit_stop == 3u) &&
+                (((phase == EPhase::schema_wait) && m_audit.m_acknowledged) || (phase == EPhase::validate_output));
+            const bool cancel_refresh = (m_audit_stop == 4u) && m_audit_platform_ready &&
+                (phase == EPhase::reading) && m_audit.m_acknowledged;
+            if (cancel_refresh)
+            {
+                std::uint64_t now{};
+                (void)platform::threading::query_awake_nanoseconds(now);
+                static constexpr std::uint64_t delay_ns = UINT64_C(250000000);
+                if (!m_audit_cancel_ready_ns && now && (now <= (UINT64_MAX - delay_ns)))
+                {
+                    m_audit_cancel_ready_ns = now + delay_ns;
+                }
+                if (now && (now < m_audit_cancel_ready_ns))
+                {
+                    // Yield serviced turns to the real provider. The runner
+                    // independently requires native admission and continued
+                    // master work; elapsed fixture time alone proves neither.
+                    continuation = true;
+                    break;
+                }
+            }
+            if (query || platform || schema || cancel_refresh)
+            {
+                // The fixture completes its Executive scenario while retaining
+                // real accepted/local work until ordinary Host preparation arrives.
+                // This is controlled scheduling over production native operations.
+                m_hold_audit = !cancel_refresh;
+                if (cancel_refresh)
+                {
+                    std::uint64_t now{};
+                    (void)platform::threading::query_awake_nanoseconds(now);
+                    m_test_ok &= now && (m_audit.cancel(m_audit_test_request) == EAuditOutcome::success);
+                    MV_LOG(info, "Vulkan audit cancelled-refresh fixture capture {} awake ns {}",
+                        m_audit.m_result.provenance.capture, now);
+                }
+                MV_LOG(info, "Vulkan audit shutdown fixture stage {} pending phase {} capture {}", m_audit_stop,
+                    static_cast<unsigned>(phase), m_audit.m_result.provenance.capture);
+                m_test = ETest::replying;
+                continuation = true;
+            }
+            else if (phase == EPhase::result)
+            {
+                SAuditResult failed;
+                (void)m_audit.take_result(failed);
+                if (((m_audit_stop == 2u) || (m_audit_stop == 4u)) && !m_closed &&
+                    (m_audit_test_request < 16u) && failed.cleanup_complete)
+                {
+                    if (!m_audit_platform_ready && failed.published && (failed.provenance.platform_status == EQueryStatus::success))
+                    {
+                        MV_LOG(info, "Vulkan audit shutdown baseline capture {} provider {} capture {} revision {}",
+                            failed.provenance.capture, failed.provenance.platform.platform_instance.value,
+                            failed.provenance.platform.capture_id, failed.provenance.revision);
+                    }
+                    m_audit_platform_ready |= failed.published && (failed.provenance.platform_status == EQueryStatus::success);
+                    m_audit_cancel_ready_ns = 0u;
+                    m_test_ok = m_audit.capture({ ++m_audit_test_request, m_audit_test_config,
+                        m_audit_platform_ready ? EDisplayMode::refresh : EDisplayMode::current }) == EAuditOutcome::success;
+                    if (!m_test_ok) m_test = ETest::replying;
+                    continuation = true;
+                    break;
+                }
+                m_test_ok = false;
+                m_test = ETest::replying;
+                continuation = true;
+            }
+            break;
+        }
+        case ETest::auditing_current:
+        case ETest::auditing_refresh:
+        {
+            SAuditResult captured;
+            if (!m_audit.take_result(captured)) break;
+            const bool current = m_test == ETest::auditing_current;
+            CDocumentWriteResult inspection;
+            m_test_ok &= (captured.outcome == EAuditOutcome::success) && captured.published && captured.cleanup_complete &&
+                m_audit.inspect_current(inspection);
+#if MV_PLATFORM_WINDOWS
+            // The fixture can start before Platform's first publication. Each retry
+            // is a separate explicit capture, never a hidden refresh of current.
+            if (m_test_ok && (captured.provenance.platform_status != EQueryStatus::success) &&
+                !m_closed && (m_audit_test_request < 16u))
+            {
+                m_test_ok = m_audit.capture({ ++m_audit_test_request, m_audit_test_config,
+                    current ? EDisplayMode::current : EDisplayMode::refresh }) == EAuditOutcome::success;
+                continuation = true;
+                break;
+            }
+            m_test_ok &= captured.provenance.platform_status == EQueryStatus::success;
+#endif
+            if (m_test_ok)
+            {
+                const char* const name = current ? "vulkan-audit-current.json" : "vulkan-audit-refresh.json";
+                m_test_ok = write_audit_fixture(name, inspection);
+                // Retain this exact immutable schema report for independent CPU
+                // export-budget trials. This is a test artifact, never adoption
+                // or an engine state-path save/load operation.
+                const char* const report_name = current ? "vulkan-audit-current.bsd" : "vulkan-audit-refresh.bsd";
+                m_test_ok &= write_audit_fixture_bytes(report_name, m_audit.m_current.buffer_bytes().const_view());
+                MV_LOG(info, "Vulkan audit inspection current {} capture {} Platform provider {} capture {} revision {} status {}",
+                    static_cast<unsigned>(current), captured.provenance.capture, captured.provenance.platform.platform_instance.value,
+                    captured.provenance.platform.capture_id, captured.provenance.revision,
+                    static_cast<unsigned>(captured.provenance.platform_status));
+            }
+            if (current && m_test_ok && !m_closed)
+            {
+                m_test_ok &= m_audit.capture({ ++m_audit_test_request, m_audit_test_config, EDisplayMode::refresh }) == EAuditOutcome::success;
+                m_test = m_test_ok ? ETest::auditing_refresh : ETest::using_access;
+            }
+            else
+            {
+                return_access();
+                m_test = ETest::using_access;
+            }
+            continuation = true;
             break;
         }
         case ETest::using_access:
@@ -421,6 +605,21 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
 
 bool CPrepPeer::service_local(bool& continuation) noexcept
 {
+    if (!m_closed && ((m_test == ETest::auditing_current) || (m_test == ETest::auditing_refresh)) &&
+        (m_audit.m_phase == CAuditCapture::EPhase::export_source))
+    {
+        // Fixture-only full standalone export under the source acquisition. The
+        // runner compares every canonical definition and value after full combined
+        // inspection, reference relocation, repacking and source release.
+        schema::CDataBlockView source;
+        schema::SDataOperationDiagnostic diagnostic;
+        const char* const name = (m_test == ETest::auditing_current) ? "platform-before-current.json" : "platform-before-refresh.json";
+        m_test_ok &= source.bind(m_audit.m_block, {}, diagnostic) && write_audit_fixture(name, inspect_audit(source));
+    }
+    if ((!m_hold_audit || m_closed) && !m_audit.progress(*this, m_dependency, continuation))
+    {
+        return false;
+    }
     if (m_reject_client.value)
     {
         modules::ESubmission sent;
@@ -456,6 +655,11 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
     {
         SMessage discarded;
         (void)take_result(discarded);
+    }
+    if (m_closed)
+    {
+        SAuditResult discarded;
+        (void)m_audit.take_result(discarded);
     }
     return true;
 }

@@ -1,0 +1,489 @@
+
+//  Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+//  License: MIT (see LICENSE file in repository root)
+//
+//  File:    audit_cases.cpp
+//  Primary implementation: OpenAI Codex
+//  Reviewed and accepted by: Ritchie Brannan
+//  Date:    06 Dec 26
+//
+//  Controlled native dispatch, fixed coverage and independent combined-report validation.
+
+#include "tests/vulkan_audit/controlled.hpp"
+#include "tests/support/test_scopes.hpp"
+#include "tests/environment/test_environment.hpp"
+#include "rendering/runtime/vulkan_audit_report.hpp"
+#include "rendering/runtime/vulkan_audit_selection.hpp"
+#include "data_model/document_parser.hpp"
+#include "schema/schema.hpp"
+#include <string>
+#include <cstdio>
+#include <limits>
+
+namespace audit_tests
+{
+
+using namespace rendering::vulkan;
+struct SDriver
+{
+    std::uint32_t api{ VK_API_VERSION_1_3 }, devices{ 1u }, calls{}, queue_calls{}, formats{};
+    bool unstable{}, queue_unstable{}, invalid_text{}, bad_memory{}, missing_driver{}, bad_chain{};
+    unsigned fault{};
+    bool ext_only{};
+    std::uint32_t extension_count{ UINT32_MAX }, queues{ 1u };
+} driver;
+
+static void properties(VkPhysicalDeviceProperties& output)
+{
+    output = {};
+    output.apiVersion = driver.api;
+    output.driverVersion = 7u;
+    output.vendorID = 0x1234u;
+    output.deviceID = 0x5678u;
+    output.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    std::memcpy(output.deviceName, "Controlled device", sizeof("Controlled device"));
+    if (driver.invalid_text) std::memset(output.deviceName, 'x', sizeof(output.deviceName));
+    output.pipelineCacheUUID[0] = 41u;
+    output.limits.maxImageDimension1D = 123u;
+    output.limits.minTexelOffset = -8;
+    output.limits.minMemoryMapAlignment = 256u;
+    output.limits.maxComputeWorkGroupCount[2] = 4096u;
+    output.limits.pointSizeRange[1] = 3.5f;
+    output.sparseProperties.residencyAlignedMipSize = VK_TRUE;
+    if (driver.fault == 1u) output.sparseProperties.residencyAlignedMipSize = 2u;
+    if (driver.fault == 2u) output.limits.pointSizeRange[0] = std::numeric_limits<float>::quiet_NaN();
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL devices(VkInstance, std::uint32_t* const count, VkPhysicalDevice* const output)
+{
+    ++driver.calls;
+    if (output)
+    {
+        if (driver.unstable) return VK_INCOMPLETE;
+        for (std::uint32_t i = 0u; i < std::min(*count, driver.devices); ++i)
+        {
+            output[i] = reinterpret_cast<VkPhysicalDevice>(static_cast<std::uintptr_t>(i + 1u));
+        }
+    }
+    *count = driver.devices;
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR void VKAPI_CALL properties1(VkPhysicalDevice, VkPhysicalDeviceProperties* const output)
+{
+    ++driver.calls;
+    properties(*output);
+}
+static VKAPI_ATTR void VKAPI_CALL properties2(VkPhysicalDevice, VkPhysicalDeviceProperties2* const output)
+{
+    ++driver.calls;
+    driver.bad_chain |= driver.api < VK_API_VERSION_1_1;
+    properties(output->properties);
+    auto* identity = static_cast<VkPhysicalDeviceIDProperties*>(output->pNext);
+    driver.bad_chain |= !identity || (identity->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES);
+    if (!identity) return;
+    identity->deviceUUID[0] = 11u;
+    identity->driverUUID[0] = 21u;
+    identity->deviceLUID[0] = 31u;
+    identity->deviceLUIDValid = VK_TRUE;
+    if (driver.fault == 10u) identity->deviceLUIDValid = 2u;
+    identity->deviceNodeMask = 3u;
+    auto* metadata = static_cast<VkPhysicalDeviceDriverProperties*>(identity->pNext);
+    const bool expected = (driver.api >= VK_API_VERSION_1_2) || !driver.missing_driver;
+    driver.bad_chain |= expected != (metadata != nullptr);
+    if (!metadata) return;
+    driver.bad_chain |= (metadata->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) || (metadata->pNext != nullptr);
+    metadata->driverID = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    std::memcpy(metadata->driverName, "Controlled driver", sizeof("Controlled driver"));
+    if (driver.fault == 3u) { metadata->driverInfo[0] = static_cast<char>(0xc0); metadata->driverInfo[1] = static_cast<char>(0x80); }
+    metadata->conformanceVersion = { 1u, 2u, 3u, 4u };
+}
+static VKAPI_ATTR void VKAPI_CALL features1(VkPhysicalDevice, VkPhysicalDeviceFeatures* const output)
+{
+    ++driver.calls;
+    *output = {};
+    output->robustBufferAccess = output->shaderInt64 = VK_TRUE;
+    if (driver.fault == 4u) output->shaderInt64 = 2u;
+}
+static VKAPI_ATTR void VKAPI_CALL features2(VkPhysicalDevice device, VkPhysicalDeviceFeatures2* const output)
+{
+    driver.bad_chain |= driver.api < VK_API_VERSION_1_1;
+    features1(device, &output->features);
+    auto* maintenance = static_cast<VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR*>(output->pNext);
+    if (maintenance)
+    {
+        driver.bad_chain |= (maintenance->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR) || (maintenance->pNext != nullptr);
+        maintenance->swapchainMaintenance1 = VK_TRUE;
+    }
+}
+static VKAPI_ATTR VkResult VKAPI_CALL extensions(VkPhysicalDevice, const char*, std::uint32_t* const count, VkExtensionProperties* const output)
+{
+    ++driver.calls;
+    const char* const names[]{ VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME,
+        VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, VK_GOOGLE_HLSL_FUNCTIONALITY_1_EXTENSION_NAME,
+        VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME };
+    *count = (driver.extension_count != UINT32_MAX) ? driver.extension_count : (driver.missing_driver ? 1u : 4u);
+    if (output)
+    {
+        if (driver.fault == 9u) return VK_INCOMPLETE;
+        for (std::uint32_t i = 0u; i < *count; ++i)
+        {
+            output[i] = {};
+            if (i < 6u) std::memcpy(output[i].extensionName, names[i], (std::strlen(names[i]) + 1u));
+            else std::snprintf(output[i].extensionName, sizeof(output[i].extensionName), "VK_CONTROLLED_extension_%u", i);
+            output[i].specVersion = 1u;
+        }
+        if (driver.ext_only && *count) std::memcpy(output[0].extensionName, "VK_CONTROLLED_unused", sizeof("VK_CONTROLLED_unused"));
+        if ((driver.fault == 7u) && *count) std::memset(output[0].extensionName, 'x', sizeof(output[0].extensionName));
+        if ((driver.fault == 8u) && (*count > 1u)) output[1] = output[0];
+    }
+    return VK_SUCCESS;
+}
+static VkQueueFamilyProperties queue()
+{
+    return { VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, (driver.fault == 6u) ? 0u : 1u, 64u, { 1u, 2u, 3u } };
+}
+static VKAPI_ATTR void VKAPI_CALL queues1(VkPhysicalDevice, std::uint32_t* const count, VkQueueFamilyProperties* const output)
+{
+    ++driver.calls;
+    ++driver.queue_calls;
+    if (output) output[0] = queue();
+    *count = (driver.queue_unstable && ((driver.queue_calls % 3u) == 0u)) ? 2u : driver.queues;
+}
+static VKAPI_ATTR void VKAPI_CALL queues2(VkPhysicalDevice, std::uint32_t* const count, VkQueueFamilyProperties2* const output)
+{
+    ++driver.calls;
+    ++driver.queue_calls;
+    if (output)
+    {
+        driver.bad_chain |= (output[0].sType != VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2) || (output[0].pNext != nullptr);
+        output[0].queueFamilyProperties = queue();
+    }
+    *count = (driver.queue_unstable && ((driver.queue_calls % 3u) == 0u)) ? 2u : driver.queues;
+}
+static VKAPI_ATTR void VKAPI_CALL memory1(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties* const output)
+{
+    ++driver.calls;
+    *output = {};
+    output->memoryHeapCount = 1u;
+    if (driver.fault == 5u) output->memoryHeapCount = VK_MAX_MEMORY_HEAPS + 1u;
+    output->memoryTypeCount = driver.bad_memory ? (VK_MAX_MEMORY_TYPES + 1u) : 1u;
+    output->memoryHeaps[0] = { UINT64_C(1024) << 20u, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
+    output->memoryTypes[0] = { VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0u };
+}
+static VKAPI_ATTR void VKAPI_CALL memory2(VkPhysicalDevice device, VkPhysicalDeviceMemoryProperties2* const output)
+{
+    driver.bad_chain |= (output->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2) || (output->pNext != nullptr);
+    memory1(device, &output->memoryProperties);
+}
+static VKAPI_ATTR void VKAPI_CALL formats(VkPhysicalDevice, const VkFormat format, VkFormatProperties* const output)
+{
+    ++driver.calls;
+    driver.bad_chain |= format != k_audit_formats[driver.formats % 11u];
+    ++driver.formats;
+    *output = { 1u, 2u, 4u };
+}
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(VkInstance, const char* const name)
+{
+#define QUERY(Name, Function) \
+    if (std::strcmp(name, Name) == 0) \
+    { \
+        return reinterpret_cast<PFN_vkVoidFunction>(&Function); \
+    }
+    QUERY("vkGetPhysicalDeviceProperties", properties1)
+    QUERY("vkGetPhysicalDeviceProperties2", properties2)
+    QUERY("vkGetPhysicalDeviceFeatures", features1)
+    QUERY("vkGetPhysicalDeviceFeatures2", features2)
+    QUERY("vkGetPhysicalDeviceQueueFamilyProperties", queues1)
+    QUERY("vkGetPhysicalDeviceQueueFamilyProperties2", queues2)
+    QUERY("vkGetPhysicalDeviceMemoryProperties", memory1)
+    QUERY("vkGetPhysicalDeviceMemoryProperties2", memory2)
+    QUERY("vkGetPhysicalDeviceFormatProperties", formats)
+    QUERY("vkEnumerateDeviceExtensionProperties", extensions)
+#undef QUERY
+    return nullptr;
+}
+
+SAccess controlled_access() noexcept
+{
+    driver = {};
+    static SObservations observations;
+    observations.loader_api = observations.requested_api = VK_API_VERSION_1_3;
+    return { reinterpret_cast<VkInstance>(1u), &resolve, VK_API_VERSION_1_3, {}, &observations, &devices };
+}
+
+void ownership_cases(tests::TTestContext& test, const unsigned group);
+void section_cases(tests::TTestContext& test);
+void mode_cases(tests::TTestContext& test);
+void admission_cases(tests::TTestContext& test);
+void close_cases(tests::TTestContext& test);
+
+static void selection_cases(tests::TTestContext& test)
+{
+    SAuditFacts facts;
+    facts.complete = true;
+    TEST_EXPECT(test, facts.devices.push_back_zeroed(3u) != nullptr);
+    EEligibility eligibility[]{ EEligibility::eligible, EEligibility::eligible, EEligibility::eligible };
+    for (std::uint32_t i = 0u; i < 3u; ++i)
+    {
+        SAuditDevice& device = facts.devices[i];
+        device.id = i + 1u;
+        device.identity_queried = true;
+        device.identity.deviceUUID[0] = static_cast<std::uint8_t>(i + 1u);
+        device.properties.deviceType = (i == 0u) ? VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    }
+    for (unsigned permutation = 0u; permutation < 6u; ++permutation)
+    {
+        const SSelection result = select_device(facts, eligibility);
+        TEST_EXPECT(test, (result.status == ESelection::selected) && (result.device == 2u));
+        if (permutation & 1u) std::swap(facts.devices[1], facts.devices[2]);
+        else std::swap(facts.devices[0], facts.devices[1]);
+    }
+    for (std::size_t i = 0u; i < 3u; ++i) facts.devices[i].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    facts.devices[1].identity = facts.devices[0].identity;
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::ambiguous));
+    TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[0].identity.deviceUUID).status == ESelection::ambiguous));
+    for (std::size_t i = 0u; i < 3u; ++i)
+    {
+        facts.devices[i].identity.deviceUUID[0] = static_cast<std::uint8_t>(i + 1u);
+        facts.devices[i].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
+    }
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::explicit_required));
+    TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[1].identity.deviceUUID).status == ESelection::selected));
+    eligibility[1] = EEligibility::ineligible;
+    TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[1].identity.deviceUUID).status == ESelection::ineligible));
+    std::uint8_t absent[VK_UUID_SIZE]{ 99u };
+    TEST_EXPECT(test, (select_device(facts, eligibility, absent).status == ESelection::absent));
+    facts.complete = false;
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::unresolved));
+    SAuditDevice& device = facts.devices[0];
+    device.effective_api = VK_API_VERSION_1_1;
+    device.baseline = true;
+    SComputeRequirements required;
+    required.local[0] = 64u;
+    required.groups[0] = 4u;
+    required.storage_bytes = 1024u;
+    TEST_EXPECT(test, (compute_eligibility(facts, device, required).reason == EEligibilityReason::missing_queries));
+    facts.complete = true;
+    TEST_EXPECT(test, facts.queues.push_back({ 1u, 0u, { VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT, 1u, 64u, { 1u, 1u, 1u } } }));
+    device.queue_count = 1u;
+    device.memory.memoryHeapCount = device.memory.memoryTypeCount = 1u;
+    device.memory.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    VkPhysicalDeviceLimits& limits = device.properties.limits;
+    limits.maxComputeWorkGroupInvocations = 64u;
+    limits.maxStorageBufferRange = 1024u;
+    limits.maxPerStageDescriptorStorageBuffers = limits.maxDescriptorSetStorageBuffers = 1u;
+    for (unsigned i = 0u; i < 3u; ++i)
+    {
+        limits.maxComputeWorkGroupSize[i] = required.local[i];
+        limits.maxComputeWorkGroupCount[i] = required.groups[i];
+    }
+    TEST_EXPECT(test, (compute_eligibility(facts, device, required).status == EEligibility::eligible));
+    required.google_hlsl = true;
+    TEST_EXPECT(test, (compute_eligibility(facts, device, required).reason == EEligibilityReason::shader));
+    required.google_hlsl = false;
+    --limits.maxComputeWorkGroupInvocations;
+    TEST_EXPECT(test, (compute_eligibility(facts, device, required).reason == EEligibilityReason::limits));
+    ++limits.maxComputeWorkGroupInvocations;
+    device.memory.memoryTypes[0].propertyFlags = 0u;
+    TEST_EXPECT(test, (compute_eligibility(facts, device, required).reason == EEligibilityReason::memory));
+    device.format_count = 4u;
+    TEST_EXPECT(test, facts.formats.push_back_zeroed(4u) != nullptr);
+    facts.formats[0].value.optimalTilingFeatures = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    device.swapchain = device.maintenance = device.khr_maintenance = device.khr_dependencies = facts.enabled_khr = true;
+    limits.maxColorAttachments = limits.maxFragmentOutputAttachments = limits.maxViewports = 1u;
+    limits.maxVertexOutputComponents = limits.maxFragmentInputComponents = 4u;
+    limits.framebufferColorSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+    TEST_EXPECT(test, (graphics_eligibility(facts, device).status == EEligibility::unresolved) &&
+        (graphics_eligibility(facts, device).reason == EEligibilityReason::surface));
+    device.khr_dependencies = false;
+    TEST_EXPECT(test, (graphics_eligibility(facts, device).reason == EEligibilityReason::maintenance));
+}
+
+static bool compose(const SAuditFacts& facts, const SAuditProvenance& provenance, schema::CBakedDataBlock& output)
+{
+    CLiveDocument authored;
+    if (!author_audit(facts, provenance, authored))
+    {
+        return false;
+    }
+    const schema::SSchemaAssemblyPlan plan{ schema::ESchemaAssembly::existing, schema::ESchemaOutput::runtime_data_block, 1u };
+    const schema::SSchemaProcessSource inputs[3]{ { &authored } };
+    CBakedDocumentBlock bytes;
+    schema::SSchemaProcessingDiagnostic diagnostic;
+    schema::SDataBlockDiagnostic storage;
+    const bool result = schema::process_schema(plan, inputs, {}, bytes, diagnostic) && output.adopt_local(std::move(bytes), storage);
+    if (!result) std::cerr << "audit schema stage " << static_cast<unsigned>(diagnostic.stage) << " reason " << static_cast<unsigned>(diagnostic.reason)
+        << " operation " << static_cast<unsigned>(diagnostic.operation.reason) << " instances " << static_cast<unsigned>(diagnostic.instances)
+        << " bulk " << static_cast<unsigned>(diagnostic.bulk) << '\n';
+    return result;
+}
+
+static void query_cases(tests::TTestContext& test)
+{
+    for (std::uint32_t scenario = 0u; scenario < 36u; ++scenario)
+    {
+        driver = {};
+        if (scenario == 1u) driver.api = VK_API_VERSION_1_0;
+        if (scenario == 2u) driver.devices = 0u;
+        if (scenario == 3u) driver.devices = 65u;
+        if (scenario == 4u) driver.unstable = true;
+        if (scenario == 5u) driver.queue_unstable = true;
+        if (scenario == 6u) driver.invalid_text = true;
+        if (scenario == 7u) driver.bad_memory = true;
+        if (scenario == 8u) { driver.api = VK_API_VERSION_1_1; driver.missing_driver = true; }
+        if (scenario == 10u) driver.queues = 257u;
+        if (scenario == 11u) driver.queues = 0u;
+        if (scenario == 12u) driver.extension_count = 0u;
+        if (scenario == 13u) driver.extension_count = 1025u;
+        if (scenario == 14u) driver.fault = 9u;
+        if (scenario == 15u) driver.fault = 7u;
+        if (scenario == 16u) driver.fault = 8u;
+        if (scenario == 17u) driver.fault = 5u;
+        if (scenario == 18u) driver.fault = 4u;
+        if (scenario == 19u) driver.fault = 2u;
+        if (scenario == 20u) driver.fault = 1u;
+        if (scenario == 21u) driver.fault = 6u;
+        if (scenario == 22u) driver.fault = 3u;
+        if (scenario == 23u) driver.fault = 10u;
+        if (scenario == 30u) driver.api = VK_API_VERSION_1_1;
+        SObservations observations;
+        SConfig config;
+        observations.loader_api = observations.requested_api = VK_API_VERSION_1_3;
+        if ((scenario >= 31u) && (scenario <= 33u))
+        {
+            driver.extension_count = 6u;
+            driver.ext_only = scenario == 33u;
+            const char* const names[]{ VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
+                VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME };
+            for (const char* const name : names)
+            {
+                VkExtensionProperties extension{};
+                std::memcpy(extension.extensionName, name, (std::strlen(name) + 1u));
+                TEST_EXPECT(test, observations.global.push_back(extension));
+            }
+            if (scenario != 32u)
+            {
+                config.profile = EProfile::presentation;
+                observations.enabled_count = driver.ext_only ? 3u : 4u;
+                for (unsigned i = 0u; i < observations.enabled_count; ++i) observations.enabled[i] = names[i];
+            }
+        }
+        if (scenario == 34u)
+        {
+            VkLayerProperties layer{};
+            std::memcpy(layer.layerName, "duplicate", sizeof("duplicate"));
+            TEST_EXPECT(test, observations.layers.push_back(layer) && observations.layers.push_back(layer));
+        }
+        if (scenario == 35u)
+        {
+            VkExtensionProperties extension{};
+            std::memcpy(extension.extensionName, "duplicate", sizeof("duplicate"));
+            TEST_EXPECT(test, observations.global.push_back(extension) && observations.global.push_back(extension));
+        }
+        if (scenario == 24u) TEST_EXPECT(test, observations.layers.resize(257u));
+        if (scenario == 25u) TEST_EXPECT(test, observations.global.resize(1025u));
+        if (scenario == 26u) observations.global_attempts = 4u;
+        if (scenario == 27u) TEST_EXPECT(test, observations.validation.resize(1025u));
+        if (scenario == 28u) { driver.extension_count = 1024u; driver.devices = 64u; }
+        if (scenario == 28u)
+        {
+            TEST_EXPECT(test, observations.global.resize(1024u));
+            for (std::size_t i = 0u; i < observations.global.size(); ++i)
+            {
+                observations.global[i] = {};
+                std::snprintf(observations.global[i].extensionName, VK_MAX_EXTENSION_NAME_SIZE, "VK_CONTROLLED_instance_%u", static_cast<unsigned>(i));
+            }
+        }
+        if (scenario == 29u)
+        {
+            VkLayerProperties layer{};
+            layer.layerName[0] = static_cast<char>(0xff);
+            TEST_EXPECT(test, observations.layers.push_back(layer));
+        }
+        const SAccess access{ reinterpret_cast<VkInstance>(1u), &resolve, VK_API_VERSION_1_3, config, &observations, &devices };
+        CAuditQuery query;
+        SAuditLimits limits;
+        if (scenario == 9u) limits.calls = 2u;
+        TEST_EXPECT(test, query.begin(access, limits));
+        for (unsigned step = 0u; !query.finished() && (step < 10000u); ++step)
+        {
+            const std::uint32_t before = driver.calls;
+            TEST_EXPECT(test, query.advance(access));
+            TEST_EXPECT(test, ((driver.calls - before) <= 1u));
+        }
+        const bool expected = (scenario < 3u) || (scenario == 8u) || (scenario == 11u) || (scenario == 12u) ||
+            ((scenario >= 30u) && (scenario <= 33u));
+        TEST_EXPECT(test, query.finished() && !driver.bad_chain && (query.facts().complete == expected));
+        TEST_EXPECT(test, (driver.calls == query.facts().native_calls));
+        if (!expected) continue;
+        TEST_EXPECT(test, (query.facts().devices.size() == driver.devices));
+        if (driver.devices)
+        {
+            const SAuditDevice& device = query.facts().devices[0];
+            TEST_EXPECT(test, (driver.formats == 11u) && (device.baseline == (scenario != 1u)));
+            TEST_EXPECT(test, (device.identity_queried == device.baseline));
+            TEST_EXPECT(test, (device.driver_queried == ((scenario != 1u) && (scenario != 8u))));
+            TEST_EXPECT(test, (device.features.shaderInt64 == VK_TRUE) && (device.properties.limits.minTexelOffset == -8));
+            TEST_EXPECT(test, device.non_semantic == (scenario != 8u));
+            if ((scenario >= 31u) && (scenario <= 33u))
+            {
+                TEST_EXPECT(test, device.maintenance_queried && device.maintenance && device.ext_maintenance &&
+                    device.khr_dependencies && device.ext_dependencies && (device.khr_maintenance != driver.ext_only));
+                TEST_EXPECT(test, (query.facts().enabled_ext == (scenario != 32u)) && (query.facts().enabled_khr == (scenario == 31u)));
+            }
+        }
+        const SAuditProvenance provenance{ 71u, 1u };
+        schema::CBakedDataBlock report;
+        const bool composed = compose(query.facts(), provenance, report);
+        TEST_EXPECT(test, composed);
+        if (!composed) continue;
+        schema::CDataBlockView view;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, view.bind(report, {}, diagnostic));
+        TEST_EXPECT(test, validate_audit(view, provenance));
+        const CDocumentWriteResult json = inspect_audit(view);
+        TEST_EXPECT(test, json.report.succeeded());
+        if (json.report.succeeded())
+        {
+            const std::string text(reinterpret_cast<const char*>(json.output.data()), json.report.logical_text_byte_size);
+            TEST_EXPECT(test, (text.find("maxImageDimension1D") != std::string::npos));
+            TEST_EXPECT(test, (text.find("vulkan_device_audit_v1") != std::string::npos));
+        }
+        query.invalidate();
+        TEST_EXPECT(test, validate_audit(view, provenance));
+    }
+}
+
+}   //  namespace audit_tests
+
+int run_vulkan_audit(const char* const scenario)
+{
+    tests::TTestContext test;
+    tests::TMemoryContextScope memory{ test_environment::rendering_memory_context() };
+    if (std::strcmp(scenario, "query") == 0) audit_tests::query_cases(test);
+    else if (std::strcmp(scenario, "ownership") == 0) audit_tests::ownership_cases(test, 0u);
+    else if (std::strcmp(scenario, "status") == 0) audit_tests::ownership_cases(test, 25u);
+    else if (std::strncmp(scenario, "prepare-", 8u) == 0)
+    {
+        const char* const number = scenario + 8u;
+        const std::size_t length = std::strlen(number);
+        unsigned group{ 24u };
+        if ((length == 1u) && (number[0] >= '0') && (number[0] <= '9'))
+        {
+            group = static_cast<unsigned>(number[0] - '0');
+        }
+        else if ((length == 2u) && (number[0] >= '1') && (number[0] <= '2') && (number[1] >= '0') && (number[1] <= '9'))
+        {
+            group = (static_cast<unsigned>(number[0] - '0') * 10u) + static_cast<unsigned>(number[1] - '0');
+        }
+        if (group < 24u) audit_tests::ownership_cases(test, (group + 1u));
+        else TEST_EXPECT(test, false);
+    }
+    else if (std::strcmp(scenario, "selection") == 0) audit_tests::selection_cases(test);
+    else if (std::strcmp(scenario, "section") == 0) audit_tests::section_cases(test);
+    else if (std::strcmp(scenario, "modes") == 0) audit_tests::mode_cases(test);
+    else if (std::strcmp(scenario, "admission") == 0) audit_tests::admission_cases(test);
+    else if (std::strcmp(scenario, "close") == 0) audit_tests::close_cases(test);
+    else TEST_EXPECT(test, false);
+    return test.report("VulkanAudit");
+}

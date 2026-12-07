@@ -106,6 +106,8 @@
     <ClCompile Include="..\tests\test_suites\BundleBuilder_test_suite.cpp" />
     <ClCompile Include="..\tests\test_suites\Bundle_test_suite.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\bootstrap_cases.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\ownership.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\lifetime.cpp" />
     <ClInclude Include="..\tests\vulkan_audit\controlled.hpp" />
     <ClInclude Include="..\tests\vulkan_audit\terminal_grant.hpp" />
@@ -439,6 +441,17 @@
     <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_report.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_capture.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_capture.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_report.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_query.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_native_text.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_selection.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_members.def" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_types.inl" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl" />
     <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp" />

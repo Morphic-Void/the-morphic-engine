@@ -12,6 +12,7 @@
 
 #include "framework/platform/report_messages.hpp"
 #include "schema/baked_data_block.hpp"
+#include "schema/data_block_view.hpp"
 #include "schema/data_operation.hpp"
 #include "schema/resolved_types.hpp"
 
@@ -29,6 +30,12 @@ public:
     CReportValidation& operator=(const CReportValidation&) = delete;
     [[nodiscard]] SFailure begin(const schema::CBakedDataBlock& block, const SCaptureIdentity capture,
         const schema::SDataOperationLimits limits, const schema::CResolvedTypes& canonical) noexcept;
+    // The checked view and its backing remain protected until clear(). Only the
+    // canonical Platform declarations and their exact rooted entries are admitted
+    // as Platform content; unrelated declarations are outside this section.
+    [[nodiscard]] SFailure begin_section(const schema::CDataBlockView& view,
+        const schema::CDataEntryHandle header, const SCaptureIdentity capture,
+        const schema::CResolvedTypes& canonical) noexcept;
     [[nodiscard]] SFailure advance(bool& complete) noexcept;
     void clear() noexcept;
 

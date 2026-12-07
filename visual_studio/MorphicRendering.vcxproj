@@ -102,6 +102,17 @@
     <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_report.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_capture.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_capture.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_report.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_query.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_native_text.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_selection.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_members.def" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_types.inl" />
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl" />
     <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp" />

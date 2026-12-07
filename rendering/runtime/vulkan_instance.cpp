@@ -111,6 +111,7 @@ static EOutcome enumerate_step(TPodVector<T>& entries, std::uint32_t& count, con
         return EOutcome::allocation_failed;
     }
     observed.result = observe_call(name, [&] { return enumerate(&count, rows.data()); });
+    ++observed.discovery_calls;
     repeat = fill && (observed.result == VK_INCOMPLETE);
     if (repeat) return EOutcome::success;
     if ((observed.result != VK_SUCCESS) || (count > maximum) || (fill && (count > rows.size())))
@@ -193,6 +194,7 @@ EOutcome CInstance::probe(bool& ready) noexcept
         case EProbe::layers_fill:
         {
             const bool fill = m_phase == EProbe::layers_fill;
+            if (!fill) ++m_observed.layer_attempts;
             outcome = enumerate_step(m_observed.layers, m_count, fill, repeat, m_observed, "vkEnumerateInstanceLayerProperties", m_layers);
             if (outcome != EOutcome::success)
             {
@@ -225,6 +227,11 @@ EOutcome CInstance::probe(bool& ready) noexcept
         {
             const bool layer = (m_phase == EProbe::layer_count) || (m_phase == EProbe::layer_fill);
             const bool fill = (m_phase == EProbe::global_fill) || (m_phase == EProbe::layer_fill);
+            if (!fill)
+            {
+                if (layer) ++m_observed.validation_attempts;
+                else ++m_observed.global_attempts;
+            }
             TPodVector<VkExtensionProperties>& entries = layer ? m_observed.validation : m_observed.global;
             outcome = enumerate_step(entries, m_count, fill, repeat, m_observed, "vkEnumerateInstanceExtensionProperties",
                 [&](std::uint32_t* const count, VkExtensionProperties* const data)
@@ -366,6 +373,8 @@ EOutcome CInstance::create() noexcept
         return EOutcome::missing_entrypoint;
     }
     m_access.enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(m_library.resolve(instance, "vkEnumeratePhysicalDevices"));
+    m_access.diagnostic_context = this;
+    m_access.diagnostics = &snapshot_diagnostics;
     if (!m_access.enumerate)
     {
         m_observed.missing = "vkEnumeratePhysicalDevices";
@@ -449,6 +458,28 @@ void CInstance::record(const VkDebugUtilsMessageSeverityFlagBitsEXT severity, co
     if (invalid) m_invalid_text.fetch_add(1u, std::memory_order_relaxed);
     if (name_truncated || text_truncated) m_truncated.fetch_add(1u, std::memory_order_relaxed);
     if (index >= m_records.size()) m_dropped.fetch_add(1u, std::memory_order_relaxed);
+    else m_record_ready[index].store(true, std::memory_order_release);
+}
+
+bool CInstance::snapshot_diagnostics(const void* const context, SDiagnosticSnapshot& output) noexcept
+{
+    const auto& instance = *static_cast<const CInstance*>(context);
+    SDiagnosticSnapshot snapshot;
+    snapshot.total = instance.m_total.load(std::memory_order_acquire);
+    snapshot.errors = instance.m_errors.load();
+    snapshot.truncated = instance.m_truncated.load();
+    snapshot.dropped = instance.m_dropped.load();
+    snapshot.invalid_text = instance.m_invalid_text.load();
+    for (std::size_t i = 0u; (i < snapshot.total) && (i < instance.m_records.size()); ++i)
+    {
+        if (!instance.m_record_ready[i].load(std::memory_order_acquire)) ++snapshot.pending;
+        else if (!snapshot.records.push_back(instance.m_records[i]))
+        {
+            return false;
+        }
+    }
+    output = std::move(snapshot);
+    return true;
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL CInstance::diagnostic(const VkDebugUtilsMessageSeverityFlagBitsEXT severity,

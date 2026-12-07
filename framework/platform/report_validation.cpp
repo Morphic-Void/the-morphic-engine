@@ -23,9 +23,78 @@ namespace platform::reports
 
 using namespace platform_report_v1;
 
-static bool expected_types(const schema::CResolvedTypes& expected, const schema::CResolvedTypes& actual) noexcept
+static bool separate_definition(const schema::CResolvedTypes& actual, const schema::CResolvedTypes& canonical,
+    const schema::CTypesIndex index, const std::uint32_t depth, std::uint64_t& credits) noexcept
 {
-    if (expected.declaration_count() != actual.declaration_count())
+    if (!credits || (depth > 256u))
+    {
+        return false;
+    }
+    --credits;
+    schema::SDeclaration declaration;
+    if (actual.declaration(index, declaration) && canonical.find_declaration(actual.name(declaration.name)).is_valid())
+    {
+        return false;
+    }
+    schema::SType type;
+    if (!actual.type(index, type))
+    {
+        schema::SAssociation association;
+        if (actual.association(index, association))
+        {
+            return !association.target.is_valid() || separate_definition(actual, canonical, association.target, (depth + 1u), credits);
+        }
+        schema::SInterface interface;
+        if (!actual.interface_info(index, interface))
+        {
+            return false;
+        }
+        for (std::uint32_t i = 0u; i < interface.count; ++i)
+        {
+            schema::SInterfaceMember member;
+            if (!actual.interface_member(actual.interface_member_at(index, i), member) ||
+                !separate_definition(actual, canonical, member.declaration, (depth + 1u), credits))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type.element_or_storage.is_valid() && !separate_definition(actual, canonical, type.element_or_storage, (depth + 1u), credits))
+    {
+        return false;
+    }
+    if (type.category == schema::ECategory::structure)
+    {
+        for (std::uint32_t i = 0u; i < type.count; ++i)
+        {
+            schema::SMember member;
+            if (!actual.member(actual.member_at(index, i), member) ||
+                !separate_definition(actual, canonical, member.type, (depth + 1u), credits))
+            {
+                return false;
+            }
+        }
+    }
+    if (type.category == schema::ECategory::bit_structure)
+    {
+        for (std::uint32_t i = 0u; i < type.count; ++i)
+        {
+            schema::SField field;
+            if (!actual.field(actual.field_at(index, i), field) ||
+                !separate_definition(actual, canonical, field.type, (depth + 1u), credits))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool expected_types(const schema::CResolvedTypes& expected, const schema::CResolvedTypes& actual,
+    const bool section) noexcept
+{
+    if (!section && (expected.declaration_count() != actual.declaration_count()))
     {
         return false;
     }
@@ -36,6 +105,26 @@ static bool expected_types(const schema::CResolvedTypes& expected, const schema:
         schema::SDeclaration declaration;
         if (!expected.declaration(type, declaration) ||
             (comparison.compare(type, actual.find_declaration(expected.name(declaration.name))) != schema::ETypeMatchResult::match))
+        {
+            return false;
+        }
+    }
+    std::uint64_t credits = schema::SDataOperationLimits{}.work_credits;
+    for (std::uint32_t i = 0u; i < actual.declaration_count(); ++i)
+    {
+        schema::SDeclaration declaration;
+        if (!actual.declaration(actual.declaration_at(i), declaration))
+        {
+            return false;
+        }
+        const CStringView name = actual.name(declaration.name);
+        if ((name.length() >= 8u) && (std::memcmp(name.cstring(), "Platform", 8u) == 0) &&
+            !expected.find_declaration(name).is_valid())
+        {
+            return false;
+        }
+        if (section && !expected.find_declaration(name).is_valid() &&
+            !separate_definition(actual, expected, actual.declaration_at(i), 0u, credits))
         {
             return false;
         }
@@ -980,7 +1069,8 @@ bool SReportTables::mode_batch(SModes& cursor) const noexcept
 struct SValidationState
 {
     enum class EPhase { index, header_ranges, outcomes, topology, modes, evidence, done };
-    schema::CDataBlockView view;
+    schema::CDataBlockView owned_view;
+    const schema::CDataBlockView& view;
     SReportTables tables{ view };
     PlatformReportHeader header{};
     SReportTables::SModes modes;
@@ -988,7 +1078,10 @@ struct SValidationState
     SQueryValidation queries;
     SRowCursor rows;
     EPhase phase{ EPhase::index };
-    std::uint32_t index{}, nonempty{};
+    std::uint32_t index{}, nonempty{}, section_collections{};
+
+    explicit SValidationState(const schema::CDataBlockView* const borrowed = nullptr) noexcept
+        : view{ borrowed ? *borrowed : owned_view } {}
 
     bool advance_rows(const bool evidence, bool& finished) noexcept
     {
@@ -1030,36 +1123,60 @@ void CReportValidation::clear() noexcept
     m_storage.deallocate();
 }
 
-SFailure CReportValidation::begin(const schema::CBakedDataBlock& block, const SCaptureIdentity capture,
-    const schema::SDataOperationLimits limits, const schema::CResolvedTypes& canonical) noexcept
+static SFailure begin_traversal(SValidationState& state, const schema::CDataEntryHandle instance,
+    const SCaptureIdentity capture, const schema::CResolvedTypes& canonical, const bool section) noexcept
 {
     constexpr SFailure invalid{ EStage::validation, EReason::invalid_data };
-    schema::SDataOperationDiagnostic diagnostic;
-    if (m_storage.data()) return invalid;
-    if (!m_storage.reallocate(sizeof(SValidationState), sizeof(SValidationState), alignof(SValidationState)))
-    {
-        return { EStage::validation, EReason::allocation_failed };
-    }
-    void* const storage = m_storage.data();
-    auto& state = *new (storage) SValidationState{};
-    auto& view = state.view;
-    if (!view.bind(block, limits, diagnostic))
-    {
-        if (diagnostic.reason == schema::EDataOperationReason::allocation_failed)
-        {
-            return { EStage::validation, EReason::allocation_failed };
-        }
-        if (diagnostic.reason == schema::EDataOperationReason::limit_exceeded)
-        {
-            return { EStage::validation, EReason::limit_exceeded };
-        }
-        return invalid;
-    }
-    if (!expected_types(canonical, *view.types()) || (view.entry_count(schema::EDataEntryKind::instance) != 1u))
+    const schema::CDataBlockView& view = state.view;
+    if (!view.is_ready() || !expected_types(canonical, *view.types(), section) ||
+        (!section && (view.entry_count(schema::EDataEntryKind::instance) != 1u)))
     {
         return invalid;
     }
-    const auto instance = view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" });
+    schema::SDataEntryInfo header_info;
+    if (!view.entry(instance, header_info) || (header_info.kind != schema::EDataEntryKind::instance) ||
+        header_info.parent || !(header_info.type_name == CStringView{ "PlatformReportHeader" }) ||
+        !(header_info.name == CStringView{ "report" }))
+    {
+        return invalid;
+    }
+    // Permit exactly the named Platform root and one collection of each canonical
+    // element type. Checked reference binding then cannot redirect a Platform span
+    // into a second collection of the same type, including an unrooted one.
+    for (const schema::EDataEntryKind kind : { schema::EDataEntryKind::instance, schema::EDataEntryKind::collection })
+    {
+        for (std::uint32_t i = 0u; i < view.entry_count(kind); ++i)
+        {
+            schema::SDataEntryInfo entry;
+            if (!view.entry(view.entry_at(kind, i), entry))
+            {
+                return invalid;
+            }
+            const bool platform = canonical.find_declaration(entry.type_name).is_valid();
+            if (!platform && section)
+            {
+                continue;
+            }
+            if (kind == schema::EDataEntryKind::instance)
+            {
+                if (entry.parent || !(entry.type_name == CStringView{ "PlatformReportHeader" }) ||
+                    !(entry.name == CStringView{ "report" }))
+                {
+                    return invalid;
+                }
+            }
+            else
+            {
+                bool named{};
+                for (const SCollectionName& collection : k_collections)
+                {
+                    named |= (entry.type_name == CStringView{ collection.type }) && (entry.name == CStringView{ collection.name });
+                }
+                if (!named) return invalid;
+                ++state.section_collections;
+            }
+        }
+    }
     PlatformReportHeader& header = state.header;
     if (!read(view, instance, 0u, header) || (header.kind != PlatformReportKind::platform_report) ||
         (header.schema_version != k_report_version) || (header.platform != PlatformBackend::windows) ||
@@ -1075,6 +1192,49 @@ SFailure CReportValidation::begin(const schema::CBakedDataBlock& block, const SC
         return invalid;
     }
     return {};
+}
+
+SFailure CReportValidation::begin(const schema::CBakedDataBlock& block, const SCaptureIdentity capture,
+    const schema::SDataOperationLimits limits, const schema::CResolvedTypes& canonical) noexcept
+{
+    constexpr SFailure invalid{ EStage::validation, EReason::invalid_data };
+    if (m_storage.data()) return invalid;
+    if (!m_storage.reallocate(sizeof(SValidationState), sizeof(SValidationState), alignof(SValidationState)))
+    {
+        return { EStage::validation, EReason::allocation_failed };
+    }
+    auto& state = *new (m_storage.data()) SValidationState{};
+    schema::SDataOperationDiagnostic diagnostic;
+    if (!state.owned_view.bind(block, limits, diagnostic))
+    {
+        if (diagnostic.reason == schema::EDataOperationReason::allocation_failed)
+        {
+            return { EStage::validation, EReason::allocation_failed };
+        }
+        if (diagnostic.reason == schema::EDataOperationReason::limit_exceeded)
+        {
+            return { EStage::validation, EReason::limit_exceeded };
+        }
+        return invalid;
+    }
+    return begin_traversal(state, state.view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }),
+        capture, canonical, false);
+}
+
+SFailure CReportValidation::begin_section(const schema::CDataBlockView& view,
+    const schema::CDataEntryHandle header, const SCaptureIdentity capture,
+    const schema::CResolvedTypes& canonical) noexcept
+{
+    if (m_storage.data())
+    {
+        return { EStage::validation, EReason::invalid_data };
+    }
+    if (!m_storage.reallocate(sizeof(SValidationState), sizeof(SValidationState), alignof(SValidationState)))
+    {
+        return { EStage::validation, EReason::allocation_failed };
+    }
+    auto& state = *new (m_storage.data()) SValidationState{ &view };
+    return begin_traversal(state, header, capture, canonical, true);
 }
 
 SFailure CReportValidation::advance(bool& complete) noexcept
@@ -1108,7 +1268,7 @@ SFailure CReportValidation::advance(bool& complete) noexcept
         case Phase::header_ranges:
         {
             const bool absent = header.discovery != PlatformDiscovery::captured;
-            if ((state.nonempty != view.entry_count(schema::EDataEntryKind::collection)) ||
+            if ((state.nonempty != state.section_collections) ||
                 !t.adapters.covers(header.adapters, absent) || !t.sources.covers(header.sources, absent) ||
                 !t.displays.covers(header.displays, absent) || !t.paths.covers(header.paths, absent) ||
                 !t.catalogues.covers(header.mode_catalogues, absent) || !t.identities.covers(header.native_identities, false) ||

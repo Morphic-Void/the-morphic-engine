@@ -247,6 +247,9 @@ private:
             {
                 return false;
             }
+            bool handled{};
+            if (!m_work.host(pod, handled)) return false;
+            if (handled) return true;
             return pod.is_payload_a<modules::ModuleResult>() ? m_platform.consume(pod) : m_domain.host(pod);
         }
         SLink* const link = find(invocation.source.connection);

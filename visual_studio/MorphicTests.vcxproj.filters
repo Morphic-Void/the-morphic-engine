@@ -418,4 +418,19 @@
     <ClInclude Include="..\tests\rendering_workers\peer_messages.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
     <ClInclude Include="..\tests\rendering_workers\peer_operations.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_report.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_audit_capture.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_query.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_report.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_capture.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_native_text.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_selection.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_members.def"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_types.inl"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+    <ClCompile Include="..\tests\vulkan_audit\ownership.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+  </ItemGroup>
 </Project>

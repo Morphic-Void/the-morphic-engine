@@ -40,6 +40,7 @@ int run_schema_process_focused();
 int run_module_preamble_focused();
 int run_rendering_workers();
 int run_vulkan_bootstrap(const char* const scenario);
+int run_vulkan_audit(const char* const scenario);
 int run_host_control_pressure_focused();
 int run_host_binding_failure_focused();
 int run_host_observation_focused();
@@ -374,6 +375,11 @@ int main(const int argc, char** const argv)
         if ((std::strcmp(argv[i], "--vulkan-bootstrap") == 0) && ((i + 1) < argc))
         {
             const int result = run_vulkan_bootstrap(argv[i + 1]);
+            return test_environment::is_clean() ? result : 1;
+        }
+        if ((std::strcmp(argv[i], "--vulkan-audit") == 0) && ((i + 1) < argc))
+        {
+            const int result = run_vulkan_audit(argv[i + 1]);
             return test_environment::is_clean() ? result : 1;
         }
         if (std::strcmp(argv[i], "--texture-batch") == 0)
