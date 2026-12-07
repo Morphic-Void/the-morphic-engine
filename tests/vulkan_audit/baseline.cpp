@@ -1,0 +1,1640 @@
+
+//  Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+//  License: MIT (see LICENSE file in repository root)
+//
+//  File:    baseline.cpp
+//  Primary implementation: OpenAI Codex
+//  Reviewed and accepted by: Ritchie Brannan
+//  Date:    07 Dec 26
+//
+//  CPU baseline validation and comparison against controlled Vulkan observations.
+
+#include "tests/vulkan_audit/controlled.hpp"
+#include "tests/vulkan_audit/baseline_platform.hpp"
+#include "rendering/runtime/vulkan_baseline_compare.hpp"
+#include "schema/schema.hpp"
+#include "data_model/document_translation.hpp"
+#include "data_model/baked_document_format.hpp"
+#include "tests/support/test_allocator.hpp"
+#include "tests/support/test_scopes.hpp"
+#include "tests/environment/test_paths.hpp"
+#include "foundation/platform/filesystem/file.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <climits>
+#include <cstring>
+#include <initializer_list>
+#include <limits>
+
+namespace audit_tests
+{
+using namespace rendering::vulkan;
+SAccess controlled_access() noexcept;
+SAccess controlled_inventory(const std::uint32_t count) noexcept;
+
+static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provenance, CBakedDocumentBlock& output,
+    const platform::runtime::SReportCandidate* const platform = nullptr) noexcept
+{
+    CLiveDocument authored, native;
+    SAuditProvenance historical = provenance;
+    if (platform)
+    {
+        CBakedDocumentBlock source, exported;
+        schema::CBakedDataBlock block;
+        schema::CDataBlockView view;
+        schema::SDataBlockDiagnostic storage;
+        schema::SDataOperationDiagnostic operation;
+        schema::SSchemaProcessingDiagnostic composition;
+        if (!tests::compose_report(*platform, source, platform::reports::schema_source(), &composition) ||
+            !block.adopt_local(std::move(source), storage) || !view.bind(block, {}, operation))
+        {
+            std::printf("Baseline native fixture construction stage %u reason %u operation %u\n", static_cast<unsigned>(composition.stage),
+                static_cast<unsigned>(composition.reason), static_cast<unsigned>(operation.reason));
+            return false;
+        }
+        historical.platform_status = EQueryStatus::success;
+        historical.platform = { { platform->header.platform_instance }, platform->header.capture_id };
+        historical.revision = 41u;
+        historical.provider_status = { platform->header.capture_id, {}, platform::reports::ELastUpdate::succeeded };
+        platform::reports::CReportValidation validation;
+        platform::reports::SFailure failure = validation.begin(block, historical.platform, {}, *view.types());
+        bool finished{};
+        unsigned steps{};
+        while (!finished && (failure.reason == platform::reports::EReason::none))
+        {
+            ++steps;
+            failure = validation.advance(finished);
+        }
+        if (failure.reason != platform::reports::EReason::none)
+        {
+            std::printf("Baseline native fixture validation steps %u stage %u reason %u\n", steps,
+                static_cast<unsigned>(failure.stage), static_cast<unsigned>(failure.reason));
+            return false;
+        }
+        if (!associate_platform(facts, view) || !schema::export_data(view, {}, exported, operation) ||
+            !document_translation::promote(exported.document(), native) || !prepare_platform_modes(native, *view.types()))
+        {
+            std::printf("Baseline native fixture export reason %u\n", static_cast<unsigned>(operation.reason));
+            return false;
+        }
+    }
+    if (!author_audit(facts, historical, authored))
+    {
+        return false;
+    }
+    const schema::SSchemaAssemblyPlan plan{ platform ? schema::ESchemaAssembly::merge_two : schema::ESchemaAssembly::existing,
+        schema::ESchemaOutput::runtime_data_block, platform ? 2u : 1u };
+    const schema::SSchemaProcessSource inputs[3]{ { &authored }, { &native } };
+    schema::SSchemaProcessingDiagnostic diagnostic;
+    return schema::process_schema(plan, inputs, {}, output, diagnostic);
+}
+
+static void compare(tests::TTestContext& test, const CBaselineReport& previous, const CBaselineReport& fresh,
+    SBaselineComparison& result, const schema::SDataOperationLimits limits = {}, const unsigned cancel_at = UINT_MAX);
+
+void baseline_platform_cases(tests::TTestContext& test, const unsigned group)
+{
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
+    if (!query.finished()) return;
+    const unsigned first = group << 2u;
+    const unsigned end = std::min(13u, (first + 4u));
+    for (unsigned scenario = first; scenario < end; ++scenario)
+    {
+        std::printf("Baseline Platform scenario %u\n", scenario);
+        platform::runtime::SReportCandidate native;
+        const unsigned subsidiary = scenario ? (((scenario - 1u) % 6u) + 1u) : 0u;
+        TEST_EXPECT(test, baseline_platform(native, subsidiary, (scenario > 6u)));
+        CBakedDocumentBlock bytes;
+        const bool composed = compose_baseline(query.facts(), { 71u, 1u }, bytes, &native);
+        TEST_EXPECT(test, composed);
+        if (!composed) continue;
+        CBaselineReport checked;
+        schema::SDataOperationDiagnostic diagnostic;
+        const EBaselineValidation valid = checked.open(bytes.buffer_bytes().const_view(), diagnostic);
+        TEST_EXPECT(test, (valid == EBaselineValidation::valid));
+        if (valid != EBaselineValidation::valid) continue;
+        TEST_EXPECT(test, baseline_field_coverage(*checked.view().types()));
+        const SBaselineUsability usable = baseline_usability(checked.view());
+        const bool expected = !scenario || (scenario >= 5u);
+        TEST_EXPECT(test, ((usable.usable == expected) && (usable.platform_complete == expected) && (usable.topology_known == expected)));
+        SBaselineComparison comparison;
+        compare(test, checked, checked, comparison);
+        TEST_EXPECT(test, (comparison.complete && !comparison.has_changes));
+    }
+}
+
+static void compare(tests::TTestContext& test, const CBaselineReport& previous, const CBaselineReport& fresh,
+    SBaselineComparison& result, const schema::SDataOperationLimits limits, const unsigned cancel_at)
+{
+    CBaselineComparison comparison;
+    const bool begun = comparison.begin(&previous.view(), fresh.view(), limits);
+    TEST_EXPECT(test, (begun || comparison.finished()));
+    for (unsigned step = 0u; !comparison.finished() && (step < 100000u); ++step)
+    {
+        if (step == cancel_at) comparison.cancel();
+        (void)comparison.advance();
+    }
+    TEST_EXPECT(test, (comparison.finished() && comparison.take_result(result)));
+    TEST_EXPECT(test, !comparison.take_result(result));
+    std::printf("Baseline comparison complete %u changes %u unresolved %u differences %zu work %llu reason %u limit %u\n",
+        result.complete, result.has_changes, result.has_unresolved, result.differences.size(),
+        static_cast<unsigned long long>(result.work_used), static_cast<unsigned>(result.diagnostic.reason),
+        static_cast<unsigned>(result.diagnostic.limit));
+}
+
+void baseline_cpu_cases(tests::TTestContext& test)
+{
+    {
+        CBaselineComparison comparison;
+        schema::CDataBlockView absent;
+        SBaselineComparison rejected;
+        TEST_EXPECT(test, (!comparison.begin(nullptr, absent) && comparison.take_result(rejected)));
+        TEST_EXPECT(test, (!rejected.complete && rejected.has_unresolved &&
+            (rejected.diagnostic.reason == schema::EDataOperationReason::invalid_input)));
+        TEST_EXPECT(test, !comparison.take_result(rejected));
+    }
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step)
+    {
+        TEST_EXPECT(test, query.advance(access));
+    }
+    TEST_EXPECT(test, (query.finished() && query.facts().complete));
+    if (!query.finished() || !query.facts().complete)
+    {
+        return;
+    }
+    CBakedDocumentBlock bytes;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes));
+    CBaselineReport previous;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    if (!previous.provenance().owner) return;
+    TEST_EXPECT(test, baseline_field_coverage(*previous.view().types()));
+    TEST_EXPECT(test, !baseline_usability(previous.view()).usable);
+    bytes = {};
+    TEST_EXPECT(test, previous.view().is_ready());
+    for (unsigned scenario = 0u; scenario < 8u; ++scenario)
+    {
+        std::printf("Baseline CPU scenario %u\n", scenario);
+        query.facts().devices[0].properties.driverVersion = (scenario == 1u) ? 9u : 7u;
+        query.facts().devices[0].identity.deviceUUID[0] = (scenario == 2u) ? 12u : 11u;
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 92u, 37u }, bytes));
+        CBaselineReport fresh;
+        TEST_EXPECT(test, (fresh.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        schema::SDataOperationLimits limits;
+        if (scenario == 3u) limits.work_credits = 1u;
+        if (scenario == 4u) limits.records = 1u;
+        if (scenario == 5u) limits.owned_bytes = 1u;
+        if (scenario == 6u) limits.inspected_source_bytes = 1u;
+        SBaselineComparison result;
+        compare(test, previous, fresh, result, limits, (scenario == 7u) ? 4u : UINT_MAX);
+        if (scenario == 0u)
+        {
+            TEST_EXPECT(test, (result.complete && !result.has_changes && result.has_unresolved && !result.no_baseline));
+        }
+        else if (scenario < 3u)
+        {
+            TEST_EXPECT(test, (result.complete && result.has_changes && result.has_unresolved && result.invalidate_prior_environment));
+            TEST_EXPECT(test, (!result.differences.is_empty() && !result.impacts.is_empty() && !result.values.is_empty()));
+        }
+        else TEST_EXPECT(test, (!result.complete && result.has_unresolved));
+        bytes = {};
+    }
+    TEST_EXPECT(test, previous.release(bytes));
+    for (unsigned scenario = 0u; scenario < 5u; ++scenario)
+    {
+        CBaselineReport checked;
+        schema::SDataOperationLimits limits;
+        if (scenario == 0u) limits.work_credits = 1u;
+        if (scenario == 1u) limits.owned_bytes = 1u;
+        if (scenario == 2u) limits.inspected_source_bytes = 1u;
+        if (scenario == 3u) limits.result_bytes = 1u;
+        if (scenario == 4u) bytes.buffer_bytes().data()[0] ^= 0xffu;
+        const EBaselineValidation result = checked.open(bytes.buffer_bytes().const_view(), diagnostic, limits);
+        TEST_EXPECT(test, (result == ((scenario < 4u) ? EBaselineValidation::unresolved : EBaselineValidation::rejected)));
+        TEST_EXPECT(test, !checked.provenance().owner);
+    }
+}
+
+void baseline_allocation_cases(tests::TTestContext& test, const bool loading)
+{
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
+    CBakedDocumentBlock bytes;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes));
+    CBaselineReport previous, fresh;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    bytes = {};
+    query.facts().devices[0].properties.driverVersion = 23u;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 2u }, bytes));
+    TEST_EXPECT(test, (fresh.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    for (unsigned index = 0u; index < 40u; ++index)
+    {
+        tests::TAllocationFailureFixture failure;
+        failure.fail_on = index;
+        memory::CMemoryAllocator allocator{ &failure, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+        memory::CMemoryContext context{ allocator };
+        {
+            tests::TMemoryContextScope scope{ &context };
+            if (loading)
+            {
+                CBaselineReport checked;
+                const EBaselineValidation result = checked.open(bytes.buffer_bytes().const_view(), diagnostic);
+                TEST_EXPECT(test, (result == (failure.failed ? EBaselineValidation::unresolved : EBaselineValidation::valid)));
+            }
+            else
+            {
+                SBaselineComparison result;
+                compare(test, previous, fresh, result);
+                TEST_EXPECT(test, (failure.failed ? (!result.complete && result.has_unresolved) :
+                    (result.complete && result.has_changes && result.invalidate_prior_environment)));
+            }
+        }
+        TEST_EXPECT(test, context.is_attribution_empty());
+    }
+    if (!loading)
+    {
+        schema::SDataOperationLimits limits;
+        limits.result_bytes = 1u;
+        SBaselineComparison result;
+        compare(test, previous, fresh, result, limits);
+        TEST_EXPECT(test, (!result.complete && result.has_unresolved && result.has_unstored_impact));
+    }
+}
+
+static void remap_platform(platform::runtime::SReportCandidate& native) noexcept
+{
+    const auto id = [](std::uint32_t& value) noexcept { if (value) value += 100u; };
+    id(native.header.inventory_query_id);
+    id(native.header.consistency_query_id);
+    for (std::size_t i = 0u; i < native.queries.size(); ++i)
+    {
+        auto& row = native.queries[i];
+        id(row.id);
+        id(row.subject_id);
+        id(row.blocked_by_query_id);
+        row.elapsed_ns = 19u;
+    }
+    for (std::size_t i = 0u; i < native.identities.size(); ++i)
+    {
+        id(native.identities[i].id);
+        id(native.identities[i].query_id);
+    }
+    auto& adapter = native.adapters[0];
+    id(adapter.id);
+    id(adapter.label_query_id);
+    id(adapter.discovery_query_id);
+    auto& source = native.sources[0];
+    id(source.id);
+    id(source.adapter_id);
+    id(source.topology_query_id);
+    id(source.annotation_query_id);
+    id(source.desktop.query_id);
+    id(source.gdi_current.query_id);
+    auto& display = native.displays[0];
+    id(display.id);
+    id(display.adapter_id);
+    id(display.label_query_id);
+    id(display.state_query_id);
+    id(display.connection_query_id);
+    auto& path = native.paths[0];
+    id(path.id);
+    id(path.source_id);
+    id(path.display_id);
+    id(path.query_id);
+    id(path.signal.query_id);
+    id(path.desktop_image.query_id);
+    for (std::size_t i = 0u; i < native.catalogues.size(); ++i)
+    {
+        auto& catalogue = native.catalogues[i];
+        id(catalogue.id);
+        id(catalogue.adapter_id);
+        id(catalogue.source_id);
+        id(catalogue.display_id);
+        id(catalogue.query_id);
+        catalogue.modes.first = catalogue.modes.first ? 0 : 1;
+    }
+    std::swap(native.modes[0], native.modes[1]);
+    std::swap(native.catalogues[0], native.catalogues[1]);
+    for (std::size_t i = 0u; i < (native.queries.size() >> 1u); ++i)
+    {
+        std::swap(native.queries[i], native.queries[(native.queries.size() - 1u) - i]);
+    }
+    native.header.platform_instance = 771u;
+    native.header.capture_id = 793u;
+    native.header.capture_begin_ns = 11u;
+    native.header.capture_end_ns = 99u;
+}
+
+void baseline_changes_cases(tests::TTestContext& test, const unsigned group)
+{
+    using namespace platform_report_v1;
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate original;
+    TEST_EXPECT(test, baseline_platform(original));
+    CBakedDocumentBlock bytes;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes, &original));
+    CBaselineReport previous;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    bytes = {};
+    const unsigned first = group << 2u;
+    for (unsigned scenario = first; scenario < (first + 4u); ++scenario)
+    {
+        std::printf("Baseline changes scenario %u\n", scenario);
+        platform::runtime::SReportCandidate native;
+        const unsigned subsidiary = (scenario == 10u) ? 2u : ((scenario == 11u) ? 5u :
+            ((scenario == 16u) ? 1u : ((scenario == 17u) ? 3u : 0u)));
+        TEST_EXPECT(test, baseline_platform(native, subsidiary, (subsidiary && (subsidiary <= 4u))));
+        query.facts().devices[0].properties.driverVersion = ((scenario == 10u) || (scenario == 11u)) ? 23u : 7u;
+        query.facts().devices[0].identity.deviceUUID[0] = (scenario == 15u) ? 12u : 11u;
+        query.facts().devices[0].identity.deviceLUID[0] = (scenario == 7u) ? 32u : 31u;
+        switch (scenario)
+        {
+            case 0u:
+            {
+                remap_platform(native);
+                break;
+            }
+            case 1u:
+            {
+                native.modes[1].refresh.numerator = 120u;
+                native.modes[1].refresh.denominator = 2u;
+                break;
+            }
+            case 2u:
+            {
+                native.displays[0].label = { static_cast<std::int32_t>(native.text.append("Renamed display")) };
+                break;
+            }
+            case 3u:
+            {
+                native.modes[0].extent.width = 1921u;
+                break;
+            }
+            case 4u:
+            {
+                native.modes[1].refresh.numerator = 60000u;
+                native.modes[1].refresh.denominator = 1001u;
+                break;
+            }
+            case 5u:
+            {
+                native.catalogues[0].orientation_filter = { PlatformRotation::identity, 0u };
+                break;
+            }
+            case 6u:
+            {
+                native.modes[0].known_fields |= PlatformModeFields::scaling;
+                native.modes[0].scaling = { PlatformScaling::preferred, 0u };
+                break;
+            }
+            case 7u:
+            {
+                native.bytes[0].value = native.bytes[8].value = native.bytes[20].value = 32u;
+                break;
+            }
+            case 8u: case 9u:
+            {
+                native.identities[5].text = { static_cast<std::int32_t>(native.text.append("changed-monitor-path")) };
+                if (scenario == 9u)
+                {
+                    native.identities[6].text = { static_cast<std::int32_t>(native.text.append("changed-monitor-interface")) };
+                }
+                break;
+            }
+            case 10u:
+            {
+                // Missing scoped source evidence alone need not prevent endpoint
+                // correspondence. Add conflicting persistent display evidence.
+                native.identities[4].text = { static_cast<std::int32_t>(native.text.append("conflicting-monitor-path")) };
+                break;
+            }
+            case 11u:
+            {
+                native.queries[7].status = PlatformQueryStatus::failed;
+                native.queries[7].reason = PlatformQueryReason::access_denied;
+                native.queries[7].native_error = 5u;
+                break;
+            }
+            case 12u:
+            {
+                native.header.coverage = PlatformCoverage::limited;
+                native.modes[0].extent.width = 1921u;
+                break;
+            }
+            case 13u:
+            {
+                native.header.coverage = PlatformCoverage::limited;
+                native.queries[0].native_flags = native.queries[1].native_flags = 0x11u;
+                break;
+            }
+            case 14u:
+            {
+                ++native.queries[0].attempts;
+                ++native.queries[0].call_count;
+                ++native.header.native_calls;
+                ++native.header.capture_attempts;
+                break;
+            }
+            case 15u:
+            {
+                break;
+            }
+            case 16u: case 17u:
+            {
+                break;
+            }
+            case 18u:
+            {
+                native.identities[1].text = { static_cast<std::int32_t>(native.text.append("different-adapter-path")) };
+                break;
+            }
+            case 19u:
+            {
+                native.identities[5].text = { static_cast<std::int32_t>(native.text.append("conflicting-monitor-path")) };
+                native.displays[0].label = { static_cast<std::int32_t>(native.text.append("Uncorrelated label")) };
+                break;
+            }
+        }
+        const bool composed = compose_baseline(query.facts(), { 97u, 3u }, bytes, &native);
+        TEST_EXPECT(test, composed);
+        if (!composed) continue;
+        CBaselineReport fresh;
+        const EBaselineValidation valid = fresh.open(bytes.buffer_bytes().const_view(), diagnostic);
+        TEST_EXPECT(test, (valid == EBaselineValidation::valid));
+        bytes = {};
+        if (valid != EBaselineValidation::valid) continue;
+        TEST_EXPECT(test, (baseline_usability(fresh.view()).usable == ((scenario < 11u) || (scenario > 13u))));
+        SBaselineComparison result;
+        compare(test, previous, fresh, result);
+        const bool equal = (scenario < 2u) || (scenario == 7u) || (scenario == 14u);
+        const bool unresolved = (scenario == 8u) || (scenario == 10u) || (scenario == 11u) ||
+            (scenario == 12u) || (scenario == 13u) || (scenario >= 15u);
+        TEST_EXPECT(test, (result.complete && (result.has_changes == (!equal && (scenario != 8u) && (scenario < 18u))) &&
+            (result.has_unresolved == unresolved)));
+        TEST_EXPECT(test, (result.invalidate_prior_environment == ((scenario == 10u) || (scenario == 11u) || (scenario == 15u))));
+        TEST_EXPECT(test, (result.rebuild == SBaselineComparison::ERebuild::not_applicable));
+        bool known_mode{};
+        for (std::size_t i = 0u; i < result.differences.size(); ++i)
+        {
+            const SBaselineDifference& difference = result.differences[i];
+            if ((difference.subject == EBaselineSubject::catalogue) && (difference.change != EBaselineChange::unresolved)) known_mode = true;
+            if (scenario >= 16u)
+            {
+                TEST_EXPECT(test, ((difference.subject == EBaselineSubject::report) || (difference.change == EBaselineChange::unresolved)));
+            }
+        }
+        if (scenario == 12u) TEST_EXPECT(test, known_mode);
+    }
+}
+
+static bool multiset_facts(SAuditFacts& facts) noexcept
+{
+    SAuditDevice& device = facts.devices[0];
+    device.memory.memoryHeapCount = device.memory.memoryTypeCount = 2u;
+    device.memory.memoryHeaps[1] = { UINT64_C(512) << 20u, 0u };
+    device.memory.memoryTypes[1] = { VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 1u };
+    SAuditQueue queue = facts.queues[0];
+    queue.index = 1u;
+    queue.value.queueFlags = VK_QUEUE_TRANSFER_BIT;
+    device.queue_count = 2u;
+    return facts.queues.push_back(queue);
+}
+
+void baseline_device_cases(tests::TTestContext& test)
+{
+    platform::runtime::SReportCandidate native;
+    TEST_EXPECT(test, baseline_platform(native));
+    CBaselineReport previous;
+    schema::SDataOperationDiagnostic diagnostic;
+    for (unsigned scenario = 0u; scenario < 5u; ++scenario)
+    {
+        std::printf("Baseline device inventory scenario %u\n", scenario);
+        const SAccess access = controlled_inventory((scenario < 3u) ? 2u : (4u - scenario));
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+        SAuditFacts& facts = query.facts();
+        if (scenario < 3u)
+        {
+            facts.devices[1].identity.deviceUUID[0] = 22u;
+            facts.devices[1].identity.deviceLUID[0] = 32u;
+            facts.devices[1].properties.driverVersion = 12u;
+            if (scenario == 1u)
+            {
+                // IDs are canonical ordinals in this schema. Re-enumeration
+                // assigns different IDs to the same UUID-owned facts.
+                std::swap(facts.devices[0].identity, facts.devices[1].identity);
+                std::swap(facts.devices[0].properties, facts.devices[1].properties);
+            }
+            if (scenario == 2u) facts.devices[1].identity.deviceUUID[0] = 11u;
+        }
+        CBakedDocumentBlock bytes;
+        TEST_EXPECT(test, compose_baseline(facts, { 71u, scenario + 1u }, bytes, &native));
+        CBaselineReport fresh;
+        TEST_EXPECT(test, (fresh.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        if (!fresh.view().is_ready()) return;
+        if (!scenario)
+        {
+            TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+            continue;
+        }
+        SBaselineComparison result;
+        compare(test, previous, fresh, result);
+        TEST_EXPECT(test, result.complete);
+        if (scenario == 1u)
+        {
+            TEST_EXPECT(test, (!result.has_changes && !result.has_unresolved));
+        }
+        else if (scenario == 2u)
+        {
+            TEST_EXPECT(test, (result.has_unresolved && !result.invalidate_prior_environment));
+        }
+        else
+        {
+            TEST_EXPECT(test, (result.has_changes && result.invalidate_prior_environment));
+        }
+    }
+}
+
+void baseline_global_cases(tests::TTestContext& test, const unsigned group)
+{
+    const bool duplicate = (group & 1u) != 0u;
+    const unsigned category = group >> 1u;
+    for (unsigned scenario = 0u; scenario < ((category == 2u) ? 9u : 8u); ++scenario)
+    {
+        std::printf("Baseline global category %u duplicate %u scenario %u\n", category, static_cast<unsigned>(duplicate), scenario);
+        CBaselineReport reports[2];
+        for (unsigned side = 0u; side < 2u; ++side)
+        {
+            const SAccess access = controlled_inventory(duplicate ? 2u : 1u);
+            CAuditQuery query;
+            TEST_EXPECT(test, query.begin(access));
+            while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+            SAuditFacts& facts = query.facts();
+            if (category == 2u)
+            {
+                facts.config.diagnostics = EDiagnostics::required;
+                facts.validation_attempts = 1u;
+                VkLayerProperties layer{};
+                std::memcpy(layer.layerName, "VK_LAYER_KHRONOS_validation", sizeof("VK_LAYER_KHRONOS_validation"));
+                layer.specVersion = VK_API_VERSION_1_1;
+                layer.implementationVersion = 17u;
+                TEST_EXPECT(test, facts.layers.push_back(layer));
+            }
+            if ((scenario == 6u) || (scenario == 7u))
+            {
+                std::uint32_t& attempts = (category == 0u) ? facts.layer_attempts :
+                    ((category == 1u) ? facts.global_attempts : facts.validation_attempts);
+                attempts = (scenario == 6u) ? 0u : (facts.limits.attempts + 1u);
+            }
+            if (scenario == 8u) facts.config.diagnostics = EDiagnostics::off;
+            for (std::size_t i = 0u; i < facts.devices.size(); ++i)
+            {
+                if (!duplicate) std::memset(facts.devices[i].identity.deviceUUID, 0, VK_UUID_SIZE);
+                else facts.devices[i].identity.deviceUUID[0] = 11u;
+            }
+            const bool unknown_revision = (scenario == 6u) || (scenario == 7u);
+            const bool present = unknown_revision || (side == ((scenario == 1u) ? 1u : 0u));
+            if (present && !category)
+            {
+                VkLayerProperties layer{};
+                std::memcpy(layer.layerName, "VK_LAYER_baseline_fixture", sizeof("VK_LAYER_baseline_fixture"));
+                layer.specVersion = VK_API_VERSION_1_1;
+                layer.implementationVersion = 17u + (unknown_revision ? side : 0u);
+                TEST_EXPECT(test, facts.layers.push_back(layer));
+            }
+            if (present && category)
+            {
+                SAuditExtension extension{};
+                extension.source = category - 1u;
+                std::memcpy(extension.value.extensionName, "VK_EXT_baseline_fixture", sizeof("VK_EXT_baseline_fixture"));
+                extension.value.specVersion = 7u + (unknown_revision ? side : 0u);
+                TEST_EXPECT(test, facts.extensions.push_back(extension));
+                std::rotate(facts.extensions.data(), (facts.extensions.data() + facts.extensions.size() - 1u),
+                    (facts.extensions.data() + facts.extensions.size()));
+                for (std::size_t i = 0u; i < facts.devices.size(); ++i) ++facts.devices[i].extension_first;
+            }
+            if (scenario >= 2u)
+            {
+                facts.complete = false;
+                for (std::size_t i = 0u; i < facts.queries.size(); ++i)
+                {
+                    SAuditQuery& value = facts.queries[i];
+                    if (((scenario == 2u) && (value.kind == EQueryKind::bootstrap)) ||
+                        ((scenario == 3u) && (value.kind == EQueryKind::devices)))
+                    {
+                        value.status = EQueryStatus::failed;
+                        if (value.has_result) value.result = VK_ERROR_INITIALIZATION_FAILED;
+                    }
+                }
+            }
+            if (scenario == 4u)
+            {
+                for (std::size_t i = 0u; i < facts.queries.size(); ++i)
+                {
+                    if (facts.queries[i].kind == EQueryKind::bootstrap)
+                    {
+                        facts.queries[i].kind = EQueryKind::devices;
+                        facts.queries[i].path = EQueryPath::legacy;
+                    }
+                }
+            }
+            if (scenario == 5u)
+            {
+                const SAuditQuery duplicate_query = facts.queries[0];
+                TEST_EXPECT(test, (duplicate_query.kind == EQueryKind::bootstrap));
+                TEST_EXPECT(test, facts.queries.push_back(duplicate_query));
+            }
+            CBakedDocumentBlock bytes;
+            schema::SDataOperationDiagnostic diagnostic;
+            TEST_EXPECT(test, compose_baseline(facts, { 71u, side + 1u }, bytes));
+            TEST_EXPECT(test, (reports[side].open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        }
+        SBaselineComparison result;
+        compare(test, reports[0], reports[1], result);
+        const bool confirmed = (scenario < 2u) || (scenario == 3u);
+        TEST_EXPECT(test, (result.complete && result.has_unresolved && (result.has_changes == confirmed) &&
+            (result.invalidate_prior_environment == confirmed)));
+        bool exact_delta{};
+        for (std::size_t i = 0u; i < result.differences.size(); ++i)
+        {
+            const SBaselineDifference& difference = result.differences[i];
+            if (difference.subject != EBaselineSubject::environment) continue;
+            exact_delta |= difference.change == ((scenario == 1u) ? EBaselineChange::added : EBaselineChange::removed);
+        }
+        TEST_EXPECT(test, (exact_delta == confirmed));
+    }
+}
+
+static bool inactive_display(platform::runtime::SReportCandidate& native) noexcept
+{
+    using namespace platform_report_v1;
+    PlatformQueryResult query = native.queries[6];
+    query.id = static_cast<std::uint32_t>(native.queries.size()) + 1u;
+    query.subject_id = 2u;
+    PlatformDisplay display = native.displays[0];
+    display.id = 2u;
+    display.active = PlatformTruth::no;
+    display.label_query_id = query.id;
+    display.identities = { 1, static_cast<std::int32_t>(native.identities.size()), 2u };
+    const std::uint32_t first = static_cast<std::uint32_t>(native.bytes.size());
+    if (!native.bytes.push_back_zeroed(12u)) return false;
+    native.bytes[first].value = 31u;
+    native.bytes[first + 8u].value = 1u;
+    const std::int32_t path = static_cast<std::int32_t>(native.text.append("native-inactive-display-path"));
+    const std::uint32_t identity = static_cast<std::uint32_t>(native.identities.size()) + 1u;
+    if ((path <= 0) || !native.identities.push_back({ identity, PlatformNativeIdentityKind::windows_ccd_target, 1u,
+            { 1, static_cast<std::int32_t>(first), 12u }, { -1 } }) ||
+        !native.identities.push_back({ identity + 1u, PlatformNativeIdentityKind::windows_monitor_device_path, query.id,
+            { -1, 0, 0u }, { path } }) || !native.queries.push_back(query) || !native.displays.push_back(display))
+    {
+        return false;
+    }
+    ++native.header.native_calls;
+    ++native.header.queries.count;
+    ++native.header.displays.count;
+    native.header.native_identities.count += 2u;
+    return true;
+}
+
+static void required_field_cases(tests::TTestContext& test, const unsigned group)
+{
+    using namespace platform_report_v1;
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate original;
+    TEST_EXPECT(test, baseline_platform(original));
+    if (group == 8u) TEST_EXPECT(test, inactive_display(original));
+    CBakedDocumentBlock bytes;
+    CBaselineReport previous;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes, &original));
+    TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    TEST_EXPECT(test, baseline_usability(previous.view()).usable);
+    const unsigned counts[]{ 3u, 5u, 7u, 3u, 5u, 8u, 6u };
+    for (unsigned scenario = 0u; scenario < counts[group - 3u]; ++scenario)
+    {
+        std::printf("Baseline required fields group %u scenario %u\n", group, scenario);
+        platform::runtime::SReportCandidate native;
+        TEST_EXPECT(test, baseline_platform(native));
+        if (group == 8u) TEST_EXPECT(test, inactive_display(native));
+        PlatformDesktopState& desktop = native.sources[0].desktop;
+        PlatformDesktopState& gdi = native.sources[0].gdi_current;
+        PlatformSignalState& signal = native.paths[0].signal;
+        PlatformDesktopImageState& image = native.paths[0].desktop_image;
+        PlatformDisplayModeValue& mode = native.modes[0];
+        if (group == 3u)
+        {
+            constexpr std::uint32_t bits[]{ PlatformDesktopFields::rectangle, PlatformDesktopFields::format, PlatformDesktopFields::depth };
+            desktop.known_fields &= ~bits[scenario];
+            if (!scenario) desktop.rectangle = {};
+            else if (scenario == 1u) desktop.format = {};
+            else desktop.bits_per_pixel = 0u;
+        }
+        else if (group == 4u)
+        {
+            constexpr std::uint32_t bits[]{ PlatformDesktopFields::rectangle, PlatformDesktopFields::depth,
+                PlatformDesktopFields::refresh, PlatformDesktopFields::rotation, PlatformDesktopFields::scaling };
+            gdi.known_fields &= ~bits[scenario];
+            if (!scenario) gdi.rectangle = {};
+            else if (scenario == 1u) gdi.bits_per_pixel = 0u;
+            else if (scenario == 2u) gdi.refresh = {};
+            else if (scenario == 3u) gdi.rotation = {};
+            else gdi.scaling = {};
+        }
+        else if (group == 5u)
+        {
+            constexpr std::uint32_t bits[]{ PlatformSignalFields::extent, PlatformSignalFields::reported_refresh,
+                PlatformSignalFields::physical_refresh, PlatformSignalFields::scan, PlatformSignalFields::rotation,
+                PlatformSignalFields::scaling, PlatformSignalFields::virtual_refresh };
+            signal.known_fields &= ~bits[scenario];
+            if (!scenario) signal.extent = {};
+            else if (scenario == 1u) signal.reported_refresh = {};
+            else if (scenario == 2u) signal.physical_refresh = {};
+            else if (scenario == 3u) signal.scan = {};
+            else if (scenario == 4u) signal.rotation = {};
+            else if (scenario == 5u) signal.scaling = {};
+            else native.paths[0].native_flags |= 0x10u;
+        }
+        else if (group == 6u)
+        {
+            image.known_fields = 7u & ~(1u << scenario);
+            // Zero-valued extents/rectangles are typed values, not missing bits.
+        }
+        else if (group == 7u)
+        {
+            constexpr std::uint32_t bits[]{ PlatformModeFields::extent, PlatformModeFields::depth,
+                PlatformModeFields::refresh, PlatformModeFields::scan, PlatformModeFields::rotation };
+            mode.known_fields &= ~bits[scenario];
+            if (!scenario) mode.extent = {};
+            else if (scenario == 1u) mode.bits_per_pixel = 0u;
+            else if (scenario == 2u) mode.refresh = {};
+            else if (scenario == 3u) mode.scan = {};
+            else mode.rotation = {};
+        }
+        else if (group == 8u)
+        {
+            if (!scenario)
+            {
+                native.displays[1].active = PlatformTruth::unknown;
+            }
+            else if (scenario == 1u) native.displays[0].available = PlatformTruth::unknown;
+            else if (scenario == 2u) native.displays[0].connection = {};
+            else if (scenario == 3u) native.sources[0].primary = PlatformTruth::unknown;
+            else if (scenario == 4u) native.sources[0].desktop_attached = PlatformTruth::unknown;
+            else if (scenario == 5u) gdi.refresh = {};
+            else if (scenario == 6u) signal.physical_refresh = {};
+            else desktop.format = {};
+        }
+        else
+        {
+            if (scenario == 1u)
+            {
+                desktop.format = { PlatformFormat::other, 9u };
+                desktop.known_fields &= ~PlatformDesktopFields::depth;
+                desktop.bits_per_pixel = 0u;
+            }
+            else if (scenario == 2u)
+            {
+                gdi.refresh = mode.refresh = native.modes[1].refresh = signal.reported_refresh = signal.physical_refresh =
+                    { PlatformRefreshPrecision::unspecified, 0u, 0u };
+            }
+            else if (scenario == 3u)
+            {
+                native.paths[0].native_flags |= 0x10u;
+                signal.known_fields |= PlatformSignalFields::virtual_refresh;
+                signal.virtual_refresh = signal.reported_refresh;
+            }
+            else if (scenario == 4u) image.known_fields = 7u;
+            else if (scenario == 5u)
+            {
+                TEST_EXPECT(test, inactive_display(native));
+            }
+        }
+        bytes = {};
+        CBaselineReport candidate;
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 72u, scenario + 1u }, bytes, &native));
+        TEST_EXPECT(test, (candidate.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        if (!candidate.view().is_ready()) continue;
+        const bool usable = group == 9u;
+        TEST_EXPECT(test, (baseline_usability(candidate.view()).usable == usable));
+        SBaselineComparison equal;
+        compare(test, candidate, candidate, equal);
+        TEST_EXPECT(test, (equal.complete && !equal.has_changes && (equal.has_unresolved == !usable)));
+        if (usable) continue;
+        SBaselineComparison changed;
+        compare(test, previous, candidate, changed);
+        bool coverage{};
+        for (std::size_t i = 0u; i < changed.differences.size(); ++i)
+        {
+            coverage |= changed.differences[i].change == EBaselineChange::coverage;
+        }
+        TEST_EXPECT(test, (changed.complete && changed.has_unresolved && !changed.invalidate_prior_environment));
+        // Introducing a required virtual field or a partial formerly-absent image
+        // can add uncertainty without losing an already-known value.
+        if ((group != 6u) && !((group == 5u) && (scenario == 6u)))
+        {
+            TEST_EXPECT(test, (changed.has_changes && coverage));
+        }
+    }
+}
+
+void baseline_required_cases(tests::TTestContext& test, const unsigned group)
+{
+    if (group >= 3u)
+    {
+        required_field_cases(test, group);
+        return;
+    }
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate native;
+    TEST_EXPECT(test, baseline_platform(native, group ? 5u : 0u));
+    if (!group)
+    {
+        native.sources[0].gdi_current = {};
+        native.sources[0].gdi_current.query_id = 11u;
+        native.sources[0].gdi_current.known_fields = platform_report_v1::PlatformDesktopFields::depth;
+        native.sources[0].gdi_current.bits_per_pixel = 32u;
+    }
+    if (group == 1u)
+    {
+        native.queries[7].error_domain = platform_report_v1::PlatformErrorDomain::none;
+        native.queries[7].native_error = 0u;
+    }
+    if (group == 2u) native.queries[7].native_error = 0x80070005u;
+    CBakedDocumentBlock bytes;
+    CBaselineReport report;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes, &native));
+    TEST_EXPECT(test, (report.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    TEST_EXPECT(test, !baseline_usability(report.view()).usable);
+    if (!group)
+    {
+        SBaselineComparison result;
+        compare(test, report, report, result);
+        TEST_EXPECT(test, (result.complete && result.has_unresolved && !result.has_changes));
+        platform::runtime::SReportCandidate complete;
+        TEST_EXPECT(test, baseline_platform(complete));
+        CBaselineReport previous;
+        bytes = {};
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 72u, 1u }, bytes, &complete));
+        TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        query.facts().devices[0].properties.driverVersion = 23u;
+        CBaselineReport replacement;
+        bytes = {};
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 72u, 2u }, bytes, &native));
+        TEST_EXPECT(test, (replacement.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        compare(test, previous, replacement, result);
+        TEST_EXPECT(test, (result.complete && result.has_unresolved && result.has_changes && result.invalidate_prior_environment));
+    }
+}
+
+void baseline_provenance_cases(tests::TTestContext& test, const unsigned group)
+{
+    using namespace platform_report_v1;
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    constexpr unsigned indices[]{ 4u, 5u, 6u, 2u, 7u, 8u };
+    for (unsigned scenario = 0u; scenario < 6u; ++scenario)
+    {
+        std::printf("Baseline provenance kind %u scenario %u\n", group, scenario);
+        platform::runtime::SReportCandidate native;
+        TEST_EXPECT(test, baseline_platform(native, ((scenario == 5u) ? 0u : (group + 1u)), (scenario == 4u)));
+        PlatformQueryResult& value = native.queries[indices[group]];
+        if (scenario == 1u)
+        {
+            value.error_domain = PlatformErrorDomain::none;
+            value.native_error = 0u;
+        }
+        else if (scenario == 2u) value.native_error = (group < 4u) ? 5u : 0x80070005u;
+        else if (scenario == 3u)
+        {
+            value.error_domain = (group < 4u) ? PlatformErrorDomain::hresult : PlatformErrorDomain::win32;
+            value.native_error = (group < 4u) ? 0x887a0004u : 50u;
+        }
+        CBakedDocumentBlock bytes;
+        CBaselineReport report;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, scenario + 1u }, bytes, &native));
+        TEST_EXPECT(test, (report.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        const bool usable = (scenario >= 4u) || (!scenario && (group >= 4u));
+        TEST_EXPECT(test, (baseline_usability(report.view()).usable == usable));
+        SBaselineComparison comparison;
+        compare(test, report, report, comparison);
+        TEST_EXPECT(test, (comparison.complete && !comparison.has_changes && (usable || comparison.has_unresolved)));
+    }
+}
+
+void baseline_file_cases(tests::TTestContext& test)
+{
+    // Native file operations over a controlled valid combined report. This does
+    // not claim native display/Vulkan discovery on the non-Windows backend.
+    const std::string path = test_environment::test_output_path("baseline-native-file.bsd");
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate native;
+    TEST_EXPECT(test, baseline_platform(native));
+    CBaselineReport previous;
+    for (unsigned replacement = 0u; replacement < 2u; ++replacement)
+    {
+        query.facts().devices[0].properties.driverVersion += replacement;
+        CBakedDocumentBlock authored;
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, replacement + 1u }, authored, &native));
+        platform::filesystem::SFileSaveDiagnostic save;
+        TEST_EXPECT(test, platform::filesystem::saveFile(path.c_str(), authored.buffer_bytes().const_view(), &save));
+        TEST_EXPECT(test, ((save.primary.operation == platform::filesystem::EFileSaveOperation::none) &&
+            (save.cleanup.operation == platform::filesystem::EFileSaveOperation::none)));
+        CByteBuffer loaded;
+        const platform::filesystem::SFileReadResult read = platform::filesystem::loadFileDetailed(path.c_str(), loaded, (16u << 20u), 0u, 128u);
+        TEST_EXPECT(test, (read.outcome == platform::filesystem::EFileReadOutcome::success));
+        TEST_EXPECT(test, ((loaded.size() == authored.buffer_bytes().size()) &&
+            (std::memcmp(loaded.data(), authored.buffer_bytes().data(), loaded.size()) == 0)));
+        CBaselineReport checked;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, (checked.open(loaded.const_view(), diagnostic) == EBaselineValidation::valid));
+        loaded = {};
+        TEST_EXPECT(test, (baseline_usability(checked.view()).usable && (checked.provenance().capture == (replacement + 1u))));
+        if (replacement)
+        {
+            SBaselineComparison result;
+            compare(test, previous, checked, result);
+            TEST_EXPECT(test, (result.complete && result.has_changes && result.invalidate_prior_environment && !result.has_unresolved));
+        }
+        else
+        {
+            TEST_EXPECT(test, (previous.open(authored.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        }
+    }
+    std::printf("Baseline controlled report native file replacement: %s\n", path.c_str());
+}
+
+void baseline_usability_cases(tests::TTestContext& test, const unsigned group)
+{
+    using namespace platform_report_v1;
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    const unsigned first = group << 2u;
+    for (unsigned scenario = first; scenario < (first + 4u); ++scenario)
+    {
+        std::printf("Baseline usability veto/root scenario %u\n", scenario);
+        platform::runtime::SReportCandidate native;
+        TEST_EXPECT(test, baseline_platform(native, (scenario < 3u) ? 5u : 0u));
+        native.header.coverage = PlatformCoverage::limited;
+        if (scenario < 3u)
+        {
+            PlatformQueryResult& q = native.queries[7];
+            q.reason = PlatformQueryReason::native_failure;
+            if (scenario == 1u) q.status = PlatformQueryStatus::failed;
+            if (scenario == 2u)
+            {
+                q.status = PlatformQueryStatus::blocked;
+                q.reason = PlatformQueryReason::dependency_missing;
+                q.blocked_by_query_id = 1u;
+                q.error_domain = PlatformErrorDomain::none;
+                q.native_error = q.call_count = q.attempts = 0u;
+                --native.header.native_calls;
+            }
+        }
+        else if ((scenario == 3u) || (scenario == 4u))
+        {
+            PlatformQueryResult& q = native.queries[(scenario == 3u) ? 3u : 10u];
+            q.status = PlatformQueryStatus::unsupported;
+            q.reason = PlatformQueryReason::api_not_supported;
+            q.error_domain = PlatformErrorDomain::win32;
+            q.native_error = 50u;
+            q.returned_count = 0u;
+            if (scenario == 4u)
+            {
+                native.sources[0].gdi_current = {};
+                native.sources[0].gdi_current.query_id = q.id;
+            }
+        }
+        else if (scenario >= 6u)
+        {
+            // Canonical whole-backend unsupported needs an actual report and
+            // dependency proof. An unrelated not-applicable check is inadequate.
+            native.adapters = {};
+            native.sources = {};
+            native.displays = {};
+            native.paths = {};
+            native.catalogues = {};
+            native.modes = {};
+            native.identities = {};
+            native.bytes = {};
+            native.header.adapters = native.header.sources = native.header.displays = native.header.paths =
+                native.header.mode_catalogues = { -1, 0, 0u };
+            native.header.native_identities = {};
+            native.header.discovery = PlatformDiscovery::unsupported;
+            native.header.queries.count = 2u;
+            native.header.native_calls = 1u;
+            TEST_EXPECT(test, native.queries.resize(2u));
+            PlatformQueryResult& root = native.queries[0];
+            root.status = PlatformQueryStatus::unsupported;
+            root.reason = PlatformQueryReason::api_not_supported;
+            root.error_domain = PlatformErrorDomain::win32;
+            root.native_error = 50u;
+            root.returned_count = 0u;
+            PlatformQueryResult& check = native.queries[1];
+            check.status = (scenario == 6u) ? PlatformQueryStatus::blocked : PlatformQueryStatus::not_applicable;
+            check.reason = (scenario == 6u) ? PlatformQueryReason::dependency_missing : PlatformQueryReason::none;
+            check.blocked_by_query_id = (scenario == 6u) ? 1u : 0u;
+            check.call_count = check.attempts = check.returned_count = check.native_flags = 0u;
+        }
+        CBakedDocumentBlock bytes;
+        const bool composed = compose_baseline(query.facts(), { 71u, 1u }, bytes, &native);
+        TEST_EXPECT(test, composed);
+        if (!composed) continue;
+        CBaselineReport checked;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, (checked.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        const SBaselineUsability usable = baseline_usability(checked.view());
+        TEST_EXPECT(test, (usable.usable == (scenario == 6u)));
+        if (scenario >= 6u) TEST_EXPECT(test, !usable.topology_known);
+    }
+}
+
+void baseline_gpu_cases(tests::TTestContext& test, const unsigned group)
+{
+    const SAccess access = controlled_access();
+    platform::runtime::SReportCandidate native;
+    TEST_EXPECT(test, baseline_platform(native));
+    CBaselineReport previous;
+    schema::SDataOperationDiagnostic diagnostic;
+    {
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+        TEST_EXPECT(test, multiset_facts(query.facts()));
+        CBakedDocumentBlock bytes;
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes, &native));
+        TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    }
+    const unsigned first = group << 2u;
+    for (unsigned scenario = first; scenario < (first + 4u); ++scenario)
+    {
+        std::printf("Baseline Vulkan multiset scenario %u\n", scenario);
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+        SAuditFacts& facts = query.facts();
+        TEST_EXPECT(test, multiset_facts(facts));
+        SAuditDevice& device = facts.devices[0];
+        switch (scenario)
+        {
+            case 0u:
+            {
+                std::swap(facts.queues[0].value, facts.queues[1].value);
+                std::swap(device.memory.memoryHeaps[0], device.memory.memoryHeaps[1]);
+                device.memory.memoryTypes[0].heapIndex = 1u;
+                device.memory.memoryTypes[1].heapIndex = 0u;
+                std::swap(device.memory.memoryTypes[0], device.memory.memoryTypes[1]);
+                std::reverse(facts.extensions.data() + device.extension_first,
+                    facts.extensions.data() + device.extension_first + device.extension_count);
+                std::reverse(facts.queries.data(), facts.queries.data() + facts.queries.size());
+                break;
+            }
+            case 1u:
+            {
+                facts.queues[1].value = facts.queues[0].value;
+                break;
+            }
+            case 2u:
+            {
+                device.memory.memoryTypes[1].propertyFlags |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+                break;
+            }
+            case 3u:
+            {
+                device.memory.memoryTypes[1].heapIndex = 0u;
+                break;
+            }
+            case 4u:
+            {
+                device.memory.memoryHeaps[1].size <<= 1u;
+                break;
+            }
+            case 5u:
+            {
+                device.features.geometryShader = !device.features.geometryShader;
+                break;
+            }
+            case 6u:
+            {
+                device.properties.limits.minTexelOffset = -7;
+                device.properties.limits.pointSizeRange[1] = 3.75f;
+                break;
+            }
+            case 7u:
+            {
+                facts.formats[0].value.optimalTilingFeatures ^= VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+                break;
+            }
+            case 8u:
+            {
+                std::memcpy(device.properties.deviceName, "Renamed device", sizeof("Renamed device"));
+                break;
+            }
+            case 9u:
+            {
+                device.identity.driverUUID[0] ^= 1u;
+                break;
+            }
+            case 10u:
+            {
+                ++facts.extensions[device.extension_first].value.specVersion;
+                break;
+            }
+            case 11u:
+            {
+                std::memset(device.identity.deviceUUID, 0, sizeof(device.identity.deviceUUID));
+                break;
+            }
+        }
+        CBakedDocumentBlock bytes;
+        TEST_EXPECT(test, compose_baseline(facts, { 92u, 37u }, bytes, &native));
+        CBaselineReport fresh;
+        TEST_EXPECT(test, (fresh.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        SBaselineComparison result;
+        compare(test, previous, fresh, result);
+        TEST_EXPECT(test, result.complete);
+        if (scenario == 11u)
+        {
+            TEST_EXPECT(test, (result.has_unresolved && !result.invalidate_prior_environment));
+        }
+        else
+        {
+            TEST_EXPECT(test, (!result.has_unresolved && (result.has_changes == (scenario != 0u))));
+            TEST_EXPECT(test, (result.invalidate_prior_environment == ((scenario != 0u) && (scenario != 7u) && (scenario != 8u))));
+        }
+        if (scenario == 7u)
+        {
+            bool attachment{};
+            for (std::size_t i = 0u; i < result.impacts.size(); ++i)
+            {
+                attachment |= result.impacts[i].reason == EBaselineImpact::attachment_format;
+            }
+            TEST_EXPECT(test, attachment);
+        }
+    }
+}
+
+static void baseline_bounds_comparison(tests::TTestContext& test, const CBaselineReport& previous,
+    const CBaselineReport& fresh, const unsigned group)
+{
+    std::printf("Baseline bounds comparison begun group %u\n", group);
+    std::fflush(stdout);
+    SBaselineComparison result;
+    if (!group)
+    {
+        compare(test, previous, fresh, result);
+        TEST_EXPECT(test, (result.complete && !result.has_changes && !result.has_unresolved));
+        TEST_EXPECT(test, (result.work_used < schema::SDataOperationLimits{}.work_credits));
+        return;
+    }
+    CBaselineComparison comparison;
+    TEST_EXPECT(test, comparison.begin(&previous.view(), fresh.view()));
+    unsigned steps{};
+    while (!comparison.finished() && (steps < 100000u))
+    {
+        ++steps;
+        (void)comparison.advance();
+    }
+    TEST_EXPECT(test, (comparison.take_result(result) && result.complete && result.has_changes && result.invalidate_prior_environment));
+    std::printf("Baseline large-mode comparison steps %u work %llu peak %llu differences %zu reason %u limit %u\n", steps,
+        static_cast<unsigned long long>(result.work_used), static_cast<unsigned long long>(result.peak_storage), result.differences.size(),
+        static_cast<unsigned>(result.diagnostic.reason), static_cast<unsigned>(result.diagnostic.limit));
+    if (group == 1u)
+    {
+        SBaselineComparison cancelled;
+        compare(test, previous, fresh, cancelled, {}, steps - 2u);
+        TEST_EXPECT(test, (!cancelled.complete && cancelled.has_unresolved && cancelled.has_changes && cancelled.invalidate_prior_environment));
+        return;
+    }
+    const unsigned first_limit = (group >= 3u) ? (group - 3u) : 0u;
+    const unsigned end_limit = (group >= 3u) ? (first_limit + 1u) : 4u;
+    for (unsigned scenario = first_limit; scenario < end_limit; ++scenario)
+    {
+        schema::SDataOperationLimits limits;
+        if (scenario == 0u) limits.owned_bytes = result.peak_storage >> 1u;
+        if (scenario == 1u) limits.result_bytes = 1024u;
+        if (scenario == 2u) limits.work_credits = result.work_used - 100u;
+        if (scenario == 3u) limits.records = 4096u;
+        std::printf("Baseline injected limit %u owned %llu result %llu work %llu records %llu\n", scenario,
+            static_cast<unsigned long long>(limits.owned_bytes), static_cast<unsigned long long>(limits.result_bytes),
+            static_cast<unsigned long long>(limits.work_credits), static_cast<unsigned long long>(limits.records));
+        SBaselineComparison limited;
+        compare(test, previous, fresh, limited, limits);
+        TEST_EXPECT(test, (!limited.complete && limited.has_unresolved &&
+            (limited.diagnostic.reason == schema::EDataOperationReason::limit_exceeded)));
+        if ((scenario == 1u) || (scenario == 2u))
+        {
+            TEST_EXPECT(test, (limited.has_changes && limited.invalidate_prior_environment));
+        }
+    }
+}
+
+void baseline_mask_cases(tests::TTestContext& test, const unsigned group)
+{
+    using namespace platform_report_v1;
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    for (unsigned scenario = (group << 1u); scenario < std::min(((group + 1u) << 1u), 7u); ++scenario)
+    {
+        std::printf("Baseline mask histogram scenario %u\n", scenario);
+        platform::runtime::SReportCandidate native;
+        TEST_EXPECT(test, baseline_platform(native));
+        const PlatformDisplayModeValue gdi = native.modes[0], dxgi = native.modes[1];
+        TEST_EXPECT(test, native.modes.resize(5u));
+        for (unsigned i = 0u; i < 4u; ++i)
+        {
+            native.modes[i] = gdi;
+            native.modes[i].extent.width += i;
+            if (i >= 2u)
+            {
+                native.modes[i].known_fields |= PlatformModeFields::scaling;
+                native.modes[i].scaling = { PlatformScaling::preferred, 0u };
+            }
+        }
+        native.modes[4] = dxgi;
+        native.catalogues[0].modes.count = 4u;
+        native.catalogues[1].modes.first = 4;
+        native.queries[11].returned_count = 4u;
+        if (scenario == 5u)
+        {
+            for (unsigned i = 0u; i < 2u; ++i)
+            {
+                native.modes[i].known_fields &= ~PlatformModeFields::depth;
+                native.modes[i].bits_per_pixel = 0u;
+            }
+        }
+        if (scenario == 6u) native.modes[1] = native.modes[0];
+        const auto sort_modes = [&]()
+        {
+            std::sort(native.modes.data(), (native.modes.data() + 4u),
+                [](const PlatformDisplayModeValue& a, const PlatformDisplayModeValue& b)
+                {
+                    return platform::reports::compare_modes(a, b) < 0;
+                });
+        };
+        sort_modes();
+        CBakedDocumentBlock bytes;
+        query.facts().devices[0].properties.driverVersion = 7u;
+        const bool composed = compose_baseline(query.facts(), { 71u, 1u }, bytes, &native);
+        if (scenario == 6u)
+        {
+            // Exact duplicate tuples are prohibited by current canonical input
+            // validation. Repeated masks on distinct tuples remain legitimate.
+            TEST_EXPECT(test, !composed);
+            continue;
+        }
+        TEST_EXPECT(test, composed);
+        CBaselineReport previous, fresh;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        bytes = {};
+        TEST_EXPECT(test, (baseline_usability(previous.view()).usable == (scenario != 5u)));
+        SBaselineComparison identical;
+        compare(test, previous, previous, identical);
+        TEST_EXPECT(test, (identical.complete && !identical.has_changes && (identical.has_unresolved == (scenario == 5u))));
+        if (scenario == 1u)
+        {
+            // Preserve the histogram, but associate its two masks with different
+            // extents. Histogram equality must not hide the tuple changes.
+            std::swap(native.modes[1].known_fields, native.modes[2].known_fields);
+            std::swap(native.modes[1].scaling, native.modes[2].scaling);
+        }
+        else if ((scenario == 2u) || (scenario == 5u)) ++native.modes[3].extent.height;
+        else if (scenario == 3u)
+        {
+            native.modes[2].known_fields &= ~PlatformModeFields::scaling;
+            native.modes[2].scaling = {};
+        }
+        else if (scenario == 4u)
+        {
+            native.modes[0].known_fields &= ~PlatformModeFields::depth;
+            native.modes[0].bits_per_pixel = 0u;
+        }
+        if (scenario >= 4u) ++query.facts().devices[0].properties.driverVersion;
+        sort_modes();
+        if (!scenario)
+        {
+            std::rotate(native.modes.data(), (native.modes.data() + 4u), (native.modes.data() + 5u));
+            native.catalogues[0].modes.first = 1;
+            native.catalogues[1].modes.first = 0;
+            std::swap(native.catalogues[0], native.catalogues[1]);
+        }
+        TEST_EXPECT(test, compose_baseline(query.facts(), { 92u, 7u }, bytes, &native));
+        TEST_EXPECT(test, (fresh.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        TEST_EXPECT(test, (baseline_usability(fresh.view()).usable == (scenario < 4u)));
+        SBaselineComparison result;
+        compare(test, previous, fresh, result);
+        TEST_EXPECT(test, (result.complete && (result.has_changes == (scenario != 0u)) &&
+            (result.has_unresolved == (scenario >= 4u)) && (result.invalidate_prior_environment == (scenario >= 4u))));
+        bool coverage{}, tuples{};
+        for (std::size_t i = 0u; i < result.differences.size(); ++i)
+        {
+            const SBaselineDifference& difference = result.differences[i];
+            if (difference.subject != EBaselineSubject::catalogue) continue;
+            coverage |= difference.change == EBaselineChange::coverage;
+            tuples |= (difference.change == EBaselineChange::added) || (difference.change == EBaselineChange::removed);
+        }
+        TEST_EXPECT(test, (coverage == ((scenario == 3u) || (scenario == 4u))));
+        if ((scenario == 1u) || (scenario == 2u)) TEST_EXPECT(test, tuples);
+    }
+}
+
+void baseline_bounds_cases(tests::TTestContext& test, const unsigned group)
+{
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate native;
+    TEST_EXPECT(test, baseline_platform(native));
+    // The combined 32-bit Debug fixture exceeds the controlled 30-second process
+    // allowance for 1,024 rows. Retain that failed schedule separately; exercise
+    // the same limit transitions here without increasing the watchdog or budget.
+    constexpr std::uint32_t count = (sizeof(void*) == 4u) ? 256u : 1024u;
+    std::printf("Baseline bounded-mode fixture rows %u pointer_bits %zu\n", count, (sizeof(void*) << 3u));
+    std::fflush(stdout);
+    const platform_report_v1::PlatformDisplayModeValue gdi = native.modes[0], dxgi = native.modes[1];
+    TEST_EXPECT(test, native.modes.resize(count + 1u));
+    for (std::uint32_t i = 0u; i < count; ++i)
+    {
+        native.modes[i] = gdi;
+        native.modes[i].extent.width += i;
+    }
+    native.modes[count] = dxgi;
+    std::sort(native.modes.data(), (native.modes.data() + count),
+        [](const platform_report_v1::PlatformDisplayModeValue& a, const platform_report_v1::PlatformDisplayModeValue& b)
+        {
+            return platform::reports::compare_modes(a, b) < 0;
+        });
+    native.catalogues[0].modes.count = count;
+    native.catalogues[1].modes.first = count;
+    native.queries[11].returned_count = count;
+    CBakedDocumentBlock bytes;
+    schema::SDataOperationDiagnostic diagnostic;
+    CBaselineReport previous, fresh;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes, &native));
+    TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    if (!previous.view().is_ready()) return;
+    bytes = {};
+    if (group)
+    {
+        ++query.facts().devices[0].properties.driverVersion;
+        for (std::uint32_t i = 0u; i < count; ++i) native.modes[i].extent.height += 1u;
+    }
+    else
+    {
+        // Canonical lists stay sorted. Their physical placement and catalogue
+        // enumeration can change independently of their logical values.
+        std::rotate(native.modes.data(), (native.modes.data() + count), (native.modes.data() + count + 1u));
+        native.catalogues[0].modes.first = 1;
+        native.catalogues[1].modes.first = 0;
+        std::swap(native.catalogues[0], native.catalogues[1]);
+    }
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 92u, 37u }, bytes, &native));
+    TEST_EXPECT(test, (fresh.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+    if (!fresh.view().is_ready()) return;
+    const std::string previous_path = test_environment::test_output_path("baseline-bounds-previous.bsd");
+    const std::string fresh_path = test_environment::test_output_path("baseline-bounds-current.bsd");
+    TEST_EXPECT(test, platform::filesystem::saveFile(previous_path.c_str(), previous.view().file_bytes()));
+    TEST_EXPECT(test, platform::filesystem::saveFile(fresh_path.c_str(), fresh.view().file_bytes()));
+    std::printf("Baseline bounds authored and independently validated both reports\n");
+    std::fflush(stdout);
+    baseline_bounds_comparison(test, previous, fresh, group);
+}
+
+void baseline_bounds_loaded_cases(tests::TTestContext& test, const unsigned group)
+{
+#if defined(_WIN32)
+    char stored_paths[2][4096]{};
+    const char* const names[]{ "MORPHIC_BASELINE_PREVIOUS_INPUT", "MORPHIC_BASELINE_CURRENT_INPUT" };
+    for (unsigned i = 0u; i < 2u; ++i)
+    {
+        std::size_t length{};
+        const bool read = (getenv_s(&length, stored_paths[i], sizeof(stored_paths[i]), names[i]) == 0) &&
+            (length > 1u) && (length <= sizeof(stored_paths[i]));
+        TEST_EXPECT(test, read);
+        if (!read) return;
+    }
+    const char* const paths[]{ stored_paths[0], stored_paths[1] };
+#else
+    const char* const paths[]{ std::getenv("MORPHIC_BASELINE_PREVIOUS_INPUT"), std::getenv("MORPHIC_BASELINE_CURRENT_INPUT") };
+#endif
+    CBaselineReport reports[2];
+    for (unsigned i = 0u; i < 2u; ++i)
+    {
+        TEST_EXPECT(test, (paths[i] != nullptr));
+        if (!paths[i]) return;
+        CByteBuffer loaded;
+        const platform::filesystem::SFileReadResult read = platform::filesystem::loadFileDetailed(paths[i], loaded, (16u << 20u), 0u, 128u);
+        TEST_EXPECT(test, (read.outcome == platform::filesystem::EFileReadOutcome::success));
+        TEST_EXPECT(test, ((reinterpret_cast<std::uintptr_t>(loaded.data()) & 127u) == 0u));
+        schema::SDataOperationDiagnostic diagnostic;
+        const EBaselineValidation validated = reports[i].open(loaded.const_view(), diagnostic);
+        TEST_EXPECT(test, (validated == EBaselineValidation::valid));
+        if (validated != EBaselineValidation::valid)
+        {
+            return;
+        }
+        std::memset(loaded.data(), 0xdd, loaded.size());
+        loaded = {};
+        const schema::CDataBlockView& view = reports[i].view();
+        schema::SDataEntryInfo modes;
+        TEST_EXPECT(test, view.entry(view.find_collection(CStringView{ "PlatformDisplayModeValue" }, CStringView{ "mode_values" }), modes));
+        TEST_EXPECT(test, (modes.count == 1025u));
+        TEST_EXPECT(test, baseline_usability(view).usable);
+        std::printf("Baseline replay report %u owned and strictly validated modes %u pointer_bits %zu\n", i, modes.count, (sizeof(void*) << 3u));
+        std::fflush(stdout);
+        if (modes.count != 1025u) return;
+    }
+    baseline_bounds_comparison(test, reports[0], reports[1], group);
+}
+
+template<class T>
+static bool mutate_field(const schema::CDataBlockView& view, const char* const type, const char* const name,
+    const bool instance, const std::initializer_list<const char*> path, const T value) noexcept
+{
+    schema::CDataValueView row;
+    const schema::CDataEntryHandle entry = instance ? view.find_instance(CStringView{ type }, CStringView{ name }) :
+        view.find_collection(CStringView{ type }, CStringView{ name });
+    if (!view.value(entry, 0u, row)) return false;
+    for (const char* const component : path)
+    {
+        schema::CDataValueView next;
+        if (!view.member(row, CStringView{ component }, next))
+        {
+            return false;
+        }
+        row = next;
+    }
+    CByteConstView bytes;
+    if (!view.bytes(row, bytes) || (bytes.size() != sizeof(T)))
+    {
+        return false;
+    }
+    std::memcpy(const_cast<std::uint8_t*>(bytes.data()), &value, sizeof(T));
+    return true;
+}
+
+void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
+{
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate native;
+    TEST_EXPECT(test, baseline_platform(native));
+    CBakedDocumentBlock original;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, original, &native));
+    const unsigned first = group << 2u;
+    for (unsigned scenario = first; scenario < (first + 4u); ++scenario)
+    {
+        std::printf("Baseline rejected historical input %u\n", scenario);
+        CBakedDocumentBlock copy;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, copy_audit_block(original.buffer_bytes().const_view(), copy, diagnostic));
+        schema::CBakedDataBlock block;
+        schema::SDataBlockDiagnostic container;
+        schema::CDataBlockView view;
+        TEST_EXPECT(test, (block.adopt_local(std::move(copy), container) && view.bind(block, {}, diagnostic)));
+        CByteConstView bytes = view.file_bytes();
+        const auto audit = [&](const char* const field, const std::uint32_t value) noexcept
+        {
+            return mutate_field(view, "RenderingAuditHeader", "rendering_audit", true, { field }, value);
+        };
+        switch (scenario)
+        {
+            case 0u:
+            {
+                const_cast<std::uint8_t*>(bytes.data())[0] ^= 0xffu;
+                break;
+            }
+            case 1u:
+            {
+                bytes = { bytes.data(), bytes.size() - 1u, bytes.align() };
+                break;
+            }
+            case 2u:
+            {
+                TEST_EXPECT(test, audit("version", 2u));
+                break;
+            }
+            case 3u:
+            {
+                TEST_EXPECT(test, audit("profile", 99u));
+                break;
+            }
+            case 4u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "RenderingAuditHeader", "rendering_audit", true, { "owner" }, UINT64_C(0)));
+                break;
+            }
+            case 5u:
+            {
+                TEST_EXPECT(test, audit("platform_last_update", 255u));
+                break;
+            }
+            case 6u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "PlatformReportHeader", "report", true, { "capture_id" }, UINT64_C(100)));
+                break;
+            }
+            case 7u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "PlatformAdapter", "adapters", false, { "id" }, 0u));
+                break;
+            }
+            case 8u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "VulkanAuditDevice", "vulkan_devices", false, { "queues" }, schema::SSpanReference{ -1, 0, 1u }));
+                break;
+            }
+            case 9u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "PlatformNativeIdentity", "native_identities", false, { "bytes" }, schema::SSpanReference{ -1, 0, 1u }));
+                break;
+            }
+            case 10u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "PlatformDisplayModeValue", "mode_values", false, { "refresh", "denominator" }, 0u));
+                break;
+            }
+            case 11u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "PlatformModeCatalogue", "mode_catalogues", false, { "filter_flags" }, 0u));
+                break;
+            }
+            case 12u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "PlatformDisplayModeValue", "mode_values", false, { "known_fields" }, (1u << 15u)));
+                break;
+            }
+            case 13u:
+            {
+                TEST_EXPECT(test, mutate_field(view, "VulkanAuditPhysicalDeviceProperties", "vulkan_properties", false,
+                    { "limits", "timestampPeriod" }, std::numeric_limits<float>::quiet_NaN()));
+                break;
+            }
+            case 14u:
+            {
+                // Same audit version and physical layout, different current
+                // declaration. A numeric version alone cannot admit these bytes.
+                static constexpr char name[] = "VulkanAuditExtent3D";
+                bool changed{};
+                for (std::size_t i = 0u; (i + sizeof(name)) < bytes.size(); ++i)
+                {
+                    if (std::memcmp(bytes.data() + i, name, (sizeof(name) - 1u)) != 0)
+                    {
+                        continue;
+                    }
+                    const_cast<std::uint8_t*>(bytes.data())[i + sizeof(name) - 3u] = '4';
+                    changed = true;
+                    break;
+                }
+                TEST_EXPECT(test, changed);
+                break;
+            }
+            case 15u:
+            {
+                const std::uint16_t unsupported = UINT16_MAX;
+                std::memcpy(const_cast<std::uint8_t*>(bytes.data()) + offsetof(SBakedDocumentHeader, version), &unsupported, sizeof(unsupported));
+                break;
+            }
+        }
+        CBaselineReport checked;
+        TEST_EXPECT(test, (checked.open(bytes, diagnostic) == EBaselineValidation::rejected));
+        TEST_EXPECT(test, (!checked.provenance().owner && (diagnostic.reason != schema::EDataOperationReason::none)));
+    }
+}
+
+}   // namespace audit_tests

@@ -107,6 +107,8 @@
     <ClCompile Include="..\tests\test_suites\Bundle_test_suite.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\bootstrap_cases.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\baseline.cpp" />
+    <ClInclude Include="..\tests\vulkan_audit\baseline_platform.hpp" />
     <ClCompile Include="..\tests\vulkan_audit\ownership.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\lifetime.cpp" />
     <ClInclude Include="..\tests\vulkan_audit\controlled.hpp" />
@@ -445,6 +447,13 @@
     <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_audit_report.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_audit_capture.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_baseline_report.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_baseline_report.hpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_baseline.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_baseline.hpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_baseline_compare.cpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_baseline_compare.hpp" />
+    <None Include="..\rendering\runtime\vulkan_baseline_fields.def" />
     <ClInclude Include="..\rendering\runtime\vulkan_audit_capture.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_audit_report.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_audit_query.hpp" />

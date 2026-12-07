@@ -18,6 +18,7 @@
 #include "schema/schema.hpp"
 #include <string>
 #include <cstdio>
+#include <climits>
 #include <limits>
 
 namespace audit_tests
@@ -208,7 +209,15 @@ SAccess controlled_access() noexcept
     driver = {};
     static SObservations observations;
     observations.loader_api = observations.requested_api = VK_API_VERSION_1_3;
+    observations.layer_attempts = observations.global_attempts = 1u;
     return { reinterpret_cast<VkInstance>(1u), &resolve, VK_API_VERSION_1_3, {}, &observations, &devices };
+}
+
+SAccess controlled_inventory(const std::uint32_t count) noexcept
+{
+    const SAccess access = controlled_access();
+    driver.devices = count;
+    return access;
 }
 
 void ownership_cases(tests::TTestContext& test, const unsigned group);
@@ -216,6 +225,27 @@ void section_cases(tests::TTestContext& test);
 void mode_cases(tests::TTestContext& test);
 void admission_cases(tests::TTestContext& test);
 void close_cases(tests::TTestContext& test);
+void baseline_cpu_cases(tests::TTestContext& test);
+void baseline_owner_cases(tests::TTestContext& test, const unsigned group, const unsigned scenario_only = UINT_MAX);
+void baseline_platform_cases(tests::TTestContext& test, const unsigned group);
+void baseline_allocation_cases(tests::TTestContext& test, const bool loading);
+void baseline_changes_cases(tests::TTestContext& test, const unsigned group);
+void baseline_boundary_cases(tests::TTestContext& test, const unsigned group);
+void baseline_counter_cases(tests::TTestContext& test);
+void baseline_disposal_cases(tests::TTestContext& test, const unsigned group);
+void baseline_global_cases(tests::TTestContext& test, const unsigned group);
+void baseline_required_cases(tests::TTestContext& test, const unsigned group);
+void baseline_mask_cases(tests::TTestContext& test, const unsigned group);
+void baseline_provenance_cases(tests::TTestContext& test, const unsigned group);
+void baseline_retained_cases(tests::TTestContext& test, const unsigned group);
+void baseline_validation_cases(tests::TTestContext& test, const unsigned group);
+void baseline_gpu_cases(tests::TTestContext& test, const unsigned group);
+void baseline_bounds_cases(tests::TTestContext& test, const unsigned group);
+void baseline_bounds_loaded_cases(tests::TTestContext& test, const unsigned group);
+void baseline_state_cases(tests::TTestContext& test);
+void baseline_file_cases(tests::TTestContext& test);
+void baseline_usability_cases(tests::TTestContext& test, const unsigned group);
+void baseline_device_cases(tests::TTestContext& test);
 
 static void selection_cases(tests::TTestContext& test)
 {
@@ -484,6 +514,101 @@ int run_vulkan_audit(const char* const scenario)
     else if (std::strcmp(scenario, "modes") == 0) audit_tests::mode_cases(test);
     else if (std::strcmp(scenario, "admission") == 0) audit_tests::admission_cases(test);
     else if (std::strcmp(scenario, "close") == 0) audit_tests::close_cases(test);
+    else if (std::strcmp(scenario, "baseline-cpu") == 0) audit_tests::baseline_cpu_cases(test);
+    else if (std::strcmp(scenario, "baseline-owner") == 0) audit_tests::baseline_owner_cases(test, 0u);
+    else if (std::strcmp(scenario, "baseline-load") == 0) audit_tests::baseline_owner_cases(test, 1u);
+    else if (std::strcmp(scenario, "baseline-reload") == 0) audit_tests::baseline_owner_cases(test, 2u);
+    else if (std::strcmp(scenario, "baseline-alloc-load") == 0) audit_tests::baseline_allocation_cases(test, true);
+    else if (std::strcmp(scenario, "baseline-alloc-compare") == 0) audit_tests::baseline_allocation_cases(test, false);
+    else if (std::strcmp(scenario, "baseline-counters") == 0) audit_tests::baseline_counter_cases(test);
+    else if (std::strcmp(scenario, "baseline-state") == 0) audit_tests::baseline_state_cases(test);
+    else if (std::strcmp(scenario, "baseline-files") == 0) audit_tests::baseline_file_cases(test);
+    else if (std::strcmp(scenario, "baseline-devices") == 0) audit_tests::baseline_device_cases(test);
+    else if ((std::strncmp(scenario, "baseline-mask-", 14u) == 0) && (std::strlen(scenario) == 15u) &&
+        (scenario[14] >= '0') && (scenario[14] <= '3'))
+    {
+        audit_tests::baseline_mask_cases(test, static_cast<unsigned>(scenario[14] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-required-", 18u) == 0) && (std::strlen(scenario) == 19u) &&
+        (scenario[18] >= '0') && (scenario[18] <= '9'))
+    {
+        audit_tests::baseline_required_cases(test, static_cast<unsigned>(scenario[18] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-provenance-", 20u) == 0) && (std::strlen(scenario) == 21u) &&
+        (scenario[20] >= '0') && (scenario[20] <= '5'))
+    {
+        audit_tests::baseline_provenance_cases(test, static_cast<unsigned>(scenario[20] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-retained-", 18u) == 0) && (std::strlen(scenario) == 19u) &&
+        (scenario[18] >= '0') && (scenario[18] <= '6'))
+    {
+        audit_tests::baseline_retained_cases(test, static_cast<unsigned>(scenario[18] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-disposal-", 18u) == 0) && (std::strlen(scenario) == 19u) &&
+        (scenario[18] >= '0') && (scenario[18] <= '8'))
+    {
+        audit_tests::baseline_disposal_cases(test, static_cast<unsigned>(scenario[18] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-global-", 16u) == 0) && (std::strlen(scenario) == 17u) &&
+        (scenario[16] >= '0') && (scenario[16] <= '5'))
+    {
+        audit_tests::baseline_global_cases(test, static_cast<unsigned>(scenario[16] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-owner-case-", 20u) == 0) && (std::strlen(scenario) == 21u) &&
+        (scenario[20] >= '0') && (scenario[20] <= '8'))
+    {
+        audit_tests::baseline_owner_cases(test, 0u, static_cast<unsigned>(scenario[20] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-usability-", 19u) == 0) && (std::strlen(scenario) == 20u) &&
+        (scenario[19] >= '0') && (scenario[19] <= '1'))
+    {
+        audit_tests::baseline_usability_cases(test, static_cast<unsigned>(scenario[19] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-gpu-", 13u) == 0) && (std::strlen(scenario) == 14u) &&
+        (scenario[13] >= '0') && (scenario[13] <= '2'))
+    {
+        audit_tests::baseline_gpu_cases(test, static_cast<unsigned>(scenario[13] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-bounds-loaded-", 23u) == 0) && (std::strlen(scenario) == 24u) &&
+        (scenario[23] >= '0') && (scenario[23] <= '6'))
+    {
+        audit_tests::baseline_bounds_loaded_cases(test, static_cast<unsigned>(scenario[23] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-bounds-", 16u) == 0) && (std::strlen(scenario) == 17u) &&
+        (scenario[16] >= '0') && (scenario[16] <= '6'))
+    {
+        audit_tests::baseline_bounds_cases(test, static_cast<unsigned>(scenario[16] - '0'));
+    }
+    else if (std::strncmp(scenario, "baseline-boundary-", 18u) == 0)
+    {
+        const char* const value = scenario + 18u;
+        unsigned group{ UINT_MAX };
+        if ((std::strlen(value) == 1u) && (value[0] >= '0') && (value[0] <= '9'))
+        {
+            group = static_cast<unsigned>(value[0] - '0');
+        }
+        else if ((std::strlen(value) == 2u) && (value[0] == '1') && (value[1] >= '0') && (value[1] <= '5'))
+        {
+            group = 10u + static_cast<unsigned>(value[1] - '0');
+        }
+        if (group < 16u) audit_tests::baseline_boundary_cases(test, group);
+        else TEST_EXPECT(test, false);
+    }
+    else if ((std::strncmp(scenario, "baseline-platform-", 18u) == 0) && (std::strlen(scenario) == 19u) &&
+        (scenario[18] >= '0') && (scenario[18] <= '3'))
+    {
+        audit_tests::baseline_platform_cases(test, static_cast<unsigned>(scenario[18] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-changes-", 17u) == 0) && (std::strlen(scenario) == 18u) &&
+        (scenario[17] >= '0') && (scenario[17] <= '4'))
+    {
+        audit_tests::baseline_changes_cases(test, static_cast<unsigned>(scenario[17] - '0'));
+    }
+    else if ((std::strncmp(scenario, "baseline-invalid-", 17u) == 0) && (std::strlen(scenario) == 18u) &&
+        (scenario[17] >= '0') && (scenario[17] <= '3'))
+    {
+        audit_tests::baseline_validation_cases(test, static_cast<unsigned>(scenario[17] - '0'));
+    }
     else TEST_EXPECT(test, false);
     return test.report("VulkanAudit");
 }

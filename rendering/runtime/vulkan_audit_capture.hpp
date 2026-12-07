@@ -18,6 +18,7 @@ namespace rendering::vulkan
 {
 
 class CPrepPeer;
+class CBaseline;
 enum class EDisplayMode : std::uint8_t { none, current, refresh };
 enum class EAuditOutcome : std::uint8_t { success, busy, cancelled, not_pending, failed, exhausted };
 struct SAuditRequest { std::uint64_t correlation{}; SConfig config; EDisplayMode display{ EDisplayMode::current }; SAuditLimits limits; };
@@ -68,6 +69,10 @@ public:
 
 private:
     friend class CPrepPeer; // Existing explicit module-test fixture observes local pending stages.
+    friend class CBaseline;
+    friend struct SBaselineTestAccess;
+    EAuditOutcome begin(const SAuditRequest& request) noexcept;
+    bool m_baseline_reserved{};
     static constexpr std::int32_t k_first_slot = 0x30000000, k_last_slot = 0x40000000;
     enum class EPhase { idle, ensure, ensuring, access, acquiring, query_begin, query, dependency, dependency_wait,
         open, opening, read, reading, validate_source, traverse_source, export_source, release_source, releasing_source,

@@ -34,6 +34,10 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
 // Only an owned export of an already validated canonical Platform report is admitted.
 bool prepare_platform_modes(CLiveDocument& document, const schema::CResolvedTypes& canonical) noexcept;
 bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance) noexcept;
+// The same strict validation with a durable distinction between rejected input
+// and resource exhaustion. The latter never authorises replacing a saved file.
+bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance,
+    const schema::SDataOperationLimits limits, schema::SDataOperationDiagnostic& diagnostic) noexcept;
 CDocumentWriteResult inspect_audit(const schema::CDataBlockView& view) noexcept;
 
 }   //  namespace rendering::vulkan

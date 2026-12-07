@@ -43,6 +43,12 @@ static bool own_block(const CByteConstView bytes, schema::CBakedDataBlock& block
 
 EAuditOutcome CAuditCapture::capture(const SAuditRequest& request) noexcept
 {
+    if (m_baseline_reserved) return EAuditOutcome::busy;
+    return begin(request);
+}
+
+EAuditOutcome CAuditCapture::begin(const SAuditRequest& request) noexcept
+{
     if (m_closed) return EAuditOutcome::cancelled;
     if (m_phase != EPhase::idle) return EAuditOutcome::busy;
     if (!request.correlation || (request.correlation <= m_request.correlation) || !request.limits.valid() ||
@@ -351,7 +357,13 @@ bool CAuditCapture::host(const threading::CErasedPodMsg& pod) noexcept
     if ((m_phase == EPhase::disposing) && pod.copy_payload_to(disposed))
     {
         if (disposed.asset != m_output.asset) return false;
-        if (disposed.status == EAssetStatus::busy) { m_phase = EPhase::dispose; return true; }
+        if ((disposed.status == EAssetStatus::busy) || (disposed.status == EAssetStatus::allocation_failed))
+        {
+            // A terminal refusal created no Host disposal operation. Ownership
+            // remains here through cancellation/preparation and a serviced retry.
+            m_phase = EPhase::dispose;
+            return true;
+        }
         if (disposed.status != EAssetStatus::success)
         {
             return false;

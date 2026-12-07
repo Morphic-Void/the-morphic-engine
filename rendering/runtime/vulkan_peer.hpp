@@ -14,6 +14,7 @@
 #include "runtime/worker_link.hpp"
 #include "runtime/platform_dependency.hpp"
 #include "runtime/vulkan_audit_capture.hpp"
+#include "runtime/vulkan_baseline.hpp"
 
 namespace rendering::vulkan
 {
@@ -69,7 +70,8 @@ private:
 class CPrepPeer final : public SPodPeerLifetime
 {
 public:
-    explicit CPrepPeer(const modules::SExecutionContext& context) noexcept : m_communication{ *context.communication }, m_audit{ context } {}
+    explicit CPrepPeer(const modules::SExecutionContext& context) noexcept
+        : m_communication{ *context.communication }, m_audit{ context }, m_baseline{ context, m_audit } {}
     CPrepPeer(const CPrepPeer&) = delete;
     CPrepPeer& operator=(const CPrepPeer&) = delete;
     void activate(const SWorkerLink& link) noexcept { m_link = link; }
@@ -97,9 +99,22 @@ public:
     bool query(const FQuery call, void* const user) noexcept;
     void return_access() noexcept;
     CAuditCapture& audit() noexcept { return m_audit; }
+    CBaseline& baseline() noexcept { return m_baseline; }
     bool host(const threading::CErasedPodMsg& message, bool& handled) noexcept
     {
-        handled = CAuditCapture::owns_slot(message.query_async_slot());
+        handled = CAuditCapture::owns_slot(message.query_async_slot()) || CBaseline::owns_slot(message.query_async_slot());
+        if (CBaseline::owns_slot(message.query_async_slot()))
+        {
+            if (m_baseline_save_stop && !m_closed && (m_baseline.m_phase == CBaseline::EPhase::saving) &&
+                (message.query_async_slot() == m_baseline.m_slot) && message.is_payload_a<AssetResult>())
+            {
+                if (m_baseline_have_delayed) return false;
+                m_baseline_delayed = message;
+                m_baseline_have_delayed = true;
+                return true;
+            }
+            return m_baseline.host(message);
+        }
         return !handled || m_audit.host(message);
     }
 
@@ -110,6 +125,7 @@ private:
     bool advance_test(bool& continuation) noexcept;
     const modules::CCommunication m_communication;
     CAuditCapture m_audit;
+    CBaseline m_baseline;
     CPlatformDependency* m_dependency{};
     SWorkerLink m_link;
     const SAccess* m_view{};
@@ -121,7 +137,8 @@ private:
     EAccessPhase m_access_phase{};
     bool m_in_call{}, m_close_access{}, m_closing_seen{}, m_late_closing{}, m_closed{}, m_lost{};
     bool m_cancel_requested{}, m_cancel_published{};
-    enum class ETest { idle, ensuring, acquiring, auditing_current, auditing_refresh, auditing_shutdown, using_access, retiring, replying };
+    enum class ETest { idle, ensuring, acquiring, auditing_current, auditing_refresh, auditing_shutdown,
+        baseline_current, baseline_refresh, baseline_retry, using_access, retiring, replying };
     ETest m_test{};
     connections::SToken m_test_client;
     std::int32_t m_test_slot{ -1 };
@@ -132,6 +149,9 @@ private:
     unsigned m_audit_stop{};
     bool m_hold_audit{};
     bool m_audit_platform_ready{};
+    bool m_baseline_reload{}, m_baseline_load_checked{};
+    bool m_baseline_save_stop{}, m_hold_baseline{}, m_baseline_have_delayed{};
+    threading::CErasedPodMsg m_baseline_delayed;
     connections::SToken m_reject_client;
     std::int32_t m_reject_slot{ -1 };
     bool m_close_client{};

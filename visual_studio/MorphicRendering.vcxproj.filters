@@ -78,4 +78,13 @@
     <ClInclude Include="..\rendering\runtime\vulkan_audit_types.inl"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl"><Filter>Rendering\include\runtime</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\rendering\runtime\vulkan_baseline.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_baseline.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan_baseline_report.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_baseline_report.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan_baseline_compare.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_baseline_compare.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <None Include="..\rendering\runtime\vulkan_baseline_fields.def"><Filter>Rendering\src\runtime</Filter></None>
+  </ItemGroup>
 </Project>

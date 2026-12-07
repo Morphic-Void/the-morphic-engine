@@ -14,6 +14,7 @@
 #include "framework/platform/report.hpp"
 #include "data_model/document_parser.hpp"
 #include "schema/types/type_compatibility.hpp"
+#include "schema/operations/data_operation_internal.hpp"
 #include "debug/macros.hpp"
 #include <algorithm>
 #include <cmath>
@@ -974,13 +975,18 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
     return found == required;
 }
 
-bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance) noexcept
+static bool validate_audit_body(const schema::CDataBlockView& view, const SAuditProvenance& provenance,
+    schema::detail::CDataOperation& operation) noexcept
 {
     CLiveDocument source;
     schema::CResolvedTypes canonical;
     schema::SDiagnostic diagnostic;
-    if (!view.is_ready() || !document_parser::parse(audit_schema_source(), source).accepted() || !canonical.resolve(source, diagnostic))
+    if (!view.is_ready()) return false;
+    if (!document_parser::parse(audit_schema_source(), source).accepted() || !canonical.resolve(source, diagnostic))
     {
+        // The declarations are compiled-in input. Failure to prepare them is not
+        // evidence that the caller's historical bytes are malformed.
+        (void)operation.fail(schema::EDataOperationReason::allocation_failed);
         return false;
     }
     schema::CDeclarationCompatibility match{ canonical, *view.types(), schema::EDeclarationMatch::definition };
@@ -988,11 +994,16 @@ bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& 
     {
         const schema::CTypesIndex type = canonical.declaration_at(i);
         schema::SDeclaration declaration;
-        if (!canonical.declaration(type, declaration) ||
-            (match.compare(type, view.types()->find_declaration(canonical.name(declaration.name))) != schema::ETypeMatchResult::match))
+        if (!operation.work() || !canonical.declaration(type, declaration))
         {
             return false;
         }
+        const schema::ETypeMatchResult compared = match.compare(type, view.types()->find_declaration(canonical.name(declaration.name)));
+        if (compared == schema::ETypeMatchResult::allocation_failed)
+        {
+            return operation.fail(schema::EDataOperationReason::allocation_failed);
+        }
+        if (compared != schema::ETypeMatchResult::match) return false;
     }
     const schema::CDataEntryHandle instance = view.find_instance(CStringView{ "RenderingAuditHeader" }, CStringView{ "rendering_audit" });
     schema::CDataValueView header;
@@ -1041,10 +1052,14 @@ bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& 
     {
         CLiveDocument platform_source;
         schema::CResolvedTypes platform_types;
-        if (!provider || !platform_capture || !revision || !document_parser::parse(platform::reports::schema_source(), platform_source).accepted() ||
-            !platform_types.resolve(platform_source, diagnostic))
+        if (!provider || !platform_capture || !revision)
         {
             return false;
+        }
+        if (!document_parser::parse(platform::reports::schema_source(), platform_source).accepted() ||
+            !platform_types.resolve(platform_source, diagnostic))
+        {
+            return operation.fail(schema::EDataOperationReason::allocation_failed);
         }
         platform::reports::CReportValidation section;
         const schema::CDataEntryHandle report = view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" });
@@ -1053,6 +1068,12 @@ bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& 
         while (!complete && (failure.reason == platform::reports::EReason::none)) failure = section.advance(complete);
         if (failure.reason != platform::reports::EReason::none)
         {
+            if ((failure.reason == platform::reports::EReason::allocation_failed) ||
+                (failure.reason == platform::reports::EReason::limit_exceeded))
+            {
+                (void)operation.fail((failure.reason == platform::reports::EReason::allocation_failed) ?
+                    schema::EDataOperationReason::allocation_failed : schema::EDataOperationReason::limit_exceeded);
+            }
             return false;
         }
         if (view.types()->declaration_count() != (canonical.declaration_count() + platform_types.declaration_count()))
@@ -1090,6 +1111,29 @@ bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& 
         }
     }
     return audit_facts(view, header);
+}
+
+bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance,
+    const schema::SDataOperationLimits limits, schema::SDataOperationDiagnostic& diagnostic) noexcept
+{
+    schema::detail::CDataOperation operation{ limits, true };
+    schema::detail::CDataOperationScope scope{ operation };
+    operation.stage(schema::EDataOperationStage::validation);
+    const CByteConstView bytes = view.file_bytes();
+    const bool valid = operation.source(bytes.data(), bytes.size()) &&
+        validate_audit_body(view, provenance, operation) && schema::detail::data_healthy();
+    if (!valid)
+    {
+        (void)operation.fail(schema::EDataOperationReason::invalid_input);
+    }
+    operation.diagnose(diagnostic);
+    return valid;
+}
+
+bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance) noexcept
+{
+    schema::SDataOperationDiagnostic diagnostic;
+    return validate_audit(view, provenance, {}, diagnostic);
 }
 
 CDocumentWriteResult inspect_audit(const schema::CDataBlockView& view) noexcept

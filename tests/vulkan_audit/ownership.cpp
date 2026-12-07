@@ -14,13 +14,35 @@
 #include "tests/vulkan_audit/controlled.hpp"
 #include "rendering/runtime/render_worker.hpp"
 #include "tests/support/report_fixture.hpp"
+#include "tests/vulkan_audit/baseline_platform.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "framework/services/service_borrow.hpp"
 #include "data_model/document_translation.hpp"
 #include "data_model/document_copy.hpp"
 #include <vector>
+#include <cstdio>
 #include <climits>
 #include <limits>
+
+namespace rendering::vulkan
+{
+struct SBaselineTestAccess
+{
+    static unsigned phase(const CBaseline& baseline) noexcept { return static_cast<unsigned>(baseline.m_phase); }
+    static unsigned phase(const CAuditCapture& capture) noexcept { return 100u + static_cast<unsigned>(capture.m_phase); }
+    static const char* name(const unsigned phase) noexcept
+    {
+        static constexpr const char* names[]{ "idle", "load", "loading", "validate_load", "dispose_load", "disposing_load",
+            "after_load", "capture", "capturing", "validate_candidate", "compare", "adopt", "save", "saving",
+            "dispose_save", "disposing_save", "finish", "result" };
+        static_assert(std::extent_v<decltype(names)> == (static_cast<unsigned>(CBaseline::EPhase::result) + 1u));
+        return (phase < std::extent_v<decltype(names)>) ? names[phase] : "capture boundary";
+    }
+    static void revision(CBaseline& baseline, const std::uint64_t revision) noexcept { baseline.m_revision = revision; }
+    static void final_slot(CBaseline& baseline) noexcept { baseline.m_next_slot = CBaseline::k_last_slot - 8; }
+    static void capture_correlation(CAuditCapture& capture) noexcept { capture.m_request.correlation = UINT64_MAX; }
+};
+}
 
 namespace audit_tests
 {
@@ -28,7 +50,7 @@ using namespace rendering::vulkan;
 using namespace platform_report_v1;
 SAccess controlled_access() noexcept;
 
-static bool source_report(CBakedDocumentBlock& result, const std::uint64_t capture) noexcept
+static bool source_report(CBakedDocumentBlock& result, const std::uint64_t capture, const bool captured = false) noexcept
 {
     platform::runtime::SReportCandidate candidate;
     PlatformReportHeader& h = candidate.header;
@@ -71,7 +93,36 @@ static bool source_report(CBakedDocumentBlock& result, const std::uint64_t captu
     q.blocked_by_query_id = 1u;
     q.error_domain = PlatformErrorDomain::none;
     q.native_error = q.native_flags = q.attempts = q.call_count = 0u;
-    return candidate.queries.push_back(q) && tests::compose_report(candidate, result);
+    if (!candidate.queries.push_back(q)) return false;
+    if (captured)
+    {
+        h.discovery = PlatformDiscovery::captured;
+        h.coverage = PlatformCoverage::complete;
+        h.adapters = h.sources = h.displays = h.paths = h.mode_catalogues = {};
+        h.native_calls = 4u;
+        h.queries.count = 4u;
+        for (std::size_t i = 0u; i < candidate.queries.size(); ++i)
+        {
+            PlatformQueryResult& row = candidate.queries[i];
+            row.status = PlatformQueryStatus::success;
+            row.reason = PlatformQueryReason::none;
+            row.error_domain = PlatformErrorDomain::none;
+            row.native_error = row.blocked_by_query_id = 0u;
+            row.native_flags = 0x51u;
+            row.attempts = row.call_count = 1u;
+        }
+        q = candidate.queries[0];
+        q.id = 3u;
+        q.kind = PlatformQueryKind::desktop_annotation;
+        q.api = PlatformQueryApi::windows_gdi_devices;
+        q.native_flags = 0u;
+        if (!candidate.queries.push_back(q)) return false;
+        q.id = 4u;
+        q.kind = PlatformQueryKind::adapter_output_inventory;
+        q.api = PlatformQueryApi::windows_dxgi;
+        if (!candidate.queries.push_back(q)) return false;
+    }
+    return tests::compose_report(candidate, result);
 }
 
 struct SAuditPrepDomain : rendering::SRenderingWork
@@ -108,6 +159,47 @@ struct SProbe
     services::ServiceRequest held_refresh;
     std::int32_t held_refresh_slot{ -1 };
     std::uint64_t source_capture{ 9u }, revision{ 41u };
+    CBakedDocumentBlock disk;
+    CByteBuffer loaded_file;
+    bool baseline_fixture{}, captured_platform{}, save_failure{}, retained_save_asset{};
+    unsigned load_case{}, loads{}, saves{}, file_disposals{}, file_disposal_busy{};
+    unsigned refusal_asset{}, disposal_refusals{}, disposal_attempts{};
+    unsigned partial_platform{};
+    unsigned baseline_boundary{ UINT_MAX };
+    bool boundary_prepare{}, boundary_hit{}, boundary_adopted{};
+    std::uint64_t boundary_revision{};
+    bool worker_lifecycle{};
+    unsigned worker_markers{}, worker_retirements{};
+    modules::SExecutionProgress worker_progress;
+
+    modules::SExecutionNotification worker_link() const noexcept
+    {
+        modules::SExecutionNotification value;
+        value.connection = { 71u };
+        value.first = { 9u };
+        value.peer = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::rendering);
+        value.pod_admission = connections::EPodAdmission::same_module_structural;
+        return value;
+    }
+    void worker_event(const modules::EExecutionEvent event, const modules::SExecutionNotification notice = {})
+    {
+        modules::SInvocation invocation;
+        invocation.event = event;
+        invocation.notification = notice;
+        TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
+    }
+    void start_worker()
+    {
+        worker_lifecycle = true;
+        worker_event(modules::EExecutionEvent::start);
+        modules::SExecutionNotification participation;
+        participation.correlation = 0;
+        participation.connection_status = connections::EStatus::success;
+        worker_event(modules::EExecutionEvent::participation, participation);
+        worker_event(modules::EExecutionEvent::connection_offered, worker_link());
+        worker_event(modules::EExecutionEvent::connection_available, worker_link());
+        TEST_EXPECT(test, worker_progress.ready);
+    }
 
     explicit SProbe(tests::TTestContext& tests) : test{ tests }
     {
@@ -165,7 +257,13 @@ struct SProbe
         self.owner = std::move(message);
         return modules::ESubmission::accepted;
     }
-    static inline const modules::SCommunicationV1 functions{ &post, &post_owner };
+    static modules::ESubmission MV_STD_ABI_CALL post_intent(void* const cookie, const modules::SExecutionIntent& value) noexcept
+    {
+        SProbe& self = *static_cast<SProbe*>(cookie);
+        if (value.kind == modules::SExecutionIntent::EKind::connection_quiescent) ++self.worker_retirements;
+        return modules::ESubmission::accepted;
+    }
+    static inline const modules::SCommunicationV1 functions{ &post, &post_owner, &post_intent };
     template<typename T> void reply(const std::int32_t slot, const T& value)
     {
         replies.push_back(threading::make_pod_message(slot, value));
@@ -173,7 +271,28 @@ struct SProbe
     services::SFacilityGrant grant()
     {
         source = {};
-        TEST_EXPECT(test, source_report(source, source_capture));
+        if (partial_platform)
+        {
+            platform::runtime::SReportCandidate candidate;
+            const unsigned subsidiary = (partial_platform == 1u) ? 0u : ((partial_platform <= 5u) ? (partial_platform - 1u) : 5u);
+            TEST_EXPECT(test, baseline_platform(candidate, subsidiary));
+            candidate.header.capture_id = source_capture;
+            if (partial_platform == 1u)
+            {
+                candidate.sources[0].gdi_current = {};
+                candidate.sources[0].gdi_current.query_id = 11u;
+                candidate.sources[0].gdi_current.known_fields = PlatformDesktopFields::depth;
+                candidate.sources[0].gdi_current.bits_per_pixel = 32u;
+            }
+            else if (partial_platform == 6u)
+            {
+                candidate.queries[7].error_domain = PlatformErrorDomain::none;
+                candidate.queries[7].native_error = 0u;
+            }
+            else if (partial_platform == 7u) candidate.queries[7].native_error = 0x80070005u;
+            TEST_EXPECT(test, tests::compose_report(candidate, source));
+        }
+        else TEST_EXPECT(test, source_report(source, source_capture, captured_platform));
         schema::CBakedDataBlock checked;
         schema::SDataBlockDiagnostic diagnostic;
         TEST_EXPECT(test, checked.attach_asset(CAssetId{ 301u }, source.buffer_bytes().const_view(), diagnostic));
@@ -206,6 +325,15 @@ struct SProbe
         stopped = true;
         dependency.close();
         prep.close();
+        if (worker_lifecycle)
+        {
+            modules::SExecutionNotification preparation;
+            preparation.instance = context.instance;
+            preparation.first = context.endpoint;
+            preparation.preparation = 88u;
+            worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            TEST_EXPECT(test, (worker_progress.disposition == modules::EPreparationDisposition::pending));
+        }
     }
     void consume_pod(const threading::CErasedPodMsg& pod)
     {
@@ -218,7 +346,12 @@ struct SProbe
         services::CancelServiceRequest cancel;
         AssetReleaseRequest release;
         AssetDisposeRequest dispose;
-        if (pod.copy_payload_to(peer))
+        if (worker_lifecycle && pod.is_payload_a<rendering::RequestsClosed>())
+        {
+            ++worker_markers;
+            replies.push_back(pod);
+        }
+        else if (pod.copy_payload_to(peer))
         {
             if (peer.kind == EMessage::control)
             {
@@ -244,6 +377,15 @@ struct SProbe
         }
         else if (pod.copy_payload_to(read))
         {
+            if (baseline_fixture && absent)
+            {
+                services::FacilityReadResult result;
+                result.request = read.request;
+                result.mode = services::EFacilityRead::current_data;
+                result.status = services::EServiceStatus::not_ready;
+                reply(slot, result);
+                return;
+            }
             services::FacilityReadResult result{ grant() };
             result.request = read.request;
             result.status = services::EServiceStatus::success;
@@ -372,6 +514,30 @@ struct SProbe
         }
         else if (pod.copy_payload_to(dispose))
         {
+            if (dispose.asset == CAssetId{ refusal_asset })
+            {
+                ++disposal_attempts;
+                if (disposal_refusals)
+                {
+                    --disposal_refusals;
+                    reply(slot, AssetDisposeResult{ dispose.asset, EAssetStatus::allocation_failed });
+                    return;
+                }
+            }
+            if (baseline_fixture && ((dispose.asset == CAssetId{ 401u }) || (dispose.asset == CAssetId{ 402u })))
+            {
+                if (file_disposal_busy)
+                {
+                    --file_disposal_busy;
+                    reply(slot, AssetDisposeResult{ dispose.asset, EAssetStatus::busy });
+                    return;
+                }
+                if (loaded_file.size()) std::memset(loaded_file.data(), 0xdd, loaded_file.size());
+                loaded_file = {};
+                ++file_disposals;
+                reply(slot, AssetDisposeResult{ dispose.asset, EAssetStatus::success });
+                return;
+            }
             TEST_EXPECT(test, released_output && (dispose.asset == CAssetId{ 201u }));
             if (disposal_busy)
             {
@@ -387,7 +553,78 @@ struct SProbe
     void consume_owner()
     {
         const std::int32_t slot = owner.query_async_slot();
-        if (owner.is_message_a<modules::AcquireModuleDependencyRequest>())
+        if (baseline_fixture && owner.is_message_a<AssetLoadRequest>())
+        {
+            using namespace platform::filesystem;
+            const AssetLoadRequest& request = *owner.owner().payload<AssetLoadRequest>();
+            TEST_EXPECT(test, ((request.read_policy == EAssetReadPolicy::backing_file) && (request.format == EAssetFileFormat::raw) &&
+                (request.alignment == 128u) && (request.maximum_input_bytes == (16u << 20u)) &&
+                (std::strcmp(request.file.cstring(), "state:/controlled-baseline.bsd") == 0)));
+            ++loads;
+            AssetResult result;
+            AssetFileDiagnostic diagnostic;
+            if ((load_case == 0u) && disk.is_ready())
+            {
+                const CByteConstView bytes = static_cast<const CBakedDocumentBlock&>(disk).buffer_bytes();
+                TEST_EXPECT(test, loaded_file.reallocate(bytes.size(), bytes.size(), 128u));
+                std::memcpy(loaded_file.data(), bytes.data(), bytes.size());
+                result.asset = CAssetId{ 401u };
+                result.status = EAssetStatus::success;
+                result.set_raw_view({ loaded_file.data(), loaded_file.size(), 128u });
+            }
+            else if (load_case == 1u)
+            {
+                diagnostic.validity = k_file_observed_known;
+                result.set_file_diagnostic(diagnostic, EAssetStatus::empty_file);
+            }
+            else if (load_case == 2u)
+            {
+                diagnostic.validity = k_file_observed_known | k_file_allowed_known;
+                diagnostic.operation = EFileOperation::size;
+                diagnostic.observed_bytes = (16u << 20u) + 1u;
+                diagnostic.allowed_bytes = 16u << 20u;
+                result.set_file_diagnostic(diagnostic, EAssetStatus::limit_exceeded);
+            }
+            else if (load_case == 3u)
+            {
+                result.status = EAssetStatus::allocation_failed;
+            }
+            else if (load_case == 4u)
+            {
+                TEST_EXPECT(test, loaded_file.reallocate(81920u, 81920u, 128u));
+                std::memset(loaded_file.data(), 0xcc, loaded_file.size());
+                result.asset = CAssetId{ 401u };
+                result.status = EAssetStatus::success;
+                result.set_raw_view({ loaded_file.data(), loaded_file.size(), 128u });
+            }
+            else
+            {
+                diagnostic.operation = EFileOperation::open;
+                diagnostic.domain = EFileErrorDomain::errno_value;
+                diagnostic.native_error = 2u;
+                diagnostic.validity = k_file_error_known;
+                result.set_file_diagnostic(diagnostic, EAssetStatus::not_found);
+            }
+            reply(slot, result);
+        }
+        else if (baseline_fixture && owner.is_message_a<BakedAssetTransfer>())
+        {
+            BakedAssetTransfer& request = *owner.owner().payload<BakedAssetTransfer>();
+            TEST_EXPECT(test, (request.save && (request.retention == EAssetRetention::discard) &&
+                (request.settings.format == EAssetFileFormat::baked) &&
+                (std::strcmp(request.storage.file.cstring(), "state:/controlled-baseline.bsd") == 0)));
+            CBaselineReport checked;
+            schema::SDataOperationDiagnostic diagnostic;
+            TEST_EXPECT(test, (checked.open(request.storage.value.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+            TEST_EXPECT(test, baseline_usability(checked.view()).usable);
+            ++saves;
+            if (!save_failure) disk = std::move(request.storage.value);
+            AssetResult result;
+            result.status = save_failure ? EAssetStatus::write_failed : EAssetStatus::success;
+            if (retained_save_asset) result.asset = CAssetId{ 402u };
+            reply(slot, result);
+        }
+        else if (owner.is_message_a<modules::AcquireModuleDependencyRequest>())
         {
             modules::ModuleResult result;
             result.action = modules::EModuleAction::acquire;
@@ -427,7 +664,16 @@ struct SProbe
             const threading::CErasedPodMsg message = replies.front();
             replies.erase(replies.begin());
             bool handled{};
-            if (message.is_payload_a<SMessage>()) TEST_EXPECT(test, prep.receive(message, false));
+            if (worker_lifecycle && message.is_payload_a<rendering::RequestsClosed>())
+            {
+                const modules::SExecutionNotification link = worker_link();
+                modules::SInvocation invocation;
+                invocation.event = modules::EExecutionEvent::message;
+                invocation.message = &message;
+                invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
+                TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
+            }
+            else if (message.is_payload_a<SMessage>()) TEST_EXPECT(test, prep.receive(message, false));
             else if (message.is_payload_a<modules::ModuleResult>()) TEST_EXPECT(test, dependency.consume(message));
             else TEST_EXPECT(test, prep.host(message, handled) && handled);
         }
@@ -446,8 +692,21 @@ struct SProbe
             dependency.unavailable(notice);
             lose_provider = false;
         }
+        const unsigned baseline_phase = SBaselineTestAccess::phase(prep.baseline());
+        if (!boundary_hit && ((baseline_boundary == baseline_phase) ||
+            ((baseline_phase == 8u) && (baseline_boundary == SBaselineTestAccess::phase(prep.audit())))))
+        {
+            boundary_hit = true;
+            boundary_revision = prep.baseline().status().revision;
+            boundary_adopted = boundary_revision > 1u;
+            TEST_EXPECT(test, (prep.baseline().cancel(999u) == EAuditOutcome::not_pending));
+            if (boundary_prepare) prepare();
+            else TEST_EXPECT(test, (prep.baseline().cancel(1u) == EAuditOutcome::success));
+            TEST_EXPECT(test, (prep.baseline().check({ 2u }) != EAuditOutcome::success));
+        }
         bool continuation{};
         TEST_EXPECT(test, prep.audit().progress(prep, &dependency, continuation));
+        TEST_EXPECT(test, prep.baseline().progress(continuation));
         TEST_EXPECT(test, prep.service(communication, { 71u }, false, dependency));
         TEST_EXPECT(test, dependency.progress(communication));
     }
@@ -465,6 +724,449 @@ struct SProbe
         return false;
     }
 };
+
+static bool finish_baseline(SProbe& probe, SBaselineResult& result, const unsigned cancel_at = UINT_MAX,
+    const bool preparation = false)
+{
+    for (unsigned step = 0u; step < 20000u; ++step)
+    {
+        if (!probe.prep.baseline().pending()) return false;
+        if (step == cancel_at)
+        {
+            if (preparation) probe.prepare();
+            else TEST_EXPECT(probe.test, (probe.prep.baseline().cancel(1u) == EAuditOutcome::success));
+        }
+        probe.turn();
+        TEST_EXPECT(probe.test, ((probe.prep.audit().capture({ 100000u }) == EAuditOutcome::busy) || probe.stopped));
+        if (probe.prep.baseline().take_result(result))
+        {
+            TEST_EXPECT(probe.test, !probe.prep.baseline().take_result(result));
+            return true;
+        }
+    }
+    return false;
+}
+
+void baseline_owner_cases(tests::TTestContext& test, const unsigned group, const unsigned scenario_only)
+{
+    const unsigned first = (scenario_only < 9u) ? scenario_only : ((group == 0u) ? 0u : ((group == 1u) ? 3u : 7u));
+    const unsigned end = (scenario_only < 9u) ? (scenario_only + 1u) : ((group == 0u) ? 3u : ((group == 1u) ? 7u : 9u));
+    for (unsigned scenario = first; scenario < end; ++scenario)
+    {
+        std::printf("Baseline owner scenario %u\n", scenario);
+        SProbe probe{ test };
+        probe.baseline_fixture = true;
+        probe.captured_platform = scenario != 2u;
+        probe.save_failure = scenario == 1u;
+        probe.retained_save_asset = scenario == 0u;
+        probe.pressure = scenario == 0u;
+        probe.file_disposal_busy = 3u;
+        if ((scenario >= 3u) && (scenario <= 6u)) probe.load_case = scenario - 2u;
+        CBaseline& baseline = probe.prep.baseline();
+        TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+        for (unsigned i = 0u; i < 3u; ++i) probe.turn();
+        CBakedDocumentBlock empty;
+        SBaselineStatus status;
+        TEST_EXPECT(test, (!baseline.pending() && !baseline.status().ready && !baseline.read(empty, status) &&
+            !probe.loads && !probe.saves && !probe.owner.has_owner() && probe.pods.empty()));
+        TEST_EXPECT(test, (baseline.check({ 1u, {}, EDisplayMode::current }) == EAuditOutcome::success));
+        TEST_EXPECT(test, !baseline.configure(CStringView{ "state:/different.bsd" }));
+        TEST_EXPECT(test, (baseline.check({ 2u }) == EAuditOutcome::busy));
+        TEST_EXPECT(test, (baseline.cancel(2u) == EAuditOutcome::not_pending));
+        probe.turn();
+        if (!probe.owner.has_owner()) probe.turn();
+        TEST_EXPECT(test, (probe.owner.is_message_a<AssetLoadRequest>() && !probe.schema_requests && probe.pods.empty()));
+        SBaselineResult initial;
+        TEST_EXPECT(test, finish_baseline(probe, initial));
+        TEST_EXPECT(test, (initial.adopted && initial.cleanup_complete && initial.usability.usable && initial.comparison.complete));
+        if (!initial.adopted) continue;
+        TEST_EXPECT(test, (probe.loads == 1u));
+        const bool protected_file = (scenario == 4u) || (scenario == 5u);
+        TEST_EXPECT(test, (probe.saves == (protected_file ? 0u : 1u)));
+        TEST_EXPECT(test, (initial.save == (protected_file ? EBaselineSave::inhibited :
+            ((scenario == 1u) ? EBaselineSave::failed : EBaselineSave::saved))));
+        status = baseline.status();
+        TEST_EXPECT(test, (status.ready && status.usable && (status.saved_equivalent == (!protected_file && (scenario != 1u)))));
+        if (scenario == 6u)
+        {
+            TEST_EXPECT(test, ((initial.rejected_size == 81920u) && initial.rejected_truncated &&
+                (initial.rejected.size() == (64u << 10u)) && (initial.rejected.data()[0] == 0xccu) && (probe.file_disposals == 1u)));
+        }
+        if (protected_file)
+        {
+            probe.load_case = 0u;
+            TEST_EXPECT(test, (baseline.retry_save(2u, status.revision) == EAuditOutcome::success));
+            SBaselineResult retry;
+            TEST_EXPECT(test, (finish_baseline(probe, retry) && (retry.save == EBaselineSave::saved) &&
+                (probe.loads == 2u) && (probe.saves == 1u) && (probe.schema_requests == 1u)));
+        }
+        if (scenario < 3u)
+        {
+            const std::uint64_t prior_revision = status.revision;
+            TEST_EXPECT(test, (baseline.check({ 2u, {}, EDisplayMode::refresh }) == EAuditOutcome::success));
+            SBaselineResult again;
+            TEST_EXPECT(test, (finish_baseline(probe, again) && again.adopted && !again.comparison.has_changes));
+            TEST_EXPECT(test, (again.comparison.has_unresolved == (scenario == 2u)));
+            if (scenario == 0u)
+            {
+                TEST_EXPECT(test, ((again.save == EBaselineSave::saved_equivalent) && (probe.saves == 1u) && (probe.loads == 1u)));
+            }
+            else
+            {
+                TEST_EXPECT(test, (!baseline.status().saved_equivalent &&
+                    (again.save == ((scenario == 1u) ? EBaselineSave::failed : EBaselineSave::unsaved))));
+                TEST_EXPECT(test, (baseline.retry_save(3u, prior_revision) == EAuditOutcome::failed));
+                probe.save_failure = false;
+                const unsigned captures = probe.schema_requests;
+                TEST_EXPECT(test, (baseline.retry_save(3u, baseline.status().revision) == EAuditOutcome::success));
+                SBaselineResult retry;
+                TEST_EXPECT(test, (finish_baseline(probe, retry) && (retry.save == EBaselineSave::saved) &&
+                    baseline.status().saved_equivalent && (probe.schema_requests == captures)));
+            }
+        }
+        if (scenario == 7u)
+        {
+            SProbe restarted{ test };
+            restarted.baseline_fixture = restarted.captured_platform = true;
+            restarted.disk = std::move(probe.disk);
+            CBaseline& restored = restarted.prep.baseline();
+            TEST_EXPECT(test, restored.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+            TEST_EXPECT(test, (restored.check({ 1u }) == EAuditOutcome::success));
+            for (unsigned step = 0u; !restored.status().ready && (step < 100u); ++step) restarted.turn();
+            CBakedDocumentBlock copy, live;
+            SAuditProvenance live_provenance;
+            TEST_EXPECT(test, (restored.read(copy, status) && (status.provenance.capture == initial.capture.provenance.capture) &&
+                status.saved_equivalent && !restarted.schema_requests && !restarted.prep.audit().read_current(live, live_provenance) &&
+                !restarted.prep.audit().live({ initial.capture.generation, 1u })));
+            TEST_EXPECT(test, ((copy.buffer_bytes().size() == restarted.disk.buffer_bytes().size()) &&
+                (std::memcmp(copy.buffer_bytes().data(), restarted.disk.buffer_bytes().data(), copy.buffer_bytes().size()) == 0)));
+            TEST_EXPECT(test, (restored.cancel(1u) == EAuditOutcome::success));
+            SBaselineResult cancelled;
+            TEST_EXPECT(test, (finish_baseline(restarted, cancelled) && (cancelled.outcome == EAuditOutcome::cancelled) &&
+                (restarted.file_disposals == 1u) && !restarted.saves && !restarted.schema_requests));
+        }
+        if (scenario == 8u)
+        {
+            const std::uint64_t prior = baseline.status().revision;
+            probe.absent = true;
+            TEST_EXPECT(test, (baseline.check({ 2u }) == EAuditOutcome::success));
+            SBaselineResult partial;
+            TEST_EXPECT(test, (finish_baseline(probe, partial) && partial.capture.published && !partial.adopted &&
+                (baseline.status().revision == prior) && (probe.saves == 1u)));
+        }
+    }
+}
+
+void baseline_state_cases(tests::TTestContext& test)
+{
+    for (unsigned scenario = 0u; scenario < 4u; ++scenario)
+    {
+        std::printf("Baseline retained-state scenario %u\n", scenario);
+        SProbe probe{ test };
+        probe.baseline_fixture = true;
+        probe.captured_platform = scenario != 3u;
+        probe.provider_status_case = (scenario < 2u) ? (scenario + 1u) : 0u;
+        probe.load_case = (scenario == 2u) ? 3u : 0u;
+        CBaseline& baseline = probe.prep.baseline();
+        TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+        TEST_EXPECT(test, (baseline.check({ 1u }) == EAuditOutcome::success));
+        SBaselineResult initial;
+        TEST_EXPECT(test, (finish_baseline(probe, initial) && initial.usability.usable && initial.adopted));
+        if (scenario < 2u)
+        {
+            TEST_EXPECT(test, (initial.save == EBaselineSave::saved));
+            const auto& provider = initial.capture.provenance.provider_status;
+            TEST_EXPECT(test, ((scenario == 0u) ?
+                ((provider.last_update == platform::reports::ELastUpdate::failed) &&
+                    (provider.completed_capture > initial.capture.provenance.platform.capture_id)) : provider.in_progress));
+            continue;
+        }
+        schema::SDataOperationDiagnostic diagnostic;
+        SBaselineStatus status;
+        CBakedDocumentBlock adopted;
+        TEST_EXPECT(test, baseline.read(adopted, status));
+        if (scenario == 2u)
+        {
+            TEST_EXPECT(test, ((initial.save == EBaselineSave::inhibited) && !probe.saves));
+            SProbe older{ test };
+            older.baseline_fixture = true;
+            TEST_EXPECT(test, older.prep.baseline().configure(CStringView{ "state:/controlled-baseline.bsd" }));
+            TEST_EXPECT(test, (older.prep.baseline().check({ 1u }) == EAuditOutcome::success));
+            SBaselineResult saved;
+            TEST_EXPECT(test, (finish_baseline(older, saved) && (saved.save == EBaselineSave::saved)));
+            probe.disk = std::move(older.disk);
+            probe.load_case = 0u;
+            const unsigned captures = probe.schema_requests;
+            TEST_EXPECT(test, (baseline.retry_save(2u, status.revision) == EAuditOutcome::success));
+            SBaselineResult retried;
+            TEST_EXPECT(test, (finish_baseline(probe, retried) && (retried.save == EBaselineSave::saved) &&
+                (baseline.status().revision == status.revision) && (probe.schema_requests == captures) && (probe.loads == 2u)));
+            TEST_EXPECT(test, ((adopted.buffer_bytes().size() == probe.disk.buffer_bytes().size()) &&
+                (std::memcmp(adopted.buffer_bytes().data(), probe.disk.buffer_bytes().data(), adopted.buffer_bytes().size()) == 0)));
+            continue;
+        }
+        CBakedDocumentBlock old_disk;
+        TEST_EXPECT(test, copy_audit_block(probe.disk.buffer_bytes().const_view(), old_disk, diagnostic));
+        probe.captured_platform = probe.save_failure = true;
+        TEST_EXPECT(test, (baseline.check({ 2u }) == EAuditOutcome::success));
+        SBaselineResult failed;
+        TEST_EXPECT(test, (finish_baseline(probe, failed) && failed.adopted && failed.comparison.has_changes &&
+            (failed.save == EBaselineSave::failed) && !baseline.status().saved_equivalent));
+        TEST_EXPECT(test, ((old_disk.buffer_bytes().size() == probe.disk.buffer_bytes().size()) &&
+            (std::memcmp(old_disk.buffer_bytes().data(), probe.disk.buffer_bytes().data(), old_disk.buffer_bytes().size()) == 0)));
+        const std::uint64_t revision = baseline.status().revision;
+        TEST_EXPECT(test, ((baseline.retry_save(3u, revision) == EAuditOutcome::success) &&
+            (baseline.cancel(3u) == EAuditOutcome::success)));
+        SBaselineResult cancelled;
+        TEST_EXPECT(test, (finish_baseline(probe, cancelled) && (cancelled.outcome == EAuditOutcome::cancelled) &&
+            (cancelled.save == EBaselineSave::unsaved) && (probe.saves == 2u) && (baseline.status().revision == revision)));
+        probe.save_failure = false;
+        TEST_EXPECT(test, (baseline.retry_save(4u, revision) == EAuditOutcome::success));
+        SBaselineResult retried;
+        TEST_EXPECT(test, (finish_baseline(probe, retried) && (retried.save == EBaselineSave::saved)));
+    }
+}
+
+void baseline_boundary_cases(tests::TTestContext& test, const unsigned group)
+{
+    SProbe seed{ test };
+    seed.baseline_fixture = true;
+    TEST_EXPECT(test, seed.prep.baseline().configure(CStringView{ "state:/controlled-baseline.bsd" }));
+    TEST_EXPECT(test, (seed.prep.baseline().check({ 1u }) == EAuditOutcome::success));
+    SBaselineResult saved;
+    TEST_EXPECT(test, (finish_baseline(seed, saved) && (saved.save == EBaselineSave::saved)));
+    if (!seed.disk.is_ready()) return;
+    static constexpr unsigned capture_boundaries[]{ 104u, 105u, 106u, 112u, 113u, 114u, 115u, 117u,
+        122u, 123u, 124u, 125u, 126u, 127u };
+    const bool capture = group >= 8u;
+    const bool preparation = capture ? (group >= 12u) : (group >= 4u);
+    const unsigned first = (group & 3u) << 2u;
+    const unsigned count = capture ? std::min(4u, (static_cast<unsigned>(std::extent_v<decltype(capture_boundaries)>) - first)) : 4u;
+    for (unsigned i = first; i < (first + count); ++i)
+    {
+        const unsigned boundary = capture ? capture_boundaries[i] : (i + 1u);
+        std::printf("Baseline %s boundary %u %s\n", preparation ? "preparation" : "cancel", boundary, SBaselineTestAccess::name(boundary));
+        SProbe probe{ test };
+        probe.baseline_fixture = probe.captured_platform = probe.retained_save_asset = probe.pressure = true;
+        probe.release_busy = probe.disposal_busy = probe.file_disposal_busy = 2u;
+        probe.baseline_boundary = boundary;
+        probe.boundary_prepare = preparation;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, copy_audit_block(seed.disk.buffer_bytes().const_view(), probe.disk, diagnostic));
+        CBaseline& baseline = probe.prep.baseline();
+        TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+        TEST_EXPECT(test, (baseline.check({ 1u }) == EAuditOutcome::success));
+        SBaselineResult terminal;
+        TEST_EXPECT(test, finish_baseline(probe, terminal));
+        TEST_EXPECT(test, (probe.boundary_hit && terminal.cleanup_complete && (terminal.outcome == EAuditOutcome::cancelled)));
+        TEST_EXPECT(test, ((baseline.status().revision == probe.boundary_revision) && (terminal.adopted == probe.boundary_adopted)));
+        TEST_EXPECT(test, (!probe.new_after_stop && !probe.after_closed && !probe.loaded_file.is_ready()));
+        if (terminal.save_admitted)
+        {
+            TEST_EXPECT(test, ((terminal.save == EBaselineSave::saved) && (probe.saves == 1u) && baseline.status().saved_equivalent));
+        }
+        else TEST_EXPECT(test, !probe.saves);
+        TEST_EXPECT(test, (baseline.cancel(1u) == EAuditOutcome::not_pending));
+        if (preparation)
+        {
+            TEST_EXPECT(test, (baseline.check({ 2u }) == EAuditOutcome::cancelled));
+        }
+    }
+}
+
+void baseline_disposal_cases(tests::TTestContext& test, const unsigned group)
+{
+    const unsigned target = group % 3u;
+    SProbe probe{ test };
+    probe.baseline_fixture = probe.captured_platform = probe.pressure = true;
+    probe.load_case = target ? 0u : 4u;
+    probe.retained_save_asset = target == 1u;
+    probe.refusal_asset = (target == 0u) ? 401u : ((target == 1u) ? 402u : 201u);
+    probe.disposal_refusals = 3u;
+    if ((group >= 3u) && (group < 6u)) probe.start_worker();
+    CBaseline& baseline = probe.prep.baseline();
+    TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+    TEST_EXPECT(test, (baseline.check({ 1u }) == EAuditOutcome::success));
+    unsigned refusals{};
+    bool terminal{};
+    SBaselineResult result;
+    for (unsigned step = 0u; !terminal && (step < 2000u); ++step)
+    {
+        AssetDisposeResult disposal;
+        if (!probe.replies.empty() && probe.replies.front().copy_payload_to(disposal) &&
+            (disposal.status == EAssetStatus::allocation_failed))
+        {
+            const threading::CErasedPodMsg exact = probe.replies.front();
+            probe.replies.erase(probe.replies.begin());
+            const unsigned owner_phase = SBaselineTestAccess::phase(baseline);
+            const unsigned capture_phase = SBaselineTestAccess::phase(probe.prep.audit());
+            const std::int32_t slot = exact.query_async_slot();
+            bool handled{};
+            TEST_EXPECT(test, !probe.prep.host(threading::make_pod_message((slot + 1), disposal), handled));
+            AssetDisposeResult wrong = disposal;
+            wrong.asset = CAssetId{ 999u };
+            TEST_EXPECT(test, !probe.prep.host(threading::make_pod_message(slot, wrong), handled));
+            TEST_EXPECT(test, ((SBaselineTestAccess::phase(baseline) == owner_phase) &&
+                (SBaselineTestAccess::phase(probe.prep.audit()) == capture_phase)));
+            if (!refusals)
+            {
+                if (group >= 3u) probe.prepare();
+                else TEST_EXPECT(test, (baseline.cancel(1u) == EAuditOutcome::success));
+                if (group >= 6u)
+                {
+                    for (unsigned invalid = 0u; invalid < 4u; ++invalid)
+                    {
+                        modules::SInvocation invocation;
+                        invocation.event = modules::EExecutionEvent::message;
+                        invocation.message = &exact;
+                        invocation.source.kind = connections::SSource::EKind::host;
+                        invocation.source.address = system_ids::host;
+                        if (invalid == 0u) invocation.source.address = probe.context.address;
+                        else if (invalid == 1u) invocation.source.endpoint = { 10u };
+                        else if (invalid == 2u) invocation.source.connection = { 71u };
+                        else invocation.source.kind = connections::SSource::EKind::direct;
+                        modules::SExecutionProgress progress;
+                        const modules::EExecutionStatus expected = invalid ? modules::EExecutionStatus::success : modules::EExecutionStatus::failed;
+                        TEST_EXPECT(test, (probe.worker.dispatch(invocation, progress) == expected));
+                        TEST_EXPECT(test, ((SBaselineTestAccess::phase(baseline) == owner_phase) &&
+                            (SBaselineTestAccess::phase(probe.prep.audit()) == capture_phase)));
+                    }
+                }
+            }
+            SBaselineResult premature;
+            TEST_EXPECT(test, (baseline.pending() && probe.prep.pending() && !baseline.take_result(premature)));
+            if (target == 0u) TEST_EXPECT(test, probe.loaded_file.is_ready());
+            if (target == 2u) TEST_EXPECT(test, (probe.released_output && !probe.disposed));
+            const bool accepted = probe.prep.host(exact, handled);
+            TEST_EXPECT(test, (accepted && handled));
+            ++refusals;
+            if (!accepted)
+            {
+                // Failed-reproduction cleanup only: the old implementation is
+                // still waiting for this exact slot. Do not leave fake backing
+                // outstanding merely to record the missing refusal transition.
+                std::printf("Baseline disposal refusal not consumed; synthetic test cleanup\n");
+                disposal.status = EAssetStatus::success;
+                TEST_EXPECT(test, probe.prep.host(threading::make_pod_message(slot, disposal), handled));
+            }
+            else
+            {
+                probe.busy = true;
+                for (unsigned held = 0u; held < 3u; ++held)
+                {
+                    probe.turn();
+                    TEST_EXPECT(test, (baseline.pending() && probe.prep.pending() && !baseline.take_result(premature)));
+                    if (probe.worker_lifecycle)
+                    {
+                        probe.worker_event(modules::EExecutionEvent::service_async);
+                        TEST_EXPECT(test, ((probe.worker_progress.disposition == modules::EPreparationDisposition::pending) &&
+                            !probe.worker_progress.work_complete && !probe.worker_retirements));
+                    }
+                }
+                probe.busy = false;
+                if (probe.worker_lifecycle) probe.worker_event(modules::EExecutionEvent::service_async);
+            }
+        }
+        probe.turn();
+        terminal = baseline.take_result(result);
+    }
+    TEST_EXPECT(test, (terminal && (refusals == 3u) && (probe.disposal_attempts == 4u)));
+    TEST_EXPECT(test, (result.cleanup_complete && (result.outcome == EAuditOutcome::cancelled)));
+    TEST_EXPECT(test, (!baseline.pending() && !baseline.take_result(result) && !probe.new_after_stop && !probe.after_closed));
+    TEST_EXPECT(test, ((target == 1u) ? ((result.save == EBaselineSave::saved) && (probe.saves == 1u)) : !probe.saves));
+    if (target == 0u) TEST_EXPECT(test, ((probe.file_disposals == 1u) && !probe.loaded_file.is_ready()));
+    if (target == 2u) TEST_EXPECT(test, (probe.released_output && probe.disposed));
+    if (group >= 3u) TEST_EXPECT(test, (baseline.check({ 2u }) == EAuditOutcome::cancelled));
+    if (probe.worker_lifecycle)
+    {
+        for (unsigned step = 0u; (step < 100u) && (probe.prep.pending() || !probe.pods.empty() || !probe.replies.empty()); ++step)
+        {
+            probe.turn();
+        }
+        probe.worker_event(modules::EExecutionEvent::service_async);
+        TEST_EXPECT(test, ((probe.worker_progress.disposition == modules::EPreparationDisposition::complete) &&
+            !probe.prep.pending() && (probe.worker_markers == 1u) && !probe.worker_retirements));
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, probe.worker_progress.work_complete);
+        probe.worker_event(modules::EExecutionEvent::connection_closing, probe.worker_link());
+        TEST_EXPECT(test, (probe.worker_retirements == 1u));
+        probe.worker_event(modules::EExecutionEvent::connection_retired, probe.worker_link());
+        TEST_EXPECT(test, (probe.prep.control(EControl::ensure, 0u, {}) == EOutcome::cancelled));
+    }
+    std::printf("Baseline disposal target %u group %u authenticated refusals %u attempts %u\n", probe.refusal_asset, group, refusals, probe.disposal_attempts);
+}
+
+void baseline_retained_cases(tests::TTestContext& test, const unsigned group)
+{
+    SProbe probe{ test };
+    probe.baseline_fixture = probe.captured_platform = true;
+    CBaseline& baseline = probe.prep.baseline();
+    TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+    TEST_EXPECT(test, (baseline.check({ 1u }) == EAuditOutcome::success));
+    SBaselineResult initial;
+    TEST_EXPECT(test, (finish_baseline(probe, initial) && initial.adopted && initial.usability.usable && (probe.saves == 1u)));
+    CBakedDocumentBlock before;
+    SBaselineStatus status;
+    TEST_EXPECT(test, baseline.read(before, status));
+    const std::uint64_t revision = status.revision;
+    probe.partial_platform = group + 1u;
+    TEST_EXPECT(test, (baseline.check({ 2u, {}, EDisplayMode::refresh }) == EAuditOutcome::success));
+    SBaselineResult refused;
+    TEST_EXPECT(test, (finish_baseline(probe, refused) && !refused.adopted && !refused.usability.usable &&
+        refused.comparison.complete && refused.comparison.has_unresolved && refused.cleanup_complete));
+    CBakedDocumentBlock after;
+    TEST_EXPECT(test, baseline.read(after, status));
+    TEST_EXPECT(test, ((status.revision == revision) && status.saved_equivalent && status.usable &&
+        (probe.saves == 1u) && (probe.schema_requests == 2u)));
+    const CByteConstView expected = before.buffer_bytes().const_view();
+    for (const CByteConstView actual : { after.buffer_bytes().const_view(), probe.disk.buffer_bytes().const_view() })
+    {
+        TEST_EXPECT(test, ((actual.size() == expected.size()) && (std::memcmp(actual.data(), expected.data(), expected.size()) == 0)));
+    }
+    TEST_EXPECT(test, (baseline.retry_save(3u, revision) == EAuditOutcome::success));
+    SBaselineResult retry;
+    TEST_EXPECT(test, (finish_baseline(probe, retry) && (retry.save == EBaselineSave::saved_equivalent) &&
+        (probe.saves == 1u) && (probe.schema_requests == 2u)));
+    std::printf("Baseline retained required/provenance case %u revision %llu saves %u\n", group,
+        static_cast<unsigned long long>(revision), probe.saves);
+}
+
+void baseline_counter_cases(tests::TTestContext& test)
+{
+    for (unsigned scenario = 0u; scenario < 4u; ++scenario)
+    {
+        SProbe probe{ test };
+        probe.baseline_fixture = probe.captured_platform = true;
+        CBaseline& baseline = probe.prep.baseline();
+        for (const char* const invalid : { "native:/escape.bsd", "state:/../escape.bsd", "state:/", "D:\\escape.bsd", "state:relative.bsd" })
+        {
+            TEST_EXPECT(test, !baseline.configure(CStringView{ invalid }));
+        }
+        TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+        if (scenario == 0u)
+        {
+            SBaselineTestAccess::final_slot(baseline);
+            TEST_EXPECT(test, (baseline.check({ 1u }) == EAuditOutcome::exhausted));
+            TEST_EXPECT(test, (!baseline.pending() && !probe.loads && !probe.saves));
+            continue;
+        }
+        if (scenario == 1u) SBaselineTestAccess::revision(baseline, UINT64_MAX);
+        if (scenario == 2u) SBaselineTestAccess::capture_correlation(probe.prep.audit());
+        const std::uint64_t correlation = (scenario == 3u) ? UINT64_MAX : 1u;
+        TEST_EXPECT(test, (baseline.check({ correlation }) == EAuditOutcome::success));
+        SBaselineResult result;
+        TEST_EXPECT(test, finish_baseline(probe, result));
+        if (scenario < 3u)
+        {
+            TEST_EXPECT(test, ((result.outcome == EAuditOutcome::exhausted) && !result.adopted && !probe.saves));
+        }
+        else
+        {
+            TEST_EXPECT(test, (result.adopted && (baseline.check({ 1u }) == EAuditOutcome::failed) &&
+                (baseline.check({ UINT64_MAX }) == EAuditOutcome::failed)));
+        }
+    }
+}
 
 void ownership_cases(tests::TTestContext& test, const unsigned group)
 {

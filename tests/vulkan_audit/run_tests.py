@@ -102,10 +102,11 @@ def run(command, directory, log, environment, watchdog):
     return record
 
 
-def native(args, output, watchdog):
-    runtime = Path(tempfile.mkdtemp(prefix="native-", dir=output))
+def native(args, output, watchdog, runtime=None, label=None):
+    runtime = runtime or Path(tempfile.mkdtemp(prefix="native-", dir=output))
+    runtime.mkdir(parents=True, exist_ok=True)
     development = runtime / "development"
-    development.mkdir()
+    development.mkdir(exist_ok=True)
     manifest = ROOT / "development/root-manifest.json"
     shutil.copyfile(manifest, development / manifest.name)
     for entry in json.loads(manifest.read_text(encoding="utf-8"))["roots"].values():
@@ -121,11 +122,12 @@ def native(args, output, watchdog):
     selector = f"{args.profile}-{args.validation}"
     environment["MORPHIC_VULKAN_BOOTSTRAP_TEST"] = selector
     if args.suite == "audit-native":
-        environment["MORPHIC_VULKAN_AUDIT_TEST"] = ("stop-cancel" if args.shutdown == "cancelled-refresh" else
+        environment["MORPHIC_VULKAN_AUDIT_TEST"] = getattr(args, "audit_selector", None) or ("stop-cancel" if args.shutdown == "cancelled-refresh" else
             ("capture" if args.shutdown == "none" else "stop-" + args.shutdown))
-    record = run([args.host.resolve(), config], runtime, runtime / "console.log", environment, watchdog)
+    before_logs = set((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
+    record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog)
     record["selection"] = selector
-    logs = sorted((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
+    logs = sorted(set((development / "logical-roots/test-logs").glob("morphic_debug*.log")) - before_logs)
     events = []
     for log in logs:
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -133,7 +135,9 @@ def native(args, output, watchdog):
             if match:
                 events.append((int(match[1]), line))
     ordered = "\n".join(line for _, line in sorted(events))
-    (runtime / "ordered.log").write_text(ordered + "\n", encoding="utf-8")
+    ordered_path = runtime / ((label + "-ordered.log") if label else "ordered.log")
+    ordered_path.write_text(ordered + "\n", encoding="utf-8")
+    record["ordered_log"] = str(ordered_path)
     record["logs"] = [str(log) for log in logs]
     checks = [r"Vulkan loader requested .+ resolved \S+", r"Vulkan API loader \d+ ceiling \d+ requested \d+",
               r"Vulkan created instance API \d+ validation (\S+) validate_sync (\d+) owner (\d+)",
@@ -218,7 +222,8 @@ def native(args, output, watchdog):
     elif args.suite == "audit-native":
         samples = []
         headers = []
-        for mode in ("current", "refresh"):
+        modes = getattr(args, "audit_modes", ("current", "refresh"))
+        for mode in modes:
             path = runtime / f"vulkan-audit-{mode}.json"
             if not path.is_file():
                 record["passed"] = False
@@ -238,7 +243,7 @@ def native(args, output, watchdog):
             if os.name == "nt":
                 record["passed"] &= headers[1]["platform_revision"] > headers[0]["platform_revision"]
                 record["passed"] &= headers[1]["platform_capture"] > headers[0]["platform_capture"]
-        else:
+        elif len(headers) != len(modes):
             record["passed"] = False
     if args.suite == "audit-native":
         # Match every received obligation by capture and acquisition, including
@@ -365,12 +370,17 @@ def main():
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--shutdown", choices=("none", "query", "platform", "schema", "cancelled-refresh"), default="none")
     parser.add_argument("--case", help="Run one named controlled case")
+    parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,024-mode previous report for a bounds replay")
+    parser.add_argument("--baseline-current", type=Path, help="Exact valid 1,024-mode current report for a bounds replay")
     parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native Core qualification")
     parser.add_argument("--watchdog", type=int)
     parser.add_argument("--input-report", type=Path, help="Immutable native audit test artifact for audit-budget")
     parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
     parser.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
+    replay = bool(args.case and args.case.startswith("baseline-bounds-loaded-"))
+    if replay != bool(args.baseline_previous and args.baseline_current) or (not replay and (args.baseline_previous or args.baseline_current)):
+        parser.error("bounds replay requires both --baseline-previous and --baseline-current; these apply only to a loaded bounds case")
     real = args.suite in ("bootstrap-native", "audit-native")
     budget = args.suite == "audit-budget"
     if budget != bool(args.input_report and args.reference_json) or (not budget and (args.input_report or args.reference_json)):
@@ -387,6 +397,20 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     watchdog = args.watchdog or (120 if real else 30)
     extra = {}
+    controlled_environment = None
+    if replay:
+        controlled_environment = os.environ.copy()
+        inputs = output / "replay-inputs"
+        inputs.mkdir(exist_ok=False)
+        extra["fixture_inputs"] = []
+        for role, original in (("previous", args.baseline_previous), ("current", args.baseline_current)):
+            original = original.resolve()
+            copied = inputs / (role + ".bsd")
+            shutil.copyfile(original, copied)
+            value = hashlib.sha256(original.read_bytes()).hexdigest()
+            assert hashlib.sha256(copied.read_bytes()).hexdigest() == value
+            extra["fixture_inputs"].append(dict(role=role, producer_artifact=str(original), owned_input=str(copied), sha256_before=value))
+            controlled_environment["MORPHIC_BASELINE_" + role.upper() + "_INPUT"] = str(copied)
     if real:
         records = native(args, output, watchdog)
     elif budget:
@@ -400,7 +424,15 @@ def main():
                             ROOT, log, None, watchdog)
             inventory["passed"] = inventory["exit_code"] == 0 and "206 pinned members, 6 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
             records.append(inventory)
-        cases = ("query", "ownership", "status", "selection", "section", "modes", "admission", "close", *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
+            if not args.case or args.case.startswith("baseline-"):
+                log = output / "baseline-field-inventory.log"
+                inventory = run([sys.executable, "-B", ROOT / "tests/vulkan_audit/baseline_inventory.py", output / "baseline-field-inventory.json"],
+                                ROOT, log, None, watchdog)
+                inventory["passed"] = inventory["exit_code"] == 0 and "502 classified fields, 8 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
+                records.append(inventory)
+        cases = ("query", "ownership", "status", "selection", "section", "modes", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
+        if not replay:
+            cases = tuple(case for case in cases if not case.startswith("baseline-bounds-loaded-"))
         if args.case:
             if args.case not in cases:
                 parser.error("unknown controlled case: " + args.case)
@@ -408,10 +440,20 @@ def main():
         for case in cases:
             log = output / (case + ".log")
             record = run([args.binary.resolve(), "--vulkan-audit" if audit else "--vulkan-bootstrap", case,
-                          f"--output-directory={output}", "--log-tag=vulkan-bootstrap"], ROOT, log, None, watchdog)
+                          f"--output-directory={output}", "--log-tag=vulkan-bootstrap"], ROOT, log, controlled_environment, watchdog)
             record["passed"] = record["exit_code"] == 0 and bool(re.search(
                 rf"^{'VulkanAudit' if audit else 'VulkanBootstrap'}: [1-9]\d* passed, 0 failed$", log.read_text(encoding="utf-8", errors="replace"), re.M))
             records.append(record)
+    if replay:
+        for item in extra["fixture_inputs"]:
+            item["sha256_after"] = hashlib.sha256(Path(item["owned_input"]).read_bytes()).hexdigest()
+            item["producer_sha256_after"] = hashlib.sha256(Path(item["producer_artifact"]).read_bytes()).hexdigest()
+            item["unchanged"] = item["sha256_before"] == item["sha256_after"] == item["producer_sha256_after"]
+            if not item["unchanged"]:
+                records[-1]["passed"] = False
+    produced = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(output.rglob("baseline-bounds-*.bsd"))}
+    if produced:
+        extra["fixture_outputs"] = produced
     executable = (args.host or args.binary).resolve()
     identities = {str(executable): hashlib.sha256(executable.read_bytes()).hexdigest()}
     if real:

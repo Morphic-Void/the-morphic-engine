@@ -117,6 +117,7 @@ void CPrepPeer::return_access() noexcept
 void CPrepPeer::close() noexcept
 {
     m_closed = true;
+    m_baseline.close();
     m_audit.close();
     return_access();
     if (m_control_phase == EControlPhase::send)
@@ -161,7 +162,7 @@ bool CPrepPeer::retired(const SWorkerLink& link) noexcept
 bool CPrepPeer::pending() const noexcept
 {
     return (m_control_phase != EControlPhase::idle) || (m_access_phase != EAccessPhase::idle) ||
-        (m_test != ETest::idle) || m_reject_client.value || m_audit.pending();
+        (m_test != ETest::idle) || m_reject_client.value || m_audit.pending() || m_baseline.pending();
 }
 
 bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool) noexcept
@@ -350,7 +351,7 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
     m_test_slot = pod.query_async_slot();
     bool audit{};
 #if MV_PLATFORM_WINDOWS
-    char audit_selection[16]{};
+    char audit_selection[32]{};
     std::size_t audit_length{};
     if (getenv_s(&audit_length, audit_selection, sizeof(audit_selection), "MORPHIC_VULKAN_AUDIT_TEST") != 0)
     {
@@ -371,6 +372,21 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
         else if (std::strcmp(audit_selection, "stop-platform") == 0) m_audit_stop = 2u;
         else if (std::strcmp(audit_selection, "stop-schema") == 0) m_audit_stop = 3u;
         else if (std::strcmp(audit_selection, "stop-cancel") == 0) m_audit_stop = 4u;
+    }
+    const bool baseline_refresh = audit_selection && (std::strcmp(audit_selection, "baseline-refresh") == 0);
+    m_baseline_save_stop = audit_selection && (std::strcmp(audit_selection, "baseline-stop") == 0);
+    const bool baseline = m_baseline_save_stop || baseline_refresh || (audit_selection && ((std::strcmp(audit_selection, "baseline") == 0) ||
+        (std::strcmp(audit_selection, "baseline-reload") == 0)));
+    if (baseline)
+    {
+        m_baseline_reload = baseline_refresh || (std::strcmp(audit_selection, "baseline-reload") == 0);
+        m_baseline_load_checked = false;
+        m_audit_test_config = config;
+        m_audit_test_request = 1u;
+        m_test_ok = valid && m_baseline.configure(CStringView{ "state:/baseline-integration.bsd" }) &&
+            (m_baseline.check({ m_audit_test_request, config, baseline_refresh ? EDisplayMode::refresh : EDisplayMode::current }) == EAuditOutcome::success);
+        m_test = m_test_ok ? (baseline_refresh ? ETest::baseline_refresh : ETest::baseline_current) : ETest::replying;
+        return true;
     }
     audit |= m_audit_stop != 0u;
     if (audit)
@@ -568,6 +584,102 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             continuation = true;
             break;
         }
+        case ETest::baseline_current:
+        case ETest::baseline_refresh:
+        {
+            const bool current = m_test == ETest::baseline_current;
+            const SBaselineStatus status = m_baseline.status();
+            if (!m_baseline_load_checked && !m_audit.pending() &&
+                ((status.load == EBaselineLoad::missing) || ((status.load == EBaselineLoad::valid) && status.ready)))
+            {
+                m_baseline_load_checked = true;
+                m_test_ok &= !m_generation && !m_view &&
+                    (status.load == (m_baseline_reload ? EBaselineLoad::valid : EBaselineLoad::missing));
+                if (m_baseline_reload)
+                {
+                    CBakedDocumentBlock restored, live;
+                    SBaselineStatus historical;
+                    SAuditProvenance live_identity;
+                    CDocumentWriteResult inspection;
+                    m_test_ok &= m_baseline.read(restored, historical) && m_baseline.inspect(inspection) &&
+                        !m_audit.read_current(live, live_identity) &&
+                        write_audit_fixture_bytes("baseline-loaded.bsd", restored.buffer_bytes().const_view()) &&
+                        write_audit_fixture("baseline-loaded.json", inspection);
+                }
+                MV_LOG(info, "Vulkan baseline initial load {} ready {} generation {} historical owner {} capture {}",
+                    static_cast<unsigned>(status.load), status.ready, m_generation, status.provenance.owner, status.provenance.capture);
+            }
+            if (m_baseline_save_stop && m_baseline.m_result.save_admitted && !m_closed)
+            {
+                m_hold_baseline = true;
+                CBakedDocumentBlock adopted;
+                SBaselineStatus identity;
+                CDocumentWriteResult inspection;
+                m_test_ok &= m_baseline_load_checked && m_baseline.m_result.adopted &&
+                    m_baseline.read(adopted, identity) && m_baseline.inspect(inspection) &&
+                    write_audit_fixture("vulkan-audit-current.json", inspection) &&
+                    write_audit_fixture_bytes("vulkan-audit-current.bsd", adopted.buffer_bytes().const_view());
+                MV_LOG(info, "Vulkan baseline preparation fixture admitted correlation {} revision {} pending {}",
+                    m_baseline.m_correlation, identity.revision, m_baseline.pending());
+                m_test = ETest::replying;
+                continuation = true;
+                break;
+            }
+            SBaselineResult checked;
+            if (!m_baseline.take_result(checked)) break;
+            // Each unavailable startup observation finishes before another explicit
+            // check. A later provider publication never changes retained facts.
+            if (m_test_ok && checked.capture.published && !checked.usability.usable &&
+                (checked.capture.provenance.platform_status != EQueryStatus::success) && checked.cleanup_complete &&
+                !m_closed && (m_audit_test_request < 16u))
+            {
+                m_test_ok = m_baseline.check({ ++m_audit_test_request, m_audit_test_config,
+                    current ? EDisplayMode::current : EDisplayMode::refresh }) == EAuditOutcome::success;
+                continuation = true;
+                break;
+            }
+            m_test_ok &= m_baseline_load_checked && (checked.outcome == EAuditOutcome::success) &&
+                checked.capture.published && checked.cleanup_complete && checked.comparison.complete &&
+                checked.usability.usable && checked.adopted;
+            if (m_test_ok)
+            {
+                CBakedDocumentBlock adopted;
+                SBaselineStatus identity;
+                CDocumentWriteResult inspection;
+                const char* const json = current ? "vulkan-audit-current.json" : "vulkan-audit-refresh.json";
+                const char* const bsd = current ? "vulkan-audit-current.bsd" : "vulkan-audit-refresh.bsd";
+                m_test_ok = m_baseline.read(adopted, identity) && m_baseline.inspect(inspection) &&
+                    write_audit_fixture(json, inspection) && write_audit_fixture_bytes(bsd, adopted.buffer_bytes().const_view());
+                MV_LOG(info, "Vulkan baseline inspection current {} revision {} saved_revision {} save {} changes {} unresolved {}",
+                    current, identity.revision, identity.saved_revision, static_cast<unsigned>(checked.save),
+                    checked.comparison.has_changes, checked.comparison.has_unresolved);
+            }
+            if (m_test_ok && !m_baseline.status().saved_equivalent && !m_closed)
+            {
+                // Explicit fixture retry records usable uncertain observations;
+                // it does not turn unknown correspondence into compatibility.
+                m_test_ok = m_baseline.retry_save(++m_audit_test_request, m_baseline.status().revision) == EAuditOutcome::success;
+                m_test = m_test_ok ? ETest::baseline_retry : ETest::using_access;
+            }
+            else
+            {
+                return_access();
+                m_test = ETest::using_access;
+            }
+            continuation = true;
+            break;
+        }
+        case ETest::baseline_retry:
+        {
+            SBaselineResult saved;
+            if (!m_baseline.take_result(saved)) break;
+            m_test_ok &= (saved.outcome == EAuditOutcome::success) && (saved.save == EBaselineSave::saved) &&
+                saved.save_admitted && saved.cleanup_complete && m_baseline.status().saved_equivalent;
+            return_access();
+            m_test = ETest::using_access;
+            continuation = true;
+            break;
+        }
         case ETest::using_access:
         {
             if (m_access_phase != EAccessPhase::idle) break;
@@ -605,7 +717,8 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
 
 bool CPrepPeer::service_local(bool& continuation) noexcept
 {
-    if (!m_closed && ((m_test == ETest::auditing_current) || (m_test == ETest::auditing_refresh)) &&
+    if (!m_closed && ((m_test == ETest::auditing_current) || (m_test == ETest::auditing_refresh) ||
+        (m_test == ETest::baseline_current) || (m_test == ETest::baseline_refresh)) &&
         (m_audit.m_phase == CAuditCapture::EPhase::export_source))
     {
         // Fixture-only full standalone export under the source acquisition. The
@@ -613,13 +726,24 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
         // inspection, reference relocation, repacking and source release.
         schema::CDataBlockView source;
         schema::SDataOperationDiagnostic diagnostic;
-        const char* const name = (m_test == ETest::auditing_current) ? "platform-before-current.json" : "platform-before-refresh.json";
+        const bool current = (m_test == ETest::auditing_current) || (m_test == ETest::baseline_current);
+        const char* const name = current ? "platform-before-current.json" : "platform-before-refresh.json";
         m_test_ok &= source.bind(m_audit.m_block, {}, diagnostic) && write_audit_fixture(name, inspect_audit(source));
     }
     if ((!m_hold_audit || m_closed) && !m_audit.progress(*this, m_dependency, continuation))
     {
         return false;
     }
+    if (m_closed && m_baseline_have_delayed)
+    {
+        // Explicit native fixture scheduling: retain the actual authenticated
+        // terminal until ordinary preparation closes admission, then consume it.
+        if (!m_baseline.host(m_baseline_delayed)) return false;
+        m_baseline_have_delayed = false;
+        m_baseline_delayed = {};
+        MV_LOG(info, "Vulkan baseline delayed save terminal consumed after close correlation {}", m_baseline.m_correlation);
+    }
+    if ((!m_hold_baseline || m_closed) && !m_baseline.progress(continuation)) return false;
     if (m_reject_client.value)
     {
         modules::ESubmission sent;
@@ -658,8 +782,10 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
     }
     if (m_closed)
     {
+        SBaselineResult baseline;
+        (void)m_baseline.take_result(baseline);
         SAuditResult discarded;
-        (void)m_audit.take_result(discarded);
+        if (!m_baseline.pending()) (void)m_audit.take_result(discarded);
     }
     return true;
 }
