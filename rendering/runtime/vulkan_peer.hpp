@@ -15,6 +15,7 @@
 #include "runtime/platform_dependency.hpp"
 #include "runtime/vulkan_audit_capture.hpp"
 #include "runtime/vulkan_baseline.hpp"
+#include "runtime/vulkan_device_peer.hpp"
 
 namespace rendering::vulkan
 {
@@ -22,15 +23,17 @@ namespace rendering::vulkan
 class COwnerPeer : public SPodPeerLifetime
 {
 public:
-    explicit COwnerPeer(const modules::SExecutionContext&) noexcept : m_loader{ native_loader() } {}
-    explicit COwnerPeer(const SLoader& loader) noexcept : m_loader{ loader } {}
+    explicit COwnerPeer(const modules::SExecutionContext& context) noexcept
+        : m_devices{ *this, *context.communication }, m_loader{ native_loader() } {}
+    explicit COwnerPeer(const SLoader& loader, const modules::CCommunication communication = {}) noexcept
+        : m_devices{ *this, communication }, m_loader{ loader } {}
     COwnerPeer(const COwnerPeer&) = delete;
     COwnerPeer& operator=(const COwnerPeer&) = delete;
     ~COwnerPeer() noexcept;
     void activate(const SWorkerLink& link) noexcept { m_link = link; }
     void close() noexcept;
     void lost(const SWorkerLink& link) noexcept;
-    bool local_quiescent(const SWorkerLink& link) const noexcept { return m_lost && m_link.matches(link); }
+    bool local_quiescent(const SWorkerLink& link) const noexcept;
     bool retired(const SWorkerLink& link) noexcept;
     bool pending() const noexcept;
     bool receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
@@ -44,13 +47,34 @@ public:
     SMessage context_status() const noexcept;
     const SObservations* last_probe() const noexcept;
     void cancel() noexcept;
+    EDeviceOutcome request_selection(const std::uint64_t instance, const std::uint64_t owner,
+        const std::uint64_t capture) noexcept;
+    const SSelectionView* selection() const noexcept { return m_selection_view; }
+    EDeviceOutcome selection_outcome() const noexcept { return m_selection_outcome; }
+    bool selection_pending() const noexcept { return m_selection_phase != ESelectionPhase::idle; }
+    void return_selection() noexcept;
+    bool host(const threading::CErasedPodMsg& message, bool& handled) noexcept { return m_devices.host(message, handled); }
 
 private:
+    friend class CDeviceOwner;
+    friend struct SDevicePeerTestAccess;
+    CDeviceOwner m_devices;
     enum class EPhase { idle, preflight, drain, create, created, result };
     bool reclaim(void*& storage) noexcept;
     bool discard_candidate() noexcept;
     void finish(const EOutcome outcome) noexcept;
     bool accept_access(const std::int32_t slot, const std::uint64_t generation) noexcept;
+    bool receive_selection(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
+    bool service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept;
+    enum class ESelectionPhase { idle, send, waiting, held, returning };
+    ESelectionPhase m_selection_phase{};
+    SSelectionMessage m_selection_request;
+    const SSelectionView* m_selection_view{};
+    EDeviceOutcome m_selection_outcome{ EDeviceOutcome::success };
+    std::int64_t m_next_selection_slot{};
+    std::int32_t m_selection_slot{ -1 }, m_selection_returned_slot{ -1 };
+    SSelectionMessage m_selection_returned;
+    bool m_selection_close{}, m_selection_closing{}, m_selection_late_closing{};
     const SLoader& m_loader;
     SWorkerLink m_link;
     void* m_active{};
@@ -71,7 +95,7 @@ class CPrepPeer final : public SPodPeerLifetime
 {
 public:
     explicit CPrepPeer(const modules::SExecutionContext& context) noexcept
-        : m_communication{ *context.communication }, m_audit{ context }, m_baseline{ context, m_audit } {}
+        : m_devices{ *this }, m_communication{ *context.communication }, m_audit{ context }, m_baseline{ context, m_audit } {}
     CPrepPeer(const CPrepPeer&) = delete;
     CPrepPeer& operator=(const CPrepPeer&) = delete;
     void activate(const SWorkerLink& link) noexcept { m_link = link; }
@@ -100,6 +124,7 @@ public:
     void return_access() noexcept;
     CAuditCapture& audit() noexcept { return m_audit; }
     CBaseline& baseline() noexcept { return m_baseline; }
+    CDevicePrep& devices() noexcept { return m_devices; }
     bool host(const threading::CErasedPodMsg& message, bool& handled) noexcept
     {
         handled = CAuditCapture::owns_slot(message.query_async_slot()) || CBaseline::owns_slot(message.query_async_slot());
@@ -120,6 +145,14 @@ public:
 
 private:
     friend class CAuditCapture;
+    friend class CDevicePrep;
+    CDevicePrep m_devices;
+    bool receive_selection(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
+    bool service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept;
+    bool settle_selection() noexcept;
+    SSelectionMessage m_selection_reply;
+    std::int32_t m_selection_slot{ -1 }, m_last_selection_slot{ -1 };
+    bool m_selection_output{}, m_selection_exposed{}, m_selection_closing{};
     enum class EControlPhase { idle, send, waiting, result };
     enum class EAccessPhase { idle, send, waiting, held, returning };
     bool advance_test(bool& continuation) noexcept;
@@ -137,12 +170,24 @@ private:
     EAccessPhase m_access_phase{};
     bool m_in_call{}, m_close_access{}, m_closing_seen{}, m_late_closing{}, m_closed{}, m_lost{};
     bool m_cancel_requested{}, m_cancel_published{};
-    enum class ETest { idle, ensuring, acquiring, auditing_current, auditing_refresh, auditing_shutdown,
+    enum class ETest { idle, ensuring, acquiring, device_ensure, device_access, device_transition, device_reselect, device_reuse, device_return, device_retire, device_close,
+        auditing_current, auditing_refresh, auditing_shutdown,
         baseline_current, baseline_refresh, baseline_retry, using_access, retiring, replying };
     ETest m_test{};
     connections::SToken m_test_client;
     std::int32_t m_test_slot{ -1 };
     bool m_test_ok{};
+    std::uint32_t m_device_test_purposes{}, m_device_test_initial{};
+    std::uint64_t m_device_test_generation{}, m_device_test_previous{};
+    bool m_device_test_transition{}, m_device_test_closing{};
+    bool m_device_test_reuse{}, m_device_test_reused{};
+    SDeviceAccess m_device_test_original;
+    std::uint64_t m_device_test_grant{};
+    EDeviceSelection m_device_test_selection{};
+    SDeviceRequest m_device_test_reselect;
+    bool m_device_test_reselected{};
+    std::uint8_t m_device_test_uuid[VK_UUID_SIZE]{};
+    bool m_device_test_explicit_uuid{};
     SConfig m_audit_test_config;
     std::uint64_t m_audit_test_request{};
     std::uint64_t m_audit_cancel_ready_ns{};

@@ -105,7 +105,7 @@ static inline SEligibility compute_eligibility(const SAuditFacts& facts, const S
     return { EEligibility::eligible, EEligibilityReason::none };
 }
 
-static inline SEligibility graphics_eligibility(const SAuditFacts& facts, const SAuditDevice& device) noexcept
+static inline SEligibility graphics_preparation_eligibility(const SAuditFacts& facts, const SAuditDevice& device) noexcept
 {
     if (!device.effective_api)
     {
@@ -135,10 +135,6 @@ static inline SEligibility graphics_eligibility(const SAuditFacts& facts, const 
     {
         colour |= (facts.formats[device.format_first + i].value.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0u;
     }
-    // The missing protected surface prevents a positive graphics eligibility result.
-    const bool maintenance = device.maintenance &&
-        ((device.khr_maintenance && device.khr_dependencies && facts.enabled_khr) ||
-         (device.ext_maintenance && device.ext_dependencies && facts.enabled_ext));
     if (!graphics)
     {
         return { EEligibility::ineligible, EEligibilityReason::queue };
@@ -147,10 +143,6 @@ static inline SEligibility graphics_eligibility(const SAuditFacts& facts, const 
     {
         return { EEligibility::ineligible, EEligibilityReason::colour };
     }
-    if (!device.swapchain || !maintenance)
-    {
-        return { EEligibility::ineligible, EEligibilityReason::maintenance };
-    }
     const VkPhysicalDeviceLimits& limits = device.properties.limits;
     if (!limits.maxColorAttachments || !limits.maxFragmentOutputAttachments || !limits.maxViewports ||
         (limits.maxVertexOutputComponents < 4u) || (limits.maxFragmentInputComponents < 4u) ||
@@ -158,6 +150,24 @@ static inline SEligibility graphics_eligibility(const SAuditFacts& facts, const 
     {
         return { EEligibility::ineligible, EEligibilityReason::limits };
     }
+    return { EEligibility::eligible, EEligibilityReason::none };
+}
+
+static inline SEligibility graphics_eligibility(const SAuditFacts& facts, const SAuditDevice& device) noexcept
+{
+    const SEligibility preparation = graphics_preparation_eligibility(facts, device);
+    if (preparation.status != EEligibility::eligible)
+    {
+        return preparation;
+    }
+    const bool maintenance = device.maintenance &&
+        ((device.khr_maintenance && device.khr_dependencies && facts.enabled_khr) ||
+         (device.ext_maintenance && device.ext_dependencies && facts.enabled_ext));
+    if (!device.swapchain || !maintenance)
+    {
+        return { EEligibility::ineligible, EEligibilityReason::maintenance };
+    }
+    //  The standalone audit still has no protected actual-surface evidence.
     return { EEligibility::unresolved, EEligibilityReason::surface };
 }
 
@@ -191,10 +201,16 @@ static inline SSelection select_device(const SAuditFacts& facts, const EEligibil
             return {};
         }
         std::size_t found{ facts.devices.size() };
+        bool unknown{};
         for (std::size_t i = 0u; i < facts.devices.size(); ++i)
         {
             const SAuditDevice& device = facts.devices[i];
-            if (!device.identity_queried || (std::memcmp(device.identity.deviceUUID, uuid, VK_UUID_SIZE) != 0))
+            if (!device.identity_queried)
+            {
+                unknown = true;
+                continue;
+            }
+            if (std::memcmp(device.identity.deviceUUID, uuid, VK_UUID_SIZE) != 0)
             {
                 continue;
             }
@@ -204,6 +220,7 @@ static inline SSelection select_device(const SAuditFacts& facts, const EEligibil
             }
             found = i;
         }
+        if (unknown) return { ESelection::unresolved };
         if (found == facts.devices.size()) return {};
         if (eligibility[found] != EEligibility::eligible)
         {
@@ -268,6 +285,21 @@ static inline SSelection select_device(const SAuditFacts& facts, const EEligibil
         return { ESelection::ambiguous };
     }
     selected = minimum;
+    for (std::size_t i = 0u; i < facts.devices.size(); ++i)
+    {
+        if (eligibility[i] != EEligibility::unresolved)
+        {
+            continue;
+        }
+        const SAuditDevice& candidate = facts.devices[i];
+        const unsigned candidate_rank = (candidate.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 0u :
+            ((candidate.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 1u : 2u);
+        if (!candidate.effective_api || (candidate_rank < rank) ||
+            ((candidate_rank == rank) && (compare_identity(candidate, facts.devices[selected]) <= 0)))
+        {
+            return { ESelection::unresolved };
+        }
+    }
     return ambiguous ? SSelection{ ESelection::ambiguous } : SSelection{ ESelection::selected, facts.devices[selected].id };
 }
 

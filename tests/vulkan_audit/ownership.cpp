@@ -24,8 +24,41 @@
 #include <climits>
 #include <limits>
 
+namespace device_tests
+{
+PFN_vkGetInstanceProcAddr controlled_dispatch(tests::TTestContext& test) noexcept;
+unsigned created_devices() noexcept;
+unsigned destroyed_devices() noexcept;
+void fail_creation(const bool fail) noexcept;
+void lose_surface(const bool lost) noexcept;
+void presentation_setup() noexcept;
+void headless_setup() noexcept;
+}
+
 namespace rendering::vulkan
 {
+struct SDevicePeerTestAccess
+{
+    static bool draining(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::drain; }
+    static bool grant_exposed(const COwnerPeer& owner) noexcept { return owner.m_devices.m_grant_exposed; }
+    static std::uint64_t grant(const COwnerPeer& owner) noexcept { return owner.m_devices.m_grant; }
+    static bool result_exposed(const COwnerPeer& owner) noexcept { return owner.m_devices.m_result_exposed; }
+    static const SDeviceResult& result(const COwnerPeer& owner) noexcept { return owner.m_devices.m_result; }
+    static bool live(const COwnerPeer& owner) noexcept { return owner.m_devices.m_device.live(); }
+    static bool preflight(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::preflight; }
+    static bool result_pending(const COwnerPeer& owner) noexcept
+    {
+        return (owner.m_devices.m_phase == CDeviceOwner::EPhase::result) && !owner.m_devices.m_result_exposed;
+    }
+    static bool grant_closing(const COwnerPeer& owner) noexcept { return owner.m_devices.m_grant_closing; }
+    static bool candidate_created(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::created; }
+    static const CWindowSession& window(const COwnerPeer& owner) noexcept { return owner.m_devices.m_window; }
+    static bool surface_rechecking(const COwnerPeer& owner, const bool committed) noexcept
+    {
+        return owner.m_devices.m_phase == (committed ? CDeviceOwner::EPhase::rechecking : CDeviceOwner::EPhase::preflight_query);
+    }
+};
+
 struct SBaselineTestAccess
 {
     static unsigned phase(const CBaseline& baseline) noexcept { return static_cast<unsigned>(baseline.m_phase); }
@@ -41,6 +74,7 @@ struct SBaselineTestAccess
     static void revision(CBaseline& baseline, const std::uint64_t revision) noexcept { baseline.m_revision = revision; }
     static void final_slot(CBaseline& baseline) noexcept { baseline.m_next_slot = CBaseline::k_last_slot - 8; }
     static void capture_correlation(CAuditCapture& capture) noexcept { capture.m_request.correlation = UINT64_MAX; }
+    static std::uint64_t instance(const CAuditCapture& capture) noexcept { return capture.m_current_instance; }
 };
 }
 
@@ -49,6 +83,7 @@ namespace audit_tests
 using namespace rendering::vulkan;
 using namespace platform_report_v1;
 SAccess controlled_access() noexcept;
+SAccess controlled_setup() noexcept;
 
 static bool source_report(CBakedDocumentBlock& result, const std::uint64_t capture, const bool captured = false) noexcept
 {
@@ -131,6 +166,21 @@ struct SAuditPrepDomain : rendering::SRenderingWork
     static constexpr thread_ids::id_type k_thread = thread_ids::render_prep;
 };
 
+class CDeviceTestOwner : public COwnerPeer
+{
+public:
+    explicit CDeviceTestOwner(const modules::SExecutionContext& context) noexcept
+        : COwnerPeer{ functions(), *context.communication } {}
+private:
+    static const SLoader& functions() noexcept
+    {
+        static const SLoader value = vulkan_tests::loader();
+        return value;
+    }
+};
+
+using TDeviceWorker = rendering::TRenderWorker<rendering::SRenderingWork, CDeviceTestOwner>;
+
 struct SProbe
 {
     tests::TTestContext& test;
@@ -171,6 +221,61 @@ struct SProbe
     bool worker_lifecycle{};
     unsigned worker_markers{}, worker_retirements{};
     modules::SExecutionProgress worker_progress;
+    COwnerPeer* device_owner{};
+    TDeviceWorker* device_worker{};
+    modules::SExecutionProgress owner_progress;
+    unsigned owner_markers{}, owner_retirements{};
+    modules::CCommunication owner_communication{ owner_functions, this };
+    bool owner_busy{}, owner_wake_failed{}, expect_owner_failure{}, owner_failure_observed{};
+    bool device_result_busy{}, device_return_busy{};
+    const SDeviceWindowBridge* window_bridge{};
+
+    static modules::ESubmission MV_STD_ABI_CALL owner_post(void* const cookie, const modules::SDestination& destination,
+        const threading::CErasedPodMsg& message) noexcept
+    {
+        SProbe& self = *static_cast<SProbe*>(cookie);
+        if (self.window_bridge && (destination.kind == modules::SDestination::EKind::host))
+        {
+            return self.window_bridge->communication.submit(destination, message);
+        }
+        if (destination.token.value != 71u)
+        {
+            return modules::ESubmission::invalid;
+        }
+        SDeviceMessage device;
+        if (self.owner_busy || (self.device_result_busy && message.copy_payload_to(device) && (device.kind == EDeviceMessage::result)))
+        {
+            return modules::ESubmission::busy;
+        }
+        self.replies.push_back(message);
+        return self.owner_wake_failed ? modules::ESubmission::published_wake_failed : modules::ESubmission::accepted;
+    }
+    static modules::ESubmission MV_STD_ABI_CALL owner_intent(void* const cookie, const modules::SExecutionIntent& value) noexcept
+    {
+        SProbe& self = *static_cast<SProbe*>(cookie);
+        if (value.kind == modules::SExecutionIntent::EKind::connection_quiescent) ++self.owner_retirements;
+        return modules::ESubmission::accepted;
+    }
+    static inline const modules::SCommunicationV1 owner_functions{ &owner_post, nullptr, &owner_intent };
+
+    modules::SExecutionNotification owner_link() const noexcept
+    {
+        modules::SExecutionNotification value = worker_link();
+        value.first = { 10u };
+        value.peer = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::render_prep);
+        return value;
+    }
+    void owner_event(const modules::EExecutionEvent event, const modules::SExecutionNotification notice = {},
+        const threading::CErasedPodMsg* const message = nullptr)
+    {
+        modules::SInvocation invocation;
+        invocation.event = event;
+        invocation.notification = notice;
+        invocation.message = message;
+        const modules::SExecutionNotification link = owner_link();
+        invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
+        TEST_EXPECT(test, (device_worker->dispatch(invocation, owner_progress) == modules::EExecutionStatus::success));
+    }
 
     modules::SExecutionNotification worker_link() const noexcept
     {
@@ -220,6 +325,11 @@ struct SProbe
         const threading::CErasedPodMsg& pod) noexcept
     {
         SProbe& self = *static_cast<SProbe*>(cookie);
+        SDeviceMessage device;
+        if (self.device_return_busy && pod.copy_payload_to(device) && (device.kind == EDeviceMessage::returned))
+        {
+            return modules::ESubmission::busy;
+        }
         const bool fresh = pod.is_payload_a<services::OpenServiceRequest>() || pod.is_payload_a<services::FacilityReadRequest>() ||
             pod.is_payload_a<services::ServiceRequest>();
         if (self.stopped && fresh) ++self.new_after_stop;
@@ -237,10 +347,14 @@ struct SProbe
         self.pods.push_back(pod);
         return modules::ESubmission::accepted;
     }
-    static modules::ESubmission MV_STD_ABI_CALL post_owner(void* const cookie, const modules::SDestination&,
+    static modules::ESubmission MV_STD_ABI_CALL post_owner(void* const cookie, const modules::SDestination& destination,
         threading::CErasedOwnerMsg&& message) noexcept
     {
         SProbe& self = *static_cast<SProbe*>(cookie);
+        if (self.window_bridge && message.is_message_a<modules::AcquireModuleDependencyRequest>())
+        {
+            return self.window_bridge->communication.submit(destination, std::move(message));
+        }
         if (self.stopped) ++self.new_after_stop;
         if (self.admission_closed) ++self.after_closed;
         if (self.admission_index++ == self.close_at)
@@ -337,6 +451,18 @@ struct SProbe
     }
     void consume_pod(const threading::CErasedPodMsg& pod)
     {
+        if (device_worker && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
+            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<rendering::RequestsClosed>()))
+        {
+            if (pod.is_payload_a<rendering::RequestsClosed>()) ++worker_markers;
+            owner_event(modules::EExecutionEvent::message, {}, &pod);
+            return;
+        }
+        if (device_owner && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() || pod.is_payload_a<SDeviceMessage>()))
+        {
+            TEST_EXPECT(test, device_owner->receive(pod, false));
+            return;
+        }
         const std::int32_t slot = pod.query_async_slot();
         SMessage peer;
         services::OpenServiceRequest open;
@@ -664,7 +790,21 @@ struct SProbe
             const threading::CErasedPodMsg message = replies.front();
             replies.erase(replies.begin());
             bool handled{};
-            if (worker_lifecycle && message.is_payload_a<rendering::RequestsClosed>())
+            if (device_worker)
+            {
+                modules::SInvocation invocation;
+                invocation.event = modules::EExecutionEvent::message;
+                invocation.message = &message;
+                if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
+                    message.is_payload_a<SDeviceMessage>() || message.is_payload_a<rendering::RequestsClosed>())
+                {
+                    const modules::SExecutionNotification link = worker_link();
+                    invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
+                    if (message.is_payload_a<rendering::RequestsClosed>()) ++owner_markers;
+                }
+                TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
+            }
+            else if (worker_lifecycle && message.is_payload_a<rendering::RequestsClosed>())
             {
                 const modules::SExecutionNotification link = worker_link();
                 modules::SInvocation invocation;
@@ -673,7 +813,10 @@ struct SProbe
                 invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
                 TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
             }
-            else if (message.is_payload_a<SMessage>()) TEST_EXPECT(test, prep.receive(message, false));
+            else if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() || message.is_payload_a<SDeviceMessage>())
+            {
+                TEST_EXPECT(test, prep.receive(message, false));
+            }
             else if (message.is_payload_a<modules::ModuleResult>()) TEST_EXPECT(test, dependency.consume(message));
             else TEST_EXPECT(test, prep.host(message, handled) && handled);
         }
@@ -684,6 +827,12 @@ struct SProbe
             consume_pod(pod);
         }
         else if (owner.has_owner()) consume_owner();
+        if (device_worker)
+        {
+            worker_event(modules::EExecutionEvent::service_async);
+            owner_event(modules::EExecutionEvent::service_async);
+            return;
+        }
         if (lose_provider && source.is_ready())
         {
             modules::SExecutionNotification notice;
@@ -705,10 +854,26 @@ struct SProbe
             TEST_EXPECT(test, (prep.baseline().check({ 2u }) != EAuditOutcome::success));
         }
         bool continuation{};
-        TEST_EXPECT(test, prep.audit().progress(prep, &dependency, continuation));
-        TEST_EXPECT(test, prep.baseline().progress(continuation));
+        if (device_owner) TEST_EXPECT(test, prep.service_local(continuation));
+        else
+        {
+            TEST_EXPECT(test, prep.audit().progress(prep, &dependency, continuation));
+            TEST_EXPECT(test, prep.baseline().progress(continuation));
+        }
         TEST_EXPECT(test, prep.service(communication, { 71u }, false, dependency));
+        if (device_owner)
+        {
+            TEST_EXPECT(test, device_owner->service_local(continuation));
+            const bool serviced = device_owner->service(owner_communication, { 71u }, false, dependency);
+            TEST_EXPECT(test, (serviced || expect_owner_failure));
+            if (!serviced)
+            {
+                owner_failure_observed = true;
+                expect_owner_failure = false;
+            }
+        }
         TEST_EXPECT(test, dependency.progress(communication));
+        if (window_bridge) window_bridge->step(window_bridge->context, *device_owner, dependency);
     }
     bool finish(SAuditResult& result, const unsigned prepare_at = UINT_MAX)
     {
@@ -1201,6 +1366,25 @@ void ownership_cases(tests::TTestContext& test, const unsigned group)
         TEST_EXPECT(test, probe.prep.audit().live({ result.generation, 1u }));
         CDocumentWriteResult json;
         TEST_EXPECT(test, probe.prep.audit().inspect_current(json));
+        if (!scenario)
+        {
+            const rendering::SWorkerLink link{ { 71u }, { 10u }, { 9u } };
+            const std::uint64_t instance = SBaselineTestAccess::instance(probe.prep.audit());
+            const SSelectionView* selected{};
+            TEST_EXPECT(test, (probe.prep.audit().pin_selection(link, instance, result.provenance.owner,
+                result.generation, selected) == EDeviceOutcome::success));
+            TEST_EXPECT(test, (selected && selected->facts->complete && selected->devices && (selected->count == 1u)));
+            const SSelectionView* refused{};
+            TEST_EXPECT(test, (probe.prep.audit().pin_selection(link, instance, 0u, 0u, refused) == EDeviceOutcome::busy));
+            TEST_EXPECT(test, (probe.prep.audit().capture({ 2u }) == EAuditOutcome::busy));
+            probe.prep.return_access();
+            TEST_EXPECT(test, (selected && selected->facts->complete && selected->devices && (selected->instance == instance)));
+            TEST_EXPECT(test, !probe.prep.audit().return_selection({ { 72u }, { 10u }, { 9u } }, result.generation, instance));
+            TEST_EXPECT(test, !probe.prep.audit().return_selection(link, (result.generation + 1u), instance));
+            TEST_EXPECT(test, probe.prep.audit().return_selection(link, result.generation, instance));
+            TEST_EXPECT(test, !probe.prep.audit().selection_pinned());
+            TEST_EXPECT(test, (probe.prep.audit().pin_selection(link, instance, 0u, 0u, refused) == EDeviceOutcome::stale));
+        }
         probe.prep.return_access();
         TEST_EXPECT(test, !probe.prep.audit().live({ result.generation, 1u }));
         TEST_EXPECT(test, probe.prep.audit().inspect_current(json));
@@ -1585,6 +1769,845 @@ void section_cases(tests::TTestContext& test)
     std::uint32_t retained{};
     std::memcpy(&retained, bytes.data(), sizeof(retained));
     TEST_EXPECT(test, (retained == native) && (retained == 50u));
+}
+
+static SAccess device_audit_dispatch;
+static PFN_vkGetInstanceProcAddr device_creation_dispatch{};
+static PFN_vkGetInstanceProcAddr device_surface_dispatch{};
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL device_supplement(const VkInstance instance, const char* const name)
+{
+    if (device_surface_dispatch)
+    {
+        const PFN_vkVoidFunction surface = device_surface_dispatch(instance, name);
+        if (surface) return surface;
+    }
+    if (std::strcmp(name, "vkEnumeratePhysicalDevices") == 0)
+    {
+        return reinterpret_cast<PFN_vkVoidFunction>(device_audit_dispatch.enumerate);
+    }
+    const PFN_vkVoidFunction creation = device_creation_dispatch(instance, name);
+    return creation ? creation : device_audit_dispatch.resolve(instance, name);
+}
+
+void terminal_device_setup(tests::TTestContext& test) noexcept
+{
+    device_audit_dispatch = controlled_setup();
+    device_creation_dispatch = device_tests::controlled_dispatch(test);
+    vulkan_tests::driver() = {};
+    vulkan_tests::driver().supplementary = &device_supplement;
+}
+
+static bool finish_device(SProbe& probe, SDeviceResult& result)
+{
+    for (unsigned turn = 0u; turn < 2000u; ++turn)
+    {
+        probe.turn();
+        if (probe.prep.devices().take_result(result))
+        {
+            std::cout << "device result outcome " << static_cast<unsigned>(result.failure.outcome) << " generation " << result.generation
+                << " previous " << result.previous << " old retired " << result.old_retired << '\n';
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool copy_device_access(void* const cookie, const SDeviceAccess& access) noexcept
+{
+    std::memcpy(cookie, &access, sizeof(access));
+    return true;
+}
+
+static void device_window_reuse(SProbe& probe, COwnerPeer& owner, const SDeviceWindowBridge& bridge,
+    const unsigned scenario, const SMessage& instance, SDeviceResult& result)
+{
+    tests::TTestContext& test = probe.test;
+    const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+    const bool native_loss = (scenario == 11u) || (scenario == 12u) || (scenario == 14u) || (scenario == 16u);
+    const bool failed = (scenario == 13u) || (scenario == 14u);
+    const bool cancelled = (scenario == 15u) || (scenario == 16u);
+    const bool pending_close = scenario == 17u, incoming_close = scenario == 18u;
+    const bool output_pressure = scenario == 19u, replacement = scenario == 20u;
+    const bool independent = !failed && !cancelled && !pending_close && !incoming_close && !replacement;
+    const std::uint64_t grant = SDevicePeerTestAccess::grant(owner);
+    SDeviceAccess original;
+    TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &original));
+    bridge.change(bridge.context, 4u);
+    for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+    SDeviceRequest request;
+    request.instance = instance.generation;
+    request.device = original.generation;
+    request.purposes = ((scenario == 10u) || (scenario == 12u)) ? k_purpose_graphics : k_purpose_compute;
+    if (failed) request.limits.calls = 1u;
+    if (incoming_close)
+    {
+        probe.device_return_busy = true;
+        bridge.change(bridge.context, 2u);
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::grant_closing(owner) && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, (SDevicePeerTestAccess::grant_closing(owner) && SDevicePeerTestAccess::live(owner)));
+    }
+    probe.device_result_busy = output_pressure;
+    TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+    if (cancelled) TEST_EXPECT(test, probe.prep.devices().cancel());
+    if (pending_close)
+    {
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::preflight(owner) && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, SDevicePeerTestAccess::preflight(owner));
+        probe.device_return_busy = true;
+        bridge.change(bridge.context, 2u);
+    }
+    if (output_pressure)
+    {
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::result_pending(owner) && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, (SDevicePeerTestAccess::result_pending(owner) &&
+            (SDevicePeerTestAccess::result(owner).failure.outcome == EDeviceOutcome::success)));
+        TEST_EXPECT(test, !probe.prep.devices().take_result(result));
+        bridge.change(bridge.context, 2u);
+    }
+    else
+    {
+        TEST_EXPECT(test, finish_device(probe, result));
+        const EDeviceOutcome expected = failed ? EDeviceOutcome::limit :
+            ((cancelled || pending_close || incoming_close) ? EDeviceOutcome::cancelled : EDeviceOutcome::success);
+        TEST_EXPECT(test, ((result.failure.outcome == expected) && (result.generation == original.generation) &&
+            !result.old_retired && (device_tests::created_devices() == 1u) && !device_tests::destroyed_devices()));
+        if (!pending_close && !incoming_close)
+        {
+            SDeviceAccess observed;
+            TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &observed));
+            TEST_EXPECT(test, ((std::memcmp(&original, &observed, sizeof(original)) == 0) &&
+                (SDevicePeerTestAccess::grant(owner) == grant)));
+        }
+    }
+    probe.device_return_busy = false;
+    for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+    if (replacement)
+    {
+        request.purposes = device_purposes(k_purpose_presentation);
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            result.old_retired && (result.generation == 2u) && (device_tests::created_devices() == 2u) &&
+            (device_tests::destroyed_devices() == 1u)));
+        TEST_EXPECT(test, (probe.prep.devices().request_access(instance.generation, result.generation) == EDeviceOutcome::success));
+        bool held{};
+        SDeviceAccess replacement_access;
+        for (unsigned turn = 0u; !held && (turn < 80u); ++turn)
+        {
+            probe.turn();
+            held = probe.prep.devices().query(&copy_device_access, &replacement_access);
+        }
+        TEST_EXPECT(test, (held && (replacement_access.generation == 2u)));
+    }
+    if (native_loss)
+    {
+        request = {};
+        request.instance = instance.generation;
+        request.device = original.generation;
+        request.purposes = device_purposes(k_purpose_presentation);
+        probe.device_return_busy = true;
+        device_tests::lose_surface(true);
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        for (unsigned turn = 0u; !window.closing() && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, window.closing());
+        if (!independent)
+        {
+            TEST_EXPECT(test, (!probe.prep.devices().take_result(result) && SDevicePeerTestAccess::live(owner) &&
+                window.surface() && !device_tests::destroyed_devices()));
+        }
+        probe.device_return_busy = false;
+        TEST_EXPECT(test, finish_device(probe, result));
+        TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::surface_lost) &&
+            (result.failure.native == VK_ERROR_SURFACE_LOST_KHR) && result.cleanup_complete));
+        device_tests::lose_surface(false);
+    }
+    else if (!pending_close && !incoming_close && !output_pressure) bridge.change(bridge.context, 2u);
+    for (unsigned turn = 0u; window.pending() && (turn < 2000u); ++turn) probe.turn();
+    TEST_EXPECT(test, (!window.pending() && !window.surface() && (SDevicePeerTestAccess::live(owner) == independent)));
+    if (output_pressure)
+    {
+        TEST_EXPECT(test, (SDevicePeerTestAccess::result_pending(owner) && !probe.prep.devices().take_result(result)));
+        probe.device_result_busy = false;
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.generation == original.generation) && !result.old_retired));
+    }
+    SDeviceAccess observed;
+    TEST_EXPECT(test, (probe.prep.devices().query(&copy_device_access, &observed) == independent));
+    if (independent)
+    {
+        TEST_EXPECT(test, ((std::memcmp(&original, &observed, sizeof(original)) == 0) &&
+            (SDevicePeerTestAccess::grant(owner) == grant) && !device_tests::destroyed_devices()));
+    }
+    bridge.change(bridge.context, 5u);
+    for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
+    bridge.change(bridge.context, 7u);
+    if (replacement)
+    {
+        TEST_EXPECT(test, (device_tests::destroyed_devices() == 2u));
+        device_tests::headless_setup();
+        request = {};
+        request.instance = instance.generation;
+        request.purposes = k_purpose_compute;
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.generation == 3u) && (device_tests::created_devices() == 3u)));
+        TEST_EXPECT(test, SDevicePeerTestAccess::grant_closing(owner)); // Obsolete generation's marker is still retained.
+        for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+        request.device = result.generation;
+        request.purposes = k_purpose_graphics;
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.generation == 3u) && !result.old_retired && (device_tests::created_devices() == 3u)));
+    }
+    if (scenario == 12u)
+    {
+        // Independent admission never suppresses the parent instance's drain.
+        TEST_EXPECT(test, (owner.begin(EControl::retire, instance.generation, {}) == EOutcome::success));
+        SMessage retired;
+        bool complete{};
+        for (unsigned turn = 0u; !complete && (turn < 2000u); ++turn)
+        {
+            probe.turn();
+            complete = owner.take_result(retired);
+        }
+        TEST_EXPECT(test, (complete && (retired.outcome == EOutcome::success) && !SDevicePeerTestAccess::live(owner)));
+    }
+    std::printf("Device reuse/close scenario %u: independent %u generation %llu creates %u destroys %u\n",
+        scenario, static_cast<unsigned>(independent), static_cast<unsigned long long>(result.generation),
+        device_tests::created_devices(), device_tests::destroyed_devices());
+}
+
+void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario)
+{
+    SProbe probe{ test };
+    probe.window_bridge = &bridge;
+    device_audit_dispatch = controlled_setup();
+    device_creation_dispatch = device_tests::controlled_dispatch(test);
+    device_tests::presentation_setup();
+    device_surface_dispatch = bridge.surface;
+    vulkan_tests::driver() = {};
+    vulkan_tests::driver().khr = true;
+    vulkan_tests::driver().supplementary = &device_supplement;
+    const SLoader loader = vulkan_tests::loader();
+    COwnerPeer owner{ loader, probe.owner_communication };
+    probe.device_owner = &owner;
+    owner.activate({ { 71u }, { 9u }, { 10u } });
+    TEST_EXPECT(test, (owner.begin(EControl::ensure, 0u, { EProfile::presentation, EDiagnostics::off }) == EOutcome::success));
+    SMessage instance;
+    bool created{};
+    for (unsigned turn = 0u; !created && (turn < 40u); ++turn)
+    {
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        created = owner.take_result(instance);
+    }
+    TEST_EXPECT(test, (created && (instance.outcome == EOutcome::success)));
+    SDeviceRequest request;
+    request.instance = instance.generation;
+    request.purposes = ((scenario == 3u) || (scenario == 8u)) ? k_purpose_mask : device_purposes(k_purpose_presentation);
+    TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+    SDeviceResult result;
+    TEST_EXPECT(test, finish_device(probe, result));
+    const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+    if (scenario == 4u)
+    {
+        TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::surface_lost) && result.cleanup_complete &&
+            !result.generation && !window.pending() && !device_tests::created_devices()));
+    }
+    else
+    {
+        TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && (result.generation == 1u) &&
+            window.ready() && window.surface()));
+        const SSurfaceBinding binding = window.binding();
+        TEST_EXPECT(test, (probe.prep.devices().request_access(instance.generation, result.generation) == EDeviceOutcome::success));
+        const auto query = [](void* const cookie, const SDeviceAccess& access) noexcept
+        {
+            tests::TTestContext& context = *static_cast<tests::TTestContext*>(cookie);
+            TEST_EXPECT(context, (access.device && access.resolve && (access.generation == 1u)));
+            return true;
+        };
+        bool held{};
+        for (unsigned turn = 0u; !held && (turn < 2000u); ++turn)
+        {
+            probe.turn();
+            held = probe.prep.devices().query(query, &test);
+        }
+        TEST_EXPECT(test, held);
+        if (scenario >= 9u) device_window_reuse(probe, owner, bridge, scenario, instance, result);
+        else if ((scenario == 3u) || (scenario == 5u))
+        {
+            bridge.change(bridge.context, (scenario == 3u) ? 2u : 3u);
+            for (unsigned turn = 0u; window.pending() && (turn < 2000u); ++turn) probe.turn();
+            TEST_EXPECT(test, (!window.pending() && !window.surface() && vulkan_tests::driver().live));
+            TEST_EXPECT(test, (SDevicePeerTestAccess::live(owner) == (scenario == 3u)));
+            TEST_EXPECT(test, (probe.prep.devices().query(query, &test) == (scenario == 3u)));
+        }
+        else if (scenario >= 6u)
+        {
+            bridge.change(bridge.context, 4u);
+            const std::uint64_t original_grant = SDevicePeerTestAccess::grant(owner);
+            request.device = result.generation;
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success));
+            const bool committed = scenario == 7u;
+            for (unsigned turn = 0u; !SDevicePeerTestAccess::surface_rechecking(owner, committed) && (turn < 2000u); ++turn)
+            {
+                probe.turn();
+            }
+            TEST_EXPECT(test, SDevicePeerTestAccess::surface_rechecking(owner, committed));
+            device_tests::lose_surface(true);
+            probe.busy = true; // Retain the exact closing grant/result obligations.
+            for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+            if (scenario == 6u)
+            {
+                SDeviceResult premature;
+                TEST_EXPECT(test, !probe.prep.devices().take_result(premature));
+                TEST_EXPECT(test, (SDevicePeerTestAccess::grant_exposed(owner) && SDevicePeerTestAccess::live(owner) &&
+                    !device_tests::destroyed_devices() && window.surface()));
+            }
+            probe.busy = false;
+            TEST_EXPECT(test, finish_device(probe, result));
+            TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::surface_lost) &&
+                (result.failure.native == VK_ERROR_SURFACE_LOST_KHR) && result.failure.operation &&
+                (std::strcmp(result.failure.operation, "vkGetPhysicalDeviceSurfaceSupportKHR") == 0) &&
+                result.cleanup_complete && !window.pending() && !window.surface() && vulkan_tests::driver().live &&
+                (result.old_retired == (scenario != 8u)) && (result.generation == ((scenario == 8u) ? 1u : 0u)) &&
+                (result.provider == binding.provider) && (result.window == binding.window) && !result.surface));
+            TEST_EXPECT(test, (probe.prep.devices().query(query, &test) == (scenario == 8u)));
+            if (scenario == 8u)
+            {
+                TEST_EXPECT(test, ((SDevicePeerTestAccess::grant(owner) == original_grant) && !device_tests::destroyed_devices()));
+            }
+            for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
+            TEST_EXPECT(test, (device_tests::created_devices() == 1u));
+            bridge.change(bridge.context, 5u); // Local terminal preceded independent input quiescence.
+            for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
+            bridge.change(bridge.context, 7u); // Platform alone establishes actual no-window.
+            device_tests::lose_surface(false);
+            request.device = result.generation;
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+            TEST_EXPECT(test, finish_device(probe, result));
+            TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && result.generation &&
+                (result.provider == binding.provider) && (result.window != binding.window) && (result.surface > binding.surface) &&
+                (result.configuration.extent.width == 1024u) && (result.configuration.extent.height == 576u)));
+            {
+                const SSurfaceBinding fresh = window.binding();
+                SDeviceRequest status;
+                status.instance = instance.generation;
+                status.device = result.generation;
+                for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+                TEST_EXPECT(test, (probe.prep.devices().control(EControl::status, status) == EDeviceOutcome::success));
+                TEST_EXPECT(test, finish_device(probe, result));
+                TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && (result.generation == status.device) &&
+                    (result.provider == fresh.provider) && (result.window == fresh.window) && (result.surface == fresh.surface) &&
+                    (result.observation == fresh.revision)));
+                if (scenario == 8u)
+                {
+                    TEST_EXPECT(test, ((result.configuration.format.format == VK_FORMAT_UNDEFINED) &&
+                        !result.configuration.extent.width && !result.configuration.extent.height && !result.drawable_pending &&
+                        (SDevicePeerTestAccess::grant(owner) == original_grant) && (device_tests::created_devices() == 1u)));
+                }
+                else
+                {
+                    TEST_EXPECT(test, ((result.configuration.format.format != VK_FORMAT_UNDEFINED) &&
+                        (result.configuration.extent.width == 1024u) && (result.configuration.extent.height == 576u) &&
+                        !result.drawable_pending));
+                }
+            }
+        }
+        else
+        {
+            bridge.change(bridge.context, 4u); // Desktop input borrows the discovered identity directly.
+            request.device = result.generation;
+            device_tests::fail_creation(scenario == 0u);
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success));
+            if (scenario)
+            {
+                const bool committed = scenario == 2u;
+                for (unsigned turn = 0u; !SDevicePeerTestAccess::surface_rechecking(owner, committed) && (turn < 2000u); ++turn)
+                {
+                    probe.turn();
+                }
+                TEST_EXPECT(test, SDevicePeerTestAccess::surface_rechecking(owner, committed));
+                bridge.change(bridge.context, 0u);
+            }
+            TEST_EXPECT(test, finish_device(probe, result));
+            TEST_EXPECT(test, ((result.failure.outcome == ((scenario == 0u) ? EDeviceOutcome::creation_failed : EDeviceOutcome::unresolved)) &&
+                result.cleanup_complete && (result.previous == 1u) && (result.old_retired == (scenario != 1u)) &&
+                (result.generation == ((scenario == 1u) ? 1u : 0u))));
+            for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
+            const SSurfaceBinding retained = window.binding();
+            TEST_EXPECT(test, (window.ready() && window.surface() && (retained.provider == binding.provider) &&
+                (retained.window == binding.window) && (retained.surface == binding.surface) && vulkan_tests::driver().live));
+            device_tests::fail_creation(false);
+            request.device = result.generation;
+            bridge.change(bridge.context, 1u); // A coherent minimized observation still permits device setup.
+            for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+            TEST_EXPECT(test, finish_device(probe, result));
+            TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && result.generation && result.drawable_pending &&
+                (result.provider == binding.provider) && (result.window == binding.window) && (result.surface == binding.surface)));
+            if (scenario == 1u)
+            {
+                SDeviceRequest status;
+                status.instance = instance.generation;
+                status.device = result.generation;
+                for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+                TEST_EXPECT(test, (probe.prep.devices().control(EControl::status, status) == EDeviceOutcome::success));
+                TEST_EXPECT(test, finish_device(probe, result));
+                TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && (result.generation == 1u) &&
+                    (result.surface == binding.surface) && (result.observation == window.binding().revision) &&
+                    (result.configuration.format.format == VK_FORMAT_UNDEFINED) && !result.drawable_pending));
+            }
+            bridge.change(bridge.context, 6u);
+        }
+    }
+    probe.prep.close();
+    owner.close();
+    for (unsigned turn = 0u; (owner.pending() || probe.prep.pending() || !probe.pods.empty() || !probe.replies.empty()) && (turn < 2000u); ++turn)
+    {
+        probe.turn();
+    }
+    TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !window.pending() && !vulkan_tests::driver().live));
+    const unsigned failed_creates = (scenario == 0u) ? 1u : 0u;
+    TEST_EXPECT(test, (device_tests::destroyed_devices() == (device_tests::created_devices() - failed_creates)));
+    device_surface_dispatch = nullptr;
+}
+
+void device_peer_cases(tests::TTestContext& test, const char* const scenario)
+{
+    const bool reuse = std::strcmp(scenario, "device-peer-reuse") == 0;
+    const bool failure = std::strcmp(scenario, "device-peer-failure") == 0;
+    const bool selection_loss = std::strcmp(scenario, "device-peer-selection-loss") == 0;
+    const bool result_loss = std::strcmp(scenario, "device-peer-result-loss") == 0;
+    const bool busy_cancel = std::strcmp(scenario, "device-peer-busy-cancel") == 0;
+    const bool busy_late_cancel = std::strcmp(scenario, "device-peer-busy-late-cancel") == 0;
+    const bool grant_loss = std::strcmp(scenario, "device-peer-grant-loss") == 0;
+    const bool wake_loss = std::strcmp(scenario, "device-peer-wake-loss") == 0;
+    const bool held_loss = std::strcmp(scenario, "device-peer-held-loss") == 0;
+    const bool return_busy = std::strcmp(scenario, "device-peer-return-busy") == 0;
+    const bool pre_cancel = std::strcmp(scenario, "device-peer-cancel-before") == 0;
+    const bool post_cancel = std::strcmp(scenario, "device-peer-cancel-after") == 0;
+    const bool created_cancel = std::strcmp(scenario, "device-peer-cancel-created") == 0;
+    const bool preflight_failure = std::strcmp(scenario, "device-peer-preflight-failure") == 0;
+    const bool stale = std::strcmp(scenario, "device-peer-stale") == 0;
+    const bool owner_first = (std::strcmp(scenario, "device-worker-owner-first") == 0) ||
+        (std::strcmp(scenario, "selection-worker-owner-first") == 0);
+    const bool prep_first = (std::strcmp(scenario, "device-worker-prep-first") == 0) ||
+        (std::strcmp(scenario, "selection-worker-prep-first") == 0);
+    const bool worker_selection = std::strncmp(scenario, "selection-worker-", 17u) == 0;
+    SProbe probe{ test };
+    device_audit_dispatch = controlled_setup();
+    device_creation_dispatch = device_tests::controlled_dispatch(test);
+    vulkan_tests::driver() = {};
+    vulkan_tests::driver().supplementary = &device_supplement;
+    const SLoader loader = vulkan_tests::loader();
+    COwnerPeer direct_owner{ loader, probe.owner_communication };
+    rendering::SWorkerConfiguration owner_configuration{ { 8u }, thread_ids::rendering };
+    modules::SExecutionContext owner_context = probe.context;
+    owner_context.endpoint = { 9u };
+    owner_context.address = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::rendering);
+    owner_context.creation_context = &owner_configuration;
+    owner_context.communication = &probe.owner_communication;
+    TDeviceWorker owner_worker{ owner_context };
+    COwnerPeer& owner = (owner_first || prep_first) ? owner_worker.peer_work() : direct_owner;
+    probe.device_owner = &owner;
+    const rendering::SWorkerLink owner_link{ { 71u }, { 9u }, { 10u } }, prep_link{ { 71u }, { 10u }, { 9u } };
+    if (owner_first || prep_first)
+    {
+        probe.device_worker = &owner_worker;
+        probe.start_worker();
+        probe.owner_event(modules::EExecutionEvent::start);
+        modules::SExecutionNotification participation;
+        participation.correlation = 0;
+        participation.connection_status = connections::EStatus::success;
+        probe.owner_event(modules::EExecutionEvent::participation, participation);
+        probe.owner_event(modules::EExecutionEvent::connection_offered, probe.owner_link());
+        probe.owner_event(modules::EExecutionEvent::connection_available, probe.owner_link());
+        TEST_EXPECT(test, probe.owner_progress.ready);
+    }
+    else owner.activate(owner_link);
+    TEST_EXPECT(test, (owner.begin(EControl::ensure, 0u, {}) == EOutcome::success));
+    SMessage instance;
+    bool created{};
+    for (unsigned turn = 0u; turn < 40u; ++turn)
+    {
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        if (owner.take_result(instance))
+        {
+            created = true;
+            break;
+        }
+    }
+    TEST_EXPECT(test, (created && (instance.outcome == EOutcome::success) && (instance.generation == 1u)));
+    SDeviceRequest request;
+    request.instance = instance.generation;
+    request.purposes = reuse ? k_purpose_graphics : k_purpose_compute;
+    TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+    const auto prepare_workers = [&]()
+    {
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 88u;
+        if (owner_first)
+        {
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            TEST_EXPECT(test, (probe.owner_progress.disposition == modules::EPreparationDisposition::pending));
+            TEST_EXPECT(test, (probe.worker_markers == 0u));
+            TEST_EXPECT(test, vulkan_tests::driver().live);
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        else
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            TEST_EXPECT(test, (probe.worker_progress.disposition == modules::EPreparationDisposition::pending));
+            TEST_EXPECT(test, (probe.owner_markers == 0u));
+            TEST_EXPECT(test, vulkan_tests::driver().live);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned turn = 0u; turn < 2000u; ++turn)
+        {
+            probe.turn();
+            if ((probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete))
+            {
+                break;
+            }
+        }
+        TEST_EXPECT(test, ((probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::complete)));
+        TEST_EXPECT(test, ((probe.owner_markers == 1u) && (probe.worker_markers == 1u) &&
+            !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+        TEST_EXPECT(test, (device_tests::destroyed_devices() == device_tests::created_devices()));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, (probe.owner_progress.work_complete && probe.worker_progress.work_complete));
+    };
+    if (worker_selection)
+    {
+        for (unsigned turn = 0u; !owner.selection() && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, (owner.selection() && probe.prep.audit().selection_pinned()));
+        prepare_workers();
+        return;
+    }
+    const auto settle_loss = [&]()
+    {
+        TEST_EXPECT(test, (owner.local_quiescent(owner_link) && probe.prep.local_quiescent(prep_link)));
+        TEST_EXPECT(test, !owner.retired({ { 72u }, { 9u }, { 10u } }));
+        TEST_EXPECT(test, owner.retired(owner_link));
+        TEST_EXPECT(test, probe.prep.retired(prep_link));
+        // Host's exact retirement accounts undeliverable FIFO records. The
+        // fixture does not deliver their pointer fields after that boundary.
+        probe.pods.clear();
+        probe.replies.clear();
+        for (unsigned turn = 0u; turn < 12u; ++turn)
+        {
+            bool continuation{};
+            TEST_EXPECT(test, owner.service_local(continuation));
+            TEST_EXPECT(test, probe.prep.service_local(continuation));
+        }
+        TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+        TEST_EXPECT(test, (device_tests::destroyed_devices() == device_tests::created_devices()));
+    };
+    if (result_loss || busy_cancel || busy_late_cancel)
+    {
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::result_exposed(owner) && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, SDevicePeerTestAccess::result_exposed(owner));
+        const SDeviceResult retained = SDevicePeerTestAccess::result(owner);
+        if (busy_cancel || busy_late_cancel)
+        {
+            SDeviceMessage control;
+            control.kind = EDeviceMessage::control;
+            control.instance = request.instance;
+            control.descriptor = &request;
+            control.descriptor_size = sizeof(request);
+            TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, control), false));
+            probe.owner_busy = true;
+            TEST_EXPECT(test, owner.service(probe.owner_communication, { 71u }, false, probe.dependency));
+            SDeviceMessage cancel;
+            cancel.kind = EDeviceMessage::cancel;
+            if (busy_cancel)
+            {
+                TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, cancel), false));
+                TEST_EXPECT(test, !owner.receive(threading::make_pod_message(100, cancel), false));
+            }
+            probe.owner_busy = false;
+            TEST_EXPECT(test, owner.service(probe.owner_communication, { 71u }, false, probe.dependency));
+            unsigned refusals{};
+            for (const threading::CErasedPodMsg& reply : probe.replies)
+            {
+                if (reply.query_async_slot() != 100)
+                {
+                    continue;
+                }
+                SDeviceMessage refused;
+                TEST_EXPECT(test, (reply.copy_payload_to(refused) && (refused.kind == EDeviceMessage::result) &&
+                    (refused.outcome == static_cast<std::uint32_t>(EDeviceOutcome::busy)) && !refused.descriptor && !refused.descriptor_size));
+                ++refusals;
+            }
+            TEST_EXPECT(test, (refusals == 1u));
+            if (busy_late_cancel)
+            {
+                TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, cancel), false));
+                TEST_EXPECT(test, !owner.receive(threading::make_pod_message(100, cancel), false));
+            }
+            TEST_EXPECT(test, (std::memcmp(&retained, &SDevicePeerTestAccess::result(owner), sizeof(retained)) == 0));
+        }
+        owner.lost(owner_link);
+        probe.prep.lost(prep_link);
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        TEST_EXPECT(test, (std::memcmp(&retained, &SDevicePeerTestAccess::result(owner), sizeof(retained)) == 0));
+        TEST_EXPECT(test, (owner.pending() && vulkan_tests::driver().live));
+        settle_loss();
+        return;
+    }
+    if (selection_loss)
+    {
+        for (unsigned turn = 0u; !owner.selection() && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, (owner.selection() && probe.prep.audit().selection_pinned()));
+        owner.lost(owner_link);
+        probe.prep.lost(prep_link);
+        TEST_EXPECT(test, (owner.local_quiescent(owner_link) && probe.prep.local_quiescent(prep_link)));
+        TEST_EXPECT(test, (probe.prep.audit().selection_pinned() && vulkan_tests::driver().live));
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        TEST_EXPECT(test, (probe.prep.audit().selection_pinned() && vulkan_tests::driver().live));
+        TEST_EXPECT(test, !owner.retired({ { 72u }, { 9u }, { 10u } }));
+        TEST_EXPECT(test, probe.prep.retired(prep_link));
+        TEST_EXPECT(test, !probe.prep.audit().selection_pinned());
+        TEST_EXPECT(test, owner.retired(owner_link));
+        for (unsigned turn = 0u; turn < 8u; ++turn)
+        {
+            TEST_EXPECT(test, owner.service_local(continuation));
+            TEST_EXPECT(test, probe.prep.service_local(continuation));
+        }
+        TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+        return;
+    }
+    SDeviceResult result;
+    TEST_EXPECT(test, finish_device(probe, result));
+    TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && (result.generation == 1u) && result.cleanup_complete &&
+        (result.enabled.purposes == request.purposes) && (device_tests::created_devices() == 1u)));
+    TEST_EXPECT(test, (probe.prep.devices().request_access(instance.generation, result.generation) == EDeviceOutcome::success));
+    if (reuse)
+    {
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::grant_exposed(owner) && (turn < 40u); ++turn) probe.turn();
+        threading::CErasedPodMsg held;
+        SDeviceMessage grant;
+        for (std::size_t i = 0u; i < probe.replies.size(); ++i)
+        {
+            SDeviceMessage message;
+            if (probe.replies[i].copy_payload_to(message) && (message.kind == EDeviceMessage::grant))
+            {
+                held = probe.replies[i];
+                grant = message;
+                probe.replies.erase(probe.replies.begin() + i);
+                break;
+            }
+        }
+        TEST_EXPECT(test, (grant.descriptor && (grant.descriptor_size == sizeof(SDeviceAccess)) && grant.grant));
+        SDeviceAccess original;
+        if (grant.descriptor) std::memcpy(&original, grant.descriptor, sizeof(original));
+        for (const std::uint32_t purpose : { k_purpose_compute, k_purpose_compute | k_purpose_graphics })
+        {
+            request.device = result.generation;
+            request.purposes = purpose;
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+            TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+                (result.generation == original.generation) && !result.old_retired &&
+                (result.enabled.purposes == k_purpose_graphics) && (device_tests::created_devices() == 1u) &&
+                !device_tests::destroyed_devices() && (SDevicePeerTestAccess::grant(owner) == grant.grant)));
+            TEST_EXPECT(test, (grant.descriptor && (std::memcmp(&original, grant.descriptor, sizeof(original)) == 0)));
+            if (purpose == k_purpose_compute)
+            {
+                // The first compatible reuse completed while this exact grant
+                // was published but unconsumed; consume it without replacing it.
+                TEST_EXPECT(test, probe.prep.receive(held, false));
+            }
+            SDeviceAccess observed;
+            TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &observed));
+            TEST_EXPECT(test, (std::memcmp(&original, &observed, sizeof(original)) == 0));
+            for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+        }
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; (owner.pending() || probe.prep.pending()) && (turn < 120u); ++turn) probe.turn();
+        TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live &&
+            (device_tests::destroyed_devices() == 1u)));
+        return;
+    }
+    if (grant_loss || wake_loss)
+    {
+        probe.owner_wake_failed = probe.expect_owner_failure = wake_loss;
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::grant_exposed(owner) && (turn < 40u); ++turn) probe.turn();
+        TEST_EXPECT(test, (SDevicePeerTestAccess::grant_exposed(owner) && SDevicePeerTestAccess::live(owner)));
+        TEST_EXPECT(test, (probe.owner_failure_observed == wake_loss));
+        owner.lost(owner_link);
+        probe.prep.lost(prep_link);
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        TEST_EXPECT(test, SDevicePeerTestAccess::live(owner));
+        settle_loss();
+        return;
+    }
+    const auto query = [](void*, const SDeviceAccess& access) noexcept
+    {
+        return access.resolve(access.device, "vkDestroyDevice") != nullptr;
+    };
+    bool accessed{};
+    for (unsigned turn = 0u; !accessed && (turn < 40u); ++turn)
+    {
+        probe.turn();
+        accessed = probe.prep.devices().query(query, nullptr);
+    }
+    TEST_EXPECT(test, accessed);
+    if (owner_first || prep_first)
+    {
+        TEST_EXPECT(test, SDevicePeerTestAccess::grant_exposed(owner));
+        prepare_workers();
+        return;
+    }
+    if (held_loss)
+    {
+        struct SCall { tests::TTestContext& test; COwnerPeer& owner; CPrepPeer& prep; rendering::SWorkerLink owner_link, prep_link; };
+        SCall call{ test, owner, probe.prep, owner_link, prep_link };
+        const auto lose = [](void* const value, const SDeviceAccess&) noexcept
+        {
+            SCall& call = *static_cast<SCall*>(value);
+            call.owner.lost(call.owner_link);
+            call.prep.lost(call.prep_link);
+            TEST_EXPECT(call.test, !call.prep.local_quiescent(call.prep_link));
+            TEST_EXPECT(call.test, SDevicePeerTestAccess::live(call.owner));
+            return true;
+        };
+        TEST_EXPECT(test, probe.prep.devices().query(lose, &call));
+        TEST_EXPECT(test, SDevicePeerTestAccess::live(owner));
+        settle_loss();
+        return;
+    }
+    if (return_busy)
+    {
+        probe.busy = true;
+        probe.prep.devices().return_access();
+        for (unsigned turn = 0u; turn < 6u; ++turn) probe.turn();
+        TEST_EXPECT(test, (!probe.prep.devices().query(query, nullptr) && SDevicePeerTestAccess::grant_exposed(owner) &&
+            SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices()));
+        probe.busy = false;
+    }
+    if (pre_cancel || post_cancel || created_cancel || preflight_failure || stale)
+    {
+        request.device = result.generation;
+        if (preflight_failure) request.limits.calls = 1u;
+        if (stale)
+        {
+            request.selection = EDeviceSelection::current;
+            request.owner = UINT64_MAX;
+            request.capture = request.local = 1u;
+        }
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success));
+        if (pre_cancel) TEST_EXPECT(test, probe.prep.devices().cancel());
+        if (post_cancel || created_cancel)
+        {
+            for (unsigned turn = 0u; turn < 2000u; ++turn)
+            {
+                probe.turn();
+                if (created_cancel ? SDevicePeerTestAccess::candidate_created(owner) : SDevicePeerTestAccess::draining(owner))
+                {
+                    break;
+                }
+            }
+            TEST_EXPECT(test, created_cancel ? SDevicePeerTestAccess::candidate_created(owner) : SDevicePeerTestAccess::draining(owner));
+            TEST_EXPECT(test, probe.prep.devices().cancel());
+            if (created_cancel)
+            {
+                TEST_EXPECT(test, probe.prep.service(probe.communication, { 71u }, false, probe.dependency));
+                TEST_EXPECT(test, !probe.pods.empty());
+                const threading::CErasedPodMsg cancel = probe.pods.front();
+                probe.pods.erase(probe.pods.begin());
+                SDeviceMessage message;
+                TEST_EXPECT(test, (cancel.copy_payload_to(message) && (message.kind == EDeviceMessage::cancel)));
+                TEST_EXPECT(test, owner.receive(cancel, false));
+            }
+        }
+        TEST_EXPECT(test, finish_device(probe, result));
+        const EDeviceOutcome expected = stale ? EDeviceOutcome::stale : (preflight_failure ? EDeviceOutcome::limit : EDeviceOutcome::cancelled);
+        TEST_EXPECT(test, (result.failure.outcome == expected));
+        if (post_cancel || created_cancel)
+        {
+            TEST_EXPECT(test, (!result.generation && result.old_retired && (result.previous == 1u) &&
+                (device_tests::destroyed_devices() == (created_cancel ? 2u : 1u))));
+        }
+        else TEST_EXPECT(test, ((result.generation == 1u) && !result.old_retired && !device_tests::destroyed_devices()));
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; (owner.pending() || probe.prep.pending()) && (turn < 120u); ++turn) probe.turn();
+        TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+        return;
+    }
+    if (!failure)
+    {
+        SDeviceAccess original_access;
+        if (!return_busy) TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &original_access));
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.generation == 1u) && (device_tests::created_devices() == 1u)));
+        const std::uint64_t capture = result.selected.capture;
+        const std::uint64_t grant = SDevicePeerTestAccess::grant(owner);
+        request.selection = EDeviceSelection::uuid;
+        std::memcpy(request.uuid, result.selected.uuid, sizeof(request.uuid));
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.selected.capture > capture) && (result.generation == 1u) && (device_tests::created_devices() == 1u)));
+        request.selection = EDeviceSelection::current;
+        request.owner = result.selected.owner;
+        request.capture = result.selected.capture;
+        request.local = result.selected.local;
+        std::memset(request.uuid, 0, sizeof(request.uuid));
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.selected.capture == request.capture) && (result.generation == 1u) &&
+            (SDevicePeerTestAccess::grant(owner) == grant) && (device_tests::created_devices() == 1u) && !device_tests::destroyed_devices()));
+        TEST_EXPECT(test, (probe.prep.devices().query(query, nullptr) == !return_busy));
+        request.selection = EDeviceSelection::automatic;
+        request.owner = request.capture = request.local = 0u;
+        request.purposes |= k_purpose_graphics;
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+            (result.generation == 1u) && !result.old_retired && (device_tests::destroyed_devices() == 0u)));
+        if (!return_busy)
+        {
+            SDeviceAccess observed;
+            TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &observed));
+            TEST_EXPECT(test, ((std::memcmp(&original_access, &observed, sizeof(observed)) == 0) &&
+                (SDevicePeerTestAccess::grant(owner) == grant) && (result.enabled.purposes == k_purpose_compute)));
+        }
+    }
+    request.device = result.generation;
+    if (failure) device_tests::fail_creation(true);
+    TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success));
+    TEST_EXPECT(test, finish_device(probe, result));
+    TEST_EXPECT(test, (result.old_retired && (device_tests::created_devices() == 2u) && (device_tests::destroyed_devices() == 1u)));
+    TEST_EXPECT(test, !probe.prep.devices().query(query, nullptr));
+    if (failure)
+    {
+        TEST_EXPECT(test, (!result.generation && (result.failure.outcome == EDeviceOutcome::creation_failed) &&
+            result.failure.has_native && (result.failure.native == VK_ERROR_OUT_OF_DEVICE_MEMORY) && vulkan_tests::driver().live));
+    }
+    else TEST_EXPECT(test, ((result.generation == 2u) && (result.failure.outcome == EDeviceOutcome::success)));
+    device_tests::fail_creation(false);
+    probe.prep.close();
+    owner.close();
+    for (unsigned turn = 0u; (owner.pending() || probe.prep.pending() || !probe.pods.empty() || !probe.replies.empty()) && (turn < 120u); ++turn)
+    {
+        probe.turn();
+    }
+    TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+    TEST_EXPECT(test, (device_tests::destroyed_devices() == (failure ? 1u : 2u)));
 }
 
 }   //  namespace audit_tests

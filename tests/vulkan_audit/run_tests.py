@@ -15,6 +15,7 @@ import tempfile
 import time
 sys.dont_write_bytecode = True
 import field_inventory
+import device_runner
 
 ROOT = Path(__file__).resolve().parents[2]
 LIFETIME = ("retry", "native-text", "held-transition", "held-cancel", "held-prepare", "late-grant", "return-busy", "grant-lost", "return-lost",
@@ -88,17 +89,35 @@ def audit_sample(path):
                          device_uuid=device["identity"]["deviceUUID"], driver=device["driver"]) for prop, device in zip(properties, devices)]
 
 
-def run(command, directory, log, environment, watchdog):
+def run(command, directory, log, environment, watchdog, on_poll=None):
     started = time.monotonic()
     record = dict(command=[str(x) for x in command], cwd=str(directory), watchdog_seconds=watchdog,
                   timed_out=False, exit_code=None, console=str(log))
     with log.open("w", encoding="utf-8") as output:
         try:
-            record["exit_code"] = subprocess.run(command, cwd=directory, env=environment, stdout=output,
-                                                 stderr=subprocess.STDOUT, timeout=watchdog).returncode
+            if on_poll is None:
+                record["exit_code"] = subprocess.run(command, cwd=directory, env=environment, stdout=output,
+                                                     stderr=subprocess.STDOUT, timeout=watchdog).returncode
+            else:
+                with subprocess.Popen(command, cwd=directory, env=environment, stdout=output, stderr=subprocess.STDOUT) as process:
+                    while process.poll() is None:
+                        if time.monotonic() - started >= watchdog:
+                            record["timed_out"] = True
+                            process.kill()
+                            break
+                        try:
+                            on_poll(process)
+                        except Exception as error:
+                            record["monitor_error"] = f"{type(error).__name__}: {error}"
+                            process.kill()
+                            break
+                        time.sleep(0.05)
+                    record["exit_code"] = process.wait()
         except subprocess.TimeoutExpired:
             record["timed_out"] = True
     record["elapsed_seconds"] = time.monotonic() - started
+    # Preserve the observed process outcome before any evidence assertion runs.
+    log.with_suffix(".process.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
 
 
@@ -115,18 +134,41 @@ def native(args, output, watchdog, runtime=None, label=None):
     test_image = Path("development/logical-roots/dev-source/test_input.tga")
     shutil.copyfile(ROOT / test_image, runtime / test_image)
     shutil.copyfile(ROOT / "development/bootstrap/modules.json", runtime / "modules.json")
+    if args.suite == "device-native" and args.availability_order:
+        inventory = read_json(runtime / "modules.json")
+        executive = next(module for module in inventory["modules"] if module["role"] == "executive")
+        executive.update(id="executive.input-fixture", file="package:/bin/MorphicInputExecutive.${module_extension}")
+        inventory["defaults"]["executive"] = executive["id"]
+        (runtime / "modules.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
     config = runtime / "bootstrap.cfg"
     config.write_text(f"module-inventory=modules.json\nhost-workers={args.workers}\nlog-tag=vulkan-bootstrap\n"
                       "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")
     environment = os.environ.copy()
+    for name in ("MORPHIC_VULKAN_BOOTSTRAP_TEST", "MORPHIC_VULKAN_AUDIT_TEST", "MORPHIC_VULKAN_DEVICE_TEST", "MORPHIC_VULKAN_DEVICE_SELECTION",
+                 "MORPHIC_VULKAN_DEVICE_UUID"):
+        environment.pop(name, None)
     selector = f"{args.profile}-{args.validation}"
     environment["MORPHIC_VULKAN_BOOTSTRAP_TEST"] = selector
     if args.suite == "audit-native":
         environment["MORPHIC_VULKAN_AUDIT_TEST"] = getattr(args, "audit_selector", None) or ("stop-cancel" if args.shutdown == "cancelled-refresh" else
             ("capture" if args.shutdown == "none" else "stop-" + args.shutdown))
+    if args.suite == "device-native":
+        environment["MORPHIC_VULKAN_DEVICE_TEST"] = args.device_scenario
+        environment["MORPHIC_VULKAN_DEVICE_SELECTION"] = args.device_selection or "automatic"
+        if args.device_uuid:
+            environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
+        if args.availability_order:
+            environment.update(MORPHIC_INPUT_CASE="availability-" + args.availability_order, MORPHIC_INPUT_SOURCE="ordinary",
+                               MORPHIC_INPUT_RETIRE_ORDER=args.retire_order)
     before_logs = set((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
-    record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog)
+    actions = []
+    on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order)) if (
+        args.suite == "device-native" and args.device_scenario.endswith("-close")) else None
+    record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog, on_poll)
+    if on_poll:
+        record["window_actions"] = actions
     record["selection"] = selector
+    record["fixture_controls"] = {key: value for key, value in environment.items() if key.startswith("MORPHIC_VULKAN_")}
     logs = sorted(set((development / "logical-roots/test-logs").glob("morphic_debug*.log")) - before_logs)
     events = []
     for log in logs:
@@ -151,6 +193,9 @@ def native(args, output, watchdog, runtime=None, label=None):
     matches = [re.search(pattern, ordered) for pattern in checks]
     if args.suite == "audit-native":
         checks[4] = r"Vulkan audit returned vkGetPhysicalDeviceProperties2"
+        matches[4] = re.search(checks[4], ordered)
+    if args.suite == "device-native":
+        checks[4] = r"Vulkan device protected dispatch instance \d+ device \d+ resolved (true|1) purposes \d+"
         matches[4] = re.search(checks[4], ordered)
     record["missing"] = [pattern for pattern, match in zip(checks, matches) if match is None]
     record["passed"] = False
@@ -268,6 +313,10 @@ def native(args, output, watchdog, runtime=None, label=None):
         record["platform_acquisitions"] = len(sources)
         record["schema_acquisitions"] = len(schema_grants)
         record["passed"] &= bool(balanced)
+    if args.suite == "device-native":
+        device_runner.qualify(record, ordered, args.device_scenario, args.device_selection or "automatic")
+        if args.availability_order:
+            device_runner.qualify_availability(record, ordered, args.availability_order, args.retire_order)
     return [record]
 
 
@@ -361,7 +410,8 @@ def export_budget(args, output, watchdog):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native", "audit-controlled", "audit-native", "audit-budget"), required=True)
+    parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native", "audit-controlled", "audit-native", "audit-budget",
+                                           "device-controlled", "device-native"), required=True)
     binary = parser.add_mutually_exclusive_group(required=True)
     binary.add_argument("--binary", type=Path)
     binary.add_argument("--host", type=Path)
@@ -370,6 +420,12 @@ def main():
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--shutdown", choices=("none", "query", "platform", "schema", "cancelled-refresh"), default="none")
     parser.add_argument("--case", help="Run one named controlled case")
+    parser.add_argument("--device-scenario", choices=device_runner.SCENARIOS)
+    parser.add_argument("--device-selection", choices=("automatic", "current", "uuid"),
+                        help="After automatic setup, optionally verify explicit current/UUID reuse of the discovered GPU")
+    parser.add_argument("--device-uuid", help="32 hex digits for explicit UUID selection from the first setup; requires --device-selection uuid")
+    parser.add_argument("--availability-order", choices=("before", "after"))
+    parser.add_argument("--retire-order", choices=("input-first", "graphics-first"), default="input-first")
     parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,024-mode previous report for a bounds replay")
     parser.add_argument("--baseline-current", type=Path, help="Exact valid 1,024-mode current report for a bounds replay")
     parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native Core qualification")
@@ -381,7 +437,22 @@ def main():
     replay = bool(args.case and args.case.startswith("baseline-bounds-loaded-"))
     if replay != bool(args.baseline_previous and args.baseline_current) or (not replay and (args.baseline_previous or args.baseline_current)):
         parser.error("bounds replay requires both --baseline-previous and --baseline-current; these apply only to a loaded bounds case")
-    real = args.suite in ("bootstrap-native", "audit-native")
+    real = args.suite in ("bootstrap-native", "audit-native", "device-native")
+    if (args.suite == "device-native") != bool(args.device_scenario):
+        parser.error("--device-scenario is required only for device-native")
+    if args.suite == "device-native" and args.watchdog is None:
+        parser.error("device-native requires an explicit --watchdog runner budget")
+    if args.device_selection and args.suite != "device-native":
+        parser.error("--device-selection applies only to device-native")
+    if args.device_uuid and (args.suite != "device-native" or args.device_selection != "uuid" or
+                            not re.fullmatch(r"[0-9a-fA-F]{32}", args.device_uuid) or not int(args.device_uuid, 16)):
+        parser.error("--device-uuid requires device-native, --device-selection uuid, and a nonzero 32-digit hex UUID")
+    if args.availability_order and (args.suite != "device-native" or args.device_scenario != "presentation-close"):
+        parser.error("--availability-order requires device-native presentation-close")
+    if args.suite == "device-native" and "presentation" in args.device_scenario and args.profile != "presentation":
+        parser.error("presentation device qualification requires --profile presentation")
+    if args.suite == "device-controlled" and args.watchdog not in (None, 30):
+        parser.error("device-controlled uses the existing 30-second watchdog")
     budget = args.suite == "audit-budget"
     if budget != bool(args.input_report and args.reference_json) or (not budget and (args.input_report or args.reference_json)):
         parser.error("audit-budget requires both --input-report and --reference-json; these options apply only to that suite")
@@ -433,16 +504,25 @@ def main():
         cases = ("query", "ownership", "status", "selection", "section", "modes", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
         if not replay:
             cases = tuple(case for case in cases if not case.startswith("baseline-bounds-loaded-"))
+        if args.suite == "device-controlled":
+            cases = device_runner.CONTROLLED
         if args.case:
             if args.case not in cases:
                 parser.error("unknown controlled case: " + args.case)
             cases = (args.case,)
         for case in cases:
             log = output / (case + ".log")
-            record = run([args.binary.resolve(), "--vulkan-audit" if audit else "--vulkan-bootstrap", case,
+            device = args.suite == "device-controlled"
+            platform = device and case.startswith(("platform-", "input-"))
+            options = ["--" + case] if platform else ["--vulkan-audit" if (audit or device) else "--vulkan-bootstrap", case]
+            record = run([args.binary.resolve(), *options,
                           f"--output-directory={output}", "--log-tag=vulkan-bootstrap"], ROOT, log, controlled_environment, watchdog)
+            title = {"platform-window": "PlatformWindow", "platform-device-window": "PlatformDeviceWindow",
+                     "platform-device-window-loss": "PlatformDeviceWindow", "platform-availability-input": "PlatformAvailabilityInput",
+                     "input-availability-admission": "InputAvailabilityAdmission"}.get(case,
+                "PlatformDeviceWindow" if case.startswith("platform-device-reuse-") else ("VulkanAudit" if (audit or device) else "VulkanBootstrap"))
             record["passed"] = record["exit_code"] == 0 and bool(re.search(
-                rf"^{'VulkanAudit' if audit else 'VulkanBootstrap'}: [1-9]\d* passed, 0 failed$", log.read_text(encoding="utf-8", errors="replace"), re.M))
+                rf"^{title}: [1-9]\d* passed, 0 failed$", log.read_text(encoding="utf-8", errors="replace"), re.M))
             records.append(record)
     if replay:
         for item in extra["fixture_inputs"]:
@@ -459,6 +539,9 @@ def main():
     if real:
         for name in ("MorphicRendering", "MorphicPlatform", "MorphicExecutive", "MorphicAudio"):
             module = executable.with_name(name + (".dll" if os.name == "nt" else ".so"))
+            identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
+        if args.availability_order:
+            module = executable.with_name("MorphicInputExecutive" + (".dll" if os.name == "nt" else ".so"))
             identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
     (output / "results.json").write_text(json.dumps(dict(binaries=identities, processes=records, **extra), indent=2) + "\n", encoding="utf-8")
     for record in records:

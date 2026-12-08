@@ -358,7 +358,7 @@ struct SFixture
     modules::CCommunication communication{ facade_functions, this };
     modules::SExecutionContext context;
     TInstance<platform::runtime::CPlatformRuntime> runtime;
-    SServiceRoute route, other_route, window_route;
+    SServiceRoute route, other_route, window_route, other_window_route;
     std::uint64_t sequence{ 1u };
     SReceived history[512]{};
     std::uint32_t history_count{ 0u };
@@ -550,7 +550,7 @@ struct SFixture
     {
         tests::SCommonEndpointFixture& recipient = second ? other : client;
         ServiceRequest request;
-        request.route = window ? window_route : (second ? other_route : route);
+        request.route = window ? (second ? other_window_route : window_route) : (second ? other_route : route);
         request.request.value = sequence++;
         request.opcode = opcode;
         request.payload_size = size;
@@ -642,30 +642,30 @@ struct SFixture
         TEST_EXPECT(tests, recipient.reserve_replies(1u));
         host::CRetainedReplies::CDispatch dispatch{ *recipient.pending_replies, 1u };
         TEST_EXPECT(tests, dispatch);
-        router.register_notification(recipient, { (window ? window_route : (second ? other_route : route)), borrow.borrow }, 400);
+        router.register_notification(recipient, { (window ? (second ? other_window_route : window_route) : (second ? other_route : route)), borrow.borrow }, 400);
         ServiceNotificationRegistered result;
         TEST_EXPECT(tests, recipient.received(recipient.pending() - 1u).copy_payload_to(result));
         collect();
         return result;
     }
-    std::uint64_t window() noexcept
+    std::uint64_t window(const bool second = false) noexcept
     {
-        const std::uint64_t request = submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window), nullptr, 0u, false, true);
+        const std::uint64_t request = submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window), nullptr, 0u, second, true);
         step();
         const SPreparedServiceBorrow borrow = prepared(request);
         TEST_EXPECT(tests, (borrow.view.descriptor != nullptr));
         if (!borrow.view.descriptor) return 0u;
         const platform::windows::SWindowViewV1& view = *static_cast<const platform::windows::SWindowViewV1*>(borrow.view.descriptor);
-        const ServiceNotificationRegistered registered = registration(borrow, false, true);
+        const ServiceNotificationRegistered registered = registration(borrow, second, true);
         const platform::windows::SWindowReady ready{ view.window, borrow.borrow, registered.registration };
-        (void)submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::window_ready), &ready, sizeof(ready), false, true);
+        (void)submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::window_ready), &ready, sizeof(ready), second, true);
         step();
         return view.window.value;
     }
     void release(const SPreparedServiceBorrow& borrow, const bool second = false, const bool window = false) noexcept
     {
         tests::SCommonEndpointFixture& recipient = second ? other : client;
-        const SServiceRoute source = window ? window_route : (second ? other_route : route);
+        const SServiceRoute source = window ? (second ? other_window_route : window_route) : (second ? other_route : route);
         router.release_borrow(recipient, { source, borrow.borrow });
         router.quiesce_borrow(recipient, { source, borrow.borrow });
     }
@@ -681,7 +681,8 @@ struct SFixture
             {
                 SPreparedServiceBorrow borrow;
                 std::memcpy(&borrow, received.reply.payload, sizeof(borrow));
-                release(borrow, received.second, (received.reply.route.value == window_route.value));
+                release(borrow, received.second, ((received.reply.route.value == window_route.value) ||
+                    (received.reply.route.value == other_window_route.value)));
             }
         }
         TEST_EXPECT(tests, restrictions.begin_invocation(provider.instance, true));
@@ -719,12 +720,12 @@ struct SUse
     ~SUse() noexcept { reader.close(); }
     bool acquire(SFixture& fixture, const EConnection kind, const bool other = false,
         const SInstallationToken installation = {}, const std::uint32_t profile = 1u, const std::uint32_t context = 1u,
-        const std::uint64_t device = k_default_device) noexcept
+        const std::uint64_t device = k_default_device, const std::uint64_t discovered_window = 0u) noexcept
     {
         second = other;
         if (kind == EConnection::desktop)
         {
-            acquisition = fixture.submit(ECommand::acquire_desktop, SAcquireDesktop{ { fixture.window() },
+            acquisition = fixture.submit(ECommand::acquire_desktop, SAcquireDesktop{ { discovered_window ? discovered_window : fixture.window() },
                 { installation.value ? installation.value : 1u }, profile, context }, second);
         }
         else acquisition = fixture.submit(ECommand::acquire_controller,
@@ -3062,6 +3063,96 @@ void desktop_native_acceptance(TTestContext& ctx, const bool interactive)
 }
 #endif
 
+void availability_desktop_discovery(TTestContext& ctx)
+{
+    using namespace platform::windows;
+    for (unsigned schedule = 0u; schedule < 4u; ++schedule)
+    {
+        SFixture fixture{ ctx };
+        fixture.other_window_route = fixture.open(fixture.other, k_window_contract);
+        SUse controller;
+        TEST_EXPECT(ctx, controller.acquire(fixture, EConnection::controller, true));
+        controller.ready(fixture);
+        std::uint64_t native_window{};
+        if (schedule & 1u) native_window = fixture.window(true);
+        const std::uint64_t acquisition = fixture.submit(static_cast<std::uint16_t>(EWindowCommand::acquire_availability), nullptr, 0u, false, true);
+        fixture.step();
+        const SPreparedServiceBorrow observer = fixture.prepared(acquisition);
+        TEST_EXPECT(ctx, (observer.view.descriptor && (observer.view.size == sizeof(SWindowAvailabilityViewV1)) && (observer.view.version == 1u)));
+        if (!observer.view.descriptor || (observer.view.size != sizeof(SWindowAvailabilityViewV1)) || (observer.view.version != 1u))
+        {
+            return;
+        }
+        const auto* const availability = static_cast<const SWindowAvailabilityViewV1*>(observer.view.descriptor);
+        TEST_EXPECT(ctx, (availability->is_valid() && (availability->provider.value == fixture.provider.instance.value) &&
+            (availability->consumer.value == fixture.client.instance.value)));
+        if (!availability->is_valid()) return;
+        SWindowAvailabilitySnapshot snapshot;
+        TEST_EXPECT(ctx, ((availability->state->read(snapshot) == EWindowRead::success) &&
+            (snapshot.state == (native_window ? EWindowAvailability::ready : EWindowAvailability::no_window))));
+        const ServiceNotificationRegistered registration = fixture.registration(observer, false, true);
+        const SWindowAvailabilityReady ready{ observer.borrow, registration.registration, { acquisition } };
+        const std::uint64_t readiness = fixture.submit(static_cast<std::uint16_t>(EWindowCommand::availability_ready), &ready, sizeof(ready), false, true);
+        fixture.step();
+        TEST_EXPECT(ctx, ((fixture.terminal(acquisition) == EServiceStatus::success) && (fixture.terminal(readiness) == EServiceStatus::success)));
+        if (!native_window) native_window = fixture.window(true);
+        registration.reader.clear_pending();
+        TEST_EXPECT(ctx, ((availability->state->read(snapshot) == EWindowRead::success) &&
+            (snapshot.state == EWindowAvailability::ready) && (snapshot.window == native_window)));
+        SPreparedServiceBorrow creator;
+        for (std::uint32_t i = 0u; i < fixture.history_count; ++i)
+        {
+            const SReceived& received = fixture.history[i];
+            if (received.second && (received.reply.notice == EServiceNotice::prepared) &&
+                (received.reply.opcode == static_cast<std::uint16_t>(EWindowCommand::create_window)))
+            {
+                std::memcpy(&creator, received.reply.payload, sizeof(creator));
+            }
+        }
+        TEST_EXPECT(ctx, creator.borrow.value);
+        SUse desktop;
+        //  The Executive uses the discovered exact identity directly on its input
+        //  route. It never requests an acquire_window borrow.
+        TEST_EXPECT(ctx, desktop.acquire(fixture, EConnection::desktop, false, {}, 1u, 1u, k_default_device, snapshot.window));
+        desktop.ready(fixture);
+        TEST_EXPECT(ctx, (desktop.view && (desktop.view->provider.value == snapshot.provider)));
+        for (std::uint32_t i = 0u; i < fixture.history_count; ++i)
+        {
+            const SReceived& received = fixture.history[i];
+            TEST_EXPECT(ctx, (received.second || (received.reply.route.value != fixture.window_route.value) ||
+                ((received.reply.opcode != static_cast<std::uint16_t>(EWindowCommand::acquire_window)) &&
+                 (received.reply.opcode != static_cast<std::uint16_t>(EWindowCommand::create_window)))));
+        }
+        const bool graphics_first = (schedule & 2u) != 0u;
+        if (graphics_first)
+        {
+            fixture.release(creator, true, true);
+            fixture.step();
+            TEST_EXPECT(ctx, (!fixture.native.destroyed && (availability->state->read(snapshot) == EWindowRead::success) &&
+                (snapshot.state == EWindowAvailability::closing)));
+        }
+        desktop.reader.close();
+        desktop.view = nullptr;
+        fixture.release(desktop.borrow);
+        fixture.step();
+        if (!graphics_first)
+        {
+            TEST_EXPECT(ctx, (!fixture.native.destroyed && (availability->state->read(snapshot) == EWindowRead::success) &&
+                (snapshot.state == EWindowAvailability::ready)));
+            fixture.release(creator, true, true);
+        }
+        for (unsigned turn = 0u; !fixture.native.destroyed && (turn < 40u); ++turn) fixture.step();
+        TEST_EXPECT(ctx, ((fixture.native.destroyed == 1u) && (availability->state->read(snapshot) == EWindowRead::success) &&
+            (snapshot.state == EWindowAvailability::no_window) && !snapshot.window));
+        TEST_EXPECT(ctx, (SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::controller) != nullptr));
+        controller.reader.close();
+        controller.view = nullptr;
+        fixture.release(controller.borrow, true);
+        fixture.release(observer, false, true);
+        fixture.step();
+    }
+}
+
 }   //  namespace
 
 void run_input_mapper_tests(tests::TTestContext& ctx);
@@ -3111,6 +3202,13 @@ int run_platform_input_freeze_focused()
     tests::TTestContext ctx;
     native_freeze_focus_loss(ctx);
     return ctx.report("PlatformInputFreeze");
+}
+
+int run_platform_availability_input_focused()
+{
+    tests::TTestContext ctx;
+    availability_desktop_discovery(ctx);
+    return ctx.report("PlatformAvailabilityInput");
 }
 
 int run_platform_input_shutdown_focused()

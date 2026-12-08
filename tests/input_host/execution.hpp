@@ -13,6 +13,7 @@
 
 #include "tests/input_host/source_execution.hpp"
 #include "tests/input_host/borrow_execution.hpp"
+#include "tests/input_host/rendering_fixture.hpp"
 #include "tests/input_host/control.hpp"
 #include "tests/input_host/schema.hpp"
 #include "tests/support/input_schema.hpp"
@@ -68,7 +69,8 @@ private:
     {
         load, input_route, window_route, control_route, control_acquire, desktop_install, controller_install,
         window_acquire, window_notification, window_ready, catalogue_acquire, catalogue_notification,
-        catalogue_ready, pipe_acquire, pipe_notification, pipe_ready, active
+        catalogue_ready, pipe_acquire, pipe_notification, pipe_ready, active,
+        availability_rendering, availability_window
     };
     enum class ECleanup { pipes, source, secondary_barrier, configurations, borrows, routes, unload, finished };
     enum class EOperation { none, module, open, command, close, self_stop };
@@ -90,6 +92,9 @@ private:
     bool receive(const threading::CErasedPodMsg& message) noexcept;
     void service() noexcept;
     void advance_setup() noexcept;
+    void availability_setup() noexcept;
+    void availability_exercise() noexcept;
+    bool read_availability() noexcept;
     void advance_exercise() noexcept;
     void advance_scenario() noexcept;
     void source_cleanup() noexcept;
@@ -140,6 +145,7 @@ private:
     const services::SClientToken endpoint;
     CSourceExecution source;
     CBorrowExecution borrows;
+    CRenderingFixture rendering_fixture;
     platform::system::CPerfCountConversion conversion;
     SOperation operation;
     SRoute input_route, window_route, control_route;
@@ -147,6 +153,8 @@ private:
     services::SServiceBorrow control_borrow;
     platform::windows::SWindowToken window;
     std::uintptr_t native_window{};
+    const platform::windows::SWindowAvailabilityViewV1* availability_view{};
+    platform::windows::SWindowAvailabilitySnapshot availability_snapshot;
     SInstallation installations[2];
     SPipe pipes[k_pipe_count];
     TPodVector<SReadTrace> reads;
@@ -173,6 +181,7 @@ private:
     ESetup setup{ ESetup::load };
     ECleanup cleanup{ ECleanup::pipes };
     bool secondary{}, native{}, ordinary{}, stopping{}, cleaning{}, failed{}, unsafe{}, reported{}, passed{};
+    bool availability{}, availability_after{}, availability_graphics_first{}, rendering_loaded{}, availability_closed{};
     bool framework_shutdown{}, shutdown_requested{}, freeze_timeout_cleanup{};
     bool reacquiring{};
     bool blocked_shutdown{};

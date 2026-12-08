@@ -24,10 +24,14 @@ using platform::threading::EWaitError;
 
 CInputExecution::CInputExecution(const modules::SExecutionContext& context, const bool is_secondary) noexcept
     : communication{ *context.communication }, instance{ context.instance }, endpoint{ context.endpoint },
-      source{ communication }, borrows{ communication }, secondary{ is_secondary }
+      source{ communication }, borrows{ communication }, rendering_fixture{ context }, secondary{ is_secondary }
 {
     native = option("MORPHIC_INPUT_SOURCE", "native");
     ordinary = option("MORPHIC_INPUT_SOURCE", "ordinary");
+    availability = option("MORPHIC_INPUT_CASE", "availability-before") || option("MORPHIC_INPUT_CASE", "availability-after");
+    availability_after = option("MORPHIC_INPUT_CASE", "availability-after");
+    availability_graphics_first = option("MORPHIC_INPUT_RETIRE_ORDER", "graphics-first");
+    if (availability && (secondary || !ordinary)) fail();
     if (secondary) setup = ESetup::control_route;
     if (!conversion.init()) fail();
     arm_stage();
@@ -47,7 +51,7 @@ bool CInputExecution::option(const char* const name, const char* const expected)
 
 bool CInputExecution::complete() const noexcept
 {
-    return stopping && !unsafe && (stage == EStage::done) && source.complete() && borrows.complete() &&
+    return stopping && !unsafe && (stage == EStage::done) && source.complete() && borrows.complete() && !rendering_fixture.pending() &&
         (framework_shutdown || (!installations[0].value && !installations[1].value));
 }
 
@@ -148,7 +152,7 @@ bool CInputExecution::begin_module(const modules::EModuleAction action, const mo
     transition.action = action;
     transition.module = module;
     transition.expected = (module == module_ids::executive) ? instance : module_instances[module_ids::ops::decode_id(module).raw_value()];
-    const char* const name = (module == module_ids::rendering) ? "rendering.input-secondary" :
+    const char* const name = (module == module_ids::rendering) ? (availability ? "rendering.main" : "rendering.input-secondary") :
         (ordinary ? "platform.native" : "platform.input-fixture");
     if (!transition.selector.select_name(name, std::strlen(name)))
     {
@@ -207,7 +211,7 @@ bool CInputExecution::begin_acquire(const unsigned borrow, const SRoute route, c
 
 void CInputExecution::publish_operation() noexcept
 {
-    if (freeze_timeout_cleanup || (operation.kind == EOperation::none) || operation.done)
+    if (availability_closed || freeze_timeout_cleanup || (operation.kind == EOperation::none) || operation.done)
     {
         return;
     }
@@ -314,7 +318,10 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
         else if ((result.notice == modules::EModuleNotice::completed) && operation.acknowledged)
         {
             operation.done = true;
-            if (result.status != modules::EModuleStatus::success) fail();
+            if (result.status != modules::EModuleStatus::success)
+            {
+                if (!availability_closed) fail();
+            }
             else module_instances[module_ids::ops::decode_id(operation.module).raw_value()] = result.instance;
         }
         else return false;
@@ -325,7 +332,11 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
         if (!message.copy_payload_to(operation.opened) ||
             (operation.opened.request.value != operation.request.request.value)) return false;
         operation.done = true;
-        if ((operation.opened.status != EStatus::success) || !operation.opened.route.value || !operation.opened.provider.value) fail();
+        if (!availability_closed && ((operation.opened.status != EStatus::success) ||
+            !operation.opened.route.value || !operation.opened.provider.value))
+        {
+            fail();
+        }
         return true;
     }
     ServiceReply reply;
@@ -343,7 +354,7 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
         ((operation.kind == EOperation::command) && !operation.acknowledged)) return false;
     operation.result = reply;
     operation.done = true;
-    if ((reply.status != operation.expected) && (operation.kind != EOperation::close))
+    if (!availability_closed && (reply.status != operation.expected) && (operation.kind != EOperation::close))
     {
         MV_LOG(error, "Input Host: request {} completed with status {}, expected {}",
             reply.request.value, static_cast<unsigned>(reply.status), static_cast<unsigned>(operation.expected));
@@ -461,8 +472,8 @@ void CInputExecution::advance_setup() noexcept
                 if (setup == ESetup::desktop_install) next_setup(ESetup::controller_install);
                 else
                 {
-                    index = secondary ? 1u : 0u;
-                    next_setup(secondary ? ESetup::pipe_acquire : ESetup::window_acquire);
+                    index = (secondary || availability) ? 1u : 0u;
+                    next_setup((secondary || availability) ? ESetup::pipe_acquire : ESetup::window_acquire);
                 }
             }
             break;
@@ -477,7 +488,10 @@ void CInputExecution::advance_setup() noexcept
                 bool started = false;
                 if (setup == ESetup::window_acquire)
                 {
-                    started = begin_acquire(borrow, window_route, static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window), nullptr, 0u);
+                    const platform::windows::EWindowCommand command = availability ? platform::windows::EWindowCommand::acquire_availability :
+                        platform::windows::EWindowCommand::create_window;
+                    if (availability) MV_LOG(info, "Input availability acquiring observer after {}", availability_after);
+                    started = begin_acquire(borrow, window_route, static_cast<std::uint16_t>(command), nullptr, 0u);
                 }
                 else if (setup == ESetup::catalogue_acquire)
                 {
@@ -486,7 +500,7 @@ void CInputExecution::advance_setup() noexcept
                 else
                 {
                     const SAcquireDesktop desktop{ window, installations[0], 3u, 4u };
-                    const SAcquireController controller{ installations[1], 0u, 8u, 4u };
+                    const SAcquireController controller{ installations[1], availability ? k_unassigned_device : k_default_device, 8u, 4u };
                     started = begin_acquire(borrow, input_route, static_cast<std::uint16_t>(index ? ECommand::acquire_controller : ECommand::acquire_desktop),
                         index ? static_cast<const void*>(&controller) : static_cast<const void*>(&desktop), sizeof(desktop));
                 }
@@ -498,6 +512,25 @@ void CInputExecution::advance_setup() noexcept
                 const SServiceView descriptor = borrows.view(borrow);
                 if (setup == ESetup::window_acquire)
                 {
+                    if (availability)
+                    {
+                        if (!descriptor.descriptor || (descriptor.size != sizeof(platform::windows::SWindowAvailabilityViewV1)) ||
+                            (descriptor.version != 1u))
+                        {
+                            fail();
+                            break;
+                        }
+                        availability_view = static_cast<const platform::windows::SWindowAvailabilityViewV1*>(descriptor.descriptor);
+                        if (!availability_view->is_valid() || (availability_view->consumer.value != instance.value) ||
+                            (availability_view->provider.value != module_instances[module_ids::ops::decode_id(module_ids::platform).raw_value()].value))
+                        {
+                            availability_view = nullptr;
+                            fail();
+                            break;
+                        }
+                        next_setup(ESetup::window_notification);
+                        break;
+                    }
                     if (!descriptor.descriptor || (descriptor.size != sizeof(platform::windows::SWindowViewV1)) || (descriptor.version != 1u))
                     {
                         fail();
@@ -549,8 +582,17 @@ void CInputExecution::advance_setup() noexcept
             {
                 if (setup == ESetup::window_ready)
                 {
-                    const platform::windows::SWindowReady ready{ window, borrows.record(1u).token, borrows.registration(1u) };
-                    if (!begin_command(window_route, static_cast<std::uint16_t>(platform::windows::EWindowCommand::window_ready), &ready, sizeof(ready))) fail();
+                    if (availability)
+                    {
+                        const platform::windows::SWindowAvailabilityReady ready{ borrows.record(1u).token,
+                            borrows.registration(1u), borrows.record(1u).request.request };
+                        if (!begin_command(window_route, static_cast<std::uint16_t>(platform::windows::EWindowCommand::availability_ready), &ready, sizeof(ready))) fail();
+                    }
+                    else
+                    {
+                        const platform::windows::SWindowReady ready{ window, borrows.record(1u).token, borrows.registration(1u) };
+                        if (!begin_command(window_route, static_cast<std::uint16_t>(platform::windows::EWindowCommand::window_ready), &ready, sizeof(ready))) fail();
+                    }
                 }
                 else if (setup == ESetup::catalogue_ready)
                 {
@@ -563,7 +605,10 @@ void CInputExecution::advance_setup() noexcept
             else if (operation.done)
             {
                 clear_operation();
-                if (setup == ESetup::window_ready) next_setup(ESetup::catalogue_acquire);
+                if (setup == ESetup::window_ready)
+                {
+                    next_setup(availability ? ESetup::availability_window : ESetup::catalogue_acquire);
+                }
                 else if (setup == ESetup::catalogue_ready)
                 {
                     if (shared && !native)
@@ -580,8 +625,20 @@ void CInputExecution::advance_setup() noexcept
                 }
                 else
                 {
-                    ++index;
-                    next_setup((reacquiring || secondary || (index == k_pipe_count)) ? ESetup::active : ESetup::pipe_acquire);
+                    if (availability)
+                    {
+                        if (index == 1u)
+                        {
+                            MV_LOG(info, "Input availability controller ready before window connection {}", pipes[1].view->connection.value);
+                            next_setup(availability_after ? ESetup::availability_rendering : ESetup::window_acquire);
+                        }
+                        else next_setup(ESetup::active);
+                    }
+                    else
+                    {
+                        ++index;
+                        next_setup((reacquiring || secondary || (index == k_pipe_count)) ? ESetup::active : ESetup::pipe_acquire);
+                    }
                 }
             }
             break;
@@ -604,6 +661,12 @@ void CInputExecution::advance_setup() noexcept
             else poll();
             break;
         }
+        case ESetup::availability_rendering:
+        case ESetup::availability_window:
+        {
+            availability_setup();
+            break;
+        }
     }
 }
 
@@ -623,6 +686,10 @@ void CInputExecution::service() noexcept
     ++service_passes;
     for (unsigned borrow = 0u; borrow < CBorrowExecution::k_count; ++borrow)
     {
+        if (availability && (borrow == 1u))
+        {
+            continue;
+        }
         const threading::SNotificationReader reader = borrows.notification(borrow);
         if (!reader.is_valid()) continue;
         if (reader.failed()) fail();
@@ -654,7 +721,13 @@ void CInputExecution::service() noexcept
             }
             if ((result == EInputRead::failed) || (result == EInputRead::closing))
             {
-                if (cleaning && (result == EInputRead::closing)) close_reader(pipe_index);
+                if (availability && availability_graphics_first && !cleaning && !pipe_index && (result == EInputRead::closing))
+                {
+                    pipe.reader->close();
+                    pipe.view = nullptr;
+                    pipe.has_retained = pipe.boundary_prepared = false;
+                }
+                else if ((cleaning || availability) && (result == EInputRead::closing)) close_reader(pipe_index);
                 else fail();
                 break;
             }
@@ -755,6 +828,7 @@ void CInputExecution::close_all() noexcept
 {
     for (unsigned pipe_index = 0u; pipe_index < k_pipe_count; ++pipe_index) close_reader(pipe_index);
     shared = nullptr;
+    availability_view = nullptr;
     for (unsigned borrow = 0u; borrow < CBorrowExecution::k_count; ++borrow) borrows.close_local(borrow);
 }
 
@@ -810,6 +884,11 @@ bool CInputExecution::feed(SFeed frame) noexcept
 
 void CInputExecution::advance_exercise() noexcept
 {
+    if (availability)
+    {
+        availability_exercise();
+        return;
+    }
     if (secondary)
     {
         if ((pipes[1].applied >= 2u) && (pipes[1].values[100u][0] == 0.0f))
@@ -943,7 +1022,12 @@ void CInputExecution::begin_cleanup() noexcept
     source.stop();
     measuring = nullptr;
     capture_installation();
-    clear_operation();
+    // Preparation still receives accepted value-only outcomes. Keep their exact
+    // identities until the terminal reply; source/borrow custody drains separately.
+    if (!availability_closed || !operation.sent || operation.done)
+    {
+        clear_operation();
+    }
     cleanup = ECleanup::pipes;
     index = 0u;
     next_stage(EStage::cleanup);
@@ -951,6 +1035,10 @@ void CInputExecution::begin_cleanup() noexcept
 
 void CInputExecution::advance_cleanup() noexcept
 {
+    if (availability_closed && operation.sent && !operation.done)
+    {
+        return;
+    }
     switch (cleanup)
     {
         case ECleanup::pipes:
@@ -1118,6 +1206,22 @@ void CInputExecution::advance_cleanup() noexcept
         }
         case ECleanup::unload:
         {
+            if (rendering_loaded && !framework_shutdown)
+            {
+                rendering_fixture.close();
+                if (rendering_fixture.pending()) break;
+                if (operation.kind == EOperation::none)
+                {
+                    if (!begin_module(modules::EModuleAction::unload, module_ids::rendering)) fail();
+                }
+                else if (operation.done)
+                {
+                    clear_operation();
+                    rendering_loaded = false;
+                    runnable = true;
+                }
+                break;
+            }
             if (framework_shutdown || secondary || !loaded)
             {
                 cleanup = ECleanup::finished;
@@ -1156,7 +1260,7 @@ void CInputExecution::advance_cleanup() noexcept
             {
                 return;
             }
-            next_stage(stopping ? EStage::done : EStage::self_stop);
+            next_stage((stopping || availability_closed) ? EStage::done : EStage::self_stop);
             break;
         }
     }
@@ -1194,59 +1298,78 @@ modules::EExecutionStatus CInputExecution::handle(const modules::SInvocation& in
 {
     runnable = false;
     next_wake = UINT64_MAX;
-    switch (invocation.event)
+    const bool handled = availability && rendering_fixture.handle(invocation);
+    if (!handled)
     {
-        case modules::EExecutionEvent::start:
-        case modules::EExecutionEvent::service_async:
-        case modules::EExecutionEvent::admission_closed:
-        case modules::EExecutionEvent::prepare_shutdown:
-        case modules::EExecutionEvent::membership_settled:
-        case modules::EExecutionEvent::dependency_unavailable:
-        case modules::EExecutionEvent::provider_admission_closed:
+        switch (invocation.event)
         {
-            break;
-        }
-        case modules::EExecutionEvent::message:
-        {
-            if (!invocation.source.is_host() || !invocation.message || !receive(*invocation.message)) fail(true);
-            break;
-        }
-        case modules::EExecutionEvent::stop:
-        {
-            stopping = true;
-            if (blocked_shutdown && shutdown_requested)
+            case modules::EExecutionEvent::start:
+            case modules::EExecutionEvent::service_async:
+            case modules::EExecutionEvent::membership_settled:
+            case modules::EExecutionEvent::dependency_unavailable:
+            case modules::EExecutionEvent::provider_admission_closed:
             {
-                MV_LOG(info, "Input Host: shutdown requested with full output and blocked boundary");
-                blocked_shutdown = false;
+                break;
             }
-            framework_shutdown |= shutdown_requested || (invocation.notification.stop_reason == modules::EExecutionStop::shutdown);
-            // An unexpected interruption of this acceptance fixture is fatal;
-            // the existing framework escalation supplies global shutdown.
-            if (!cleaning && !framework_shutdown) fail();
-            begin_cleanup();
-            close_all();
-            if ((stage == EStage::secondary_notify) || (stage == EStage::secondary_wait))
+            case modules::EExecutionEvent::admission_closed:
+            case modules::EExecutionEvent::prepare_shutdown:
             {
-                if (!secondary_notified) fail();
-                clear_operation();
-                if (!failed)
+                if (availability)
                 {
-                    passed = true;
-                    MV_LOG(info, "Input Host: acceptance passed");
+                    availability_closed = true;
+                    framework_shutdown = true;
+                    rendering_fixture.close();
+                    begin_cleanup();
+                    close_all();
                 }
-                next_stage(EStage::done);
+                break;
             }
-            else if (stage == EStage::self_stop)
+            case modules::EExecutionEvent::message:
             {
-                clear_operation();
-                next_stage(EStage::done);
+                if (!invocation.source.is_host() || !invocation.message || !receive(*invocation.message)) fail(true);
+                break;
             }
-            break;
-        }
-        default:
-        {
-            fail();
-            break;
+            case modules::EExecutionEvent::stop:
+            {
+                stopping = true;
+                // Host stop cancels unread value-only outcomes; source and
+                // borrow obligations continue through their retained helpers.
+                if (availability_closed) clear_operation();
+                rendering_fixture.close();
+                if (blocked_shutdown && shutdown_requested)
+                {
+                    MV_LOG(info, "Input Host: shutdown requested with full output and blocked boundary");
+                    blocked_shutdown = false;
+                }
+                framework_shutdown |= shutdown_requested || (invocation.notification.stop_reason == modules::EExecutionStop::shutdown);
+                // An unexpected interruption of this acceptance fixture is fatal;
+                // the existing framework escalation supplies global shutdown.
+                if (!cleaning && !framework_shutdown) fail();
+                begin_cleanup();
+                close_all();
+                if ((stage == EStage::secondary_notify) || (stage == EStage::secondary_wait))
+                {
+                    if (!secondary_notified) fail();
+                    clear_operation();
+                    if (!failed)
+                    {
+                        passed = true;
+                        MV_LOG(info, "Input Host: acceptance passed");
+                    }
+                    next_stage(EStage::done);
+                }
+                else if (stage == EStage::self_stop)
+                {
+                    clear_operation();
+                    next_stage(EStage::done);
+                }
+                break;
+            }
+            default:
+            {
+                fail();
+                break;
+            }
         }
     }
     for (unsigned borrow = 0u; borrow < CBorrowExecution::k_count; ++borrow)
@@ -1256,22 +1379,35 @@ modules::EExecutionStatus CInputExecution::handle(const modules::SInvocation& in
             continue;
         }
         const CBorrowExecution::SRecord& record = borrows.record(borrow);
+        if (availability && availability_graphics_first && (borrow == 3u) && !cleaning)
+        {
+            // Native/input reads end immediately; the test deliberately retains
+            // this borrow until the independent graphics retirement marker.
+            SPipe& desktop = pipes[0];
+            if (desktop.reader) desktop.reader->close();
+            desktop.view = nullptr;
+            desktop.has_retained = desktop.boundary_prepared = false;
+            continue;
+        }
         const bool expected_refusal = record.terminal && (record.expected != EStatus::success) && (record.status == record.expected);
         if (!record.local_closed && !cleaning && !expected_refusal)
         {
             // Closing can overtake the module stop callback. Domain steps must
             // not access a descriptor after this invocation relinquishes it.
-            if (!shutdown_requested) fail();
-            begin_cleanup();
+            const bool ordinary_desktop_close = availability && (borrow == 3u);
+            if (!shutdown_requested && !ordinary_desktop_close) fail();
+            if (!ordinary_desktop_close) begin_cleanup();
         }
         if (borrow >= 3u) close_reader(borrow - 3u);
         else
         {
             if (borrow == 0u) shared = nullptr;
+            if (borrow == 1u) availability_view = nullptr;
             borrows.close_local(borrow);
         }
     }
     if (source.failed() || borrows.failed()) fail();
+    if (rendering_fixture.failed()) fail();
     if (failed)
     {
         begin_cleanup();
@@ -1330,6 +1466,7 @@ modules::EExecutionStatus CInputExecution::handle(const modules::SInvocation& in
         source.advance(source_runnable, next_wake);
         borrows.advance(borrow_runnable, next_wake);
         publish_operation();
+        rendering_fixture.advance(runnable);
         runnable |= source_runnable || borrow_runnable;
         if (!report_frozen && !cleaning) service();
         if (source.failed() || borrows.failed()) fail();

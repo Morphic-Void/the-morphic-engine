@@ -549,6 +549,21 @@ int run_vulkan_terminal_peer()
     return ctx.report("VulkanBootstrap");
 }
 
+int run_vulkan_device_terminal_peer()
+{
+    TTestContext ctx;
+    SAllocationLedger ledger;
+    memory::CMemoryAllocator allocator{ &ledger, &SAllocationLedger::allocate, &SAllocationLedger::free };
+    memory::CMemoryContext memory{ allocator };
+    {
+        const tests::TMemoryContextScope scope{ &memory };
+        vulkan_tests::CTerminalGrant grant{ &ctx };
+        run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
+    }
+    TEST_EXPECT(ctx, memory.is_attribution_empty() && (ledger.allocated == ledger.freed));
+    return ctx.report("VulkanAudit");
+}
+
 int run_connection_retention_tests(const char* const case_name)
 {
     const bool bulk = std::strncmp(case_name, "bulk-", 5u) == 0;

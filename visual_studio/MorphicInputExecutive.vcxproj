@@ -96,6 +96,7 @@
     <ClCompile Include="..\tests\input_host\execution_fixture.cpp" />
     <ClCompile Include="..\tests\input_host\execution.cpp" />
     <ClCompile Include="..\tests\input_host\execution_scenarios.cpp" />
+    <ClCompile Include="..\tests\input_host\execution_availability.cpp" />
     <ClCompile Include="..\tests\input_host\execution_measurement.cpp" />
     <ClCompile Include="..\tests\module_lifecycle\local_type_ids.cpp" />
   </ItemGroup>
@@ -103,6 +104,7 @@
     <ClInclude Include="..\tests\input_host\execution.hpp" />
     <ClInclude Include="..\tests\input_host\source_execution.hpp" />
     <ClInclude Include="..\tests\input_host\borrow_execution.hpp" />
+    <ClInclude Include="..\tests\input_host\rendering_fixture.hpp" />
     <ClInclude Include="..\tests\input_host\control.hpp" />
     <ClInclude Include="..\tests\input_host\schema.hpp" />
     <ClInclude Include="..\tests\support\host_test_paths.hpp" />

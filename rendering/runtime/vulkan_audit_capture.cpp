@@ -50,7 +50,10 @@ EAuditOutcome CAuditCapture::capture(const SAuditRequest& request) noexcept
 EAuditOutcome CAuditCapture::begin(const SAuditRequest& request) noexcept
 {
     if (m_closed) return EAuditOutcome::cancelled;
-    if (m_phase != EPhase::idle) return EAuditOutcome::busy;
+    if ((m_phase != EPhase::idle) || m_selection_pinned)
+    {
+        return EAuditOutcome::busy;
+    }
     if (!request.correlation || (request.correlation <= m_request.correlation) || !request.limits.valid() ||
         (request.display > EDisplayMode::refresh))
     {
@@ -95,7 +98,12 @@ void CAuditCapture::invalidate() noexcept
 {
     if ((m_phase != EPhase::idle) && (m_phase != EPhase::result)) m_cancelled = true;
     m_instance = m_grant = 0u;
-    m_device_map = {};
+    m_selection_invalidated = m_selection_pinned;
+    if (!m_selection_pinned)
+    {
+        m_device_map = {};
+        m_current_facts = {};
+    }
     m_current_instance = m_current_grant = 0u;
     m_query.invalidate();
 }
@@ -147,6 +155,53 @@ bool CAuditCapture::live(const SLiveDeviceReference reference) const noexcept
 {
     return m_current_instance && m_current_grant && (reference.capture == m_current_provenance.capture) && reference.device &&
         (reference.device <= m_device_map.size());
+}
+
+EDeviceOutcome CAuditCapture::pin_selection(const SWorkerLink& link, const std::uint64_t instance,
+    const std::uint64_t owner, const std::uint64_t capture, const SSelectionView*& view) noexcept
+{
+    view = nullptr;
+    if (m_closed) return EDeviceOutcome::cancelled;
+    if (m_selection_pinned || ((m_phase != EPhase::idle) && (m_phase != EPhase::result)))
+    {
+        return EDeviceOutcome::busy;
+    }
+    if (!link.token.value || !link.local.value || !link.remote.value || !instance ||
+        (instance != m_current_instance) || !m_current_grant || !m_current_facts.complete ||
+        (m_current_facts.devices.size() != m_device_map.size()) || (m_device_map.size() > 64u) ||
+        (owner && (owner != m_owner)) || (capture && (capture != m_current_provenance.capture)))
+    {
+        return EDeviceOutcome::stale;
+    }
+    m_selection = {};
+    m_selection.link = link;
+    m_selection.owner = m_owner;
+    m_selection.capture = m_current_provenance.capture;
+    m_selection.instance = instance;
+    m_selection.facts = &m_current_facts;
+    m_selection.devices = m_device_map.data();
+    m_selection.count = static_cast<std::uint32_t>(m_device_map.size());
+    m_selection_pinned = true;
+    m_selection_invalidated = false;
+    view = &m_selection;
+    return EDeviceOutcome::success;
+}
+
+bool CAuditCapture::return_selection(const SWorkerLink& link, const std::uint64_t capture, const std::uint64_t instance) noexcept
+{
+    if (!m_selection_pinned || !m_selection.link.matches(link) || (capture != m_selection.capture) || (instance != m_selection.instance))
+    {
+        return false;
+    }
+    m_selection_pinned = false;
+    m_selection = {};
+    if (m_selection_invalidated)
+    {
+        m_device_map = {};
+        m_current_facts = {};
+        m_selection_invalidated = false;
+    }
+    return true;
 }
 
 bool CAuditCapture::next_slot() noexcept
@@ -402,6 +457,7 @@ bool CAuditCapture::publish() noexcept
     m_current = std::move(current);
     m_current_provenance = m_result.provenance;
     m_device_map = m_query.take_devices();
+    m_current_facts = std::move(m_query.facts());
     m_current_instance = m_instance;
     m_current_grant = m_grant;
     m_result.generation = m_current_provenance.capture;

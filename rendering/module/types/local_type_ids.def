@@ -4,4 +4,6 @@
 #define MV_LOCAL_TYPES(type_macro) \
     type_macro(rendering, rendering::CRenderingModuleTag) \
     type_macro(requests_closed, rendering::RequestsClosed) \
-    type_macro(vulkan_instance, rendering::vulkan::SMessage)
+    type_macro(vulkan_instance, rendering::vulkan::SMessage) \
+    type_macro(vulkan_select, rendering::vulkan::SSelectionMessage) \
+    type_macro(vulkan_device, rendering::vulkan::SDeviceMessage)

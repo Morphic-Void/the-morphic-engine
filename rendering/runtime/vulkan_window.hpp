@@ -1,0 +1,81 @@
+
+//  Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+//  License: MIT (see LICENSE file in repository root)
+//
+//  File:    vulkan_window.hpp
+//  Authors: Ritchie Brannan / OpenAI Codex
+//  Date:    08 Dec 26
+//
+//  Rendering's serviced creator borrow and surface; Platform retains native ownership.
+
+#pragma once
+
+#include "runtime/vulkan_device.hpp"
+#include "runtime/platform_dependency.hpp"
+#include "framework/services/service_borrow_client.hpp"
+
+namespace rendering::vulkan
+{
+
+class CWindowSession final
+{
+public:
+    EDeviceOutcome begin() noexcept;
+    void close(const bool admission_closed = false) noexcept;
+    bool owns(const threading::CErasedPodMsg& message) const noexcept;
+    bool host(const threading::CErasedPodMsg& message) noexcept;
+    bool progress(const modules::CCommunication& communication, CPlatformDependency& dependency,
+        bool& continuation) noexcept;
+    bool pending() const noexcept { return m_active; }
+    bool closing() const noexcept { return m_stopping; }
+    bool ready() const noexcept { return m_ready_complete && !m_stopping && m_view; }
+    const platform::windows::SWindowSnapshot& snapshot() const noexcept { return m_snapshot; }
+    EDeviceOutcome outcome() const noexcept { return m_outcome; }
+    services::EServiceStatus service_status() const noexcept { return m_service_status; }
+    EDeviceOutcome create_surface(const SAccess& access, const std::uint64_t instance) noexcept;
+    //  Caller has already retired every surface-dependent device child.
+    bool retire_surface() noexcept;
+    VkSurfaceKHR surface() const noexcept { return m_surface; }
+    std::uint64_t surface_generation() const noexcept { return m_surface_generation; }
+    std::uint64_t instance_generation() const noexcept { return m_instance_generation; }
+    modules::SModuleInstance provider() const noexcept { return m_provider; }
+    platform::windows::SWindowToken window() const noexcept { return m_window; }
+    VkResult native_result() const noexcept { return m_native; }
+    SSurfaceBinding binding() const noexcept { return { m_provider.value, m_window.value, m_surface_generation, m_snapshot.revision }; }
+
+private:
+    enum class EPost { none, open, create, registration, ready, answer, release, cancel, quiesce, close_route };
+    bool reserve(std::int32_t& slot) noexcept;
+    bool read(bool& continuation) noexcept;
+    bool transmit(const modules::CCommunication& communication, bool& continuation) noexcept;
+    void fail(const EDeviceOutcome outcome) noexcept;
+    template<typename Message>
+    void prepare(const EPost kind, const std::int32_t slot, const Message& message) noexcept;
+    static constexpr std::int32_t k_first_slot = 0x50000000, k_last_slot = 0x60000000;
+    std::int32_t m_next_slot{ k_first_slot }, m_open_slot{ -1 }, m_create_slot{ -1 }, m_registration_slot{ -1 },
+        m_ready_slot{ -1 }, m_answer_slot{ -1 }, m_close_slot{ -1 };
+    services::CServiceBorrowClient m_client;
+    services::SServiceRoute m_route;
+    services::SServiceBorrow m_borrow;
+    modules::SModuleInstance m_provider;
+    platform::windows::SWindowToken m_window;
+    const platform::windows::SWindowViewV1* m_view{};
+    platform::windows::SWindowSnapshot m_snapshot;
+    threading::SNotificationReader m_reader;
+    threading::CErasedPodMsg m_pending;
+    EPost m_post{};
+    EDeviceOutcome m_outcome{ EDeviceOutcome::success };
+    services::EServiceStatus m_service_status{ services::EServiceStatus::success };
+    bool m_active{}, m_stopping{}, m_admission_closed{}, m_open_sent{}, m_open_complete{}, m_create_begun{},
+        m_create_sent{}, m_acknowledged{}, m_terminal{}, m_registration_prepared{}, m_registration_sent{},
+        m_registration_complete{}, m_ready_sent{}, m_ready_acknowledged{}, m_ready_complete{}, m_answer_sent{},
+        m_answer_acknowledged{}, m_answer_complete{}, m_releasing{}, m_quiescent{}, m_close_sent{};
+    std::uint64_t m_close_sequence{};
+    VkSurfaceKHR m_surface{};
+    VkInstance m_instance{};
+    PFN_vkDestroySurfaceKHR m_destroy_surface{};
+    std::uint64_t m_instance_generation{}, m_surface_generation{}, m_next_surface_generation{};
+    VkResult m_native{ VK_SUCCESS };
+};
+
+}   //  namespace rendering::vulkan

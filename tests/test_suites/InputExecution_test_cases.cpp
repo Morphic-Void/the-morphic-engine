@@ -25,6 +25,10 @@ namespace input_host
 {
 struct SInputExecutionTestAccess
 {
+    static void availability_mode(CInputExecution& execution) noexcept
+    {
+        execution.availability = execution.ordinary = true;
+    }
     static bool prepare_freeze(CInputExecution& execution, SShared& shared,
         const platform::input::SInputEndpointV4& view) noexcept
     {
@@ -1003,6 +1007,131 @@ void input_unexpected_close(tests::TTestContext& ctx)
     }
     TEST_EXPECT(ctx, (execution.complete() && progress.work_complete && facade.valid && !facade.count));
 }
+}
+
+int run_input_availability_admission()
+{
+    tests::TTestContext ctx;
+    struct SIntentCapture
+    {
+        modules::SExecutionIntent last;
+        static modules::ESubmission MV_STD_ABI_CALL submit(void* const cookie, const modules::SExecutionIntent& intent) noexcept
+        {
+            static_cast<SIntentCapture*>(cookie)->last = intent;
+            return modules::ESubmission::accepted;
+        }
+    };
+    static const modules::SCommunicationV1 rendering_functions{ nullptr, nullptr, &SIntentCapture::submit };
+    for (unsigned scenario = 0u; scenario < 10u; ++scenario)
+    {
+        SIntentCapture capture;
+        const modules::CCommunication communication{ rendering_functions, &capture };
+        modules::SExecutionContext context;
+        context.communication = &communication;
+        context.address = system_ids::executive;
+        context.endpoint = { 11u };
+        input_host::CRenderingFixture fixture{ context };
+        fixture.begin();
+        bool runnable{};
+        fixture.advance(runnable);
+        TEST_EXPECT(ctx, (capture.last.kind == modules::SExecutionIntent::EKind::participate));
+        modules::SInvocation invocation;
+        invocation.event = modules::EExecutionEvent::participation;
+        invocation.notification.correlation = (scenario == 0u) ? 90 : 91;
+        invocation.notification.connection_status = connections::EStatus::success;
+        TEST_EXPECT(ctx, fixture.handle(invocation));
+        if (scenario == 0u)
+        {
+            TEST_EXPECT(ctx, (fixture.failed() && fixture.pending()));
+            continue;
+        }
+        fixture.advance(runnable);
+        TEST_EXPECT(ctx, (capture.last.kind == modules::SExecutionIntent::EKind::connect));
+        invocation.event = modules::EExecutionEvent::connection_offered;
+        invocation.notification.connection = { 17u };
+        invocation.notification.first = { 19u };
+        invocation.notification.peer = modules::test_connections::address(module_ids::rendering);
+        TEST_EXPECT(ctx, fixture.handle(invocation));
+        fixture.advance(runnable);
+        TEST_EXPECT(ctx, (capture.last.kind == modules::SExecutionIntent::EKind::consent));
+        invocation.event = modules::EExecutionEvent::connection_available;
+        TEST_EXPECT(ctx, fixture.handle(invocation));
+        fixture.close();
+        fixture.advance(runnable);
+        TEST_EXPECT(ctx, (capture.last.kind == modules::SExecutionIntent::EKind::close_connection));
+        invocation.event = modules::EExecutionEvent::connection_closing;
+        const modules::SExecutionNotification exact = invocation.notification;
+        if (scenario == 1u) ++invocation.notification.connection.value;
+        if (scenario == 2u) invocation.notification.peer = system_ids::executive;
+        if (scenario == 3u) ++invocation.notification.first.value;
+        if (scenario == 4u) ++invocation.notification.second.value;
+        if (scenario == 5u) ++invocation.notification.connection_version;
+        if (scenario == 6u)
+        {
+            invocation.notification.pod_admission = connections::EPodAdmission::same_module_structural;
+        }
+        TEST_EXPECT(ctx, fixture.handle(invocation));
+        fixture.advance(runnable);
+        if (scenario <= 6u)
+        {
+            TEST_EXPECT(ctx, (fixture.failed() && fixture.pending() &&
+                (capture.last.kind != modules::SExecutionIntent::EKind::connection_quiescent)));
+            continue;
+        }
+        TEST_EXPECT(ctx, (!fixture.failed() && (capture.last.kind == modules::SExecutionIntent::EKind::connection_quiescent)));
+        invocation.event = modules::EExecutionEvent::connection_retired;
+        invocation.notification = exact;
+        if (scenario == 7u) ++invocation.notification.connection.value;
+        if (scenario == 8u) ++invocation.notification.first.value;
+        TEST_EXPECT(ctx, fixture.handle(invocation));
+        TEST_EXPECT(ctx, ((fixture.failed() == (scenario != 9u)) && (fixture.pending() == (scenario != 9u))));
+    }
+    static const modules::SCommunicationV1 functions{ nullptr, &tests::SLifecycleExecutiveFacade::owner };
+    for (unsigned scenario = 0u; scenario < 3u; ++scenario)
+    {
+        tests::SLifecycleExecutiveFacade facade;
+        facade.result = scenario ? modules::ESubmission::accepted : modules::ESubmission::busy;
+        const modules::CCommunication communication{ functions, &facade };
+        modules::SExecutionContext context;
+        context.communication = &communication;
+        input_host::CInputExecution execution{ context };
+        input_host::SInputExecutionTestAccess::availability_mode(execution);
+        modules::SExecutionProgress progress;
+        const auto invoke = [&](const modules::EExecutionEvent event, const threading::CErasedPodMsg* const message = nullptr)
+        {
+            modules::SInvocation invocation;
+            invocation.event = event;
+            invocation.message = message;
+            invocation.notification.stop_reason = modules::EExecutionStop::shutdown;
+            TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+            TEST_EXPECT(ctx, facade.valid);
+        };
+        invoke(modules::EExecutionEvent::start);
+        TEST_EXPECT(ctx, (facade.attempts == 1u));
+        invoke(modules::EExecutionEvent::admission_closed);
+        invoke(modules::EExecutionEvent::prepare_shutdown);
+        for (unsigned turn = 0u; turn < 10u; ++turn) invoke(modules::EExecutionEvent::service_async);
+        TEST_EXPECT(ctx, ((facade.attempts == 1u) && !progress.work_complete));
+        if (scenario == 2u) invoke(modules::EExecutionEvent::stop);
+        if (scenario)
+        {
+            modules::ModuleResult result;
+            result.module = module_ids::platform;
+            result.action = modules::EModuleAction::ensure;
+            result.notice = modules::EModuleNotice::acknowledged;
+            result.status = modules::EModuleStatus::success;
+            threading::CErasedPodMsg message = threading::make_pod_message(1, result);
+            invoke(modules::EExecutionEvent::message, &message);
+            result.notice = modules::EModuleNotice::completed;
+            result.status = modules::EModuleStatus::closing;
+            message = threading::make_pod_message(1, result);
+            invoke(modules::EExecutionEvent::message, &message);
+        }
+        for (unsigned turn = 0u; turn < 10u; ++turn) invoke(modules::EExecutionEvent::service_async);
+        if (scenario != 2u) invoke(modules::EExecutionEvent::stop);
+        TEST_EXPECT(ctx, (execution.complete() && progress.work_complete && (facade.attempts == 1u)));
+    }
+    return ctx.report("InputAvailabilityAdmission");
 }
 
 int run_input_freeze_focused()

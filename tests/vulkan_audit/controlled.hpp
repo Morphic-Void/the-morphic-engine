@@ -31,6 +31,7 @@ struct SDriver
     void* callback_data{};
     void (*during_query)(void* const) noexcept{};
     void* query_context{};
+    PFN_vkGetInstanceProcAddr supplementary{};
 };
 
 SDriver& driver() noexcept;
@@ -40,3 +41,16 @@ void native_text_preflight(tests::TTestContext& test, COwnerPeer& owner, CPrepPe
 void lifetime_cases(tests::TTestContext& test, const char* const scenario);
 
 }   //  namespace vulkan_tests
+
+namespace audit_tests
+{
+struct SDeviceWindowBridge
+{
+    modules::CCommunication communication;
+    void* context{};
+    void (*step)(void* const, rendering::vulkan::COwnerPeer&, rendering::CPlatformDependency&){};
+    void (*change)(void* const, const unsigned){};
+    PFN_vkGetInstanceProcAddr surface{};
+};
+void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario);
+}

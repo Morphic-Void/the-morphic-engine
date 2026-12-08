@@ -20,6 +20,9 @@
 #include "tests/support/test_context.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
+#include "rendering/runtime/vulkan_window.hpp"
+#include "framework/platform/input_reader.hpp"
+#include "tests/vulkan_audit/controlled.hpp"
 #include "containers/TInstance.hpp"
 #include <cstring>
 #include <cstdio>
@@ -27,6 +30,7 @@
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
 #include "platform/threading/thread_lifetime.hpp"
+#include <vulkan/vulkan_win32.h>
 #endif
 
 namespace platform::runtime
@@ -43,8 +47,38 @@ struct SPlatformTestAccess
         return status == services::EServiceStatus::success;
     }
     static void native_first(CPlatformRuntime& runtime) noexcept { runtime.m_native_first = false; }
+    static void exhaust_availability(CPlatformRuntime& runtime) noexcept
+    {
+        runtime.m_availability.revision = UINT64_MAX - 1u;
+        runtime.m_availability.window = UINT64_MAX;
+        runtime.availability_changed();
+    }
     static std::uint32_t pending_commands(const CPlatformRuntime& runtime) noexcept { return runtime.m_command_count; }
     static std::uint32_t uses(const CPlatformRuntime& runtime) noexcept { return runtime.m_use_count; }
+    static bool install_desktop(CPlatformRuntime& runtime) noexcept
+    {
+        const std::int32_t slot = runtime.m_input_installations.emplace();
+        if (slot < 0) return false;
+        SInputInstallation& installation = *runtime.m_input_installations.get_object(slot);
+        installation.token.value = 1u;
+        installation.kind = input::EConnection::desktop;
+        installation.profile = 1u;
+        if (!installation.contexts.resize(1u) || !installation.subjects.resize(1u))
+        {
+            return false;
+        }
+        installation.contexts[0] = installation.subjects[0] = 1u;
+        return true;
+    }
+    static std::uint32_t observers(const CPlatformRuntime& runtime, const bool retiring = false) noexcept
+    {
+        std::uint32_t count{};
+        for (const auto& use : runtime.m_availability_uses)
+        {
+            if (use && (!retiring || use->closing)) ++count;
+        }
+        return count;
+    }
     static void permit_test_cleanup_retry(CPlatformRuntime& runtime) noexcept { runtime.m_window.destruction_failed = false; }
     static void discharge_fake_external_resources(CPlatformRuntime& runtime) noexcept
     {
@@ -58,6 +92,17 @@ struct SPlatformTestAccess
                 use.quiescence = services::EServiceQuiescence::relinquished;
             }
         }
+    }
+};
+}
+
+namespace platform::windows
+{
+struct SWindowAvailabilityTestAccess
+{
+    static void exhaust(CWindowAvailabilityPublication& publication) noexcept
+    {
+        publication.m_sequence.store(0xfffffffcu);
     }
 };
 }
@@ -89,6 +134,7 @@ struct SClock
 struct SNative
 {
     unsigned created{ 0u }, destroyed{ 0u }, callbacks{ 0u }, dispatches{ 0u };
+    std::uint32_t width{ 1920u }, height{ 1080u };
     SClock* clock{ nullptr };
     std::uint64_t dispatch_cost{ 0u };
     bool fail_create{ false }, fail_destroy{ false }, pending_close{ false }, pending_events{ false };
@@ -102,7 +148,7 @@ struct SNative
         window.native_events = true;
         window.runtime->enter_native_callback();
         ++current->callbacks;
-        window.runtime->native_extent(1920u, 1080u, 144u, false);
+        window.runtime->native_extent(current->width, current->height, 144u, false);
         if (current->pending_close)
         {
             window.runtime->native_close();
@@ -166,6 +212,7 @@ struct SFixture
     SServiceRoute route, other_route;
     std::uint64_t sequence{ 0u }, other_sequence{ 0u };
     bool completion_busy{ false };
+    bool prepare_busy{ false };
     bool post_busy{ false };
     bool transport_busy{ false };
     threading::CErasedPodMsg posted[2];
@@ -209,7 +256,7 @@ struct SFixture
         SServiceBorrow* const borrow) noexcept
     {
         auto& self = *static_cast<SFixture*>(context);
-        return self.router.prepare_borrow(self.provider, *offer, *borrow);
+        return self.prepare_busy ? EServiceStatus::busy : self.router.prepare_borrow(self.provider, *offer, *borrow);
     }
     static EServiceStatus MV_STD_ABI_CALL begin(void* const context, const SServiceBorrow borrow) noexcept
     {
@@ -259,6 +306,7 @@ struct SFixture
         context.instance = provider.instance;
         context.endpoint = provider.identity;
         context.communication = &communication;
+        context.owner_wake = provider.owner_wake;
         execution.native_context = this;
         execution.enter_restriction = &enter;
         execution.leave_restriction = &leave;
@@ -402,6 +450,7 @@ struct SFixture
     ~SFixture() noexcept
     {
         completion_busy = false;
+        prepare_busy = false;
         transport_busy = false;
         for (auto* recipient : { &client, &other })
         {
@@ -434,6 +483,680 @@ struct SFixture
         TEST_EXPECT(tests, (callback_failed == expect_failure));
     }
 };
+
+#if MV_PLATFORM_WINDOWS
+struct SDeviceInputProbe
+{
+    SFixture& fixture;
+    SServiceRoute route;
+    SPreparedServiceBorrow borrow;
+    const platform::input::SInputEndpointV4* view{};
+    platform::input::CInputReader reader;
+
+    template<typename T> std::uint64_t submit(const platform::input::ECommand command, const T& payload)
+    {
+        ServiceRequest request;
+        request.route = route;
+        request.request.value = ++fixture.sequence;
+        request.opcode = static_cast<std::uint16_t>(command);
+        request.payload_size = sizeof(payload);
+        std::memcpy(request.payload, &payload, sizeof(payload));
+        TEST_EXPECT(fixture.tests, fixture.client.reserve_replies(2u));
+        host::CRetainedReplies::CDispatch dispatch{ *fixture.client.pending_replies, 2u };
+        TEST_EXPECT(fixture.tests, dispatch);
+        fixture.router.request(request, static_cast<std::int32_t>(request.request.value), fixture.client);
+        return request.request.value;
+    }
+    void acquire(const std::uint64_t window)
+    {
+        TEST_EXPECT(fixture.tests, platform::runtime::SPlatformTestAccess::install_desktop(*fixture.runtime));
+        const modules::SDeclaredService declaration{ platform::input::k_input_contract, modules::EServiceDispatch::coordinator };
+        host::SServiceProvider advertisement{ &fixture.provider, &declaration, 1u };
+        TEST_EXPECT(fixture.tests, fixture.client.reserve_replies(1u));
+        {
+            host::CRetainedReplies::CDispatch dispatch{ *fixture.client.pending_replies, 1u };
+            TEST_EXPECT(fixture.tests, dispatch);
+            fixture.router.open({ module_ids::platform, declaration.contract.number, declaration.contract.version,
+                { ++fixture.sequence } }, 401, fixture.client, &advertisement);
+        }
+        OpenServiceResult opened;
+        TEST_EXPECT(fixture.tests, (fixture.client.received(fixture.client.pending() - 1u).copy_payload_to(opened) &&
+            (opened.status == EServiceStatus::success)));
+        route = opened.route;
+        const std::uint64_t acquired = submit(platform::input::ECommand::acquire_desktop,
+            platform::input::SAcquireDesktop{ { window }, { 1u }, 1u, 1u });
+        fixture.step();
+        borrow = fixture.prepared(acquired);
+        TEST_EXPECT(fixture.tests, (borrow.view.descriptor && (borrow.view.size == sizeof(platform::input::SInputEndpointV4)) &&
+            (borrow.view.version == 4u)));
+        if (!borrow.view.descriptor) return;
+        view = static_cast<const platform::input::SInputEndpointV4*>(borrow.view.descriptor);
+        TEST_EXPECT(fixture.tests, (view->is_valid() && (view->window.value == window) &&
+            (view->provider.value == fixture.provider.instance.value) && (view->consumer.value == fixture.client.instance.value)));
+        TEST_EXPECT(fixture.tests, reader.install(*view, fixture.client.instance));
+        TEST_EXPECT(fixture.tests, fixture.client.reserve_replies(1u));
+        {
+            host::CRetainedReplies::CDispatch dispatch{ *fixture.client.pending_replies, 1u };
+            TEST_EXPECT(fixture.tests, dispatch);
+            fixture.router.register_notification(fixture.client, { route, borrow.borrow }, 402);
+        }
+        ServiceNotificationRegistered registered;
+        TEST_EXPECT(fixture.tests, (fixture.client.received(fixture.client.pending() - 1u).copy_payload_to(registered) &&
+            (registered.status == EServiceStatus::success)));
+        const std::uint64_t ready = submit(platform::input::ECommand::input_ready,
+            platform::input::SInputReady{ view->connection, registered.registration, { acquired } });
+        fixture.step();
+        platform::input::SBoundaryReady boundary;
+        for (unsigned turn = 0u; !reader.boundary_ready(boundary) && (turn < 512u); ++turn)
+        {
+            platform::input::SInputEvent event;
+            const platform::input::EInputRead read = reader.next(event, 4u);
+            if (read == platform::input::EInputRead::cancelled) (void)reader.take_cancellation();
+            fixture.step();
+        }
+        TEST_EXPECT(fixture.tests, reader.boundary_ready(boundary));
+        (void)submit(platform::input::ECommand::boundary_ready, boundary);
+        TEST_EXPECT(fixture.tests, reader.submitted(boundary));
+        fixture.step();
+        TEST_EXPECT(fixture.tests, ((fixture.terminal(acquired) == EServiceStatus::success) &&
+            (fixture.terminal(ready) == EServiceStatus::success)));
+    }
+    void release()
+    {
+        reader.close();
+        view = nullptr;
+        if (!borrow.borrow.value) return;
+        fixture.router.release_borrow(fixture.client, { route, borrow.borrow });
+        fixture.router.quiesce_borrow(fixture.client, { route, borrow.borrow });
+        borrow = {};
+    }
+    ~SDeviceInputProbe() { release(); }
+};
+
+struct SRenderingSessionProbe
+{
+    SFixture& fixture;
+    SDeviceInputProbe input{ fixture };
+    rendering::CPlatformDependency dependency;
+    rendering::vulkan::CWindowSession window;
+    modules::SImplementationIdentity identity;
+    std::int32_t dependency_slot{ -1 };
+    unsigned surfaces{}, destroyed_surfaces{};
+    const SWindowAvailabilityViewV1* observer{};
+    bool fail_surface{}, transport_busy{};
+    static inline SRenderingSessionProbe* active{};
+
+    explicit SRenderingSessionProbe(SFixture& fixture) noexcept : fixture{ fixture }
+    {
+        active = this;
+        identity.role = mount_point_ids::platform;
+    }
+    static modules::ESubmission MV_STD_ABI_CALL post(void* const cookie, const modules::SDestination& destination,
+        const threading::CErasedPodMsg& message) noexcept
+    {
+        SRenderingSessionProbe& self = *static_cast<SRenderingSessionProbe*>(cookie);
+        if (destination.kind != modules::SDestination::EKind::host)
+        {
+            return modules::ESubmission::invalid;
+        }
+        if (self.transport_busy)
+        {
+            return modules::ESubmission::busy;
+        }
+        return tests::submit_common_pod(self.fixture.other, message);
+    }
+    static modules::ESubmission MV_STD_ABI_CALL post_owner(void* const cookie, const modules::SDestination&,
+        threading::CErasedOwnerMsg&& message) noexcept
+    {
+        SRenderingSessionProbe& self = *static_cast<SRenderingSessionProbe*>(cookie);
+        if (!message.is_message_a<modules::AcquireModuleDependencyRequest>())
+        {
+            return modules::ESubmission::invalid;
+        }
+        if (self.transport_busy)
+        {
+            return modules::ESubmission::busy;
+        }
+        self.dependency_slot = message.query_async_slot();
+        message = {};
+        return modules::ESubmission::accepted;
+    }
+    static inline const modules::SCommunicationV1 functions{ &post, &post_owner };
+    modules::CCommunication communication{ functions, this };
+
+    void step(rendering::vulkan::COwnerPeer* const device_owner = nullptr, rendering::CPlatformDependency* const device_dependency = nullptr)
+    {
+        rendering::CPlatformDependency& target_dependency = device_dependency ? *device_dependency : dependency;
+        if (dependency_slot >= 0)
+        {
+            modules::ModuleResult result;
+            result.action = modules::EModuleAction::acquire;
+            result.notice = modules::EModuleNotice::completed;
+            result.status = modules::EModuleStatus::success;
+            result.instance = fixture.provider.instance;
+            result.module = module_ids::platform;
+            result.available = 1u;
+            result.dependency = 61u;
+            result.identity = &identity;
+            TEST_EXPECT(fixture.tests, target_dependency.consume(threading::make_pod_message(dependency_slot, result)));
+            dependency_slot = -1;
+        }
+        threading::CErasedPodMsg pod;
+        while (fixture.other.read(pod))
+        {
+            OpenServiceRequest open;
+            CloseServiceRequest close;
+            ServiceRequest request;
+            RegisterServiceNotification registration;
+            ReleaseServiceBorrow release;
+            CancelServiceRequest cancel;
+            ServiceBorrowQuiescent quiescent;
+            const std::uint32_t credits = pod.is_payload_a<ServiceRequest>() ? 2u :
+                ((pod.is_payload_a<OpenServiceRequest>() || pod.is_payload_a<CloseServiceRequest>() ||
+                    pod.is_payload_a<RegisterServiceNotification>()) ? 1u : 0u);
+            TEST_EXPECT(fixture.tests, fixture.other.reserve_replies(credits));
+            host::CRetainedReplies::CDispatch dispatch{ *fixture.other.pending_replies, credits };
+            TEST_EXPECT(fixture.tests, dispatch);
+            if (pod.copy_payload_to(open))
+            {
+                const modules::SDeclaredService declaration{ k_window_contract, modules::EServiceDispatch::coordinator };
+                const host::SServiceProvider provider{ &fixture.provider, &declaration, 1u };
+                fixture.router.open(open, pod.query_async_slot(), fixture.other, &provider);
+            }
+            else if (pod.copy_payload_to(close)) fixture.router.close(close, pod.query_async_slot(), fixture.other);
+            else if (pod.copy_payload_to(request)) fixture.router.request(request, pod.query_async_slot(), fixture.other);
+            else if (pod.copy_payload_to(registration)) fixture.router.register_notification(fixture.other, registration, pod.query_async_slot());
+            else if (pod.copy_payload_to(release)) fixture.router.release_borrow(fixture.other, release);
+            else if (pod.copy_payload_to(cancel)) fixture.router.cancel_request(fixture.other, cancel);
+            else if (pod.copy_payload_to(quiescent)) fixture.router.quiesce_borrow(fixture.other, quiescent);
+            else TEST_EXPECT(fixture.tests, false);
+            fixture.other.accounted_pod();
+        }
+        fixture.step();
+        while (fixture.other.pending())
+        {
+            const threading::CErasedPodMsg message = fixture.other.received(0u);
+            fixture.other.discard(1u);
+            if (device_owner)
+            {
+                bool handled{};
+                TEST_EXPECT(fixture.tests, (device_owner->host(message, handled) && handled));
+            }
+            else TEST_EXPECT(fixture.tests, (window.owns(message) && window.host(message)));
+        }
+        if (!device_owner)
+        {
+            bool continuation{};
+            TEST_EXPECT(fixture.tests, window.progress(communication, dependency, continuation));
+            TEST_EXPECT(fixture.tests, dependency.progress(communication));
+        }
+    }
+    static void device_step(void* const cookie, rendering::vulkan::COwnerPeer& owner, rendering::CPlatformDependency& dependency)
+    {
+        static_cast<SRenderingSessionProbe*>(cookie)->step(&owner, &dependency);
+    }
+    static void device_change(void* const cookie, const unsigned action)
+    {
+        SRenderingSessionProbe& probe = *static_cast<SRenderingSessionProbe*>(cookie);
+        SFixture& fixture = probe.fixture;
+        if ((action == 1u) || (action == 4u))
+        {
+            SWindowAvailabilitySnapshot snapshot;
+            TEST_EXPECT(fixture.tests, (probe.observer &&
+                (probe.observer->state->read(snapshot) == EWindowRead::success) &&
+                (snapshot.state == EWindowAvailability::ready) && snapshot.window &&
+                (snapshot.provider == fixture.provider.instance.value) && !fixture.native.destroyed));
+            if (action == 4u)
+            {
+                probe.input.acquire(snapshot.window);
+                return;
+            }
+            if (probe.input.view)
+            {
+                platform::input::SInputSnapshot input;
+                TEST_EXPECT(fixture.tests, ((probe.input.view->state->read(input) == platform::input::EStateRead::success) &&
+                    (input.phase == platform::input::EPhase::active) && (probe.input.view->window.value == snapshot.window)));
+            }
+        }
+        if ((action == 5u) || (action == 6u))
+        {
+            if (action == 5u)
+            {
+                platform::input::SInputSnapshot input;
+                TEST_EXPECT(fixture.tests, (probe.input.view && !fixture.native.destroyed && probe.destroyed_surfaces &&
+                    (probe.input.view->state->read(input) == platform::input::EStateRead::success) &&
+                    (input.phase == platform::input::EPhase::closing)));
+            }
+            probe.input.release();
+            return;
+        }
+        if (action == 7u)
+        {
+            SWindowAvailabilitySnapshot snapshot;
+            TEST_EXPECT(fixture.tests, ((fixture.native.destroyed == 1u) && probe.observer &&
+                (probe.observer->state->read(snapshot) == EWindowRead::success) && !snapshot.window &&
+                (snapshot.state == EWindowAvailability::no_window)));
+            fixture.native.width = 1024u;
+            fixture.native.height = 576u;
+            return;
+        }
+        if (action == 0u) fixture.runtime->native_extent(1280u, 720u, 96u, false);
+        else if (action == 1u) fixture.runtime->native_extent(0u, 0u, 96u, true);
+        else if (action == 2u) fixture.runtime->native_close();
+        else
+        {
+            fixture.router.close_provider_admission(fixture.provider);
+            modules::SInvocation stop;
+            stop.event = modules::EExecutionEvent::stop;
+            TEST_EXPECT(fixture.tests, fixture.restrictions.begin_invocation(fixture.provider.instance, true));
+            fixture.invoke(stop, fixture.progress);
+            TEST_EXPECT(fixture.tests, fixture.restrictions.end_invocation());
+        }
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL create(const VkInstance, const VkWin32SurfaceCreateInfoKHR* const info,
+        const VkAllocationCallbacks* const allocator, VkSurfaceKHR* const surface)
+    {
+        TEST_EXPECT(active->fixture.tests, (!allocator && !info->flags && !info->pNext &&
+            (reinterpret_cast<std::uintptr_t>(info->hwnd) == 71u) && (reinterpret_cast<std::uintptr_t>(info->hinstance) == 72u)));
+        if (active->fail_surface)
+        {
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        const std::uint64_t bits = ++active->surfaces;
+        std::memcpy(surface, &bits, sizeof(*surface));
+        return VK_SUCCESS;
+    }
+    static VKAPI_ATTR void VKAPI_CALL destroy(const VkInstance, const VkSurfaceKHR surface, const VkAllocationCallbacks* const allocator)
+    {
+        TEST_EXPECT(active->fixture.tests, (!allocator && surface &&
+            (active->fixture.native.destroyed < active->fixture.native.created)));
+        ++active->destroyed_surfaces;
+    }
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(const VkInstance, const char* const name)
+    {
+        if (std::strcmp(name, "vkCreateWin32SurfaceKHR") == 0)
+        {
+            return reinterpret_cast<PFN_vkVoidFunction>(&create);
+        }
+        if (std::strcmp(name, "vkDestroySurfaceKHR") == 0)
+        {
+            return reinterpret_cast<PFN_vkVoidFunction>(&destroy);
+        }
+        return nullptr;
+    }
+};
+#endif
+
+void rendering_window_session(TTestContext& ctx)
+{
+#if MV_PLATFORM_WINDOWS
+    using namespace rendering::vulkan;
+    for (unsigned scenario = 0u; scenario < 5u; ++scenario)
+    {
+        SFixture fixture{ ctx };
+        fixture.native.pending_close = scenario == 1u;
+        SRenderingSessionProbe probe{ fixture };
+        probe.fail_surface = scenario == 4u;
+        TEST_EXPECT(ctx, (probe.window.begin() == EDeviceOutcome::success));
+        for (unsigned turn = 0u; !probe.window.ready() && !probe.window.closing() && (turn < 100u); ++turn)
+        {
+            probe.step();
+            if ((scenario == 2u) && fixture.native.created) probe.window.close(true);
+        }
+        if ((scenario == 1u) || (scenario == 2u))
+        {
+            TEST_EXPECT(ctx, (probe.window.closing() && !probe.window.ready()));
+        }
+        else
+        {
+            TEST_EXPECT(ctx, probe.window.ready());
+            SObservations observations;
+            observations.enabled[0] = VK_KHR_SURFACE_EXTENSION_NAME;
+            observations.enabled[1] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+            observations.enabled_count = 2u;
+            SAccess instance;
+            instance.instance = reinterpret_cast<VkInstance>(std::uintptr_t{ 1u });
+            instance.resolve = &SRenderingSessionProbe::resolve;
+            instance.observations = &observations;
+            const EDeviceOutcome created = probe.window.create_surface(instance, 1u);
+            TEST_EXPECT(ctx, (created == (probe.fail_surface ? EDeviceOutcome::creation_failed : EDeviceOutcome::success)));
+            if (scenario == 3u)
+            {
+                fixture.router.close_provider_admission(fixture.provider);
+                modules::SInvocation stop;
+                stop.event = modules::EExecutionEvent::stop;
+                TEST_EXPECT(ctx, fixture.restrictions.begin_invocation(fixture.provider.instance, true));
+                fixture.invoke(stop, fixture.progress);
+                TEST_EXPECT(ctx, fixture.restrictions.end_invocation());
+            }
+            else if (probe.fail_surface) probe.window.close();
+            else fixture.runtime->native_close();
+            for (unsigned turn = 0u; !probe.window.closing() && (turn < 100u); ++turn) probe.step();
+            TEST_EXPECT(ctx, (probe.window.closing() && !fixture.native.destroyed));
+            for (unsigned turn = 0u; turn < 8u; ++turn) probe.step();
+            if (!probe.fail_surface) TEST_EXPECT(ctx, (!fixture.native.destroyed && probe.window.surface()));
+            TEST_EXPECT(ctx, probe.window.retire_surface());
+        }
+        for (unsigned turn = 0u; probe.window.pending() && (turn < 160u); ++turn) probe.step();
+        fixture.step();
+        TEST_EXPECT(ctx, (!probe.window.pending() && !probe.window.surface() && (fixture.native.destroyed == 1u)));
+        TEST_EXPECT(ctx, (probe.surfaces == probe.destroyed_surfaces));
+    }
+#else
+    rendering::vulkan::CWindowSession window;
+    TEST_EXPECT(ctx, (window.begin() == rendering::vulkan::EDeviceOutcome::unsupported));
+    TEST_EXPECT(ctx, !window.pending());
+#endif
+}
+
+void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, const unsigned last)
+{
+#if MV_PLATFORM_WINDOWS
+    for (unsigned scenario = first; scenario < last; ++scenario)
+    {
+        SFixture fixture{ ctx };
+        fixture.native.pending_close = scenario == 4u;
+        SRenderingSessionProbe probe{ fixture };
+        const std::uint64_t acquired = fixture.submit(EWindowCommand::acquire_availability);
+        fixture.step();
+        const SPreparedServiceBorrow observer = fixture.prepared(acquired);
+        TEST_EXPECT(ctx, (observer.view.descriptor && (observer.view.size == sizeof(SWindowAvailabilityViewV1)) &&
+            (observer.view.version == 1u)));
+        if (!observer.view.descriptor) return;
+        probe.observer = static_cast<const SWindowAvailabilityViewV1*>(observer.view.descriptor);
+        const ServiceNotificationRegistered registered = fixture.registration(observer);
+        (void)fixture.submit(EWindowCommand::availability_ready,
+            SWindowAvailabilityReady{ observer.borrow, registered.registration, { acquired } });
+        fixture.step();
+        TEST_EXPECT(ctx, (fixture.terminal(acquired) == EServiceStatus::success));
+        const audit_tests::SDeviceWindowBridge bridge{ probe.communication, &probe,
+            &SRenderingSessionProbe::device_step, &SRenderingSessionProbe::device_change, &SRenderingSessionProbe::resolve };
+        audit_tests::device_window_cases(ctx, bridge, scenario);
+        fixture.step();
+        const unsigned expected_windows = ((scenario >= 6u) && (scenario < 9u)) ? 2u : 1u;
+        TEST_EXPECT(ctx, ((fixture.native.created == expected_windows) && (fixture.native.destroyed == expected_windows) &&
+            (probe.surfaces == probe.destroyed_surfaces)));
+        SWindowAvailabilitySnapshot snapshot;
+        TEST_EXPECT(ctx, ((probe.observer->state->read(snapshot) == EWindowRead::success) && !snapshot.window &&
+            (snapshot.state == ((scenario == 5u) ? EWindowAvailability::unavailable : EWindowAvailability::no_window))));
+        fixture.release(observer);
+        fixture.step(); fixture.step();
+        std::printf("Combined device/window scenario %u: native %u/%u surfaces %u/%u observer state %u revision %llu\n",
+            scenario, fixture.native.created, fixture.native.destroyed, probe.surfaces, probe.destroyed_surfaces,
+            static_cast<unsigned>(snapshot.state), static_cast<unsigned long long>(snapshot.revision));
+    }
+#else
+    (void)first;
+    (void)last;
+    rendering::vulkan::CWindowSession window;
+    TEST_EXPECT(ctx, (window.begin() == rendering::vulkan::EDeviceOutcome::unsupported));
+    TEST_EXPECT(ctx, !window.pending());
+#endif
+}
+
+const SWindowAvailabilityViewV1* availability_view(TTestContext& ctx, const SPreparedServiceBorrow& borrow)
+{
+    const bool layout = borrow.view.descriptor && (borrow.view.size == sizeof(SWindowAvailabilityViewV1)) && (borrow.view.version == 1u);
+    TEST_EXPECT(ctx, layout);
+    if (!layout) return nullptr;
+    const SWindowAvailabilityViewV1* const view = static_cast<const SWindowAvailabilityViewV1*>(borrow.view.descriptor);
+    TEST_EXPECT(ctx, view->is_valid());
+    return view->is_valid() ? view : nullptr;
+}
+
+void availability_startup_and_replacement(TTestContext& ctx)
+{
+    for (unsigned order = 0u; order < 2u; ++order)
+    {
+        SFixture f{ ctx };
+        std::uint64_t created{};
+        if (order)
+        {
+            created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+            f.step();
+            f.ready(created, true);
+            f.step();
+        }
+        const std::uint64_t acquired = f.submit(EWindowCommand::acquire_availability);
+        f.step();
+        const SPreparedServiceBorrow observer = f.prepared(acquired);
+        const SWindowAvailabilityViewV1* const view = availability_view(ctx, observer);
+        if (!view) return;
+        TEST_EXPECT(ctx, ((view->provider.value == f.provider.instance.value) && (view->consumer.value == f.client.instance.value)));
+        SWindowAvailabilitySnapshot snapshot;
+        TEST_EXPECT(ctx, (view->state->read(snapshot) == EWindowRead::success));
+        TEST_EXPECT(ctx, (snapshot.state == (order ? EWindowAvailability::ready : EWindowAvailability::no_window)));
+        const ServiceNotificationRegistered registered = f.registration(observer);
+        const std::uint64_t ready = f.submit(EWindowCommand::availability_ready,
+            SWindowAvailabilityReady{ observer.borrow, registered.registration, { acquired } });
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(acquired) == EServiceStatus::success) && (f.terminal(ready) == EServiceStatus::success) && registered.reader.pending()));
+        registered.reader.clear_pending();
+        //  The handshake budget does not expire a ready no-window subscription.
+        f.clock.time += UINT64_C(6000000000);
+        f.step();
+        TEST_EXPECT(ctx, (view->state->read(snapshot) == EWindowRead::success));
+        if (!order)
+        {
+            created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+            f.step();
+            TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::preparing)));
+            f.ready(created, true);
+            f.step();
+        }
+        TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready)));
+        const std::uint64_t first_window = snapshot.window, revision = snapshot.revision;
+        const SPreparedServiceBorrow window = f.prepared(created, true);
+        const std::uint64_t denied = f.submit(EWindowCommand::request_close, SWindowRequest{ { first_window } });
+        f.step();
+        TEST_EXPECT(ctx, (f.terminal(denied) == EServiceStatus::invalid_request));
+        f.release(window, true);
+        f.step(); f.step();
+        //  The observer remains protected while the actual native window retires.
+        TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && (view->state->read(snapshot) == EWindowRead::success) &&
+            (snapshot.state == EWindowAvailability::no_window) && !snapshot.window && (snapshot.revision > revision)));
+        registered.reader.clear_pending();
+        const std::uint64_t replacement = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+        f.step();
+        f.ready(replacement, true);
+        f.step();
+        //  Coalesced wake is rechecked against current state, never an old token.
+        registered.reader.clear_pending();
+        TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready) &&
+            snapshot.window && (snapshot.window != first_window)));
+        f.release(observer);
+        f.step(); f.step();
+        TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 1u)));
+    }
+}
+
+void availability_capacity_and_authentication(TTestContext& ctx)
+{
+    SFixture f{ ctx };
+    std::uint64_t acquisitions[8]{};
+    for (std::uint64_t& acquisition : acquisitions) acquisition = f.submit(EWindowCommand::acquire_availability);
+    const std::uint64_t excess = f.submit(EWindowCommand::acquire_availability);
+    f.step();
+    TEST_EXPECT(ctx, (f.terminal(excess) == EServiceStatus::busy));
+    const SPreparedServiceBorrow observer = f.prepared(acquisitions[0]);
+    const SWindowAvailabilityViewV1* const view = availability_view(ctx, observer);
+    if (!view) return;
+    const ServiceNotificationRegistered registered = f.registration(observer);
+    SWindowAvailabilityReady request{ observer.borrow, registered.registration, { acquisitions[0] } };
+    const std::uint64_t foreign = f.submit(EWindowCommand::availability_ready, request, true);
+    request.acquisition.value = acquisitions[1];
+    const std::uint64_t stale = f.submit(EWindowCommand::availability_ready, request);
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(foreign, true) == EServiceStatus::invalid_request) && (f.terminal(stale) == EServiceStatus::stale)));
+    request.acquisition.value = acquisitions[0];
+    const std::uint64_t created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+    f.step();
+    f.ready(created, true);
+    const std::uint64_t ready = f.submit(EWindowCommand::availability_ready, request);
+    f.step();
+    SWindowAvailabilitySnapshot snapshot;
+    TEST_EXPECT(ctx, ((f.terminal(ready) == EServiceStatus::success) && registered.reader.pending() &&
+        (view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready)));
+    f.router.release_borrow(f.client, { f.route, observer.borrow });
+    f.step();
+    TEST_EXPECT(ctx, ((platform::runtime::SPlatformTestAccess::observers(*f.runtime) == 8u) &&
+        (platform::runtime::SPlatformTestAccess::observers(*f.runtime, true) == 1u)));
+    const std::uint64_t still_full = f.submit(EWindowCommand::acquire_availability);
+    f.step();
+    TEST_EXPECT(ctx, (f.terminal(still_full) == EServiceStatus::busy));
+    f.router.quiesce_borrow(f.client, { f.route, observer.borrow });
+    f.step(); f.step();
+    TEST_EXPECT(ctx, (!f.native.destroyed && (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 1u)));
+    const std::uint64_t reused = f.submit(EWindowCommand::acquire_availability);
+    f.step();
+    TEST_EXPECT(ctx, f.prepared(reused).view.descriptor);
+    f.clock.time += UINT64_C(5000000001);
+    f.step();
+    const std::uint64_t late = f.submit(EWindowCommand::availability_ready, request);
+    f.step();
+    TEST_EXPECT(ctx, (f.terminal(late) == EServiceStatus::stale));
+}
+
+void availability_exhaustion(TTestContext& ctx)
+{
+    CWindowAvailabilityPublication publication;
+    SWindowAvailabilitySnapshot value{ 1u, 101u, 201u, EWindowAvailability::ready, 0u }, read;
+    TEST_EXPECT(ctx, publication.publish(value));
+    SWindowAvailabilityTestAccess::exhaust(publication);
+    value.revision = 2u;
+    TEST_EXPECT(ctx, !publication.publish(value));
+    TEST_EXPECT(ctx, ((publication.read(read) == EWindowRead::failed) && (read.state == EWindowAvailability::unavailable) && (read.revision == 2u)));
+    TEST_EXPECT(ctx, !publication.publish(value));
+    SFixture f{ ctx };
+    const std::uint64_t acquired = f.submit(EWindowCommand::acquire_availability);
+    f.step();
+    const SPreparedServiceBorrow observer = f.prepared(acquired);
+    const SWindowAvailabilityViewV1* const view = availability_view(ctx, observer);
+    if (!view) return;
+    platform::runtime::SPlatformTestAccess::exhaust_availability(*f.runtime);
+    TEST_EXPECT(ctx, (f.runtime->failed() && (view->state->read(read) == EWindowRead::failed) && (read.revision == UINT64_MAX) &&
+        (read.state == EWindowAvailability::unavailable)));
+    f.release(observer);
+    f.step();
+}
+
+void availability_cancel_and_provider_retirement(TTestContext& ctx)
+{
+    for (unsigned phase = 0u; phase < 2u; ++phase)
+    {
+        SFixture f{ ctx };
+        const std::uint64_t created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+        f.step();
+        f.ready(created, true);
+        f.step();
+        const SPreparedServiceBorrow creator = f.prepared(created, true);
+        const SWindowViewV1& window = *static_cast<const SWindowViewV1*>(creator.view.descriptor);
+        f.prepare_busy = phase == 0u;
+        const std::uint64_t acquired = f.submit(EWindowCommand::acquire_availability);
+        f.step();
+        const SPreparedServiceBorrow observer = f.prepared(acquired);
+        TEST_EXPECT(ctx, ((observer.borrow.value != 0u) == (phase != 0u)));
+        TEST_EXPECT(ctx, (platform::runtime::SPlatformTestAccess::observers(*f.runtime) == 1u));
+        f.completion_busy = true;
+        f.router.cancel_request(f.client, { f.route, { acquired } });
+        f.step();
+        std::printf("Availability cancel phase %u: retained %u closing %u terminal %u while provider output is busy\n",
+            phase, platform::runtime::SPlatformTestAccess::observers(*f.runtime),
+            platform::runtime::SPlatformTestAccess::observers(*f.runtime, true), static_cast<unsigned>(f.terminal(acquired)));
+        TEST_EXPECT(ctx, ((platform::runtime::SPlatformTestAccess::observers(*f.runtime, true) == 1u) &&
+            (f.terminal(acquired) == EServiceStatus::cancelled)));
+        f.prepare_busy = false;
+        f.step();
+        if (observer.borrow.value) f.release(observer);
+        f.step();
+        f.completion_busy = false;
+        f.step(); f.step();
+        SWindowSnapshot snapshot;
+        TEST_EXPECT(ctx, ((f.terminal(acquired) == EServiceStatus::cancelled) &&
+            !platform::runtime::SPlatformTestAccess::observers(*f.runtime) &&
+            !f.native.destroyed && (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 1u) &&
+            (window.state->read(snapshot) == EWindowRead::success) && (snapshot.phase == EWindowPhase::open)));
+    }
+    SFixture f{ ctx };
+    const std::uint64_t acquired = f.submit(EWindowCommand::acquire_availability);
+    f.step();
+    const SPreparedServiceBorrow observer = f.prepared(acquired);
+    const SWindowAvailabilityViewV1* const view = availability_view(ctx, observer);
+    if (!view) return;
+    const ServiceNotificationRegistered registered = f.registration(observer);
+    (void)f.submit(EWindowCommand::availability_ready,
+        SWindowAvailabilityReady{ observer.borrow, registered.registration, { acquired } });
+    f.step();
+    TEST_EXPECT(ctx, (f.terminal(acquired) == EServiceStatus::success));
+    f.router.close_provider_admission(f.provider);
+    modules::SInvocation stop;
+    stop.event = modules::EExecutionEvent::stop;
+    TEST_EXPECT(ctx, f.restrictions.begin_invocation(f.provider.instance, true));
+    f.invoke(stop, f.progress);
+    TEST_EXPECT(ctx, f.restrictions.end_invocation());
+    f.step();
+    SWindowAvailabilitySnapshot snapshot;
+    TEST_EXPECT(ctx, (!f.runtime->stopped() && !f.router.provider_borrows_retired(f.provider) &&
+        (platform::runtime::SPlatformTestAccess::observers(*f.runtime, true) == 1u) &&
+        (view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::unavailable)));
+    f.release(observer);
+    for (unsigned turn = 0u; !f.runtime->stopped() && (turn < 40u); ++turn) f.step();
+    TEST_EXPECT(ctx, (f.runtime->stopped() && f.router.provider_borrows_retired(f.provider)));
+}
+
+void availability_notification_failure(TTestContext& ctx)
+{
+    for (unsigned phase = 0u; phase < 2u; ++phase)
+    {
+        threading::CWaitPredicate predicate;
+        TEST_EXPECT(ctx, predicate.acquire_control());
+        SFixture f{ ctx };
+        const std::uint64_t healthy_acquired = f.submit(EWindowCommand::acquire_availability, nullptr, 0u, true);
+        const std::uint64_t failed_acquired = f.submit(EWindowCommand::acquire_availability);
+        f.step();
+        const SPreparedServiceBorrow healthy = f.prepared(healthy_acquired, true), failed = f.prepared(failed_acquired);
+        const SWindowAvailabilityViewV1* const view = availability_view(ctx, healthy);
+        if (!view) return;
+        const ServiceNotificationRegistered healthy_registration = f.registration(healthy, true);
+        threading::CWaitPredicate* const previous_target = f.client.endpoint->wait_target;
+        f.client.endpoint->wait_target = &predicate;
+        const ServiceNotificationRegistered failed_registration = f.registration(failed);
+        f.client.endpoint->wait_target = previous_target;
+        TEST_EXPECT(ctx, (failed_registration.status == EServiceStatus::success));
+        (void)f.submit(EWindowCommand::availability_ready,
+            SWindowAvailabilityReady{ healthy.borrow, healthy_registration.registration, { healthy_acquired } }, true);
+        //  Only this pinned notification uses the deliberately failed wake target.
+        //  Ordinary Host replies and the other subscriber retain their real target.
+        if (phase == 0u) predicate.release_control();
+        const std::uint64_t failed_ready = f.submit(EWindowCommand::availability_ready,
+            SWindowAvailabilityReady{ failed.borrow, failed_registration.registration, { failed_acquired } });
+        f.step();
+        if (phase)
+        {
+            TEST_EXPECT(ctx, ((f.terminal(failed_acquired) == EServiceStatus::success) && failed_registration.reader.pending()));
+            failed_registration.reader.clear_pending();
+            predicate.release_control();
+        }
+        const std::uint64_t created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+        f.step();
+        f.ready(created, true);
+        f.step();
+        SWindowAvailabilitySnapshot snapshot;
+        TEST_EXPECT(ctx, (failed_registration.reader.failed() && !healthy_registration.reader.failed() &&
+            healthy_registration.reader.pending() && (f.terminal(healthy_acquired, true) == EServiceStatus::success) &&
+            (f.terminal(failed_acquired) == (phase ? EServiceStatus::success : EServiceStatus::delivery_failed)) &&
+            (f.terminal(failed_ready) == (phase ? EServiceStatus::success : EServiceStatus::delivery_failed)) &&
+            (platform::runtime::SPlatformTestAccess::observers(*f.runtime, true) == 1u)));
+        f.release(failed);
+        f.step(); f.step();
+        healthy_registration.reader.clear_pending();
+        TEST_EXPECT(ctx, (!f.runtime->failed() && !f.native.destroyed &&
+            (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 1u) &&
+            (platform::runtime::SPlatformTestAccess::observers(*f.runtime) == 1u) &&
+            (view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready) &&
+            (snapshot.provider == f.provider.instance.value) && snapshot.window));
+    }
+}
 
 void coherent_state_and_close(TTestContext& ctx)
 {
@@ -1004,6 +1727,12 @@ void run_platform_preparation_test(tests::TTestContext& ctx)
 
 void run_platform_window_tests(tests::TTestContext& ctx)
 {
+    rendering_window_session(ctx);
+    availability_startup_and_replacement(ctx);
+    availability_capacity_and_authentication(ctx);
+    availability_cancel_and_provider_retirement(ctx);
+    availability_notification_failure(ctx);
+    availability_exhaustion(ctx);
     coherent_state_and_close(ctx);
     preparation_with_live_window(ctx);
     facade_output_pressure(ctx);
@@ -1022,6 +1751,21 @@ int run_platform_window_focused()
     tests::TTestContext ctx;
     run_platform_window_tests(ctx);
     return ctx.report("PlatformWindow");
+}
+
+int run_platform_device_window_focused(const bool loss)
+{
+    tests::TTestContext ctx;
+    rendering_device_window_sessions(ctx, (loss ? 6u : 0u), (loss ? 9u : 6u));
+    return ctx.report("PlatformDeviceWindow");
+}
+
+int run_platform_device_reuse_focused(const unsigned group)
+{
+    tests::TTestContext ctx;
+    const unsigned first = 9u + (group * 3u);
+    rendering_device_window_sessions(ctx, first, (first + 3u));
+    return ctx.report("PlatformDeviceWindow");
 }
 
 int run_platform_native_tests()

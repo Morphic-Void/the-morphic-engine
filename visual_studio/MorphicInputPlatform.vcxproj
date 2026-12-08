@@ -135,6 +135,7 @@
     <ClCompile Include="..\platform\native\unsupported\controllers_unsupported.cpp" />
     <ClCompile Include="..\platform\runtime\controller_input.cpp" />
     <ClCompile Include="..\platform\runtime\controller_catalogue.cpp" />
+    <ClCompile Include="..\platform\runtime\window_availability.cpp" />
     <ClInclude Include="..\platform\native\windows\input_windows.hpp" />
     <ClInclude Include="..\platform\native\desktop.hpp" />
     <ClCompile Include="..\platform\native\windows\window_windows.cpp" />

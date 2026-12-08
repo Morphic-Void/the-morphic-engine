@@ -205,11 +205,15 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(const VkInstance instanc
         if (std::strcmp(name, entry.name) != 0) continue;
         if (entry.global == (instance == nullptr))
         {
+            if (state.supplementary && (std::strcmp(name, "vkEnumeratePhysicalDevices") == 0))
+            {
+                return state.supplementary(instance, name);
+            }
             return entry.function;
         }
         state.scope_error = true;
     }
-    return nullptr;
+    return (instance && state.supplementary) ? state.supplementary(instance, name) : nullptr;
 }
 
 static EOutcome open(SLibrary& library) noexcept

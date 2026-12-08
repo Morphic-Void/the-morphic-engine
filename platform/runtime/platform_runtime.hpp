@@ -91,6 +91,10 @@ private:
     [[nodiscard]] bool holder(const services::SDispatchedCommand& command, const bool controller) const noexcept;
     void close_use(SWindowUse& use, const services::EServiceStatus status) noexcept;
     void progress_uses() noexcept;
+    [[nodiscard]] bool availability_command(const services::SDispatchedCommand& dispatched) noexcept;
+    void availability_message(const ::threading::CErasedPodMsg& message) noexcept;
+    void availability_changed() noexcept;
+    void progress_availability() noexcept;
     [[nodiscard]] bool input_command(const services::SDispatchedCommand& command) noexcept;
     void input_message(const ::threading::CErasedPodMsg& message) noexcept;
     void close_input(CInputConnection& connection, const services::EServiceStatus status) noexcept;
@@ -139,6 +143,11 @@ private:
     bool m_started{}, m_report_requested{}, m_report_ready{}, m_report_stop_sent{}, m_report_retired{}, m_report_stop_result{};
     SWindowRecord m_window;
     TUnorderedCollection<SWindowUse> m_uses;
+    windows::SWindowAvailabilitySnapshot m_availability;
+    windows::CWindowAvailabilityPublication m_availability_publication;
+    TInstance<SWindowAvailabilityUse> m_availability_uses[8];
+    std::uint32_t m_availability_failure{};
+    bool m_creator_ready{}, m_availability_terminal{};
     static constexpr std::uint32_t k_input_slots = 1u + input::k_controller_capacity;
     TInstance<CInputConnection> m_inputs[k_input_slots];
     CDesktopInput m_desktop;

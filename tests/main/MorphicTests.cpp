@@ -65,12 +65,16 @@ int run_pump_report_injected_focused();
 int run_input_source_focused();
 int run_input_freeze_focused();
 int run_platform_input_freeze_focused();
+int run_platform_availability_input_focused();
 int run_input_borrow_focused();
 int run_input_installation_focused();
 int run_input_secondary_focused();
 int run_input_unexpected_close_focused();
+int run_input_availability_admission();
 int run_pump_native_focused();
 int run_platform_window_focused();
+int run_platform_device_window_focused(const bool loss);
+int run_platform_device_reuse_focused(const unsigned group);
 int run_platform_report_focused();
 int run_platform_input_focused();
 int run_platform_input_shutdown_focused();
@@ -344,6 +348,11 @@ int main(const int argc, char** const argv)
             const int result = run_input_freeze_focused();
             return test_environment::is_clean() ? result : 1;
         }
+        if (std::strcmp(argv[i], "--platform-availability-input") == 0)
+        {
+            const int result = run_platform_availability_input_focused();
+            return test_environment::is_clean() ? result : 1;
+        }
         if (std::strcmp(argv[i], "--platform-input-freeze") == 0)
         {
             const int result = run_platform_input_freeze_focused();
@@ -367,6 +376,11 @@ int main(const int argc, char** const argv)
         if (std::strcmp(argv[i], "--input-unexpected-close") == 0)
         {
             const int result = run_input_unexpected_close_focused();
+            return test_environment::is_clean() ? result : 1;
+        }
+        if (std::strcmp(argv[i], "--input-availability-admission") == 0)
+        {
+            const int result = run_input_availability_admission();
             return test_environment::is_clean() ? result : 1;
         }
         if (std::strcmp(argv[i], "--input-secondary-cleanup") == 0)
@@ -404,6 +418,30 @@ int main(const int argc, char** const argv)
             return run_platform_input_shutdown_focused();
         }
         if (std::strcmp(argv[i], "--platform-window") == 0) return run_platform_window_focused();
+        if (std::strcmp(argv[i], "--platform-device-window") == 0)
+        {
+            return run_platform_device_window_focused(false);
+        }
+        if (std::strcmp(argv[i], "--platform-device-window-loss") == 0)
+        {
+            return run_platform_device_window_focused(true);
+        }
+        if (std::strcmp(argv[i], "--platform-device-reuse-0") == 0)
+        {
+            return run_platform_device_reuse_focused(0u);
+        }
+        if (std::strcmp(argv[i], "--platform-device-reuse-1") == 0)
+        {
+            return run_platform_device_reuse_focused(1u);
+        }
+        if (std::strcmp(argv[i], "--platform-device-reuse-2") == 0)
+        {
+            return run_platform_device_reuse_focused(2u);
+        }
+        if (std::strcmp(argv[i], "--platform-device-reuse-3") == 0)
+        {
+            return run_platform_device_reuse_focused(3u);
+        }
         if (std::strcmp(argv[i], "--platform-input") == 0)
         {
             return run_platform_input_focused();

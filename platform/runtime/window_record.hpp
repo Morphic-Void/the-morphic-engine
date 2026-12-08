@@ -49,4 +49,18 @@ struct SWindowUse
     bool diagnosed{ false }, clock_failed{ false };
 };
 
+struct SWindowAvailabilityUse
+{
+    explicit SWindowAvailabilityUse(const platform::threading::SAwakeClock clock) noexcept : budget{ clock } {}
+    windows::SWindowAvailabilityViewV1 view;
+    services::SDispatchedCommand acquisition;
+    services::SServiceBorrow borrow;
+    services::SNotificationRegistration registration;
+    ::threading::SNotificationEndpoint notification;
+    modules::CHostEligibleBudget budget;
+    services::EServiceQuiescence quiescence{ services::EServiceQuiescence::none };
+    std::int32_t completion{ -1 };
+    bool ready{}, closing{}, retirement_started{};
+};
+
 }   //  namespace platform::runtime

@@ -107,6 +107,7 @@
     <ClCompile Include="..\tests\test_suites\Bundle_test_suite.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\bootstrap_cases.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\device_cases.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\baseline.cpp" />
     <ClInclude Include="..\tests\vulkan_audit\baseline_platform.hpp" />
     <ClCompile Include="..\tests\vulkan_audit\ownership.cpp" />
@@ -152,6 +153,7 @@
     <ClCompile Include="..\tests\test_suites\InputExecution_test_cases.cpp" />
     <ClCompile Include="..\tests\input_host\execution.cpp" />
     <ClCompile Include="..\tests\input_host\execution_scenarios.cpp" />
+    <ClCompile Include="..\tests\input_host\execution_availability.cpp" />
     <ClCompile Include="..\tests\input_host\execution_measurement.cpp" />
     <ClCompile Include="..\tests\test_suites\ServiceBorrow_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\Notification_test_cases.cpp" />
@@ -401,6 +403,7 @@
     <ClCompile Include="..\platform\native\unsupported\controllers_unsupported.cpp" />
     <ClCompile Include="..\platform\runtime\controller_input.cpp" />
     <ClCompile Include="..\platform\runtime\controller_catalogue.cpp" />
+    <ClCompile Include="..\platform\runtime\window_availability.cpp" />
     <ClInclude Include="..\platform\native\windows\input_windows.hpp" />
     <ClInclude Include="..\platform\native\desktop.hpp" />
     <ClCompile Include="..\platform\native\windows\window_windows.cpp" />
@@ -442,6 +445,11 @@
     <ClCompile Include="..\rendering\runtime\resource_requests.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_loader.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_device_prep.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_device_owner.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_window.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_device.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp" />
@@ -464,6 +472,9 @@
     <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl" />
     <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_device_peer.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_window.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_device.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp" />
     <ClInclude Include="..\rendering\runtime\worker_link.hpp" />
     <ClCompile Include="..\rendering\runtime\render_prep.cpp" />

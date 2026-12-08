@@ -68,6 +68,7 @@
     <ClCompile Include="..\platform\native\unsupported\controllers_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
     <ClCompile Include="..\platform\runtime\controller_input.cpp"><Filter>Platform\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\platform\runtime\controller_catalogue.cpp"><Filter>Platform\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\platform\runtime\window_availability.cpp"><Filter>Platform\src\runtime</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\platform\runtime\input_acceptance.hpp"><Filter>Platform\include\runtime</Filter></ClInclude>

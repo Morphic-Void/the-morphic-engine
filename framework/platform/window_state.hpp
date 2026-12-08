@@ -90,4 +90,64 @@ inline EWindowRead CWindowPublication::read(SWindowSnapshot& snapshot) const noe
 
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
+enum class EWindowAvailability : std::uint32_t { no_window, preparing, ready, closing, unavailable };
+struct SWindowAvailabilitySnapshot
+{
+    std::uint64_t revision{}, provider{}, window{};
+    EWindowAvailability state{ EWindowAvailability::no_window };
+    std::uint32_t failure{};
+};
+
+//  Provider-scoped observation survives native window retirement and replacement.
+//  All shared words, including both halves of identities, are atomic on Win32.
+class CWindowAvailabilityPublication final
+{
+public:
+    [[nodiscard]] bool publish(const SWindowAvailabilitySnapshot& value) noexcept
+    {
+        const std::uint32_t previous = m_sequence.load();
+        if (previous == 0xfffffffeu) return false;
+        const bool terminal = previous == 0xfffffffcu;
+        m_sequence.store(previous + 1u);
+        m_words[0].store(static_cast<std::uint32_t>(value.revision));
+        m_words[1].store(static_cast<std::uint32_t>(value.revision >> 32u));
+        m_words[2].store(static_cast<std::uint32_t>(value.provider));
+        m_words[3].store(static_cast<std::uint32_t>(value.provider >> 32u));
+        m_words[4].store(static_cast<std::uint32_t>(value.window));
+        m_words[5].store(static_cast<std::uint32_t>(value.window >> 32u));
+        m_words[6].store(static_cast<std::uint32_t>(terminal ? EWindowAvailability::unavailable : value.state));
+        m_words[7].store(terminal ? UINT32_MAX : value.failure);
+        m_sequence.store(previous + 2u);
+        return !terminal;
+    }
+    [[nodiscard]] EWindowRead read(SWindowAvailabilitySnapshot& value) const noexcept
+    {
+        for (std::uint32_t attempt = 0u; attempt < 4u; ++attempt)
+        {
+            const std::uint32_t before = m_sequence.load();
+            if (!before || (before & 1u))
+            {
+                continue;
+            }
+            SWindowAvailabilitySnapshot candidate;
+            candidate.revision = m_words[0].load() | (static_cast<std::uint64_t>(m_words[1].load()) << 32u);
+            candidate.provider = m_words[2].load() | (static_cast<std::uint64_t>(m_words[3].load()) << 32u);
+            candidate.window = m_words[4].load() | (static_cast<std::uint64_t>(m_words[5].load()) << 32u);
+            candidate.state = static_cast<EWindowAvailability>(m_words[6].load());
+            candidate.failure = m_words[7].load();
+            if (before != m_sequence.load()) continue;
+            value = candidate;
+            return candidate.failure ? EWindowRead::failed : EWindowRead::success;
+        }
+        return EWindowRead::retry;
+    }
+
+private:
+    friend struct SWindowAvailabilityTestAccess;
+    std::atomic<std::uint32_t> m_sequence{};
+    std::atomic<std::uint32_t> m_words[8]{};
+};
+
+static_assert(sizeof(SWindowAvailabilitySnapshot) == 32u);
+
 }   //  namespace platform::windows

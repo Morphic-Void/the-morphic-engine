@@ -11,6 +11,7 @@
 #pragma once
 
 #include "runtime/vulkan_audit_report.hpp"
+#include "runtime/vulkan_device.hpp"
 #include "runtime/platform_dependency.hpp"
 #include "framework/assets/schema_messages.hpp"
 
@@ -60,6 +61,10 @@ public:
     bool read_current(CBakedDocumentBlock& report, SAuditProvenance& provenance) const noexcept;
     bool inspect_current(CDocumentWriteResult& result) const noexcept;
     bool live(const SLiveDeviceReference reference) const noexcept;
+    EDeviceOutcome pin_selection(const SWorkerLink& link, const std::uint64_t instance,
+        const std::uint64_t owner, const std::uint64_t capture, const SSelectionView*& view) noexcept;
+    bool return_selection(const SWorkerLink& link, const std::uint64_t capture, const std::uint64_t instance) noexcept;
+    bool selection_pinned() const noexcept { return m_selection_pinned; }
     void close() noexcept;
     void invalidate() noexcept;
     bool pending() const noexcept;
@@ -70,6 +75,7 @@ public:
 private:
     friend class CPrepPeer; // Existing explicit module-test fixture observes local pending stages.
     friend class CBaseline;
+    friend class CDevicePrep;
     friend struct SBaselineTestAccess;
     EAuditOutcome begin(const SAuditRequest& request) noexcept;
     bool m_baseline_reserved{};
@@ -109,6 +115,9 @@ private:
     CBakedDocumentBlock m_current;
     SAuditProvenance m_current_provenance;
     TPodVector<VkPhysicalDevice> m_device_map;
+    SAuditFacts m_current_facts;
+    SSelectionView m_selection;
+    bool m_selection_pinned{}, m_selection_invalidated{};
 };
 
 }   //  namespace rendering::vulkan

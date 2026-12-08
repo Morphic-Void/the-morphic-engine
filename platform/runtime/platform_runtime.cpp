@@ -78,6 +78,7 @@ CPlatformRuntime::CPlatformRuntime(const modules::SExecutionContext& context,
 bool CPlatformRuntime::initialise() noexcept
 {
     catalogue_changed();
+    availability_changed();
     return m_context.communication && m_context.execution && m_context.execution->restriction.is_valid() &&
         m_adapter.create && m_adapter.dispatch && m_adapter.destroy && m_uses.initialise() && m_input_installations.initialise();
 }
@@ -145,6 +146,10 @@ void CPlatformRuntime::flush_completions() noexcept
         {
             if (use && (use->completion == index)) use->completion = -1;
         }
+        for (TInstance<SWindowAvailabilityUse>& use : m_availability_uses)
+        {
+            if (use && (use->completion == index)) use->completion = -1;
+        }
         completion = {};
     }
 }
@@ -204,6 +209,9 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
         m_next_window = (m_next_window == UINT64_MAX) ? 0u : (m_next_window + 1u);
         m_window.snapshot = {};
         m_window.destruction_failed = false;
+        m_creator_ready = false;
+        m_availability_failure = 0u;
+        availability_changed();
         const auto scope = enter_native(0u);
         if (!scope.value)
         {
@@ -214,6 +222,7 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
         leave_native(scope);
         if (status != EServiceStatus::success)
         {
+            m_availability_failure = static_cast<std::uint32_t>(status);
             close_window();
             close_use(use, status);
             return;
@@ -266,6 +275,11 @@ EServiceStatus CPlatformRuntime::ready(const services::SDispatchedCommand& comma
         return EServiceStatus::delivery_failed;
     }
     use->ready = true;
+    if (use->view.controller)
+    {
+        m_creator_ready = true;
+        availability_changed();
+    }
     complete(use->completion, EServiceStatus::success);
     return EServiceStatus::success;
 }
@@ -297,6 +311,11 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
         {
             rejection = EServiceStatus::invalid_request;
         }
+    }
+    if ((rejection == EServiceStatus::success) &&
+        ((opcode == EWindowCommand::acquire_availability) || (opcode == EWindowCommand::availability_ready)))
+    {
+        return availability_command(dispatched);
     }
     const bool create = opcode == EWindowCommand::create_window;
     const bool acquisition = create || (opcode == EWindowCommand::acquire_window);
@@ -443,6 +462,7 @@ bool CPlatformRuntime::message(const ::threading::CErasedPodMsg& message) noexce
 #endif
     configuration_message(message);
     input_message(message);
+    availability_message(message);
     services::ServiceBorrowControl control;
     services::ServiceRequestCancelled cancelled;
     if (message.copy_payload_to(control))
@@ -577,6 +597,7 @@ void CPlatformRuntime::publish() noexcept
         m_window.close(static_cast<std::uint32_t>(EServiceStatus::delivery_failed));
         (void)m_window.publication.publish(m_window.snapshot);
     }
+    availability_changed();
 }
 
 void CPlatformRuntime::close_window(const std::uint32_t failure) noexcept
@@ -715,6 +736,8 @@ void CPlatformRuntime::progress_window() noexcept
         }
     }
     m_window.token = {};
+    m_creator_ready = false;
+    availability_changed();
 }
 
 bool CPlatformRuntime::stopped() const noexcept
@@ -747,6 +770,10 @@ bool CPlatformRuntime::local_resources_settled() const noexcept
         if (connection) return false;
     }
     for (const TInstance<SCatalogueUse>& use : m_catalogues)
+    {
+        if (use) return false;
+    }
+    for (const TInstance<SWindowAvailabilityUse>& use : m_availability_uses)
     {
         if (use) return false;
     }
@@ -885,6 +912,7 @@ void CPlatformRuntime::begin_stop(modules::SExecutionProgress& result) noexcept
     progress_uses();
     progress_inputs();
     progress_catalogues();
+    progress_availability();
     progress_controllers(0u);
     flush_completions();
     progress_window();
@@ -959,6 +987,7 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
     progress_configurations(remaining());
     service_report_child();
     progress_catalogues();
+    progress_availability();
     progress(result);
     if (m_command_count && !command_blocked)
     {

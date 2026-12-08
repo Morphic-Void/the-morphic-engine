@@ -21,7 +21,7 @@ using Instance = modules::TExecutionInstance<CInstance>;
 
 COwnerPeer::~COwnerPeer() noexcept
 {
-    MV_ASSERT(!m_active && !m_candidate && !m_exposed);
+    MV_ASSERT(!m_active && !m_candidate && !m_exposed && !selection_pending());
 }
 
 SMessage COwnerPeer::context_status() const noexcept
@@ -126,6 +126,8 @@ void COwnerPeer::cancel() noexcept
 void COwnerPeer::close() noexcept
 {
     m_closed = true;
+    m_devices.close(true);
+    return_selection();
     cancel();
 }
 
@@ -135,6 +137,7 @@ void COwnerPeer::lost(const SWorkerLink& link) noexcept
     if (!m_link.matches(link)) return;
     close();
     m_lost = true;
+    m_devices.lost();
     m_grant_output = false;
     if (!m_exposed)
     {
@@ -147,23 +150,27 @@ void COwnerPeer::lost(const SWorkerLink& link) noexcept
 bool COwnerPeer::retired(const SWorkerLink& link) noexcept
 {
     if (!local_quiescent(link)) return false;
+    if (!m_devices.retired()) return false;
     MV_LOG(info, "Vulkan connection retired token {} owner {} peer {} generation {} exposed grant {}", link.token.value,
         link.local.value, link.remote.value, m_generation, m_grant);
     m_grant_slot = m_control_slot = m_busy_slot = -1;
     m_exposed = m_grant_output = false;
     m_grant_reply = {};
     m_grant = 0u;
+    m_selection_phase = ESelectionPhase::idle;
     m_link = {};
     return true;
 }
 
 bool COwnerPeer::pending() const noexcept
 {
-    return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) || (m_closed && m_active);
+    return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) || selection_pending() ||
+        m_devices.pending() || (m_closed && m_active);
 }
 
 bool COwnerPeer::service_local(bool& continuation) noexcept
 {
+    if (!m_devices.progress(continuation)) return false;
     if (m_cancelled && ((m_phase == EPhase::preflight) || (m_phase == EPhase::create) || (m_phase == EPhase::created)))
     {
         if (!discard_candidate()) return false;
@@ -193,6 +200,9 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
         }
         case EPhase::drain:
         {
+            if (!m_devices.drain_instance()) break;
+            return_selection();
+            if (selection_pending()) break;
             if (m_grant_slot >= 0) break;
             if (!reclaim(m_active)) return false;
             m_generation = 0u;
@@ -242,7 +252,8 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
             break;
         }
     }
-    if (m_closed && (m_grant_slot < 0) && m_active && ((m_phase == EPhase::idle) || (m_phase == EPhase::result)))
+    if (m_closed && !m_devices.retains_instance() && !selection_pending() && (m_grant_slot < 0) && m_active &&
+        ((m_phase == EPhase::idle) || (m_phase == EPhase::result)))
     {
         if (!reclaim(m_active)) return false;
         m_generation = 0u;
@@ -273,6 +284,14 @@ bool COwnerPeer::accept_access(const std::int32_t slot, const std::uint64_t gene
 
 bool COwnerPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept
 {
+    if (pod.is_payload_a<SDeviceMessage>())
+    {
+        return m_devices.receive(pod, peer_closed);
+    }
+    if (pod.is_payload_a<SSelectionMessage>())
+    {
+        return receive_selection(pod, peer_closed);
+    }
     SMessage msg;
     const std::int32_t slot = pod.query_async_slot();
     if (m_lost || (slot < 0) || !pod.copy_payload_to(msg) || !msg.valid_layout())
@@ -336,8 +355,16 @@ bool COwnerPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_cl
 }
 
 bool COwnerPeer::service(const modules::CCommunication& communication, const connections::SToken token, const bool,
-    CPlatformDependency&) noexcept
+    CPlatformDependency& dependency) noexcept
 {
+    if (!m_devices.service(communication, token, dependency))
+    {
+        return false;
+    }
+    if (!service_selection(communication, token))
+    {
+        return false;
+    }
     const modules::SDestination dest{ modules::SDestination::EKind::connection, {}, token };
     if (m_busy_slot >= 0)
     {

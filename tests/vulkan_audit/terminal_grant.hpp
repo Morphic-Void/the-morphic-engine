@@ -14,6 +14,17 @@
 #include "tests/vulkan_audit/controlled.hpp"
 #include "host/runtime/execution/direct_endpoint.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
+#include <vector>
+
+namespace audit_tests
+{
+void terminal_device_setup(tests::TTestContext& test) noexcept;
+}
+namespace device_tests
+{
+unsigned created_devices() noexcept;
+unsigned destroyed_devices() noexcept;
+}
 
 // The enclosing test TU installs its own local message identities first.
 namespace vulkan_tests
@@ -22,7 +33,11 @@ namespace vulkan_tests
 class CTerminalGrant final
 {
 public:
-    CTerminalGrant() noexcept : m_functions{ loader() }, m_owner{ m_functions } {}
+    explicit CTerminalGrant(tests::TTestContext* const device_test = nullptr) noexcept
+        : m_functions{ loader() }, m_owner{ m_functions }, m_device{ device_test != nullptr }
+    {
+        if (device_test) audit_tests::terminal_device_setup(*device_test);
+    }
     bool publish(const host::SDirectEndpointDescriptor& owner) noexcept
     {
         m_route = &owner;
@@ -44,8 +59,13 @@ public:
         request.kind = EMessage::access;
         request.generation = result.generation;
         const modules::CCommunication wire{ m_facade, this };
-        return m_owner.receive(threading::make_pod_message(0, request), false) &&
-            m_owner.service(wire, owner.token, false, m_platform);
+        m_preparing = m_device;
+        if (!m_owner.receive(threading::make_pod_message(0, request), false) ||
+            !m_owner.service(wire, owner.token, false, m_platform))
+        {
+            return false;
+        }
+        return !m_device || publish_device(wire);
     }
     bool borrow(const host::SDirectEndpointDescriptor& peer, const std::atomic<bool>& release) noexcept
     {
@@ -63,30 +83,184 @@ public:
         {
             return false;
         }
+        SDeviceMessage device;
+        if (m_device)
+        {
+            const host::CDirectOperation admission{ peer.admission };
+            if (!admission || !peer.incoming->read(pod) || !pod.copy_payload_to(device) || !device.valid_layout() ||
+                (device.kind != EDeviceMessage::grant) || (device.instance != 1u) || (device.generation != 1u) ||
+                (device.grant != 1u) || device.outcome || !device.descriptor || (device.descriptor_size != sizeof(SDeviceAccess)))
+            {
+                return false;
+            }
+            const auto* const access = static_cast<const SDeviceAccess*>(device.descriptor);
+            if ((access->size != sizeof(SDeviceAccess)) || (access->version != 1u) || !access->device || !access->resolve ||
+                (access->instance != 1u) || (access->generation != 1u) || (access->enabled.purposes != k_purpose_compute))
+            {
+                return false;
+            }
+        }
         borrowed.store(true, std::memory_order_release);
         while (!release.load(std::memory_order_acquire)) std::this_thread::yield();
         // Native thread finishes its final dispatch and returns without publishing a grant return or acknowledgement.
-        return grant.view->resolve(grant.view->instance, "vkDestroyInstance") != nullptr;
+        bool resolved = grant.view->resolve(grant.view->instance, "vkDestroyInstance") != nullptr;
+        if (m_device)
+        {
+            const auto* const access = static_cast<const SDeviceAccess*>(device.descriptor);
+            resolved &= access->resolve(access->device, "vkDestroyDevice") != nullptr;
+        }
+        return resolved;
     }
     bool close() noexcept
     {
         m_owner.lost(m_link);
         bool more{};
-        return m_owner.local_quiescent(m_link) && m_owner.service_local(more) && m_owner.pending() && driver().live;
+        return m_owner.local_quiescent(m_link) && m_owner.service_local(more) && m_owner.pending() && driver().live &&
+            (!m_device || ((device_tests::created_devices() == 1u) && !device_tests::destroyed_devices()));
     }
     bool retired(const connections::SToken actual) noexcept
     {
         bool more{};
         const rendering::SWorkerLink notice{ actual, m_link.local, m_link.remote };
-        return m_owner.retired(notice) && m_owner.service_local(more) && !m_owner.pending() &&
-            !driver().live && (driver().destroys == 1u) && (driver().unloads == 1u);
+        if (!m_owner.retired(notice)) return false;
+        for (unsigned step = 0u; step < 16u; ++step)
+        {
+            if (!m_owner.service_local(more)) return false;
+            if (!m_owner.pending()) break;
+        }
+        return !m_owner.pending() && !driver().live && (driver().destroys == 1u) && (driver().unloads == 1u) &&
+            (!m_device || (device_tests::destroyed_devices() == 1u));
     }
     std::atomic<bool> requested{}, borrowed{};
 private:
+    bool publish_device(const modules::CCommunication& wire) noexcept
+    {
+        if (!m_access || !m_query.begin(*m_access))
+        {
+            return false;
+        }
+        for (unsigned step = 0u; !m_query.finished() && (step < 128u); ++step)
+        {
+            if (!m_query.advance(*m_access)) return false;
+        }
+        if (!m_query.finished() || !m_query.facts().complete)
+        {
+            return false;
+        }
+        m_physical = m_query.take_devices();
+        m_selection.link = { m_link.token, m_link.remote, m_link.local };
+        m_selection.instance = m_selection.capture = 1u;
+        m_selection.owner = 42u;
+        m_selection.facts = &m_query.facts();
+        m_selection.devices = m_physical.data();
+        m_selection.count = static_cast<std::uint32_t>(m_physical.size());
+        SDeviceRequest request;
+        request.instance = request.capture = request.local = 1u;
+        request.owner = m_selection.owner;
+        request.selection = EDeviceSelection::current;
+        request.purposes = k_purpose_compute;
+        SDeviceMessage control;
+        control.kind = EDeviceMessage::control;
+        control.instance = 1u;
+        control.descriptor = &request;
+        control.descriptor_size = sizeof(request);
+        if (!m_owner.receive(threading::make_pod_message(1, control), false))
+        {
+            return false;
+        }
+        for (unsigned step = 0u; step < 128u; ++step)
+        {
+            if (!m_responses.empty())
+            {
+                const threading::CErasedPodMsg response = m_responses.front();
+                m_responses.erase(m_responses.begin());
+                if (!m_owner.receive(response, false))
+                {
+                    return false;
+                }
+                if (response.is_payload_a<SDeviceMessage>())
+                {
+                    break;
+                }
+            }
+            bool more{};
+            if (!m_owner.service_local(more) || !m_owner.service(wire, m_link.token, false, m_platform))
+            {
+                return false;
+            }
+        }
+        if (!m_result || m_pin || !m_responses.empty())
+        {
+            return false;
+        }
+        m_preparing = false;
+        if (post(this, { modules::SDestination::EKind::connection, {}, m_link.token }, m_instance_grant) != modules::ESubmission::accepted)
+        {
+            return false;
+        }
+        SDeviceMessage access;
+        access.kind = EDeviceMessage::access;
+        access.instance = access.generation = 1u;
+        return m_owner.receive(threading::make_pod_message(2, access), false) &&
+            m_owner.service(wire, m_link.token, false, m_platform);
+    }
+    bool prepare_response(const threading::CErasedPodMsg& pod) noexcept
+    {
+        SMessage instance;
+        SSelectionMessage selection;
+        SDeviceMessage device;
+        if (pod.copy_payload_to(instance))
+        {
+            if ((instance.kind != EMessage::grant) || m_access || !instance.view)
+            {
+                return false;
+            }
+            m_instance_grant = pod;
+            m_access = instance.view;
+            return true;
+        }
+        if (pod.copy_payload_to(selection))
+        {
+            if (!selection.valid_layout() || (selection.instance != m_selection.instance) ||
+                (selection.owner != m_selection.owner) || (selection.capture != m_selection.capture)) return false;
+            if (selection.kind == ESelectionMessage::returned)
+            {
+                if (!m_pin) return false;
+                m_pin = false;
+                return true;
+            }
+            if (m_pin || (selection.kind != ESelectionMessage::request))
+            {
+                return false;
+            }
+            m_pin = true;
+            selection.kind = ESelectionMessage::grant;
+            selection.view = &m_selection;
+            selection.view_size = sizeof(m_selection);
+            m_responses.push_back(threading::make_pod_message(pod.query_async_slot(), selection));
+            return true;
+        }
+        if (!pod.copy_payload_to(device) || !device.valid_layout() || (device.kind != EDeviceMessage::result) ||
+            device.outcome || !device.descriptor || (device.descriptor_size != sizeof(SDeviceResult))) return false;
+        const auto* const result = static_cast<const SDeviceResult*>(device.descriptor);
+        if ((result->size != sizeof(SDeviceResult)) || (result->version != 1u) || !device_result_valid(*result) ||
+            (result->generation != 1u) || !result->cleanup_complete || m_result) return false;
+        m_result = true;
+        device.kind = EDeviceMessage::result_returned;
+        device.descriptor = nullptr;
+        device.descriptor_size = 0u;
+        m_responses.push_back(threading::make_pod_message(pod.query_async_slot(), device));
+        return true;
+    }
     static modules::ESubmission MV_STD_ABI_CALL post(void* const cookie, const modules::SDestination& dest,
         const threading::CErasedPodMsg& pod) noexcept
     {
-        const auto& route = *static_cast<CTerminalGrant*>(cookie)->m_route;
+        CTerminalGrant& self = *static_cast<CTerminalGrant*>(cookie);
+        const auto& route = *self.m_route;
+        if (self.m_preparing)
+        {
+            return self.prepare_response(pod) ? modules::ESubmission::accepted : modules::ESubmission::invalid;
+        }
         const host::CDirectOperation operation{ route.admission };
         if (!operation || (dest.token.value != route.token.value))
         {
@@ -103,6 +277,14 @@ private:
     rendering::CPlatformDependency m_platform;
     rendering::SWorkerLink m_link;
     const host::SDirectEndpointDescriptor* m_route{};
+    const bool m_device;
+    bool m_preparing{}, m_pin{}, m_result{};
+    const SAccess* m_access{};
+    threading::CErasedPodMsg m_instance_grant;
+    CAuditQuery m_query;
+    TPodVector<VkPhysicalDevice> m_physical;
+    SSelectionView m_selection;
+    std::vector<threading::CErasedPodMsg> m_responses;
     static constexpr modules::SCommunicationV1 m_facade{ &post };
 };
 

@@ -21,6 +21,8 @@
 #include <climits>
 #include <limits>
 
+namespace device_tests { void cases(tests::TTestContext& test); }
+
 namespace audit_tests
 {
 
@@ -30,7 +32,7 @@ struct SDriver
     std::uint32_t api{ VK_API_VERSION_1_3 }, devices{ 1u }, calls{}, queue_calls{}, formats{};
     bool unstable{}, queue_unstable{}, invalid_text{}, bad_memory{}, missing_driver{}, bad_chain{};
     unsigned fault{};
-    bool ext_only{};
+    bool ext_only{}, setup_ready{};
     std::uint32_t extension_count{ UINT32_MAX }, queues{ 1u };
 } driver;
 
@@ -51,6 +53,25 @@ static void properties(VkPhysicalDeviceProperties& output)
     output.limits.maxComputeWorkGroupCount[2] = 4096u;
     output.limits.pointSizeRange[1] = 3.5f;
     output.sparseProperties.residencyAlignedMipSize = VK_TRUE;
+    if (driver.setup_ready)
+    {
+        VkPhysicalDeviceLimits& limits = output.limits;
+        for (unsigned i = 0u; i < 3u; ++i)
+        {
+            limits.maxComputeWorkGroupSize[i] = 64u;
+            limits.maxComputeWorkGroupCount[i] = 4096u;
+        }
+        limits.maxComputeWorkGroupInvocations = 64u;
+        limits.maxStorageBufferRange = 1024u;
+        limits.maxPerStageDescriptorStorageBuffers = limits.maxDescriptorSetStorageBuffers = 1u;
+        limits.maxColorAttachments = limits.maxFragmentOutputAttachments = limits.maxViewports = 1u;
+        limits.maxVertexOutputComponents = limits.maxFragmentInputComponents = 4u;
+        limits.framebufferColorSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+        limits.maxImageDimension2D = limits.maxFramebufferWidth = limits.maxFramebufferHeight = 4096u;
+        limits.maxViewportDimensions[0] = limits.maxViewportDimensions[1] = 4096u;
+        limits.viewportBoundsRange[0] = -8192.0f;
+        limits.viewportBoundsRange[1] = 8192.0f;
+    }
     if (driver.fault == 1u) output.sparseProperties.residencyAlignedMipSize = 2u;
     if (driver.fault == 2u) output.limits.pointSizeRange[0] = std::numeric_limits<float>::quiet_NaN();
 }
@@ -181,7 +202,7 @@ static VKAPI_ATTR void VKAPI_CALL formats(VkPhysicalDevice, const VkFormat forma
     ++driver.calls;
     driver.bad_chain |= format != k_audit_formats[driver.formats % 11u];
     ++driver.formats;
-    *output = { 1u, 2u, 4u };
+    *output = { 1u, driver.setup_ready ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 2u, 4u };
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(VkInstance, const char* const name)
 {
@@ -220,7 +241,16 @@ SAccess controlled_inventory(const std::uint32_t count) noexcept
     return access;
 }
 
+SAccess controlled_setup() noexcept
+{
+    const SAccess access = controlled_access();
+    driver.setup_ready = true;
+    driver.extension_count = 6u;
+    return access;
+}
+
 void ownership_cases(tests::TTestContext& test, const unsigned group);
+void device_peer_cases(tests::TTestContext& test, const char* const scenario);
 void section_cases(tests::TTestContext& test);
 void mode_cases(tests::TTestContext& test);
 void admission_cases(tests::TTestContext& test);
@@ -257,6 +287,7 @@ static void selection_cases(tests::TTestContext& test)
     {
         SAuditDevice& device = facts.devices[i];
         device.id = i + 1u;
+        device.effective_api = VK_API_VERSION_1_1;
         device.identity_queried = true;
         device.identity.deviceUUID[0] = static_cast<std::uint8_t>(i + 1u);
         device.properties.deviceType = (i == 0u) ? VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
@@ -283,6 +314,22 @@ static void selection_cases(tests::TTestContext& test)
     TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[1].identity.deviceUUID).status == ESelection::ineligible));
     std::uint8_t absent[VK_UUID_SIZE]{ 99u };
     TEST_EXPECT(test, (select_device(facts, eligibility, absent).status == ESelection::absent));
+    facts.devices[2].identity_queried = false;
+    TEST_EXPECT(test, (select_device(facts, eligibility, absent).status == ESelection::unresolved));
+    TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[0].identity.deviceUUID).status == ESelection::unresolved));
+    facts.devices[2].identity_queried = true;
+    facts.devices[0].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    facts.devices[1].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    eligibility[1] = EEligibility::unresolved;
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::unresolved));
+    facts.devices[0].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    facts.devices[0].identity.deviceUUID[0] = 2u;
+    facts.devices[1].identity.deviceUUID[0] = 1u;
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::unresolved));
+    facts.devices[1].identity.deviceUUID[0] = 3u;
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::selected));
+    facts.devices[1].identity.deviceUUID[0] = 2u;
+    TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::unresolved));
     facts.complete = false;
     TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::unresolved));
     SAuditDevice& device = facts.devices[0];
@@ -327,6 +374,9 @@ static void selection_cases(tests::TTestContext& test)
         (graphics_eligibility(facts, device).reason == EEligibilityReason::surface));
     device.khr_dependencies = false;
     TEST_EXPECT(test, (graphics_eligibility(facts, device).reason == EEligibilityReason::maintenance));
+    device.swapchain = device.maintenance = false;
+    facts.enabled_khr = facts.enabled_ext = false;
+    TEST_EXPECT(test, (graphics_preparation_eligibility(facts, device).status == EEligibility::eligible));
 }
 
 static bool compose(const SAuditFacts& facts, const SAuditProvenance& provenance, schema::CBakedDataBlock& output)
@@ -486,8 +536,14 @@ static void query_cases(tests::TTestContext& test)
 
 }   //  namespace audit_tests
 
+int run_vulkan_device_terminal_peer();
+
 int run_vulkan_audit(const char* const scenario)
 {
+    if (std::strcmp(scenario, "device-terminal-peer") == 0)
+    {
+        return run_vulkan_device_terminal_peer();
+    }
     tests::TTestContext test;
     tests::TMemoryContextScope memory{ test_environment::rendering_memory_context() };
     if (std::strcmp(scenario, "query") == 0) audit_tests::query_cases(test);
@@ -510,6 +566,12 @@ int run_vulkan_audit(const char* const scenario)
         else TEST_EXPECT(test, false);
     }
     else if (std::strcmp(scenario, "selection") == 0) audit_tests::selection_cases(test);
+    else if (std::strcmp(scenario, "device") == 0) device_tests::cases(test);
+    else if ((std::strncmp(scenario, "device-peer", 11u) == 0) ||
+        (std::strncmp(scenario, "device-worker-", 14u) == 0) || (std::strncmp(scenario, "selection-worker-", 17u) == 0))
+    {
+        audit_tests::device_peer_cases(test, scenario);
+    }
     else if (std::strcmp(scenario, "section") == 0) audit_tests::section_cases(test);
     else if (std::strcmp(scenario, "modes") == 0) audit_tests::mode_cases(test);
     else if (std::strcmp(scenario, "admission") == 0) audit_tests::admission_cases(test);
