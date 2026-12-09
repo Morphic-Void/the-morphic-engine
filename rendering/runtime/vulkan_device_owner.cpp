@@ -173,6 +173,8 @@ void CDeviceOwner::cancel() noexcept
 
 void CDeviceOwner::close(const bool admission_closed) noexcept
 {
+    if (admission_closed) m_pipelines.close();
+    else m_pipelines.drain();
     m_closed |= admission_closed;
     cancel();
     m_selection.stop_reads();
@@ -182,6 +184,7 @@ void CDeviceOwner::close(const bool admission_closed) noexcept
 
 void CDeviceOwner::lost() noexcept
 {
+    m_pipelines.lost();
     m_lost = true;
     close(true);
     m_grant_output = false;
@@ -195,7 +198,7 @@ void CDeviceOwner::lost() noexcept
 
 bool CDeviceOwner::retired() noexcept
 {
-    if (!m_lost || reading())
+    if (!m_lost || reading() || m_pipelines.unresolved_children())
     {
         return false;
     }
@@ -209,7 +212,7 @@ bool CDeviceOwner::retired() noexcept
 bool CDeviceOwner::pending() const noexcept
 {
     return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) ||
-        m_window.pending() || ((m_closed || m_instance_drain) && m_device.live());
+        m_window.pending() || m_pipelines.pending() || ((m_closed || m_instance_drain) && m_device.live());
 }
 
 bool CDeviceOwner::retains_instance() const noexcept
@@ -227,7 +230,10 @@ bool CDeviceOwner::drain_instance() noexcept
 
 bool CDeviceOwner::retire_device() noexcept
 {
-    if (m_grant_slot >= 0) return false;
+    if ((m_grant_slot >= 0) || m_pipelines.unresolved_children())
+    {
+        return false;
+    }
     if (!m_device.retire()) return false;
     m_generation = 0u;
     m_independent_admission = false;
@@ -497,7 +503,10 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         }
         case EPhase::drain:
         {
-            if (m_grant_slot >= 0) break;
+            if ((m_grant_slot >= 0) || m_pipelines.unresolved_children())
+            {
+                break;
+            }
             if (!retire_device()) return false;
             if (m_cancelled || (m_operation == EControl::retire))
             {
@@ -569,7 +578,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             break;
         }
     }
-    if ((m_closed || m_instance_drain || m_window_drain) && (m_grant_slot < 0) && m_device.live() &&
+    if ((m_closed || m_instance_drain || m_window_drain) && (m_grant_slot < 0) && !m_pipelines.unresolved_children() && m_device.live() &&
         ((m_phase == EPhase::idle) || (m_phase == EPhase::result)))
     {
         if (!retire_device()) return false;
@@ -598,6 +607,7 @@ bool CDeviceOwner::grant(const std::int32_t slot, const SDeviceMessage& request)
     m_grant_reply.kind = EDeviceMessage::grant;
     EDeviceOutcome outcome = EDeviceOutcome::success;
     if (m_closed || m_committed || m_instance_drain || m_window_drain) outcome = EDeviceOutcome::cancelled;
+    else if (m_pipelines.unresolved_children()) outcome = EDeviceOutcome::busy;
     else if (!m_generation || (request.generation != m_generation) || (request.instance != m_device.access().instance)) outcome = EDeviceOutcome::stale;
     else if (m_next_grant == UINT64_MAX) outcome = EDeviceOutcome::exhausted;
     else
@@ -720,6 +730,10 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
 
 bool CDeviceOwner::service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept
 {
+    if (!m_pipelines.service(communication, token))
+    {
+        return false;
+    }
     m_dependency = &dependency;
     const modules::SDestination destination{ modules::SDestination::EKind::connection, {}, token };
     if (m_busy_slot >= 0)

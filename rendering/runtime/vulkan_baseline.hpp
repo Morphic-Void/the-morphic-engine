@@ -18,6 +18,12 @@ namespace rendering::vulkan
 
 enum class EBaselineLoad : std::uint8_t { not_attempted, valid, missing, rejected, too_large, unresolved };
 enum class EBaselineSave : std::uint8_t { not_requested, saved, saved_equivalent, unsaved, inhibited, failed, cancelled, outcome_unknown };
+enum class EBaselineEffect : std::uint8_t { not_needed, pending, admission_closed, failed };
+struct SBaselineEffectResult
+{
+    std::uint64_t correlation{}, epoch{};
+    EBaselineEffect outcome{};
+};
 struct SBaselineStatus
 {
     std::uint64_t revision{}, saved_revision{}, last_correlation{};
@@ -41,6 +47,7 @@ struct SBaselineResult
     schema::SDataOperationDiagnostic validation;
     SAuditResult capture;
     SBaselineComparison comparison;
+    SBaselineEffectResult effect;
     SBaselineUsability usability;
     CByteBuffer rejected;
     std::uint64_t rejected_size{};
@@ -64,6 +71,8 @@ public:
     bool pending() const noexcept;
     bool progress(bool& continuation) noexcept;
     bool host(const threading::CErasedPodMsg& message) noexcept;
+    const SBaselineComparison* pending_effect(std::uint64_t& correlation) const noexcept;
+    bool acknowledge_effect(const SBaselineEffectResult effect) noexcept;
     static bool owns_slot(const std::int32_t slot) noexcept { return (slot >= k_first_slot) && (slot < k_last_slot); }
 private:
     friend class CPrepPeer; // Existing explicit module-test fixture observes admitted save settlement.
@@ -73,7 +82,7 @@ private:
     {
         idle, load, loading, validate_load, dispose_load, disposing_load, after_load,
         capture, capturing, validate_candidate, compare, adopt, save, saving,
-        dispose_save, disposing_save, finish, result
+        dispose_save, disposing_save, finish, effects, result
     };
     EAuditOutcome admit(const std::uint64_t correlation) noexcept;
     bool next_slot() noexcept;

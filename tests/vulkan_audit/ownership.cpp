@@ -13,7 +13,10 @@
 #include "tests/environment/local_type_ids.hpp"
 #include "tests/vulkan_audit/controlled.hpp"
 #include "rendering/runtime/render_worker.hpp"
+#include "rendering/runtime/render_prep.hpp"
 #include "tests/support/report_fixture.hpp"
+#include "tests/support/test_scopes.hpp"
+#include "tests/environment/test_environment.hpp"
 #include "tests/vulkan_audit/baseline_platform.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "framework/services/service_borrow.hpp"
@@ -23,6 +26,8 @@
 #include <cstdio>
 #include <climits>
 #include <limits>
+#include <thread>
+#include <chrono>
 
 namespace device_tests
 {
@@ -33,12 +38,57 @@ void fail_creation(const bool fail) noexcept;
 void lose_surface(const bool lost) noexcept;
 void presentation_setup() noexcept;
 void headless_setup() noexcept;
+void pipeline_dispatch(const PFN_vkGetDeviceProcAddr resolver) noexcept;
+}
+
+namespace pipeline_tests
+{
+bool inputs(CBakedDocumentBlock& backing, bundle::CBundleView& sources, shader::CCompileRequest& request);
+PFN_vkGetDeviceProcAddr controlled_native(tests::TTestContext& test) noexcept;
+unsigned live_native_children() noexcept;
+unsigned native_calls() noexcept;
+void fail_next_native() noexcept;
+void hold_native_callback() noexcept;
+bool native_callback_entered() noexcept;
+void release_native_callback() noexcept;
+}
+
+namespace rendering
+{
+struct SRenderPrepTestAccess
+{
+    static CResourceRequests& requests(CRenderPrep& prep) noexcept { return prep.m_requests; }
+};
 }
 
 namespace rendering::vulkan
 {
+struct SPipelineTestAccess
+{
+    static void exhaust_epoch(CPipelinePrep& prep) noexcept { prep.m_epoch = UINT64_MAX; }
+    static std::int32_t resource_slot(const CPipelineConsumer& consumer, const std::uint64_t resource) noexcept
+    {
+        for (const auto& record : consumer.m_records)
+        {
+            if (record.tuple.identity == resource)
+            {
+                return record.slot;
+            }
+        }
+        return -1;
+    }
+};
+
 struct SDevicePeerTestAccess
 {
+    static bool awaiting_grant(const CDevicePrep& prep) noexcept
+    {
+        return prep.m_access_phase == CDevicePrep::EAccessPhase::waiting;
+    }
+    static bool access_idle(const CDevicePrep& prep) noexcept
+    {
+        return prep.m_access_phase == CDevicePrep::EAccessPhase::idle;
+    }
     static bool draining(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::drain; }
     static bool grant_exposed(const COwnerPeer& owner) noexcept { return owner.m_devices.m_grant_exposed; }
     static std::uint64_t grant(const COwnerPeer& owner) noexcept { return owner.m_devices.m_grant; }
@@ -53,6 +103,7 @@ struct SDevicePeerTestAccess
     static bool grant_closing(const COwnerPeer& owner) noexcept { return owner.m_devices.m_grant_closing; }
     static bool candidate_created(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::created; }
     static const CWindowSession& window(const COwnerPeer& owner) noexcept { return owner.m_devices.m_window; }
+    static void close_window(COwnerPeer& owner) noexcept { owner.m_devices.m_window.close(); }
     static bool surface_rechecking(const COwnerPeer& owner, const bool committed) noexcept
     {
         return owner.m_devices.m_phase == (committed ? CDeviceOwner::EPhase::rechecking : CDeviceOwner::EPhase::preflight_query);
@@ -61,13 +112,25 @@ struct SDevicePeerTestAccess
 
 struct SBaselineTestAccess
 {
+    static bool limit_comparison(CBaseline& baseline) noexcept
+    {
+        if (baseline.m_phase != CBaseline::EPhase::compare)
+        {
+            return false;
+        }
+        baseline.m_comparison.clear();
+        schema::SDataOperationLimits limits;
+        limits.result_bytes = 1u;
+        return baseline.m_comparison.begin(&baseline.m_previous.view(), baseline.m_candidate.view(), limits);
+    }
+    static bool effects(CPrepPeer& prep, bool& continuation) noexcept { return prep.service_effects(continuation); }
     static unsigned phase(const CBaseline& baseline) noexcept { return static_cast<unsigned>(baseline.m_phase); }
     static unsigned phase(const CAuditCapture& capture) noexcept { return 100u + static_cast<unsigned>(capture.m_phase); }
     static const char* name(const unsigned phase) noexcept
     {
         static constexpr const char* names[]{ "idle", "load", "loading", "validate_load", "dispose_load", "disposing_load",
             "after_load", "capture", "capturing", "validate_candidate", "compare", "adopt", "save", "saving",
-            "dispose_save", "disposing_save", "finish", "result" };
+            "dispose_save", "disposing_save", "finish", "effects", "result" };
         static_assert(std::extent_v<decltype(names)> == (static_cast<unsigned>(CBaseline::EPhase::result) + 1u));
         return (phase < std::extent_v<decltype(names)>) ? names[phase] : "capture boundary";
     }
@@ -84,6 +147,8 @@ using namespace rendering::vulkan;
 using namespace platform_report_v1;
 SAccess controlled_access() noexcept;
 SAccess controlled_setup() noexcept;
+void controlled_driver_version(const std::uint32_t version) noexcept;
+void controlled_pipeline_requirement(const unsigned requirement) noexcept;
 
 static bool source_report(CBakedDocumentBlock& result, const std::uint64_t capture, const bool captured = false) noexcept
 {
@@ -187,8 +252,13 @@ struct SProbe
     std::vector<threading::CErasedPodMsg> pods, replies;
     threading::CErasedOwnerMsg owner;
     modules::CCommunication communication{ functions, this };
+    threading::SBatchShared batch_shared;
+    threading::CThreadControlState batch_control;
+    std::atomic<std::uint32_t> batch_pending{};
+    threading::CBatchClient batch{ batch_shared, batch_control, batch_pending, module_ids::rendering, this };
     rendering::SWorkerConfiguration configuration{ { 8u }, thread_ids::render_prep };
     modules::SExecutionContext context{ setup() };
+    rendering::CRenderPrep pipeline_domain{ context };
     rendering::TRenderWorker<SAuditPrepDomain, CPrepPeer> worker{ context };
     CPrepPeer& prep{ worker.peer_work() };
     rendering::CPlatformDependency dependency;
@@ -227,8 +297,23 @@ struct SProbe
     unsigned owner_markers{}, owner_retirements{};
     modules::CCommunication owner_communication{ owner_functions, this };
     bool owner_busy{}, owner_wake_failed{}, expect_owner_failure{}, owner_failure_observed{};
-    bool device_result_busy{}, device_return_busy{};
+    bool device_result_busy{}, device_return_busy{}, device_grant_busy{};
+    unsigned device_return_attempts{}, device_return_posts{};
+    bool pipeline_hold_child_open{}, pipeline_hold_owner_closing{};
     const SDeviceWindowBridge* window_bridge{};
+    bool pipeline_mode{};
+    bool pipeline_hold_batch{};
+    bool pipeline_coexist{};
+    unsigned pipeline_mutation{};
+    SPipelineDescriptor pipeline_altered;
+    int pipeline_wake_kind{ -1 };
+    bool pipeline_wake_triggered{}, expect_prep_failure{}, prep_failure_observed{};
+    unsigned pipeline_routes{};
+    std::vector<threading::CErasedPodMsg> pipeline_assets;
+    bool pipeline_hold_native{};
+    threading::SBatchWork pipeline_held_work;
+    threading::EBatchCompletion pipeline_completion{ threading::EBatchCompletion::executed };
+    unsigned pipeline_pressure[11]{}, pipeline_posts[11]{};
 
     static modules::ESubmission MV_STD_ABI_CALL owner_post(void* const cookie, const modules::SDestination& destination,
         const threading::CErasedPodMsg& message) noexcept
@@ -243,7 +328,34 @@ struct SProbe
             return modules::ESubmission::invalid;
         }
         SDeviceMessage device;
+        SPipelineMessage pipeline;
+        if (self.pipeline_hold_owner_closing && (message.is_payload_a<rendering::RequestsClosed>() ||
+            (message.copy_payload_to(device) && (device.kind == EDeviceMessage::closing))))
+        {
+            return modules::ESubmission::busy;
+        }
+        if (message.copy_payload_to(pipeline))
+        {
+            const unsigned kind = static_cast<unsigned>(pipeline.kind);
+            if (self.pipeline_pressure[kind])
+            {
+                --self.pipeline_pressure[kind];
+                return modules::ESubmission::busy;
+            }
+            ++self.pipeline_posts[kind];
+            if (self.pipeline_wake_kind == static_cast<int>(kind))
+            {
+                self.pipeline_wake_kind = -1;
+                self.pipeline_wake_triggered = self.expect_owner_failure = true;
+                self.replies.push_back(message);
+                return modules::ESubmission::published_wake_failed;
+            }
+        }
         if (self.owner_busy || (self.device_result_busy && message.copy_payload_to(device) && (device.kind == EDeviceMessage::result)))
+        {
+            return modules::ESubmission::busy;
+        }
+        if (self.device_grant_busy && message.copy_payload_to(device) && (device.kind == EDeviceMessage::grant))
         {
             return modules::ESubmission::busy;
         }
@@ -317,6 +429,7 @@ struct SProbe
         value.instance = { 8u };
         value.endpoint = { 10u };
         value.communication = &communication;
+        value.batch = &batch;
         value.creation_context = &configuration;
         value.address = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::render_prep);
         return value;
@@ -325,8 +438,113 @@ struct SProbe
         const threading::CErasedPodMsg& pod) noexcept
     {
         SProbe& self = *static_cast<SProbe*>(cookie);
+        if (self.pipeline_coexist && (pod.query_async_slot() >= rendering::CResourceRequests::k_first_slot) &&
+            (pod.query_async_slot() < (rendering::CResourceRequests::k_first_slot + 2)) &&
+            (pod.is_payload_a<AssetAcquireRequest>() || pod.is_payload_a<AssetReleaseRequest>()))
+        {
+            self.pipeline_assets.push_back(pod);
+            return modules::ESubmission::accepted;
+        }
         SDeviceMessage device;
-        if (self.device_return_busy && pod.copy_payload_to(device) && (device.kind == EDeviceMessage::returned))
+        SPipelineMessage pipeline;
+        if (pod.copy_payload_to(pipeline))
+        {
+            const unsigned kind = static_cast<unsigned>(pipeline.kind);
+            if (self.pipeline_pressure[kind])
+            {
+                --self.pipeline_pressure[kind];
+                return modules::ESubmission::busy;
+            }
+            ++self.pipeline_posts[kind];
+            if (self.pipeline_mutation && (pipeline.kind == EPipelineMessage::offer))
+            {
+                self.pipeline_altered = *pipeline.descriptor;
+                SPipelineDescriptor& changed = self.pipeline_altered;
+                switch (self.pipeline_mutation)
+                {
+                    case 1u:
+                    {
+                        ++changed.link.token.value;
+                        break;
+                    }
+                    case 2u:
+                    {
+                        ++changed.link.local.value;
+                        break;
+                    }
+                    case 3u:
+                    {
+                        ++changed.device;
+                        break;
+                    }
+                    case 4u:
+                    {
+                        changed.recipe.colour = VK_FORMAT_D32_SFLOAT;
+                        break;
+                    }
+                    case 5u:
+                    {
+                        changed.epoch = 0u;
+                        break;
+                    }
+                    case 6u:
+                    {
+                        changed.source_hash = 0u;
+                        break;
+                    }
+                    case 7u:
+                    {
+                        ++changed.selected.capture;
+                        break;
+                    }
+                    case 8u:
+                    {
+                        changed.selected.uuid[0] ^= 1u;
+                        break;
+                    }
+                    case 9u:
+                    {
+                        ++changed.device_grant;
+                        break;
+                    }
+                    case 10u:
+                    {
+                        changed.correlation = 0u;
+                        break;
+                    }
+                    case 11u:
+                    {
+                        changed.selected.local = 0u;
+                        break;
+                    }
+                    case 12u:
+                    {
+                        changed.presentation = 1u;
+                        break;
+                    }
+                }
+                pipeline.descriptor = &changed;
+                if ((self.pipeline_mutation == 13u) || (self.pipeline_mutation == 14u))
+                {
+                    alignas(SPipelineDescriptor) static const std::uint32_t short_size[]{ 8u, 1u };
+                    alignas(SPipelineDescriptor) static const std::uint32_t wrong_version[]{ sizeof(SPipelineDescriptor), 2u };
+                    pipeline.descriptor = reinterpret_cast<const SPipelineDescriptor*>(
+                        (self.pipeline_mutation == 13u) ? short_size : wrong_version);
+                }
+                self.pods.push_back(threading::make_pod_message(pod.query_async_slot(), pipeline));
+                return modules::ESubmission::accepted;
+            }
+            if (self.pipeline_wake_kind == static_cast<int>(kind))
+            {
+                self.pipeline_wake_kind = -1;
+                self.pipeline_wake_triggered = self.expect_prep_failure = true;
+                self.pods.push_back(pod);
+                return modules::ESubmission::published_wake_failed;
+            }
+        }
+        const bool device_return = pod.copy_payload_to(device) && (device.kind == EDeviceMessage::returned);
+        if (device_return) ++self.device_return_attempts;
+        if (self.device_return_busy && device_return)
         {
             return modules::ESubmission::busy;
         }
@@ -344,6 +562,7 @@ struct SProbe
             return modules::ESubmission::busy;
         }
         if (self.busy) return modules::ESubmission::busy;
+        if (device_return) ++self.device_return_posts;
         self.pods.push_back(pod);
         return modules::ESubmission::accepted;
     }
@@ -452,13 +671,14 @@ struct SProbe
     void consume_pod(const threading::CErasedPodMsg& pod)
     {
         if (device_worker && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
-            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<rendering::RequestsClosed>()))
+            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>() || pod.is_payload_a<rendering::RequestsClosed>()))
         {
             if (pod.is_payload_a<rendering::RequestsClosed>()) ++worker_markers;
             owner_event(modules::EExecutionEvent::message, {}, &pod);
             return;
         }
-        if (device_owner && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() || pod.is_payload_a<SDeviceMessage>()))
+        if (device_owner && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
+            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>()))
         {
             TEST_EXPECT(test, device_owner->receive(pod, false));
             return;
@@ -796,7 +1016,8 @@ struct SProbe
                 invocation.event = modules::EExecutionEvent::message;
                 invocation.message = &message;
                 if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
-                    message.is_payload_a<SDeviceMessage>() || message.is_payload_a<rendering::RequestsClosed>())
+                    message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>() ||
+                    message.is_payload_a<rendering::RequestsClosed>())
                 {
                     const modules::SExecutionNotification link = worker_link();
                     invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
@@ -813,7 +1034,8 @@ struct SProbe
                 invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
                 TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
             }
-            else if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() || message.is_payload_a<SDeviceMessage>())
+            else if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
+                message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>())
             {
                 TEST_EXPECT(test, prep.receive(message, false));
             }
@@ -822,11 +1044,47 @@ struct SProbe
         }
         else if (!pods.empty())
         {
-            const threading::CErasedPodMsg pod = pods.front();
-            pods.erase(pods.begin());
-            consume_pod(pod);
+            SPipelineMessage pipeline;
+            const bool held = pipeline_hold_child_open && pods.front().copy_payload_to(pipeline) &&
+                (pipeline.kind == EPipelineMessage::child_open);
+            if (!held)
+            {
+                const threading::CErasedPodMsg pod = pods.front();
+                pods.erase(pods.begin());
+                consume_pod(pod);
+            }
         }
         else if (owner.has_owner()) consume_owner();
+        bool continuation{};
+        if (pipeline_mode)
+        {
+            // Controlled delivery through the real batch queue and completion
+            // client. CRenderPrep remains its only completion receiver.
+            threading::SBatchWork work;
+            bool acquired{};
+            if (!pipeline_hold_batch)
+            {
+                threading::transports::TAcquiredArenaSlot<threading::SBatchWork, threading::k_batch_channel_capacity> item(batch_shared.work);
+                if (item)
+                {
+                    work = *item;
+                    acquired = item.recycle();
+                }
+            }
+            if (acquired && pipeline_hold_native && (work.function == &CPipelineNativeJob::execute))
+            {
+                pipeline_held_work = work;
+                acquired = false;
+            }
+            if (acquired)
+            {
+                pipeline_routes |= !work.correlation ? 1u : ((work.correlation & rendering::CShaderRequests::k_correlation_tag) ? 2u : 4u);
+                if (pipeline_completion == threading::EBatchCompletion::executed) work.function(work.object);
+                TEST_EXPECT(test, work.requester->complete({ work.correlation, pipeline_completion }));
+                pipeline_completion = threading::EBatchCompletion::executed;
+            }
+            TEST_EXPECT(test, pipeline_domain.service(continuation));
+        }
         if (device_worker)
         {
             worker_event(modules::EExecutionEvent::service_async);
@@ -853,14 +1111,20 @@ struct SProbe
             else TEST_EXPECT(test, (prep.baseline().cancel(1u) == EAuditOutcome::success));
             TEST_EXPECT(test, (prep.baseline().check({ 2u }) != EAuditOutcome::success));
         }
-        bool continuation{};
         if (device_owner) TEST_EXPECT(test, prep.service_local(continuation));
         else
         {
             TEST_EXPECT(test, prep.audit().progress(prep, &dependency, continuation));
             TEST_EXPECT(test, prep.baseline().progress(continuation));
+            TEST_EXPECT(test, SBaselineTestAccess::effects(prep, continuation));
         }
-        TEST_EXPECT(test, prep.service(communication, { 71u }, false, dependency));
+        const bool serviced_prep = prep.service(communication, { 71u }, false, dependency);
+        TEST_EXPECT(test, serviced_prep || expect_prep_failure);
+        if (!serviced_prep)
+        {
+            prep_failure_observed = true;
+            expect_prep_failure = false;
+        }
         if (device_owner)
         {
             TEST_EXPECT(test, device_owner->service_local(continuation));
@@ -2171,6 +2435,949 @@ void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& b
     const unsigned failed_creates = (scenario == 0u) ? 1u : 0u;
     TEST_EXPECT(test, (device_tests::destroyed_devices() == (device_tests::created_devices() - failed_creates)));
     device_surface_dispatch = nullptr;
+}
+
+void pipeline_geometry_comparison(tests::TTestContext& test, SBaselineComparison& result, const unsigned variant);
+
+void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario)
+{
+    const tests::TMemoryContextScope scope{ test_environment::rendering_memory_context() };
+    SProbe probe{ test };
+    probe.window_bridge = &bridge;
+    probe.pipeline_mode = true;
+    probe.prep.bind(probe.pipeline_domain);
+    TEST_EXPECT(test, probe.pipeline_domain.start());
+    device_audit_dispatch = controlled_setup();
+    device_creation_dispatch = device_tests::controlled_dispatch(test);
+    device_tests::presentation_setup();
+    device_tests::pipeline_dispatch(pipeline_tests::controlled_native(test));
+    device_surface_dispatch = bridge.surface;
+    vulkan_tests::driver() = {};
+    vulkan_tests::driver().khr = true;
+    vulkan_tests::driver().supplementary = &device_supplement;
+    const SLoader loader = vulkan_tests::loader();
+    COwnerPeer owner{ loader, probe.owner_communication };
+    probe.device_owner = &owner;
+    owner.activate({ { 71u }, { 9u }, { 10u } });
+    TEST_EXPECT(test, owner.begin(EControl::ensure, 0u, { EProfile::presentation, EDiagnostics::off }) == EOutcome::success);
+    SMessage instance;
+    for (unsigned turn = 0u; !instance.generation && (turn < 40u); ++turn)
+    {
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        (void)owner.take_result(instance);
+    }
+    SDeviceRequest request;
+    request.instance = instance.generation;
+    // Independent compute capability keeps this device live through window close.
+    request.purposes = k_purpose_mask;
+    TEST_EXPECT(test, probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success);
+    SDeviceResult device;
+    TEST_EXPECT(test, finish_device(probe, device));
+    TEST_EXPECT(test, device.failure.outcome == EDeviceOutcome::success);
+    const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+    if (scenario == 0u)
+    {
+        bridge.change(bridge.context, 1u);
+        for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
+        TEST_EXPECT(test, window.ready() && window.snapshot().minimised);
+    }
+    const auto prepare = [&](const std::uint64_t correlation)
+    {
+        CBakedDocumentBlock sources;
+        bundle::CBundleView view;
+        shader::CCompileRequest compile;
+        TEST_EXPECT(test, pipeline_tests::inputs(sources, view, compile));
+        return probe.prep.pipelines().prepare(correlation, request, std::move(sources));
+    };
+    const auto finish = [&](SPipelineResult& result)
+    {
+        for (unsigned turn = 0u; turn < 1600u; ++turn)
+        {
+            probe.turn();
+            if (probe.prep.pipelines().take_result(result))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    TEST_EXPECT(test, prepare(1u) == EPipelineOutcome::success);
+    if ((scenario == 1u) || (scenario == 2u))
+    {
+        for (unsigned turn = 0u; !probe.prep.pipelines().status().exposed && (turn < 1600u); ++turn) probe.turn();
+        threading::CErasedPodMsg held;
+        SPipelineMessage offered;
+        for (std::size_t index = 0u; index < probe.pods.size(); ++index)
+        {
+            if (probe.pods[index].copy_payload_to(offered) && (offered.kind == EPipelineMessage::offer))
+            {
+                held = probe.pods[index];
+                probe.pods.erase(probe.pods.begin() + index);
+                break;
+            }
+        }
+        TEST_EXPECT(test, offered.descriptor != nullptr);
+        if (!offered.descriptor) return;
+        const SSurfaceBinding cached = window.binding();
+        TEST_EXPECT(test, ((cached.provider == offered.descriptor->surface.provider) && (cached.window == offered.descriptor->surface.window) &&
+            (cached.surface == offered.descriptor->surface.surface) && (cached.revision == offered.descriptor->surface.revision)));
+        if (scenario == 1u) bridge.change(bridge.context, 8u);
+        else SDevicePeerTestAccess::close_window(owner);
+        TEST_EXPECT(test, (SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices()));
+        TEST_EXPECT(test, window.binding().revision == cached.revision);
+        TEST_EXPECT(test, owner.receive(held, false));
+        TEST_EXPECT(test, !owner.pipelines().current() && !owner.pipelines().acquire(offered.identity));
+        if (scenario == 1u) bridge.change(bridge.context, 9u);
+    }
+    SPipelineResult result;
+    TEST_EXPECT(test, finish(result));
+    const bool accepted = (scenario == 0u) || (scenario == 3u);
+    TEST_EXPECT(test, ((result.outcome == (accepted ? EPipelineOutcome::success : EPipelineOutcome::rejected)) &&
+        (result.accepted == accepted) && result.created));
+    if (scenario == 3u)
+    {
+        const SPipelineDescriptor* const original = owner.pipelines().acquire(result.resource);
+        TEST_EXPECT(test, original != nullptr);
+        const std::uint64_t epoch = probe.prep.pipelines().status().epoch;
+        for (const unsigned variant : { 0u, 4u })
+        {
+            SBaselineComparison comparison;
+            pipeline_geometry_comparison(test, comparison, variant);
+            bool complete{};
+            TEST_EXPECT(test, probe.prep.pipelines().effects((variant + 1u), comparison, complete) && complete);
+            TEST_EXPECT(test, (probe.prep.pipelines().status().epoch == epoch) && (owner.pipelines().current() == result.resource));
+            const SPipelineDescriptor* const retained = owner.pipelines().acquire(result.resource);
+            TEST_EXPECT(test, retained == original);
+            if (retained) TEST_EXPECT(test, owner.pipelines().release(result.resource));
+        }
+        // The standalone comparison author uses the same controlled audit
+        // dispatch fixture. Restore its setup observations before a fresh ensure.
+        device_audit_dispatch = controlled_setup();
+        SBaselineComparison uncertainty;
+        uncertainty.has_unresolved = true;
+        bool complete{};
+        TEST_EXPECT(test, probe.prep.pipelines().effects(6u, uncertainty, complete) && complete);
+        TEST_EXPECT(test, (owner.pipelines().current() == result.resource) && probe.prep.pipelines().status().fresh_check_required);
+        const SDeviceRequest saved_request = request;
+        request.selection = EDeviceSelection::current;
+        request.owner = original ? original->selected.owner : 0u;
+        request.capture = original ? original->selected.capture : 0u;
+        request.local = original ? original->selected.local : 0u;
+        TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::stale);
+        request = saved_request;
+        SBaselineComparison incomplete;
+        incomplete.has_unresolved = incomplete.has_unstored_impact = true;
+        incomplete.unstored_impact.reason = EBaselineImpact::surface_configuration;
+        probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::closed)] = 8u;
+        TEST_EXPECT(test, probe.prep.pipelines().effects(7u, incomplete, complete) && !complete);
+        for (unsigned turn = 0u; turn < 6u; ++turn) probe.turn();
+        TEST_EXPECT(test, probe.prep.pipelines().effects(7u, incomplete, complete) && !complete);
+        TEST_EXPECT(test, !owner.pipelines().acquire(result.resource));
+        for (unsigned turn = 0u; !complete && (turn < 40u); ++turn)
+        {
+            probe.turn();
+            TEST_EXPECT(test, probe.prep.pipelines().effects(7u, incomplete, complete));
+        }
+        TEST_EXPECT(test, complete && original && original->pipeline && (pipeline_tests::live_native_children() == 3u));
+        TEST_EXPECT(test, owner.pipelines().release(result.resource));
+        for (unsigned turn = 0u; turn < 40u; ++turn) probe.turn();
+        TEST_EXPECT(test, !pipeline_tests::live_native_children());
+        TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::success);
+        SPipelineResult fresh;
+        TEST_EXPECT(test, finish(fresh));
+        TEST_EXPECT(test, fresh.accepted && (fresh.resource != result.resource) && (fresh.epoch > result.epoch));
+    }
+    probe.prep.close();
+    owner.close();
+    for (unsigned turn = 0u; (owner.pending() || probe.prep.pending() || !probe.pods.empty() || !probe.replies.empty()) && (turn < 2000u); ++turn) probe.turn();
+    TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !window.pending() && !vulkan_tests::driver().live));
+    TEST_EXPECT(test, !pipeline_tests::live_native_children() && (device_tests::created_devices() == device_tests::destroyed_devices()));
+    device_surface_dispatch = nullptr;
+}
+
+void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
+{
+    SProbe probe{ test };
+    const bool terminals = std::strcmp(scenario, "pipeline-peer-terminals") == 0;
+    const bool epoch_case = std::strcmp(scenario, "pipeline-peer-epoch") == 0;
+    const bool offer_effect = std::strcmp(scenario, "pipeline-peer-offer-effects") == 0;
+    const bool effects_case = (std::strcmp(scenario, "pipeline-peer-effects") == 0) || offer_effect;
+    const bool ineligible = (std::strncmp(scenario, "pipeline-peer-ineligible-", 25u) == 0) && (std::strlen(scenario) == 26u);
+    const bool child_cancel = std::strcmp(scenario, "pipeline-peer-child-cancel") == 0;
+    const bool access_cancel = std::strcmp(scenario, "pipeline-peer-access-cancel") == 0;
+    const bool refused_before = std::strcmp(scenario, "pipeline-peer-child-refused-before") == 0;
+    const bool refused_after = std::strcmp(scenario, "pipeline-peer-child-refused-after") == 0;
+    const bool child_refused = refused_before || refused_after;
+    const bool coexist = std::strcmp(scenario, "pipeline-peer-coexist") == 0;
+    const bool capability_reuse = std::strcmp(scenario, "pipeline-peer-capability-reuse") == 0;
+    const bool wake_case = (std::strncmp(scenario, "pipeline-peer-wake-", 19u) == 0) &&
+        (((std::strlen(scenario) == 20u) && (scenario[19] >= '0') && (scenario[19] <= '9')) ||
+            (std::strcmp(scenario + 19u, "10") == 0));
+    const bool rejected_wake = std::strcmp(scenario, "pipeline-peer-wake-4") == 0;
+    const bool reject_case = rejected_wake || ((std::strncmp(scenario, "pipeline-peer-reject-", 21u) == 0) &&
+        (std::strlen(scenario) == 22u) && (scenario[21] >= '0') && (scenario[21] <= '2'));
+    const bool baseline_case = (std::strncmp(scenario, "pipeline-peer-baseline-", 23u) == 0) &&
+        (std::strlen(scenario) == 24u) && (scenario[23] >= '0') && (scenario[23] <= '4');
+    const bool owner_first = std::strcmp(scenario, "pipeline-peer-held-owner-first") == 0;
+    const bool prep_first = std::strcmp(scenario, "pipeline-peer-held-prep-first") == 0;
+    const bool worker_loss = std::strcmp(scenario, "pipeline-peer-worker-loss") == 0;
+    const bool workers = owner_first || prep_first || worker_loss || child_refused;
+    const bool queued = (std::strcmp(scenario, "pipeline-peer-queued") == 0) || terminals || workers || effects_case || coexist;
+    const bool pressure = std::strcmp(scenario, "pipeline-peer-pressure") == 0;
+    const bool known = (std::strcmp(scenario, "pipeline-peer") == 0) || terminals || epoch_case || effects_case ||
+        (ineligible && (scenario[25] >= '1') && (scenario[25] <= '4')) || child_cancel || coexist || reject_case ||
+        wake_case || baseline_case || workers || queued || pressure || capability_reuse || access_cancel;
+    TEST_EXPECT(test, known);
+    if (!known) return;
+    probe.batch_shared.runner_count = queued ? 1u : 0u;
+    if (wake_case)
+    {
+        probe.pipeline_wake_kind = std::atoi(scenario + 19u);
+        TEST_EXPECT(test, (probe.pipeline_wake_kind >= 0) && (probe.pipeline_wake_kind <= 10));
+    }
+    if (pressure)
+    {
+        for (unsigned& count : probe.pipeline_pressure) count = 3u;
+    }
+    probe.pipeline_mode = true;
+    probe.prep.bind(probe.pipeline_domain);
+    TEST_EXPECT(test, probe.pipeline_domain.start());
+    device_audit_dispatch = controlled_setup();
+    device_creation_dispatch = device_tests::controlled_dispatch(test);
+    device_tests::pipeline_dispatch(pipeline_tests::controlled_native(test));
+    vulkan_tests::driver() = {};
+    vulkan_tests::driver().supplementary = &device_supplement;
+    const SLoader loader = vulkan_tests::loader();
+    COwnerPeer direct_owner{ loader, probe.owner_communication };
+    rendering::SWorkerConfiguration owner_configuration{ { 8u }, thread_ids::rendering };
+    modules::SExecutionContext owner_context = probe.context;
+    owner_context.endpoint = { 9u };
+    owner_context.address = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::rendering);
+    owner_context.creation_context = &owner_configuration;
+    owner_context.communication = &probe.owner_communication;
+    TDeviceWorker owner_worker{ owner_context };
+    COwnerPeer& owner = workers ? owner_worker.peer_work() : direct_owner;
+    probe.device_owner = &owner;
+    if (workers)
+    {
+        probe.device_worker = &owner_worker;
+        probe.start_worker();
+        probe.owner_event(modules::EExecutionEvent::start);
+        modules::SExecutionNotification participation;
+        participation.correlation = 0;
+        participation.connection_status = connections::EStatus::success;
+        probe.owner_event(modules::EExecutionEvent::participation, participation);
+        probe.owner_event(modules::EExecutionEvent::connection_offered, probe.owner_link());
+        probe.owner_event(modules::EExecutionEvent::connection_available, probe.owner_link());
+        TEST_EXPECT(test, probe.owner_progress.ready);
+    }
+    else owner.activate({ { 71u }, { 9u }, { 10u } });
+    TEST_EXPECT(test, owner.begin(EControl::ensure, 0u, {}) == EOutcome::success);
+    SMessage instance;
+    for (unsigned turn = 0u; (turn < 40u) && !instance.generation; ++turn)
+    {
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        (void)owner.take_result(instance);
+    }
+    TEST_EXPECT(test, ((instance.outcome == EOutcome::success) && (instance.generation == 1u)));
+    SDeviceRequest request;
+    request.instance = instance.generation;
+    request.purposes = k_purpose_graphics;
+    SDeviceAccess creation_access;
+    if (capability_reuse)
+    {
+        SDeviceRequest compute = request;
+        compute.purposes = k_purpose_compute;
+        TEST_EXPECT(test, probe.prep.devices().control(EControl::ensure, compute) == EDeviceOutcome::success);
+        SDeviceResult created;
+        TEST_EXPECT(test, finish_device(probe, created));
+        TEST_EXPECT(test, (created.failure.outcome == EDeviceOutcome::success) && (created.generation == 1u));
+        TEST_EXPECT(test, probe.prep.devices().request_access(instance.generation, created.generation) == EDeviceOutcome::success);
+        bool acquired{};
+        for (unsigned turn = 0u; !acquired && (turn < 1600u); ++turn)
+        {
+            probe.turn();
+            acquired = probe.prep.devices().query(&copy_device_access, &creation_access);
+        }
+        TEST_EXPECT(test, acquired && (creation_access.enabled.purposes == k_purpose_compute));
+    }
+    if (ineligible) controlled_pipeline_requirement(static_cast<unsigned>(scenario[25] - '0'));
+    const auto prepare = [&](const std::uint64_t correlation)
+    {
+        CBakedDocumentBlock source;
+        bundle::CBundleView view;
+        shader::CCompileRequest compile;
+        TEST_EXPECT(test, pipeline_tests::inputs(source, view, compile));
+        return probe.prep.pipelines().prepare(correlation, request, std::move(source));
+    };
+    const auto finish = [&](SPipelineResult& result)
+    {
+        for (unsigned turn = 0u; turn < 1600u; ++turn)
+        {
+            probe.turn();
+            if (probe.prep.pipelines().take_result(result))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    CBakedDocumentBlock shader_backing;
+    image::texture::CEncodedTexture texture_backing;
+    probe.pipeline_coexist = probe.pipeline_hold_batch = coexist;
+    probe.device_grant_busy = access_cancel;
+    probe.pipeline_hold_child_open = child_refused;
+    if (child_cancel) probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::child_opened)] = 100000u;
+    TEST_EXPECT(test, prepare(1u) == EPipelineOutcome::success);
+    TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::busy);
+    if (child_refused)
+    {
+        // Hold the admitted request at the front of its FIFO, including any
+        // later Prep marker. Opposite-direction closing can still be delivered.
+        for (unsigned turn = 0u; !probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_open)] &&
+            (turn < 1600u); ++turn)
+        {
+            probe.turn();
+        }
+        TEST_EXPECT(test, probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_open)] == 1u);
+        TEST_EXPECT(test, SDevicePeerTestAccess::grant_exposed(owner) && !owner.pipelines().unresolved_children());
+        probe.device_return_busy = true;
+        probe.pipeline_hold_owner_closing = refused_after;
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 89u;
+        preparation.first = { 9u };
+        probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        if (refused_before)
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+        TEST_EXPECT(test, probe.owner_markers == (refused_before ? 1u : 0u));
+        TEST_EXPECT(test, !probe.device_return_attempts && !probe.prep.pipelines().status().result_ready);
+        probe.pipeline_hold_child_open = false;
+        for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+        TEST_EXPECT(test, probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_opened)] == 1u);
+        TEST_EXPECT(test, probe.device_return_attempts && !probe.device_return_posts);
+        TEST_EXPECT(test, !probe.prep.pipelines().status().result_ready && probe.prep.pipelines().status().operation_pending);
+        TEST_EXPECT(test, !probe.pipeline_routes && !pipeline_tests::native_calls() && !pipeline_tests::live_native_children());
+        TEST_EXPECT(test, !owner.pipelines().unresolved_children() && SDevicePeerTestAccess::grant_exposed(owner));
+        if (refused_after)
+        {
+            probe.pipeline_hold_owner_closing = false;
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.owner_markers == 1u) && (probe.worker_markers == 1u));
+        TEST_EXPECT(test, (probe.owner_progress.disposition == modules::EPreparationDisposition::pending) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::pending));
+        TEST_EXPECT(test, !probe.prep.pipelines().status().result_ready && !probe.device_return_posts);
+        probe.device_return_busy = false;
+        for (unsigned turn = 0u; turn < 128u; ++turn) probe.turn();
+        const bool settled = (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::complete);
+        TEST_EXPECT(test, settled && (probe.device_return_posts == 1u));
+        TEST_EXPECT(test, SDevicePeerTestAccess::access_idle(probe.prep.devices()));
+        if (!settled)
+        {
+            std::puts("H1 refused child-open: grant/preparation remained pending after bounded servicing");
+            const int result = test.report("VulkanPipelineChildRefused");
+            std::fflush(nullptr);
+            std::_Exit(result ? result : 1);
+        }
+        TEST_EXPECT(test, !probe.pipeline_routes && !pipeline_tests::native_calls() && !pipeline_tests::live_native_children());
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        TEST_EXPECT(test, !probe.batch.outstanding() && !probe.batch.return_publishers());
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, probe.owner_progress.work_complete && probe.worker_progress.work_complete);
+        return;
+    }
+    if (access_cancel)
+    {
+        for (unsigned turn = 0u; !SDevicePeerTestAccess::awaiting_grant(probe.prep.devices()) && (turn < 1600u); ++turn)
+        {
+            probe.turn();
+        }
+        TEST_EXPECT(test, SDevicePeerTestAccess::awaiting_grant(probe.prep.devices()));
+        TEST_EXPECT(test, probe.prep.pipelines().cancel(1u));
+        for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+        TEST_EXPECT(test, !probe.prep.pipelines().status().result_ready);
+        probe.device_return_busy = true;
+        probe.device_grant_busy = false;
+        for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+        TEST_EXPECT(test, !probe.prep.pipelines().status().result_ready && SDevicePeerTestAccess::grant_exposed(owner));
+        TEST_EXPECT(test, !owner.pipelines().unresolved_children() && !pipeline_tests::native_calls());
+        probe.device_return_busy = false;
+        SPipelineResult cancelled;
+        TEST_EXPECT(test, finish(cancelled));
+        TEST_EXPECT(test, (cancelled.outcome == EPipelineOutcome::cancelled) && cancelled.cleanup_complete && !cancelled.created);
+        TEST_EXPECT(test, !probe.prep.devices().pending());
+        TEST_EXPECT(test, !probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_open)]);
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
+    if (child_cancel)
+    {
+        for (unsigned turn = 0u; !owner.pipelines().unresolved_children() && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, owner.pipelines().unresolved_children());
+        TEST_EXPECT(test, probe.prep.pipelines().cancel(1u));
+        for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+        TEST_EXPECT(test, !probe.prep.pipelines().status().result_ready && !pipeline_tests::native_calls());
+        TEST_EXPECT(test, owner.pipelines().unresolved_children() && probe.prep.pipelines().pending());
+        probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::child_opened)] = 0u;
+        probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::child_cleaned)] = 8u;
+        SPipelineResult cancelled;
+        TEST_EXPECT(test, finish(cancelled));
+        TEST_EXPECT(test, (cancelled.outcome == EPipelineOutcome::cancelled) && cancelled.cleanup_complete && !cancelled.created);
+        TEST_EXPECT(test, !owner.pipelines().unresolved_children() && !pipeline_tests::native_calls());
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
+    if (coexist)
+    {
+        for (unsigned turn = 0u; !probe.prep.pipelines().status().job_pending && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, probe.prep.pipelines().status().job_pending);
+        ShaderCompileRequest shader;
+        bundle::CBundleView view;
+        TEST_EXPECT(test, pipeline_tests::inputs(shader_backing, view, shader.input));
+        shader.bundle = CAssetId{ 91u };
+        TextureEncodeRequest pixels;
+        TEST_EXPECT(test, pixels.input.allocate(16u, 4u, 16u));
+        for (std::size_t row = 0u; row < 4u; ++row) std::memset(pixels.input.row_data(row), 255, 16u);
+        TEST_EXPECT(test, rendering::basis_codec::encode_ktx2({ pixels.input.const_view() }, {}, texture_backing) == ETextureStatus::success);
+        rendering::CResourceRequests& resources = rendering::SRenderPrepTestAccess::requests(probe.pipeline_domain);
+        TEST_EXPECT(test, resources.submit(std::move(shader), 91));
+        TEST_EXPECT(test, resources.submit(TextureDecodeRequest{ CAssetId{ 92u } }, 92));
+        TEST_EXPECT(test, probe.pipeline_assets.size() == 2u);
+        const std::vector<threading::CErasedPodMsg> requests = std::move(probe.pipeline_assets);
+        probe.pipeline_assets.clear();
+        for (const threading::CErasedPodMsg& message : requests)
+        {
+            AssetAcquireRequest acquire;
+            TEST_EXPECT(test, message.copy_payload_to(acquire));
+            AssetAcquireResult result;
+            result.acquisition = CAssetAcquisitionId{ acquire.source.query_value() };
+            result.view = acquire.view;
+            result.status = EAssetStatus::success;
+            result.views = (acquire.view == EAssetAcquireView::bundle) ? AssetAcquiredViews{ view } :
+                AssetAcquiredViews{ texture_backing.buffer.const_view() };
+            TEST_EXPECT(test, probe.pipeline_domain.host(threading::make_pod_message(message.query_async_slot(), result)));
+        }
+        TEST_EXPECT(test, probe.batch.outstanding() == 4u);
+        probe.pipeline_hold_batch = false;
+    }
+    for (unsigned turn = 0u; !probe.prep.pipelines().status().result_ready && (turn < 1600u); ++turn) probe.turn();
+    TEST_EXPECT(test, probe.prep.pipelines().status().result_ready);
+    // An unconsumed terminal still occupies the single preparation operation.
+    TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::busy);
+    SPipelineResult first;
+    TEST_EXPECT(test, finish(first));
+    if (ineligible)
+    {
+        TEST_EXPECT(test, (first.outcome != EPipelineOutcome::success) && !first.created && !first.accepted && first.cleanup_complete);
+        TEST_EXPECT(test, !pipeline_tests::native_calls() && !pipeline_tests::live_native_children());
+        TEST_EXPECT(test, !probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_open)]);
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
+    std::printf("Pipeline peer first outcome %u created %u accepted %u resource %llu\n", static_cast<unsigned>(first.outcome),
+        first.created, first.accepted, static_cast<unsigned long long>(first.resource));
+    TEST_EXPECT(test, ((first.outcome == EPipelineOutcome::success) && first.created && first.accepted &&
+        (first.submission.status == (queued ? threading::EBatchSubmission::queued : threading::EBatchSubmission::completed_inline))));
+    const SPipelineDescriptor* const held = owner.pipelines().acquire(first.resource);
+    TEST_EXPECT(test, (held && (owner.pipelines().current() == first.resource)));
+    if (capability_reuse)
+    {
+        SDeviceAccess current;
+        TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &current));
+        TEST_EXPECT(test, (std::memcmp(&creation_access, &current, sizeof(current)) == 0) &&
+            (device_tests::created_devices() == 1u) && !device_tests::destroyed_devices());
+    }
+    const std::int32_t first_slot = SPipelineTestAccess::resource_slot(owner.pipelines(), first.resource);
+    SPipelineMessage duplicate;
+    duplicate.kind = EPipelineMessage::offer;
+    duplicate.instance = request.instance;
+    duplicate.device = SDevicePeerTestAccess::result(owner).generation;
+    duplicate.identity = first.resource;
+    duplicate.descriptor_size = sizeof(SPipelineDescriptor);
+    duplicate.descriptor = reinterpret_cast<const SPipelineDescriptor*>(std::uintptr_t{ 1u });
+    TEST_EXPECT(test, owner.receive(threading::make_pod_message(first_slot, duplicate), false));
+    duplicate.kind = EPipelineMessage::accepted;
+    duplicate.descriptor_size = 0u;
+    duplicate.descriptor = nullptr;
+    TEST_EXPECT(test, probe.prep.pipelines().receive(threading::make_pod_message(first_slot, duplicate)));
+    duplicate.kind = EPipelineMessage::rejected;
+    duplicate.status = static_cast<std::uint32_t>(EPipelineOutcome::rejected);
+    TEST_EXPECT(test, !probe.prep.pipelines().receive(threading::make_pod_message(first_slot, duplicate)));
+    ++duplicate.device;
+    TEST_EXPECT(test, !probe.prep.pipelines().receive(threading::make_pod_message(first_slot, duplicate)));
+    TEST_EXPECT(test, (owner.pipelines().current() == first.resource) && (pipeline_tests::live_native_children() == 3u));
+    if (worker_loss)
+    {
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.owner_event(modules::EExecutionEvent::connection_closing, probe.owner_link());
+        TEST_EXPECT(test, probe.owner_retirements == 1u);
+        modules::SInvocation retired;
+        retired.event = modules::EExecutionEvent::connection_retired;
+        retired.notification = probe.owner_link();
+        TEST_EXPECT(test, owner_worker.dispatch(retired, probe.owner_progress) == modules::EExecutionStatus::failed);
+        TEST_EXPECT(test, !probe.owner_progress.work_complete && owner.pending() && owner.pipelines().unresolved_children());
+        TEST_EXPECT(test, vulkan_tests::driver().live && !device_tests::destroyed_devices() &&
+            (pipeline_tests::live_native_children() == 3u));
+        std::puts("Controlled retirement notification: production worker escalated unresolved native children; parents retained");
+        const int result = test.report("VulkanPipelineWorkerLoss");
+        std::fflush(nullptr);
+        // No clean proof exists. This failure subprocess must retain all backing.
+        std::_Exit(result ? result : 23);
+    }
+    if (reject_case)
+    {
+        const unsigned group = rejected_wake ? 0u : static_cast<unsigned>(scenario[21] - '0');
+        TEST_EXPECT(test, group < 3u);
+        const unsigned count = (group == 2u) ? 2u : 6u;
+        for (unsigned index = 1u; index <= count; ++index)
+        {
+            probe.pipeline_mutation = index + (group * 6u);
+            TEST_EXPECT(test, prepare(index + 1u) == EPipelineOutcome::success);
+            SPipelineResult rejected;
+            TEST_EXPECT(test, finish(rejected));
+            TEST_EXPECT(test, (rejected.outcome == EPipelineOutcome::rejected) && rejected.created && !rejected.accepted && rejected.cleanup_complete);
+            TEST_EXPECT(test, (owner.pipelines().current() == first.resource) && (pipeline_tests::live_native_children() == 3u));
+            TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
+            TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        }
+        probe.pipeline_mutation = 0u;
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !pipeline_tests::live_native_children());
+        if (rejected_wake)
+        {
+            TEST_EXPECT(test, probe.pipeline_wake_triggered && probe.owner_failure_observed);
+        }
+        return;
+    }
+    if (coexist)
+    {
+        TEST_EXPECT(test, (probe.pipeline_routes == 7u) && (probe.pipeline_assets.size() == 2u));
+        rendering::CResourceRequests& resources = rendering::SRenderPrepTestAccess::requests(probe.pipeline_domain);
+        for (const threading::CErasedPodMsg& message : probe.pipeline_assets)
+        {
+            AssetReleaseRequest release;
+            TEST_EXPECT(test, message.copy_payload_to(release));
+            TEST_EXPECT(test, probe.pipeline_domain.host(threading::make_pod_message(message.query_async_slot(),
+                AssetReleaseResult{ release.acquisition, EAssetStatus::success })));
+            rendering::SResourceResult result;
+            std::int32_t correlation{ -1 };
+            // The test caller consumes its own resource result before another
+            // facade turn; the facade alone consumed all batch completions.
+            TEST_EXPECT(test, resources.receive(result, correlation));
+            TEST_EXPECT(test, (result.status == EAssetStatus::success) && ((correlation == 91) || (correlation == 92)));
+            TEST_EXPECT(test, result.kind == ((correlation == 91) ? rendering::EResourceKind::shader_group : rendering::EResourceKind::decoded_texture));
+        }
+        probe.pipeline_assets.clear();
+        TEST_EXPECT(test, !resources.pending() && !resources.jobs_pending() && !resources.failed());
+        TEST_EXPECT(test, !probe.batch.outstanding() && !probe.batch.return_publishers());
+    }
+    if (epoch_case || effects_case)
+    {
+        CPipelinePrep& pipelines = probe.prep.pipelines();
+        SBaselineComparison surface;
+        surface.has_unstored_impact = true;
+        surface.unstored_impact.reason = EBaselineImpact::surface_configuration;
+        bool complete{};
+        TEST_EXPECT(test, pipelines.effects(1u, surface, complete) && complete);
+        TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        TEST_EXPECT(test, !pipelines.effects(0u, surface, complete));
+        TEST_EXPECT(test, held && held->pipeline && (pipeline_tests::live_native_children() == 3u));
+        if (effects_case)
+        {
+            // Hold the actual queued native work while its old epoch closes.
+            probe.pipeline_hold_native = !offer_effect;
+            TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::success);
+            bool held_offer{};
+            for (unsigned turn = 0u; !probe.pipeline_held_work.object && !held_offer && (turn < 1600u); ++turn)
+            {
+                probe.turn();
+                if (offer_effect)
+                {
+                    for (const threading::CErasedPodMsg& message : probe.pods)
+                    {
+                        SPipelineMessage offered;
+                        held_offer |= message.copy_payload_to(offered) && (offered.kind == EPipelineMessage::offer);
+                    }
+                }
+            }
+            TEST_EXPECT(test, held_offer || probe.pipeline_held_work.object);
+            if (!held_offer && !probe.pipeline_held_work.object)
+            {
+                return;
+            }
+        }
+        else SPipelineTestAccess::exhaust_epoch(pipelines);
+        SBaselineComparison invalidation;
+        invalidation.invalidate_prior_environment = true;
+        invalidation.has_unresolved = true;
+        probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::closed)] = 8u;
+        TEST_EXPECT(test, pipelines.effects(2u, invalidation, complete) && !complete);
+        for (unsigned turn = 0u; turn < 6u; ++turn) probe.turn();
+        TEST_EXPECT(test, pipelines.effects(2u, invalidation, complete) && !complete);
+        TEST_EXPECT(test, !owner.pipelines().acquire(first.resource));
+        bool successful = true;
+        for (unsigned turn = 0u; !complete && (turn < 40u); ++turn)
+        {
+            probe.turn();
+            successful = pipelines.effects(2u, invalidation, complete);
+        }
+        TEST_EXPECT(test, complete && (successful == effects_case));
+        TEST_EXPECT(test, !pipelines.effects(1u, surface, complete));
+        TEST_EXPECT(test, held && held->pipeline && (pipeline_tests::live_native_children() >= 3u));
+        if (effects_case)
+        {
+            if (!offer_effect)
+            {
+                const threading::SBatchWork work = probe.pipeline_held_work;
+                work.function(work.object);
+                TEST_EXPECT(test, work.requester->complete({ 0u, threading::EBatchCompletion::executed }));
+                probe.pipeline_held_work = {};
+            }
+            SPipelineResult stale;
+            TEST_EXPECT(test, finish(stale));
+            TEST_EXPECT(test, (stale.outcome == EPipelineOutcome::superseded) && (stale.accepted == offer_effect));
+            TEST_EXPECT(test, probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::offer)] == (offer_effect ? 2u : 1u));
+        }
+        else TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::exhausted);
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        for (unsigned turn = 0u; turn < 40u; ++turn) probe.turn();
+        TEST_EXPECT(test, !pipeline_tests::live_native_children());
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
+    if (baseline_case)
+    {
+        const unsigned variant = static_cast<unsigned>(scenario[23] - '0');
+        TEST_EXPECT(test, variant < 5u);
+        probe.baseline_fixture = probe.captured_platform = true;
+        CBaseline& baseline = probe.prep.baseline();
+        TEST_EXPECT(test, baseline.configure(CStringView{ "state:/controlled-baseline.bsd" }));
+        TEST_EXPECT(test, baseline.check({ 1u, {}, EDisplayMode::current }) == EAuditOutcome::success);
+        SBaselineResult initial;
+        TEST_EXPECT(test, finish_baseline(probe, initial));
+        TEST_EXPECT(test, initial.adopted && initial.cleanup_complete);
+        const std::uint64_t revision = baseline.status().revision;
+        const unsigned saves = probe.saves;
+        controlled_driver_version(23u);
+        probe.save_failure = variant == 2u;
+        if (variant == 3u) SBaselineTestAccess::revision(baseline, UINT64_MAX);
+        probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::closed)] = 100000u;
+        TEST_EXPECT(test, baseline.check({ 2u, {}, EDisplayMode::current }) == EAuditOutcome::success);
+        bool limited{};
+        std::uint64_t correlation{};
+        for (unsigned turn = 0u; !baseline.pending_effect(correlation) && (turn < 20000u); ++turn)
+        {
+            if ((variant == 4u) && !limited && (SBaselineTestAccess::phase(baseline) == 10u))
+            {
+                TEST_EXPECT(test, SBaselineTestAccess::limit_comparison(baseline));
+                limited = true;
+            }
+            probe.turn();
+        }
+        const SBaselineComparison* const effect = baseline.pending_effect(correlation);
+        TEST_EXPECT(test, effect && (correlation == 2u) && probe.prep.pipelines().status().effects_pending);
+        if (effect)
+        {
+            TEST_EXPECT(test, effect->invalidate_prior_environment || (effect->has_unstored_impact &&
+                (effect->unstored_impact.reason == EBaselineImpact::invalidate_prior_environment)));
+            if (variant == 4u) TEST_EXPECT(test, !effect->complete && effect->has_unstored_impact);
+        }
+        for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+        SBaselineResult premature;
+        TEST_EXPECT(test, !baseline.take_result(premature));
+        TEST_EXPECT(test, baseline.status().revision == ((variant == 3u) ? UINT64_MAX : revision));
+        TEST_EXPECT(test, probe.saves == saves);
+        TEST_EXPECT(test, !baseline.acknowledge_effect({ 999u, 1u, EBaselineEffect::admission_closed }));
+        TEST_EXPECT(test, !owner.pipelines().acquire(first.resource));
+        TEST_EXPECT(test, held && held->pipeline && (pipeline_tests::live_native_children() == 3u));
+        if (variant == 1u) TEST_EXPECT(test, baseline.cancel(2u) == EAuditOutcome::success);
+        probe.pipeline_pressure[static_cast<unsigned>(EPipelineMessage::closed)] = 0u;
+        SBaselineResult result;
+        TEST_EXPECT(test, finish_baseline(probe, result));
+        TEST_EXPECT(test, ((result.effect.correlation == 2u) && result.effect.epoch &&
+            (result.effect.outcome == EBaselineEffect::admission_closed) && result.cleanup_complete));
+        TEST_EXPECT(test, result.adopted == ((variant == 0u) || (variant == 2u)));
+        if (variant == 1u) TEST_EXPECT(test, result.outcome == EAuditOutcome::cancelled);
+        if (variant == 2u) TEST_EXPECT(test, result.save == EBaselineSave::failed);
+        if (variant == 3u) TEST_EXPECT(test, result.outcome == EAuditOutcome::exhausted);
+        if (variant == 4u) TEST_EXPECT(test, !result.comparison.complete && result.comparison.has_unstored_impact);
+        TEST_EXPECT(test, !owner.pipelines().acquire(first.resource));
+        TEST_EXPECT(test, held && held->pipeline && (pipeline_tests::live_native_children() == 3u));
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        for (unsigned turn = 0u; turn < 40u; ++turn) probe.turn();
+        TEST_EXPECT(test, !pipeline_tests::live_native_children());
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
+    if (workers)
+    {
+        // The second record is executing native creation while Rendering holds
+        // the first. The callback thread is controlled, not a Host batch runner.
+        probe.pipeline_hold_native = true;
+        TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::success);
+        for (unsigned turn = 0u; !probe.pipeline_held_work.object && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, probe.pipeline_held_work.object != nullptr);
+        if (!probe.pipeline_held_work.object) return;
+        pipeline_tests::hold_native_callback();
+        bool completed{};
+        std::thread callback{ [&]()
+        {
+            tests::TMemoryContextScope memory{ probe.pipeline_held_work.memory_context };
+            tests::TModuleIdScope module{ module_ids::rendering };
+            probe.pipeline_held_work.function(probe.pipeline_held_work.object);
+            completed = probe.pipeline_held_work.requester->complete({ 0u, threading::EBatchCompletion::executed });
+        } };
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{ 5 };
+        while (!pipeline_tests::native_callback_entered() && (std::chrono::steady_clock::now() < deadline)) std::this_thread::yield();
+        const bool entered = pipeline_tests::native_callback_entered();
+        // Assertions on the shared test context occur only after the callback's
+        // release/acquire latch proves its own assertions have finished.
+        if (!entered)
+        {
+            pipeline_tests::release_native_callback();
+            callback.join();
+            TEST_EXPECT(test, entered);
+            return;
+        }
+        TEST_EXPECT(test, (pipeline_tests::live_native_children() == 7u) &&
+            (probe.prep.pipelines().status().occupied == 2u) && owner.pipelines().unresolved_children());
+        for (unsigned read = 0u; read < 16u; ++read)
+        {
+            TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
+            TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        }
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 88u;
+        if (owner_first)
+        {
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        else
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned turn = 0u; turn < 32u; ++turn) probe.turn();
+        TEST_EXPECT(test, ((probe.owner_markers == 1u) && (probe.worker_markers == 1u)));
+        TEST_EXPECT(test, ((probe.owner_progress.disposition == modules::EPreparationDisposition::pending) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::pending)));
+        TEST_EXPECT(test, !owner.pipelines().acquire(first.resource));
+        TEST_EXPECT(test, (held && held->pipeline && (pipeline_tests::live_native_children() == 7u) &&
+            !device_tests::destroyed_devices() && vulkan_tests::driver().live));
+        pipeline_tests::release_native_callback();
+        callback.join();
+        TEST_EXPECT(test, completed);
+        for (unsigned turn = 0u; turn < 32u; ++turn) probe.turn();
+        TEST_EXPECT(test, (pipeline_tests::live_native_children() == 3u) && !device_tests::destroyed_devices());
+        TEST_EXPECT(test, !probe.batch.outstanding() && !probe.batch.return_publishers());
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        for (unsigned turn = 0u; turn < 2000u; ++turn)
+        {
+            probe.turn();
+            if ((probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete))
+            {
+                break;
+            }
+        }
+        TEST_EXPECT(test, ((probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::complete)));
+        TEST_EXPECT(test, (!pipeline_tests::live_native_children() && !owner.pending() && !probe.prep.pending() &&
+            !vulkan_tests::driver().live && (device_tests::created_devices() == device_tests::destroyed_devices())));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, probe.owner_progress.work_complete && probe.worker_progress.work_complete);
+        return;
+    }
+    if (terminals)
+    {
+        const VkPipeline original_pipeline = held ? held->pipeline : VkPipeline{};
+        for (std::uint64_t operation = 2u; operation < 8u; ++operation)
+        {
+            probe.pipeline_hold_batch = operation == 5u;
+            if (operation == 2u) probe.pipeline_completion = threading::EBatchCompletion::discarded_requester_exiting;
+            if (operation == 3u) probe.pipeline_completion = threading::EBatchCompletion::discarded_context_install_failed;
+            if (operation == 4u) pipeline_tests::fail_next_native();
+            if (operation == 7u) probe.batch.close_admission();
+            TEST_EXPECT(test, prepare(operation) == EPipelineOutcome::success);
+            if (operation == 6u)
+            {
+                TEST_EXPECT(test, probe.prep.pipelines().cancel(operation));
+                TEST_EXPECT(test, !probe.prep.pipelines().cancel(operation));
+            }
+            if (operation == 5u)
+            {
+                for (unsigned turn = 0u; !probe.prep.pipelines().status().job_pending && (turn < 1600u); ++turn) probe.turn();
+                TEST_EXPECT(test, probe.prep.pipelines().status().job_pending);
+                TEST_EXPECT(test, probe.prep.pipelines().cancel(operation));
+                TEST_EXPECT(test, probe.batch.outstanding() == 1u);
+                TEST_EXPECT(test, probe.prep.pipelines().status().occupied == 2u);
+                TEST_EXPECT(test, !probe.prep.pipelines().take_result(first));
+                probe.pipeline_hold_batch = false;
+            }
+            SPipelineResult failed;
+            TEST_EXPECT(test, finish(failed));
+            const EPipelineOutcome expected = (operation < 4u) ? EPipelineOutcome::batch_discarded :
+                ((operation == 4u) ? EPipelineOutcome::native_failed : ((operation < 7u) ? EPipelineOutcome::cancelled : EPipelineOutcome::batch_rejected));
+            TEST_EXPECT(test, failed.outcome == expected);
+            TEST_EXPECT(test, (!failed.accepted && failed.cleanup_complete && (pipeline_tests::live_native_children() == 3u)));
+            TEST_EXPECT(test, (owner.pipelines().current() == first.resource) && held && (held->pipeline == original_pipeline));
+            const SPipelineDescriptor* const current = owner.pipelines().acquire(first.resource);
+            TEST_EXPECT(test, current == held);
+            if (current) TEST_EXPECT(test, owner.pipelines().release(first.resource));
+            TEST_EXPECT(test, !probe.prep.pipelines().take_result(failed));
+            TEST_EXPECT(test, !probe.batch.outstanding() && !probe.batch.return_publishers());
+        }
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        TEST_EXPECT(test, probe.prep.pipelines().withdraw(first.resource) == EPipelineOutcome::success);
+        for (unsigned turn = 0u; turn < 40u; ++turn) probe.turn();
+        TEST_EXPECT(test, (!pipeline_tests::live_native_children() && !owner.pipelines().pending() && !probe.prep.pipelines().pending()));
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+        return;
+    }
+    TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::success);
+    SPipelineResult second;
+    TEST_EXPECT(test, finish(second));
+    TEST_EXPECT(test, ((second.outcome == EPipelineOutcome::success) && second.accepted &&
+        (second.resource != first.resource) && (owner.pipelines().current() == second.resource)));
+    TEST_EXPECT(test, prepare(3u) == EPipelineOutcome::busy);
+    for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+    TEST_EXPECT(test, !owner.pipelines().acquire(first.resource));
+    TEST_EXPECT(test, (held && held->pipeline && (pipeline_tests::live_native_children() == 6u)));
+    TEST_EXPECT(test, owner.pipelines().release(first.resource));
+    for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+    TEST_EXPECT(test, pipeline_tests::live_native_children() == 3u);
+    duplicate.kind = EPipelineMessage::accepted;
+    duplicate.status = 0u;
+    --duplicate.device;
+    TEST_EXPECT(test, !probe.prep.pipelines().receive(threading::make_pod_message(first_slot, duplicate)));
+    duplicate.kind = EPipelineMessage::offer;
+    duplicate.descriptor_size = sizeof(SPipelineDescriptor);
+    duplicate.descriptor = reinterpret_cast<const SPipelineDescriptor*>(std::uintptr_t{ 1u });
+    TEST_EXPECT(test, !owner.receive(threading::make_pod_message(first_slot, duplicate), false));
+    TEST_EXPECT(test, (owner.pipelines().current() == second.resource) && (pipeline_tests::live_native_children() == 3u));
+    TEST_EXPECT(test, probe.prep.pipelines().withdraw(first.resource) == EPipelineOutcome::not_pending);
+    TEST_EXPECT(test, probe.prep.pipelines().withdraw(second.resource) == EPipelineOutcome::success);
+    for (unsigned turn = 0u; turn < 32u; ++turn) probe.turn();
+    TEST_EXPECT(test, (!pipeline_tests::live_native_children() && !owner.pipelines().pending() && !probe.prep.pipelines().pending()));
+    TEST_EXPECT(test, !probe.batch.outstanding() && !probe.batch.return_publishers());
+    if (wake_case)
+    {
+        TEST_EXPECT(test, probe.pipeline_wake_triggered && (probe.prep_failure_observed || probe.owner_failure_observed));
+    }
+    TEST_EXPECT(test, (probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_open)] == 1u) &&
+        (probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::child_clean)] == 1u) &&
+        (probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::offer)] == 2u) &&
+        (probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::accepted)] == 2u) &&
+        (probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::returned)] == 2u));
+    // Layout rejects precede pointer access. An exact-size envelope still needs
+    // a valid descriptor prefix; these eight actual bytes are the entire object.
+    SPipelineMessage offer;
+    offer.kind = EPipelineMessage::offer;
+    offer.instance = offer.device = 1u;
+    offer.identity = 100u;
+    offer.descriptor_size = sizeof(SPipelineDescriptor);
+    offer.descriptor = reinterpret_cast<const SPipelineDescriptor*>(std::uintptr_t{ 1u });
+    const auto reject_layout = [&](const SPipelineMessage invalid)
+    {
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message(100, invalid), false));
+        TEST_EXPECT(test, !owner.pipelines().pending());
+    };
+    SPipelineMessage invalid = offer;
+    invalid.size = 47u;
+    reject_layout(invalid);
+    invalid = offer;
+    invalid.version = 2u;
+    reject_layout(invalid);
+    invalid = offer;
+    invalid.descriptor_size = 8u;
+    reject_layout(invalid);
+    invalid = offer;
+    invalid.reserved = 1u;
+    reject_layout(invalid);
+    invalid = offer;
+    invalid.flags = 1u;
+    reject_layout(invalid);
+    alignas(SPipelineDescriptor) const std::uint32_t short_descriptor[]{ 8u, 1u };
+    offer.descriptor = reinterpret_cast<const SPipelineDescriptor*>(short_descriptor);
+    TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, offer), false));
+    for (unsigned turn = 0u; probe.replies.empty() && (turn < 5u); ++turn)
+    {
+        TEST_EXPECT(test, owner.pipelines().service(probe.owner_communication, { 71u }));
+    }
+    SPipelineMessage rejected;
+    TEST_EXPECT(test, (!probe.replies.empty() && probe.replies.back().copy_payload_to(rejected) &&
+        (rejected.kind == EPipelineMessage::rejected)));
+    probe.replies.clear();
+    SPipelineMessage retired = rejected;
+    retired.kind = EPipelineMessage::retired;
+    retired.status = 0u;
+    TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, retired), false));
+    TEST_EXPECT(test, !owner.receive(threading::make_pod_message(100, retired), false));
+    TEST_EXPECT(test, !owner.receive(threading::make_pod_message(100, offer), false));
+    TEST_EXPECT(test, !owner.pipelines().pending());
+    // A stale envelope is rejected without touching this deliberately invalid
+    // descriptor address, even though its size/version envelope is well formed.
+    offer.instance = 999u;
+    offer.identity = 101u;
+    offer.descriptor = reinterpret_cast<const SPipelineDescriptor*>(std::uintptr_t{ 1u });
+    TEST_EXPECT(test, owner.receive(threading::make_pod_message(101, offer), false));
+    TEST_EXPECT(test, owner.pipelines().service(probe.owner_communication, { 71u }));
+    TEST_EXPECT(test, !probe.replies.empty() && probe.replies.back().copy_payload_to(rejected));
+    TEST_EXPECT(test, rejected.kind == EPipelineMessage::rejected);
+    probe.replies.clear();
+    retired = rejected;
+    retired.kind = EPipelineMessage::retired;
+    retired.status = 0u;
+    TEST_EXPECT(test, owner.receive(threading::make_pod_message(101, retired), false));
+    probe.prep.close();
+    owner.close();
+    for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+    TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live));
+    TEST_EXPECT(test, device_tests::destroyed_devices() == device_tests::created_devices());
+    probe.prep.lost({ { 71u }, { 10u }, { 9u } });
+    TEST_EXPECT(test, probe.prep.retired({ { 71u }, { 10u }, { 9u } }));
+    TEST_EXPECT(test, !probe.prep.pending());
 }
 
 void device_peer_cases(tests::TTestContext& test, const char* const scenario)

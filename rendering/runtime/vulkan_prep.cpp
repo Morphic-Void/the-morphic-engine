@@ -11,12 +11,31 @@
 #include "framework/system/system_ids.hpp"
 #include <local_type_ids.hpp>
 #include "runtime/vulkan_peer.hpp"
+#include "runtime/render_prep.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "framework/communications/module_tests.hpp"
 #include "platform/threading/awake_clock.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <type_traits>
+
+namespace rendering
+{
+
+void CRenderPrep::bind(vulkan::CPipelinePrep& pipelines) noexcept
+{
+    // One construction-time binding lasts through every admitted completion and
+    // late publisher. An attempted second binding cannot replace that lifetime.
+    MV_ASSERT(!m_pipelines);
+    if (m_pipelines) return;
+    m_pipelines = &pipelines;
+    m_pipeline_complete = [](vulkan::CPipelinePrep& peer, const threading::SBatchResponse response) noexcept
+    {
+        return peer.complete(response);
+    };
+}
+
+}   //  namespace rendering
 
 namespace rendering::vulkan
 {
@@ -115,9 +134,15 @@ void CPrepPeer::return_access() noexcept
     if (m_access_phase == EAccessPhase::held) m_access_phase = EAccessPhase::returning;
 }
 
+void CPrepPeer::bind(CRenderPrep& domain) noexcept
+{
+    domain.bind(m_pipelines);
+}
+
 void CPrepPeer::close() noexcept
 {
     m_closed = true;
+    m_pipelines.close();
     m_devices.close();
     m_baseline.close();
     m_audit.close();
@@ -137,6 +162,7 @@ void CPrepPeer::lost(const SWorkerLink& link) noexcept
     if (!m_link.token.value) m_link = link;
     if (!m_link.matches(link)) return;
     m_lost = true;
+    m_pipelines.lost();
     m_devices.lost();
     close();
     if (!m_selection_exposed) (void)settle_selection();
@@ -144,7 +170,7 @@ void CPrepPeer::lost(const SWorkerLink& link) noexcept
 
 bool CPrepPeer::local_quiescent(const SWorkerLink& link) const noexcept
 {
-    return m_lost && m_link.matches(link) && !m_in_call && !m_view && !m_devices.reading();
+    return m_lost && m_link.matches(link) && !m_in_call && !m_view && !m_devices.reading() && !m_pipelines.reading();
 }
 
 bool CPrepPeer::retired(const SWorkerLink& link) noexcept
@@ -169,11 +195,15 @@ bool CPrepPeer::pending() const noexcept
 {
     return (m_control_phase != EControlPhase::idle) || (m_access_phase != EAccessPhase::idle) ||
         (m_test != ETest::idle) || m_reject_client.value || (m_selection_slot >= 0) || m_devices.pending() ||
-        m_audit.pending() || m_baseline.pending();
+        m_audit.pending() || m_baseline.pending() || m_pipelines.pending();
 }
 
 bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept
 {
+    if (pod.is_payload_a<SPipelineMessage>())
+    {
+        return m_pipelines.receive(pod);
+    }
     if (pod.is_payload_a<SDeviceMessage>())
     {
         return m_devices.receive(pod);
@@ -248,6 +278,10 @@ bool CPrepPeer::service(const modules::CCommunication& communication, const conn
     CPlatformDependency& dependency) noexcept
 {
     m_dependency = &dependency;
+    if (!m_pipelines.service(communication, token))
+    {
+        return false;
+    }
     if (!m_devices.service(communication, token))
     {
         return false;
@@ -380,6 +414,7 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
     m_device_test_selection = EDeviceSelection::automatic;
     m_device_test_reselected = false;
     m_device_test_explicit_uuid = false;
+    m_pipeline_test = false;
     std::memset(m_device_test_uuid, 0, sizeof(m_device_test_uuid));
 #if MV_PLATFORM_WINDOWS
     char device_selection[64]{};
@@ -393,6 +428,21 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
     const char* const device_selection = std::getenv("MORPHIC_VULKAN_DEVICE_TEST");
     const bool device_test = device_selection && device_selection[0];
 #endif
+#if MV_PLATFORM_WINDOWS
+    char pipeline_selection[32]{};
+    std::size_t pipeline_length{};
+    if (getenv_s(&pipeline_length, pipeline_selection, sizeof(pipeline_selection), "MORPHIC_VULKAN_PIPELINE_TEST") != 0)
+    {
+        return false;
+    }
+#else
+    const char* const pipeline_selection = std::getenv("MORPHIC_VULKAN_PIPELINE_TEST");
+#endif
+    if (pipeline_selection && pipeline_selection[0])
+    {
+        m_pipeline_test = std::strcmp(pipeline_selection, "triangle") == 0;
+        valid &= m_pipeline_test && device_test;
+    }
     if (device_test)
     {
 #if MV_PLATFORM_WINDOWS
@@ -461,6 +511,12 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
             m_device_test_initial = transition ? k_purpose_compute :
                 (reuse ? ((masks[i] == k_purpose_compute) ? k_purpose_graphics : k_purpose_compute) : masks[i]);
             break;
+        }
+        if (m_pipeline_test)
+        {
+            valid &= !m_device_test_transition && !m_device_test_closing && !m_device_test_reuse &&
+                ((m_device_test_purposes == k_purpose_graphics) ||
+                    (m_device_test_purposes == device_purposes(k_purpose_presentation)));
         }
         m_test_ok = valid && m_device_test_purposes && (control(EControl::ensure, 0u, config) == EOutcome::success);
         m_test = m_test_ok ? ETest::ensuring : ETest::replying;
@@ -547,6 +603,61 @@ static bool device_fixture_query(void*, const SDeviceAccess& access) noexcept
     MV_LOG(info, "Vulkan device protected dispatch instance {} device {} resolved {} purposes {}", access.instance,
         access.generation, resolved, access.enabled.purposes);
     return resolved;
+}
+
+// Explicit RunTests fixture only. Startup never reads a pipeline source bundle.
+static bool pipeline_fixture_sources(CBakedDocumentBlock& sources) noexcept
+{
+    FILE* file{};
+#if MV_PLATFORM_WINDOWS
+    (void)fopen_s(&file, "stage1b2-triangle.bundle", "rb");
+#else
+    file = std::fopen("stage1b2-triangle.bundle", "rb");
+#endif
+    if (!file) return false;
+    const bool seek = std::fseek(file, 0, SEEK_END) == 0;
+    const long length = seek ? std::ftell(file) : -1;
+    CByteBuffer bytes;
+    bool read = (length > 0) && (length <= 1048576) && (std::fseek(file, 0, SEEK_SET) == 0) &&
+        bytes.reallocate(static_cast<std::size_t>(length), static_cast<std::size_t>(length), bundle::k_alignment);
+    if (read)
+    {
+        read = (std::fread(bytes.data(), 1u, bytes.size(), file) == bytes.size()) && !std::ferror(file);
+    }
+    const bool closed = std::fclose(file) == 0;
+    return read && closed && sources.adopt_buffer(std::move(bytes));
+}
+
+static bool pipeline_fixture_artifacts(const SPipelineResult& result) noexcept
+{
+    static constexpr const char* original_names[]{ "pipeline-vertex-original.spv", "pipeline-fragment-original.spv" };
+    static constexpr const char* runtime_names[]{ "pipeline-vertex-runtime.spv", "pipeline-fragment-runtime.spv" };
+    static constexpr const char* reflection_names[]{ "pipeline-vertex-reflection.json", "pipeline-fragment-reflection.json" };
+    static constexpr const char* derived_names[]{ "pipeline-vertex-runtime-reflection.json", "pipeline-fragment-runtime-reflection.json" };
+    bool written = true;
+    for (std::uint32_t i = 0u; i < 2u; ++i)
+    {
+        const SPipelineDerivation& stage = result.derivation[i];
+        MV_LOG(info, "Vulkan pipeline artifact stage {} original {} runtime {} words {} {} removed {} {}", i,
+            stage.original_hash, stage.runtime_hash, stage.original_words, stage.runtime_words,
+            stage.removed_annotations, stage.removed_extensions);
+        written &= write_audit_fixture_bytes(original_names[i], result.original[i].compilation.shader.view());
+        written &= write_audit_fixture_bytes(runtime_names[i], result.runtime[i].shader.view());
+        const schema::CSchema* const reflected = result.original[i].reflection.schema();
+        CBakedDocumentBlock document;
+        schema::SSchemaDiagnostic diagnostic;
+        written &= reflected && reflected->save(document, diagnostic) &&
+            write_audit_fixture(reflection_names[i], document_writer::write(document.document()));
+        shader_reflection::CResult runtime_reflection;
+        shader_reflection::SLimits limits;
+        limits.artifact_bytes = k_pipeline_artifact_bytes;
+        const bool derived = shader_reflection::reflect({ &result.runtime[i], CStringView{ "stage1b2-runtime" } }, limits,
+            runtime_reflection) == shader_reflection::EStatus::success;
+        document = {};
+        written &= derived && runtime_reflection.schema() && runtime_reflection.schema()->save(document, diagnostic) &&
+            write_audit_fixture(derived_names[i], document_writer::write(document.document()));
+    }
+    return written;
 }
 
 static bool device_fixture_copy(void* const stored, const SDeviceAccess& access) noexcept
@@ -676,7 +787,26 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
                     break;
                 }
                 m_test_ok &= m_devices.query(&device_fixture_query, nullptr);
-                if (m_test_ok && m_device_test_transition)
+                if (m_test_ok && m_pipeline_test)
+                {
+                    CBakedDocumentBlock sources;
+                    SDeviceRequest request;
+                    request.instance = m_generation;
+                    request.device = m_device_test_generation;
+                    request.purposes = m_device_test_purposes;
+                    if (m_device_test_selection == EDeviceSelection::uuid)
+                    {
+                        request.selection = EDeviceSelection::uuid;
+                        std::memcpy(request.uuid, m_device_test_reselect.uuid, VK_UUID_SIZE);
+                    }
+                    const bool loaded = pipeline_fixture_sources(sources);
+                    const EPipelineOutcome prepared = loaded ? m_pipelines.prepare(1u, request, std::move(sources)) : EPipelineOutcome::invalid_request;
+                    MV_LOG(info, "Vulkan pipeline fixture input loaded {} preparation {}", loaded, static_cast<unsigned>(prepared));
+                    m_test_ok &= loaded && (prepared == EPipelineOutcome::success);
+                    m_test = m_test_ok ? ETest::pipeline_prepare : ETest::device_return;
+                    if (!m_test_ok) m_devices.return_access();
+                }
+                else if (m_test_ok && m_device_test_transition)
                 {
                     m_device_test_transition = false;
                     m_device_test_previous = m_device_test_generation;
@@ -806,6 +936,33 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             continuation = true;
             break;
         }
+        case ETest::pipeline_prepare:
+        {
+            SPipelineResult result;
+            if (!m_pipelines.take_result(result)) break;
+            MV_LOG(info, "Vulkan pipeline terminal correlation {} resource {} epoch {} outcome {} created {} accepted {} native {} calls {}",
+                result.correlation, result.resource, result.epoch, static_cast<unsigned>(result.outcome), result.created,
+                result.accepted, static_cast<unsigned>(result.native.outcome), result.native.calls);
+            m_test_ok &= (result.outcome == EPipelineOutcome::success) && result.created && result.accepted &&
+                (result.native.outcome == EPipelineNative::success) && (result.native.calls == 5u);
+            if (m_test_ok) m_test_ok &= pipeline_fixture_artifacts(result);
+            if (result.accepted)
+            {
+                m_test_ok &= m_pipelines.withdraw(result.resource) == EPipelineOutcome::success;
+            }
+            m_test = ETest::pipeline_return;
+            continuation = true;
+            break;
+        }
+        case ETest::pipeline_return:
+        {
+            if (m_pipelines.pending()) break;
+            MV_LOG(info, "Vulkan pipeline fixture settled instance {} device {}", m_generation, m_device_test_generation);
+            m_devices.return_access();
+            m_test = ETest::device_return;
+            continuation = true;
+            break;
+        }
         case ETest::device_return:
         {
             if (m_devices.m_access_phase != CDevicePrep::EAccessPhase::idle)
@@ -815,8 +972,10 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             SDeviceRequest request;
             request.instance = m_generation;
             request.device = m_device_test_generation;
-            m_test_ok &= m_devices.control(EControl::retire, request) == EDeviceOutcome::success;
-            m_test = m_test_ok ? ETest::device_retire : ETest::using_access;
+            const bool admitted = m_devices.control(EControl::retire, request) == EDeviceOutcome::success;
+            m_test_ok &= admitted;
+            m_test = admitted ? ETest::device_retire : ETest::using_access;
+            if (!admitted) return_access();
             continuation = true;
             break;
         }
@@ -1110,6 +1269,28 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
     return true;
 }
 
+bool CPrepPeer::service_effects(bool& continuation) noexcept
+{
+    std::uint64_t effect_correlation{};
+    if (const SBaselineComparison* const effect = m_baseline.pending_effect(effect_correlation))
+    {
+        bool complete{};
+        const bool success = m_pipelines.effects(effect_correlation, *effect, complete);
+        if (complete || !success)
+        {
+            const std::uint64_t epoch = m_pipelines.effect_epoch();
+            const EBaselineEffect outcome = !success ? EBaselineEffect::failed :
+                (epoch ? EBaselineEffect::admission_closed : EBaselineEffect::not_needed);
+            if (!m_baseline.acknowledge_effect({ effect_correlation, epoch, outcome }))
+            {
+                return false;
+            }
+            continuation = true;
+        }
+    }
+    return true;
+}
+
 bool CPrepPeer::service_local(bool& continuation) noexcept
 {
     if (!m_closed && ((m_test == ETest::auditing_current) || (m_test == ETest::auditing_refresh) ||
@@ -1130,6 +1311,7 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
         return false;
     }
     if (!m_devices.progress(continuation)) return false;
+    if (!m_pipelines.progress(continuation)) return false;
     if (m_closed && m_baseline_have_delayed)
     {
         // Explicit native fixture scheduling: retain the actual authenticated
@@ -1140,6 +1322,7 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
         MV_LOG(info, "Vulkan baseline delayed save terminal consumed after close correlation {}", m_baseline.m_correlation);
     }
     if ((!m_hold_baseline || m_closed) && !m_baseline.progress(continuation)) return false;
+    if (!service_effects(continuation)) return false;
     if (m_reject_client.value)
     {
         modules::ESubmission sent;

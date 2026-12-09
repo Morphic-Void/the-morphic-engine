@@ -11,6 +11,7 @@
 #pragma once
 
 #include "runtime/vulkan_window.hpp"
+#include "runtime/vulkan_pipeline_peer.hpp"
 
 namespace rendering::vulkan
 {
@@ -22,7 +23,8 @@ class CDeviceOwner final
 {
 public:
     CDeviceOwner(COwnerPeer& owner, const modules::CCommunication communication = {}) noexcept
-        : m_owner{ owner }, m_communication{ communication } {}
+        : m_owner{ owner }, m_pipelines{ *this }, m_communication{ communication } {}
+    CPipelineConsumer& pipelines() noexcept { return m_pipelines; }
     bool receive(const threading::CErasedPodMsg& message, const bool peer_closed) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept;
     bool progress(bool& continuation) noexcept;
@@ -32,10 +34,11 @@ public:
     bool retired() noexcept;
     bool pending() const noexcept;
     bool retains_instance() const noexcept;
-    bool reading() const noexcept { return m_selection.reading(); }
+    bool reading() const noexcept { return m_selection.reading() || m_pipelines.reading(); }
     bool drain_instance() noexcept;
 
 private:
+    friend class CPipelineConsumer;
     friend struct SDevicePeerTestAccess;
     enum class EPhase { idle, pin, pin_wait, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
     void finish(const EDeviceOutcome outcome) noexcept;
@@ -49,6 +52,7 @@ private:
     bool begin_recheck() noexcept;
     bool recheck(bool& complete) noexcept;
     COwnerPeer& m_owner;
+    CPipelineConsumer m_pipelines;
     const modules::CCommunication m_communication;
     CPlatformDependency* m_dependency{};
     CWindowSession m_window;
@@ -94,6 +98,7 @@ public:
     bool pending() const noexcept;
     bool reading() const noexcept { return m_in_call || m_view; }
 private:
+    friend class CPipelinePrep;
     friend class CPrepPeer; // Explicit native qualification inspects its own local access phase.
     friend struct SDevicePeerTestAccess;
     enum class EControlPhase { idle, instance_access, acquiring, audit, auditing, send, waiting, result, local_result };
@@ -111,7 +116,7 @@ private:
     std::uint64_t m_instance{}, m_generation{}, m_grant{}, m_returned_instance{}, m_returned_generation{}, m_returned_grant{},
         m_audit_correlation{};
     bool m_cancelled{}, m_cancel_sent{}, m_result_consumed{}, m_in_call{}, m_returning{}, m_closing{},
-        m_late_closing{}, m_closed{}, m_lost{};
+        m_late_closing{}, m_closed{}, m_lost{}, m_child_hold{};
 };
 
 }   //  namespace rendering::vulkan

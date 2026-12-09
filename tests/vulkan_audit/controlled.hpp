@@ -53,4 +53,5 @@ struct SDeviceWindowBridge
     PFN_vkGetInstanceProcAddr surface{};
 };
 void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario);
+void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario);
 }

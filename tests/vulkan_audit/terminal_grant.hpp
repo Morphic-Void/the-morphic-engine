@@ -24,6 +24,13 @@ namespace device_tests
 {
 unsigned created_devices() noexcept;
 unsigned destroyed_devices() noexcept;
+void pipeline_dispatch(const PFN_vkGetDeviceProcAddr resolver) noexcept;
+}
+namespace pipeline_tests
+{
+PFN_vkGetDeviceProcAddr controlled_native(tests::TTestContext& test) noexcept;
+bool runtime_inputs(tests::TTestContext& test, shader::CShaderCompileReport (&runtime)[2]);
+unsigned live_native_children() noexcept;
 }
 
 // The enclosing test TU installs its own local message identities first.
@@ -33,10 +40,11 @@ namespace vulkan_tests
 class CTerminalGrant final
 {
 public:
-    explicit CTerminalGrant(tests::TTestContext* const device_test = nullptr) noexcept
-        : m_functions{ loader() }, m_owner{ m_functions }, m_device{ device_test != nullptr }
+    explicit CTerminalGrant(tests::TTestContext* const device_test = nullptr, const bool children = false) noexcept
+        : m_functions{ loader() }, m_owner{ m_functions }, m_device{ device_test != nullptr }, m_children{ children }, m_test{ device_test }
     {
         if (device_test) audit_tests::terminal_device_setup(*device_test);
+        if (children && device_test) device_tests::pipeline_dispatch(pipeline_tests::controlled_native(*device_test));
     }
     bool publish(const host::SDirectEndpointDescriptor& owner) noexcept
     {
@@ -100,6 +108,16 @@ public:
                 return false;
             }
         }
+        if (m_children)
+        {
+            const host::CDirectOperation admission{ peer.admission };
+            SPipelineMessage opened;
+            if (!admission || !peer.incoming->read(pod) || !pod.copy_payload_to(opened) || !opened.valid() ||
+                (opened.kind != EPipelineMessage::child_opened) || opened.status || (opened.identity != 1u))
+            {
+                return false;
+            }
+        }
         borrowed.store(true, std::memory_order_release);
         while (!release.load(std::memory_order_acquire)) std::this_thread::yield();
         // Native thread finishes its final dispatch and returns without publishing a grant return or acknowledgement.
@@ -130,6 +148,24 @@ public:
         }
         return !m_owner.pending() && !driver().live && (driver().destroys == 1u) && (driver().unloads == 1u) &&
             (!m_device || (device_tests::destroyed_devices() == 1u));
+    }
+    bool children_unproved() const noexcept { return m_children; }
+    bool retained_after_join(const connections::SToken actual) noexcept
+    {
+        const rendering::SWorkerLink notice{ actual, m_link.local, m_link.remote };
+        if (!m_children || m_owner.retired(notice))
+        {
+            return false;
+        }
+        for (unsigned step = 0u; step < 16u; ++step)
+        {
+            bool more{};
+            if (!m_owner.service_local(more)) return false;
+        }
+        return m_owner.pending() && m_owner.pipelines().unresolved_children() && driver().live && !driver().destroys &&
+            !driver().unloads && !device_tests::destroyed_devices() && (pipeline_tests::live_native_children() == 3u) &&
+            m_native.handles.pipeline && m_native.handles.layout && m_native.handles.render_pass &&
+            m_runtime[0].shader.bytes.is_ready() && m_runtime[1].shader.bytes.is_ready();
     }
     std::atomic<bool> requested{}, borrowed{};
 private:
@@ -201,8 +237,30 @@ private:
         SDeviceMessage access;
         access.kind = EDeviceMessage::access;
         access.instance = access.generation = 1u;
-        return m_owner.receive(threading::make_pod_message(2, access), false) &&
-            m_owner.service(wire, m_link.token, false, m_platform);
+        if (!m_owner.receive(threading::make_pod_message(2, access), false) ||
+            !m_owner.service(wire, m_link.token, false, m_platform))
+        {
+            return false;
+        }
+        if (!m_children) return true;
+        SPipelineMessage child;
+        child.kind = EPipelineMessage::child_open;
+        child.instance = child.device = child.identity = 1u;
+        if (!m_owner.receive(threading::make_pod_message(3, child), false) ||
+            !m_owner.service(wire, m_link.token, false, m_platform) || !m_owner.pipelines().unresolved_children() ||
+            !pipeline_tests::runtime_inputs(*m_test, m_runtime))
+        {
+            return false;
+        }
+        SPipelineRecipe recipe;
+        recipe.colour = VK_FORMAT_B8G8R8A8_SRGB;
+        if (!m_native.prepare(m_child_access, recipe, m_runtime[0].shader.view(), m_runtime[1].shader.view()))
+        {
+            return false;
+        }
+        m_native.run();
+        m_native.destroy_modules();
+        return (m_native.result.outcome == EPipelineNative::success) && (pipeline_tests::live_native_children() == 3u);
     }
     bool prepare_response(const threading::CErasedPodMsg& pod) noexcept
     {
@@ -261,6 +319,14 @@ private:
         {
             return self.prepare_response(pod) ? modules::ESubmission::accepted : modules::ESubmission::invalid;
         }
+        if (self.m_children)
+        {
+            SDeviceMessage grant;
+            if (pod.copy_payload_to(grant) && (grant.kind == EDeviceMessage::grant) && grant.descriptor)
+            {
+                self.m_child_access = *static_cast<const SDeviceAccess*>(grant.descriptor);
+            }
+        }
         const host::CDirectOperation operation{ route.admission };
         if (!operation || (dest.token.value != route.token.value))
         {
@@ -277,7 +343,11 @@ private:
     rendering::CPlatformDependency m_platform;
     rendering::SWorkerLink m_link;
     const host::SDirectEndpointDescriptor* m_route{};
-    const bool m_device;
+    const bool m_device, m_children;
+    tests::TTestContext* const m_test;
+    SDeviceAccess m_child_access;
+    CPipelineNativeJob m_native;
+    shader::CShaderCompileReport m_runtime[2];
     bool m_preparing{}, m_pin{}, m_result{};
     const SAccess* m_access{};
     threading::CErasedPodMsg m_instance_grant;

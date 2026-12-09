@@ -335,6 +335,177 @@ static void remap_platform(platform::runtime::SReportCandidate& native) noexcept
     native.header.capture_end_ns = 99u;
 }
 
+static bool second_geometry_display(platform::runtime::SReportCandidate& candidate)
+{
+    using namespace platform_report_v1;
+    const auto query_id = [](const std::uint32_t original) noexcept
+    {
+        switch (original)
+        {
+            case 6u: return 14u;
+            case 7u: return 15u;
+            case 10u: return 16u;
+            case 11u: return 17u;
+            case 12u: return 18u;
+            case 13u: return 19u;
+            default: return original;
+        }
+    };
+    for (const std::uint32_t old : { 6u, 7u, 10u, 11u, 12u, 13u })
+    {
+        PlatformQueryResult query = candidate.queries[old - 1u];
+        query.id = query_id(old);
+        query.subject_id += (query.subject_kind == PlatformSubjectKind::mode_catalogue) ? 2u : 1u;
+        if (!candidate.queries.push_back(query))
+        {
+            return false;
+        }
+        candidate.header.native_calls += query.call_count;
+    }
+    PlatformDisplaySource source = candidate.sources[0];
+    PlatformDisplay display = candidate.displays[0];
+    for (const bool target : { false, true })
+    {
+        const schema::SSpanReference previous = target ? display.identities : source.identities;
+        schema::SSpanReference& identities = target ? display.identities : source.identities;
+        identities.first = static_cast<std::int32_t>(candidate.identities.size());
+        for (std::uint32_t index = 0u; index < previous.count; ++index)
+        {
+            PlatformNativeIdentity identity = candidate.identities[previous.first + index];
+            identity.id = static_cast<std::uint32_t>(candidate.identities.size()) + 1u;
+            identity.query_id = query_id(identity.query_id);
+            if (identity.bytes.count)
+            {
+                const std::int32_t first = static_cast<std::int32_t>(candidate.bytes.size());
+                for (std::uint32_t byte = 0u; byte < identity.bytes.count; ++byte)
+                {
+                    const auto value = candidate.bytes[identity.bytes.first + byte];
+                    if (!candidate.bytes.push_back(value))
+                    {
+                        return false;
+                    }
+                }
+                // Same adapter LUID, distinct source/target ID in the final word.
+                candidate.bytes[first + 8].value = 1u;
+                identity.bytes.first = first;
+            }
+            else
+            {
+                const char* const name = target ? ((index == 1u) ? "second-monitor-path" : "second-monitor-interface") : "second-source-name";
+                identity.text.string_value_id = static_cast<std::int32_t>(candidate.text.append(name));
+                if (identity.text.string_value_id <= 0)
+                {
+                    return false;
+                }
+            }
+            if (!candidate.identities.push_back(identity))
+            {
+                return false;
+            }
+        }
+    }
+    source.id = display.id = 2u;
+    source.gdi_current.query_id = query_id(source.gdi_current.query_id);
+    display.label_query_id = query_id(display.label_query_id);
+    source.desktop.rectangle.x = source.gdi_current.rectangle.x = 1920;
+    PlatformDisplayPath path = candidate.paths[0];
+    path.id = path.source_id = path.display_id = 2u;
+    if (!candidate.sources.push_back(source) || !candidate.displays.push_back(display) || !candidate.paths.push_back(path))
+    {
+        return false;
+    }
+    for (std::uint32_t index = 0u; index < 2u; ++index)
+    {
+        PlatformModeCatalogue catalogue = candidate.catalogues[index];
+        catalogue.id += 2u;
+        catalogue.source_id = 2u;
+        catalogue.query_id = query_id(catalogue.query_id);
+        // Canonical reports share equal mode lists in the same query context.
+        if (!candidate.catalogues.push_back(catalogue))
+        {
+            return false;
+        }
+    }
+    candidate.header.sources.count = candidate.header.displays.count = candidate.header.paths.count = 2u;
+    candidate.header.mode_catalogues.count = 4u;
+    candidate.header.queries.count = static_cast<std::uint32_t>(candidate.queries.size());
+    candidate.header.native_identities.count = static_cast<std::uint32_t>(candidate.identities.size());
+    return true;
+}
+
+void pipeline_geometry_comparison(tests::TTestContext& test, SBaselineComparison& result, const unsigned variant)
+{
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
+    platform::runtime::SReportCandidate original, changed;
+    TEST_EXPECT(test, (baseline_platform(original) && baseline_platform(changed)));
+    if (variant == 4u) TEST_EXPECT(test, second_geometry_display(original) && second_geometry_display(changed));
+    CBakedDocumentBlock bytes;
+    CBaselineReport previous, current;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, bytes, &original));
+    TEST_EXPECT(test, previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid);
+    bytes = {};
+    changed.sources[0].desktop.rectangle.width += 160u;
+    changed.sources[0].gdi_current.rectangle.width += 160u;
+    changed.paths[0].signal.extent.width += 160u;
+    if (variant == 4u)
+    {
+        changed.sources[1].desktop.rectangle.width += 320u;
+        changed.sources[1].gdi_current.rectangle.width += 320u;
+        changed.paths[1].signal.extent.width += 320u;
+    }
+    if (variant == 1u) changed.sources[0].gdi_current.bits_per_pixel = 24u;
+    if (variant == 2u)
+    {
+        changed.sources[0].desktop.known_fields &= ~platform_report_v1::PlatformDesktopFields::rectangle;
+        changed.sources[0].desktop.rectangle = {};
+    }
+    if (variant == 3u) changed.sources[0].primary = platform_report_v1::PlatformTruth::yes;
+    const bool composed = compose_baseline(query.facts(), { 71u, 2u }, bytes, &changed);
+    TEST_EXPECT(test, composed);
+    if (!composed) return;
+    TEST_EXPECT(test, current.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid);
+    compare(test, previous, current, result);
+}
+
+void pipeline_geometry_cases(tests::TTestContext& test)
+{
+    for (unsigned variant = 0u; variant < 5u; ++variant)
+    {
+        SBaselineComparison result;
+        pipeline_geometry_comparison(test, result, variant);
+        const bool geometry = pipeline_surface_geometry_only(result);
+        std::printf("Pipeline geometry variant %u complete %u unresolved %u differences %zu proof %u\n", variant,
+            result.complete, result.has_unresolved, result.differences.size(), geometry);
+        TEST_EXPECT(test, geometry == ((variant == 0u) || (variant == 4u)));
+        if (variant) continue;
+        result.complete = false;
+        TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
+        result.complete = true;
+        result.has_unstored_impact = true;
+        TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
+        result.has_unstored_impact = false;
+        result.has_unresolved = true;
+        TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
+        result.has_unresolved = false;
+        if (!result.differences.is_empty())
+        {
+            SBaselineDifference& difference = result.differences[0];
+            ++difference.candidate_count;
+            TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
+            --difference.candidate_count;
+            const std::uint32_t first = difference.candidate_first;
+            difference.candidate_first = UINT32_MAX;
+            TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
+            difference.candidate_first = first;
+            TEST_EXPECT(test, pipeline_surface_geometry_only(result));
+        }
+    }
+}
+
 void baseline_changes_cases(tests::TTestContext& test, const unsigned group)
 {
     using namespace platform_report_v1;

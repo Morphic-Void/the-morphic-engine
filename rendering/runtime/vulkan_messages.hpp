@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -106,5 +107,48 @@ struct alignas(8) SDeviceMessage
 };
 static_assert(sizeof(SDeviceMessage) == 48u);
 static_assert(std::is_trivially_copyable_v<SDeviceMessage>);
+
+enum class EPipelineOutcome : std::uint32_t
+{
+    success, busy, invalid_request, unsupported, stale, closing, compilation_failed, reflection_failed,
+    physical_mismatch, limit, allocation_failed, missing_entry, native_failed, cancelled,
+    rejected, superseded, batch_rejected, batch_discarded, exhausted, cleanup_pending, not_pending
+};
+enum class EPipelineMessage : std::uint8_t
+{
+    child_open, child_opened, offer, accepted, rejected, withdraw, closed, returned, retired, child_clean, child_cleaned
+};
+struct SPipelineDescriptor;
+struct alignas(8) SPipelineMessage
+{
+    std::uint16_t size{ sizeof(SPipelineMessage) }, version{ 1u };
+    EPipelineMessage kind{};
+    std::uint8_t flags{};
+    std::uint16_t reserved{};
+    std::uint32_t status{}, descriptor_size{};
+    std::uint64_t instance{}, device{}, identity{};
+    const SPipelineDescriptor* descriptor{};
+#if UINTPTR_MAX == UINT32_MAX
+    std::uint32_t pointer_padding{};
+#endif
+    [[nodiscard]] bool valid() const noexcept;
+};
+static_assert(sizeof(SPipelineMessage) == 48u);
+static_assert(alignof(SPipelineMessage) == 8u);
+static_assert(offsetof(SPipelineMessage, size) == 0u);
+static_assert(offsetof(SPipelineMessage, version) == 2u);
+static_assert(offsetof(SPipelineMessage, kind) == 4u);
+static_assert(offsetof(SPipelineMessage, flags) == 5u);
+static_assert(offsetof(SPipelineMessage, reserved) == 6u);
+static_assert(offsetof(SPipelineMessage, status) == 8u);
+static_assert(offsetof(SPipelineMessage, descriptor_size) == 12u);
+static_assert(offsetof(SPipelineMessage, instance) == 16u);
+static_assert(offsetof(SPipelineMessage, device) == 24u);
+static_assert(offsetof(SPipelineMessage, identity) == 32u);
+static_assert(offsetof(SPipelineMessage, descriptor) == 40u);
+#if UINTPTR_MAX == UINT32_MAX
+static_assert(offsetof(SPipelineMessage, pointer_padding) == 44u);
+#endif
+static_assert(std::is_trivially_copyable_v<SPipelineMessage>);
 
 }   //  namespace rendering::vulkan

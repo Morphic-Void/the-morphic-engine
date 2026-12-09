@@ -19,6 +19,8 @@
 #include "framework/module/module_messages.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/support/test_allocator.hpp"
+#include "tests/support/test_scopes.hpp"
+#include "tests/environment/test_environment.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "rendering/runtime/vulkan_window.hpp"
 #include "framework/platform/input_reader.hpp"
@@ -37,6 +39,7 @@ namespace platform::runtime
 {
 struct SPlatformTestAccess
 {
+    static windows::CWindowPublication& window_publication(CPlatformRuntime& runtime) noexcept { return runtime.m_window.publication; }
     static bool seed_released_native_window(CPlatformRuntime& runtime) noexcept
     {
         runtime.m_window.token.value = 1u;
@@ -98,6 +101,10 @@ struct SPlatformTestAccess
 
 namespace platform::windows
 {
+struct SWindowTestAccess
+{
+    static void retry(CWindowPublication& publication) noexcept { publication.m_revision.fetch_xor(1u); }
+};
 struct SWindowAvailabilityTestAccess
 {
     static void exhaust(CWindowAvailabilityPublication& publication) noexcept
@@ -693,12 +700,18 @@ struct SRenderingSessionProbe
     }
     static void device_step(void* const cookie, rendering::vulkan::COwnerPeer& owner, rendering::CPlatformDependency& dependency)
     {
+        const tests::TMemoryContextScope scope{ test_environment::executable_memory_context() };
         static_cast<SRenderingSessionProbe*>(cookie)->step(&owner, &dependency);
     }
     static void device_change(void* const cookie, const unsigned action)
     {
         SRenderingSessionProbe& probe = *static_cast<SRenderingSessionProbe*>(cookie);
         SFixture& fixture = probe.fixture;
+        if ((action == 8u) || (action == 9u))
+        {
+            SWindowTestAccess::retry(platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime));
+            return;
+        }
         if ((action == 1u) || (action == 4u))
         {
             SWindowAvailabilitySnapshot snapshot;
@@ -871,7 +884,8 @@ void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, c
         TEST_EXPECT(ctx, (fixture.terminal(acquired) == EServiceStatus::success));
         const audit_tests::SDeviceWindowBridge bridge{ probe.communication, &probe,
             &SRenderingSessionProbe::device_step, &SRenderingSessionProbe::device_change, &SRenderingSessionProbe::resolve };
-        audit_tests::device_window_cases(ctx, bridge, scenario);
+        if (scenario >= 20u) audit_tests::pipeline_window_cases(ctx, bridge, (scenario - 20u));
+        else audit_tests::device_window_cases(ctx, bridge, scenario);
         fixture.step();
         const unsigned expected_windows = ((scenario >= 6u) && (scenario < 9u)) ? 2u : 1u;
         TEST_EXPECT(ctx, ((fixture.native.created == expected_windows) && (fixture.native.destroyed == expected_windows) &&
@@ -1758,6 +1772,12 @@ int run_platform_device_window_focused(const bool loss)
     tests::TTestContext ctx;
     rendering_device_window_sessions(ctx, (loss ? 6u : 0u), (loss ? 9u : 6u));
     return ctx.report("PlatformDeviceWindow");
+}
+
+void run_platform_pipeline_cases(tests::TTestContext& ctx, const unsigned scenario)
+{
+    const tests::TMemoryContextScope scope{ test_environment::executable_memory_context() };
+    rendering_device_window_sessions(ctx, (20u + scenario), (21u + scenario));
 }
 
 int run_platform_device_reuse_focused(const unsigned group)

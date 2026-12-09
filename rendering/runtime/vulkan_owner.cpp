@@ -284,6 +284,10 @@ bool COwnerPeer::accept_access(const std::int32_t slot, const std::uint64_t gene
 
 bool COwnerPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept
 {
+    if (pod.is_payload_a<SPipelineMessage>())
+    {
+        return m_devices.pipelines().receive(pod);
+    }
     if (pod.is_payload_a<SDeviceMessage>())
     {
         return m_devices.receive(pod, peer_closed);

@@ -516,6 +516,18 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
     const host::SLifecycleMessage retired = receive(ctx, second, host::ELifecycle::retired);
     if (grant)
     {
+        if (grant->children_unproved())
+        {
+            require(ctx, grant->retained_after_join(retired.notification.connection),
+                "actual Host join does not prove native children clean; owner retirement fails and retains parent/backing");
+            std::cout << "Expected native-clean failure: actual Host join completed; pipeline, layout, render pass, device, instance and runtime backing retained\n";
+            const int result = ctx.report("VulkanPipelineTerminalRetention");
+            std::cout.flush();
+            std::cerr.flush();
+            // Deliberately unresolved native children have no recovery protocol.
+            // This isolated failure subprocess must not run owner destructors.
+            std::_Exit(result ? result : 23);
+        }
         require(ctx, grant->retired(retired.notification.connection), "exact Host retirement permits owner destruction after join");
         std::cout << "owner consumed retirement for token " << retired.notification.connection.value << " destroyed 1 unloaded 1\n";
     }
@@ -562,6 +574,20 @@ int run_vulkan_device_terminal_peer()
     }
     TEST_EXPECT(ctx, memory.is_attribution_empty() && (ledger.allocated == ledger.freed));
     return ctx.report("VulkanAudit");
+}
+
+int run_vulkan_pipeline_terminal_peer()
+{
+    TTestContext ctx;
+    SAllocationLedger ledger;
+    memory::CMemoryAllocator allocator{ &ledger, &SAllocationLedger::allocate, &SAllocationLedger::free };
+    memory::CMemoryContext memory{ allocator };
+    const tests::TMemoryContextScope scope{ &memory };
+    vulkan_tests::CTerminalGrant grant{ &ctx, true };
+    run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
+    // The selected failure path must terminate inside run_case with retained
+    // owner state. Returning here would falsely imply ordinary cleanup.
+    std::_Exit(1);
 }
 
 int run_connection_retention_tests(const char* const case_name)

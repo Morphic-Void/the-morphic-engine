@@ -564,6 +564,12 @@ EDeviceOutcome CDevice::create(const SAccess& instance, const SDevicePlan& plan,
     info.enabledExtensionCount = presentation ? 2u : 0u;
     info.ppEnabledExtensionNames = presentation ? extensions : nullptr;
     info.pEnabledFeatures = &core;
+    MV_LOG(info, "Vulkan device creation request instance {} device {} core features zero maintenance {} extensions {}",
+        plan.instance, generation, maintenance.swapchainMaintenance1, info.enabledExtensionCount);
+    for (std::uint32_t i = 0u; i < info.enabledExtensionCount; ++i)
+    {
+        MV_LOG_RICH(info, "Vulkan device enabled extension %s", info.ppEnabledExtensionNames[i]);
+    }
     m_failure.native = create(plan.physical, &info, nullptr, &m_access.device);
     m_failure.has_native = 1u;
     m_failure.operation = "vkCreateDevice";

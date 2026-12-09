@@ -42,6 +42,7 @@ public:
     platform::windows::SWindowToken window() const noexcept { return m_window; }
     VkResult native_result() const noexcept { return m_native; }
     SSurfaceBinding binding() const noexcept { return { m_provider.value, m_window.value, m_surface_generation, m_snapshot.revision }; }
+    bool current_binding(SSurfaceBinding& binding) noexcept;
 
 private:
     enum class EPost { none, open, create, registration, ready, answer, release, cancel, quiesce, close_route };

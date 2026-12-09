@@ -56,6 +56,7 @@ public:
         : m_configuration{ *static_cast<const SWorkerConfiguration*>(context.creation_context) },
           m_endpoint{ context.endpoint }, m_communication{ *context.communication }, m_domain{ context }, m_work{ context }
     {
+        m_work.bind(m_domain);
     }
 
     static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context, void** const output) noexcept

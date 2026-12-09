@@ -66,7 +66,14 @@ bool CRenderPrep::service(bool& continuation) noexcept
     while ((batches < 32u) && m_batch.receive(response))
     {
         ++batches;
-        if (!m_requests.complete(response)) success = false;
+        if (!response.correlation)
+        {
+            if (!m_pipelines || !m_pipeline_complete || !m_pipeline_complete(*m_pipelines, response))
+            {
+                success = false;
+            }
+        }
+        else if (!m_requests.complete(response)) success = false;
     }
     const bool output_continuation = m_requests.progress();
     continuation = (batches == 32u) || output_continuation;

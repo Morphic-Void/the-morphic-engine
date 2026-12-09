@@ -15,11 +15,14 @@
 namespace rendering
 {
 
+namespace vulkan { class CPipelinePrep; }
+
 class CRenderPrep final
 {
 public:
     static constexpr thread_ids::id_type k_thread = thread_ids::render_prep;
     explicit CRenderPrep(const modules::SExecutionContext& context) noexcept;
+    void bind(vulkan::CPipelinePrep& pipelines) noexcept;
     bool start() noexcept;
     void close() noexcept { m_tests.stop(); }
     bool service(bool& continuation) noexcept;
@@ -28,9 +31,12 @@ public:
     bool pending() const noexcept;
     ~CRenderPrep() noexcept;
 private:
+    friend struct SRenderPrepTestAccess;
     static modules::ESubmission post_asset(void* const context, const threading::CErasedPodMsg& message) noexcept;
     const modules::CCommunication m_communication;
     threading::CBatchClient& m_batch;
+    vulkan::CPipelinePrep* m_pipelines{};
+    bool (*m_pipeline_complete)(vulkan::CPipelinePrep&, const threading::SBatchResponse) noexcept{};
     CResourceRequests m_requests;
     CTextureFlowTests m_tests;
     connections::SToken m_close_external;

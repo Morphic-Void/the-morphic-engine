@@ -122,6 +122,29 @@ void CBaseline::close() noexcept
 
 bool CBaseline::pending() const noexcept { return m_phase != EPhase::idle; }
 
+const SBaselineComparison* CBaseline::pending_effect(std::uint64_t& correlation) const noexcept
+{
+    correlation = 0u;
+    if (m_phase != EPhase::effects) return nullptr;
+    correlation = m_correlation;
+    return &m_result.comparison;
+}
+
+bool CBaseline::acknowledge_effect(const SBaselineEffectResult effect) noexcept
+{
+    if ((m_phase != EPhase::effects) || (effect.correlation != m_correlation) ||
+        (effect.outcome == EBaselineEffect::pending) ||
+        ((effect.outcome == EBaselineEffect::admission_closed) && !effect.epoch))
+    {
+        return false;
+    }
+    m_result.effect = effect;
+    if (effect.outcome == EBaselineEffect::failed) m_result.outcome = EAuditOutcome::failed;
+    m_phase = (!m_cancelled && (effect.outcome != EBaselineEffect::failed) && m_result.comparison.complete &&
+        m_result.usability.usable) ? EPhase::adopt : EPhase::finish;
+    return true;
+}
+
 bool CBaseline::disk_known() const noexcept
 {
     return (m_load == EBaselineLoad::valid) || (m_load == EBaselineLoad::missing) || (m_load == EBaselineLoad::rejected);
@@ -362,7 +385,8 @@ void CBaseline::finish() noexcept
     m_loaded.clear();
     m_loaded_bytes = {};
     m_envelope = {};
-    m_result.cleanup_complete = !m_asset && !m_capture.pending();
+    m_result.cleanup_complete = !m_asset && !m_capture.pending() &&
+        (m_result.effect.outcome != EBaselineEffect::pending) && (m_result.effect.outcome != EBaselineEffect::failed);
     if (m_cancelled) m_result.outcome = EAuditOutcome::cancelled;
     m_last.last_correlation = m_correlation;
     m_last.last_outcome = m_result.outcome;
@@ -530,7 +554,8 @@ bool CBaseline::progress(bool& continuation) noexcept
             {
                 (void)m_comparison.take_result(m_result.comparison);
                 m_result.outcome = EAuditOutcome::failed;
-                m_phase = EPhase::finish;
+                m_result.effect = { m_correlation, 0u, EBaselineEffect::pending };
+                m_phase = EPhase::effects;
                 break;
             }
             m_phase = EPhase::compare;
@@ -543,7 +568,8 @@ bool CBaseline::progress(bool& continuation) noexcept
             {
                 break;
             }
-            m_phase = (m_result.comparison.complete && m_result.usability.usable) ? EPhase::adopt : EPhase::finish;
+            m_result.effect = { m_correlation, 0u, EBaselineEffect::pending };
+            m_phase = EPhase::effects;
             if (!m_result.comparison.complete) m_result.outcome = EAuditOutcome::failed;
             break;
         }
@@ -606,6 +632,12 @@ bool CBaseline::progress(bool& continuation) noexcept
         {
             finish();
             break;
+        }
+        case EPhase::effects:
+        {
+            // CPrepPeer services exact resource closures before releasing this
+            // borrowed comparison view. Cancellation does not bypass the wait.
+            return true;
         }
         default:
         {

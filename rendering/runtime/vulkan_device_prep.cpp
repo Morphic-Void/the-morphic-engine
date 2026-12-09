@@ -130,7 +130,10 @@ bool CDevicePrep::query(const FQuery call, void* const user) noexcept
 void CDevicePrep::return_access() noexcept
 {
     m_returning = true;
-    if (m_in_call) return;
+    if (m_in_call || m_child_hold)
+    {
+        return;
+    }
     m_view = nullptr;
     if (m_access_phase == EAccessPhase::send) m_access_phase = EAccessPhase::idle;
     if (m_access_phase == EAccessPhase::held) m_access_phase = EAccessPhase::returning;
@@ -147,11 +150,12 @@ void CDevicePrep::lost() noexcept
 {
     m_lost = true;
     close();
+    if (!m_in_call) m_view = nullptr;
 }
 
 bool CDevicePrep::retired() noexcept
 {
-    if (!m_lost || reading())
+    if (!m_lost || reading() || m_child_hold)
     {
         return false;
     }

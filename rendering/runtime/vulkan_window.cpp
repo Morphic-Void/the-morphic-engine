@@ -251,6 +251,23 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
     return true;
 }
 
+bool CWindowSession::current_binding(SSurfaceBinding& binding) noexcept
+{
+    binding = {};
+    if (!ready() || !m_surface || !m_view->state || (m_reader.is_valid() && m_reader.failed()))
+    {
+        return false;
+    }
+    platform::windows::SWindowSnapshot current;
+    if ((m_view->state->read(current) != platform::windows::EWindowRead::success) ||
+        (current.phase != platform::windows::EWindowPhase::open))
+    {
+        return false;
+    }
+    binding = { m_provider.value, m_window.value, m_surface_generation, current.revision };
+    return true;
+}
+
 bool CWindowSession::read(bool& continuation) noexcept
 {
     if (!m_view || m_stopping)

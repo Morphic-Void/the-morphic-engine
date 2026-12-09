@@ -30,6 +30,7 @@ struct SWorkerLink
 // POD-only peers have no borrowed native objects or link-local retirement work.
 struct SPodPeerLifetime
 {
+    template<typename Domain> void bind(Domain&) noexcept {}
     bool host(const threading::CErasedPodMsg&, bool& handled) noexcept { handled = false; return true; }
     void activate(const SWorkerLink&) noexcept {}
     bool local_quiescent(const SWorkerLink&) const noexcept { return true; }

@@ -29,6 +29,7 @@ struct SDriver
     bool mode_cap{}, mode_incomplete{}, format_grow{}, mode_grow{}, invalid_support{}, capability_failure{};
     bool empty_formats{}, empty_modes{}, null_device{}, null_queue{};
     const char* missing{};
+    PFN_vkGetDeviceProcAddr pipeline_resolver{};
     std::uint32_t present_family{ 1u };
     VkSurfaceKHR lost_surface{};
 };
@@ -135,7 +136,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL device_resolve(VkDevice, const c
     {
         return active->missing_queue ? nullptr : reinterpret_cast<PFN_vkVoidFunction>(&queue);
     }
-    return nullptr;
+    return active->pipeline_resolver ? active->pipeline_resolver(VK_NULL_HANDLE, name) : nullptr;
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(VkInstance, const char* const name)
 {
@@ -193,6 +194,7 @@ void presentation_setup() noexcept
     active->present_family = 0u;
 }
 void headless_setup() noexcept { active->presentation = false; }
+void pipeline_dispatch(const PFN_vkGetDeviceProcAddr resolver) noexcept { active->pipeline_resolver = resolver; }
 
 static void reuse_profiles(tests::TTestContext& test)
 {

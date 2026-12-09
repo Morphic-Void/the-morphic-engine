@@ -342,6 +342,10 @@
     <ClCompile Include="..\rendering\runtime\vulkan_window.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_device.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_artifact.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_consumer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
@@ -353,6 +357,9 @@
     <ClInclude Include="..\rendering\runtime\vulkan_window.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_device.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_pipeline_artifact.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_pipeline_native.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_pipeline_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\worker_link.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClCompile Include="..\rendering\runtime\render_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
@@ -449,6 +456,8 @@
     <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\device_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+    <ClCompile Include="..\tests\vulkan_audit\pipeline_artifact.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+    <ClCompile Include="..\tests\vulkan_audit\pipeline_native.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\ownership.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>

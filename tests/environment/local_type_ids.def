@@ -12,4 +12,5 @@
     type_macro(peer_result, render_worker_tests::PeerWorkResult) \
     type_macro(vulkan_instance, rendering::vulkan::SMessage) \
     type_macro(vulkan_select, rendering::vulkan::SSelectionMessage) \
-    type_macro(vulkan_device, rendering::vulkan::SDeviceMessage)
+    type_macro(vulkan_device, rendering::vulkan::SDeviceMessage) \
+    type_macro(vulkan_pipeline, rendering::vulkan::SPipelineMessage)
