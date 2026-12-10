@@ -43,6 +43,9 @@ public:
     VkResult native_result() const noexcept { return m_native; }
     SSurfaceBinding binding() const noexcept { return { m_provider.value, m_window.value, m_surface_generation, m_snapshot.revision }; }
     bool current_binding(SSurfaceBinding& binding) noexcept;
+    platform::windows::EWindowRead current_observation(platform::windows::SWindowSnapshot& snapshot,
+        SSurfaceBinding& binding) noexcept;
+    std::uint64_t next_wake() const noexcept;
 
 private:
     enum class EPost { none, open, create, registration, ready, answer, release, cancel, quiesce, close_route };
@@ -72,6 +75,7 @@ private:
         m_registration_complete{}, m_ready_sent{}, m_ready_acknowledged{}, m_ready_complete{}, m_answer_sent{},
         m_answer_acknowledged{}, m_answer_complete{}, m_releasing{}, m_quiescent{}, m_close_sent{};
     std::uint64_t m_close_sequence{};
+    std::uint64_t m_read_deadline{ UINT64_MAX };
     VkSurfaceKHR m_surface{};
     VkInstance m_instance{};
     PFN_vkDestroySurfaceKHR m_destroy_surface{};

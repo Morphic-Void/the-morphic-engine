@@ -31,6 +31,7 @@ struct SDriver
     const char* missing{};
     PFN_vkGetDeviceProcAddr pipeline_resolver{};
     std::uint32_t present_family{ 1u };
+    VkFormat format{ VK_FORMAT_B8G8R8A8_SRGB };
     VkSurfaceKHR lost_surface{};
 };
 static SDriver* active{};
@@ -60,7 +61,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL formats(VkPhysicalDevice, VkSurfaceKHR, st
     }
     if (active->incomplete) return VK_INCOMPLETE;
     *count = active->format_grow ? 2u : 1u;
-    values[0] = { VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+    values[0] = { active->format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
     return VK_SUCCESS;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL modes(VkPhysicalDevice, VkSurfaceKHR, std::uint32_t* const count, VkPresentModeKHR* const values)
@@ -194,6 +195,11 @@ void presentation_setup() noexcept
     active->present_family = 0u;
 }
 void headless_setup() noexcept { active->presentation = false; }
+void session_capability(const unsigned variant) noexcept
+{
+    if (variant < 3u) active->present_family = variant;
+    else active->format = VK_FORMAT_R8G8B8A8_SRGB;
+}
 void pipeline_dispatch(const PFN_vkGetDeviceProcAddr resolver) noexcept { active->pipeline_resolver = resolver; }
 
 static void reuse_profiles(tests::TTestContext& test)

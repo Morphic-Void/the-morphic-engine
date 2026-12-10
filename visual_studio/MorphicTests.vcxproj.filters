@@ -458,6 +458,7 @@
     <ClCompile Include="..\tests\vulkan_audit\device_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\pipeline_artifact.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\pipeline_native.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
+    <ClCompile Include="..\tests\vulkan_audit\session_native.cpp"><Filter>Tests</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\ownership.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -470,5 +471,11 @@
     <None Include="..\rendering\runtime\vulkan_baseline_fields.def"><Filter>Rendering\src\runtime</Filter></None>
     <ClCompile Include="..\tests\vulkan_audit\baseline.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClInclude Include="..\tests\vulkan_audit\baseline_platform.hpp"><Filter>Tests\vulkan_audit</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\rendering\runtime\vulkan_session_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_session_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_session_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_session.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
   </ItemGroup>
 </Project>

@@ -16,10 +16,13 @@
 #include "rendering/runtime/render_prep.hpp"
 #include "tests/support/report_fixture.hpp"
 #include "tests/support/test_scopes.hpp"
+#include "tests/support/test_allocator.hpp"
 #include "tests/environment/test_environment.hpp"
 #include "tests/vulkan_audit/baseline_platform.hpp"
+#include "tests/vulkan_audit/session_controlled.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "framework/services/service_borrow.hpp"
+#include "platform/threading/awake_clock.hpp"
 #include "data_model/document_translation.hpp"
 #include "data_model/document_copy.hpp"
 #include <vector>
@@ -38,6 +41,7 @@ void fail_creation(const bool fail) noexcept;
 void lose_surface(const bool lost) noexcept;
 void presentation_setup() noexcept;
 void headless_setup() noexcept;
+void session_capability(const unsigned variant) noexcept;
 void pipeline_dispatch(const PFN_vkGetDeviceProcAddr resolver) noexcept;
 }
 
@@ -63,6 +67,88 @@ struct SRenderPrepTestAccess
 
 namespace rendering::vulkan
 {
+struct SSessionTestAccess
+{
+    static SSessionMessage start(const CSessionPrep& session) noexcept
+    {
+        SSessionMessage message = session.m_tuple;
+        message.descriptor = &session.m_request;
+        message.descriptor_size = sizeof(session.m_request);
+        return message;
+    }
+    static std::int32_t slot(const CSessionPrep& session) noexcept { return session.m_slot; }
+    static bool outdated_paused(const CSessionOwner& session) noexcept
+    {
+        return session.m_paused_outdated && session.m_wait_revision;
+    }
+    static bool before_submit(const CSessionOwner& session) noexcept
+    {
+        return session.m_native.m_step == CSessionNative::EStep::submit;
+    }
+    static bool before_present(const CSessionOwner& session) noexcept
+    {
+        return session.m_native.m_step == CSessionNative::EStep::reset_present;
+    }
+    static SExecutionGate gate(const CSessionPrep& session) noexcept { return session.m_gate; }
+    static std::int32_t gate_slot(const CSessionPrep& session) noexcept { return session.m_gate_slot; }
+    static bool ready_to_publish(const CSessionPrep& session) noexcept { return session.m_phase == CSessionPrep::EPhase::send; }
+    static bool querying(const CSessionOwner& session) noexcept { return session.m_phase == CSessionOwner::EPhase::query; }
+    static void observation_deadline(CSessionOwner& session, const std::uint64_t deadline) noexcept
+    {
+        session.m_poll_deadline = deadline;
+    }
+    static const SSessionResult& result(const CSessionOwner& session) noexcept { return session.m_result; }
+    static bool gate_closed(const CSessionOwner& session) noexcept { return session.m_gate_closed; }
+    static std::uint64_t ensured_epoch(const CSessionOwner& session) noexcept { return session.m_ensure_epoch; }
+    static SDevicePlan ensure_plan(const CSessionOwner& session) noexcept { return session.m_ensure; }
+    static void discard_ensure_facts(CSessionOwner& session) noexcept { session.m_facts = {}; }
+    static bool copy_ensure_facts(CSessionOwner& session) noexcept
+    {
+        const SDevicePlan plan = session.m_ensure;
+        session.ensured(plan, session.m_epoch);
+        return session.m_ensure_epoch != 0u;
+    }
+    static void exhaust_swapchains(CSessionOwner& session) noexcept { session.m_next_generation = UINT64_MAX; }
+    static void limits(tests::TTestContext& test, CSessionPrep& session, const SDeviceRequest& request, const std::uint64_t resource)
+    {
+        const std::int64_t slot = session.m_next_slot;
+        const std::uint64_t correlation = session.m_next_session, epoch = session.m_epoch;
+        session.m_next_slot = static_cast<std::int64_t>(INT32_MAX) + 1;
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::exhausted));
+        session.m_next_slot = slot;
+        session.m_next_session = UINT64_MAX;
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::exhausted));
+        session.m_next_session = correlation;
+        session.m_epoch = UINT64_MAX;
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::exhausted));
+        session.m_epoch = epoch;
+        TEST_EXPECT(test, !session.pending());
+    }
+    static bool inject_retained_native(CSessionOwner& session, const SSessionSetup& setup) noexcept
+    {
+        session.m_result.instance = setup.access.instance;
+        session.m_result.device = setup.access.generation;
+        session.m_result.session = session.m_result.resource = session.m_result.swapchain_generation = 1u;
+        // Isolate the independent native-parent predicate: no pipeline child
+        // scope, protected-use pin or published session descriptor exists here.
+        if (!session.m_native.begin(setup, session.m_result))
+        {
+            return false;
+        }
+        for (std::uint64_t step = 1u; !session.m_native.retained() && (step < 128u); ++step)
+        {
+            bool immediate{};
+            if (!session.m_native.progress((step * 1000000u), true, immediate))
+            {
+                return false;
+            }
+        }
+        session.m_closed = true;
+        session.m_phase = CSessionOwner::EPhase::native;
+        return session.m_native.retained() && session.native_pending() && !session.m_pin;
+    }
+};
+
 struct SPipelineTestAccess
 {
     static void exhaust_epoch(CPipelinePrep& prep) noexcept { prep.m_epoch = UINT64_MAX; }
@@ -81,6 +167,8 @@ struct SPipelineTestAccess
 
 struct SDevicePeerTestAccess
 {
+    static bool auditing(const CDevicePrep& prep) noexcept { return prep.m_control_phase == CDevicePrep::EControlPhase::auditing; }
+    static bool awaiting_result(const CDevicePrep& prep) noexcept { return prep.m_control_phase == CDevicePrep::EControlPhase::waiting; }
     static bool awaiting_grant(const CDevicePrep& prep) noexcept
     {
         return prep.m_access_phase == CDevicePrep::EAccessPhase::waiting;
@@ -95,6 +183,8 @@ struct SDevicePeerTestAccess
     static bool result_exposed(const COwnerPeer& owner) noexcept { return owner.m_devices.m_result_exposed; }
     static const SDeviceResult& result(const COwnerPeer& owner) noexcept { return owner.m_devices.m_result; }
     static bool live(const COwnerPeer& owner) noexcept { return owner.m_devices.m_device.live(); }
+    static CSessionOwner& session(COwnerPeer& owner) noexcept { return owner.m_devices.session(); }
+    static rendering::CPlatformDependency& dependency(COwnerPeer& owner) noexcept { return *owner.m_devices.m_dependency; }
     static bool preflight(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::preflight; }
     static bool result_pending(const COwnerPeer& owner) noexcept
     {
@@ -112,6 +202,19 @@ struct SDevicePeerTestAccess
 
 struct SBaselineTestAccess
 {
+    static void session_fixture(CPrepPeer& prep, const std::uint64_t resource) noexcept
+    {
+        prep.m_test = CPrepPeer::ETest::session_run;
+        prep.m_session_resource = resource;
+        prep.m_test_client = { 72u };
+        prep.m_test_slot = 17;
+        prep.m_test_ok = true;
+    }
+    static void discard_session_fixture(CPrepPeer& prep) noexcept
+    {
+        prep.m_test = CPrepPeer::ETest::idle;
+        prep.m_test_client = {};
+    }
     static bool limit_comparison(CBaseline& baseline) noexcept
     {
         if (baseline.m_phase != CBaseline::EPhase::compare)
@@ -149,6 +252,7 @@ SAccess controlled_access() noexcept;
 SAccess controlled_setup() noexcept;
 void controlled_driver_version(const std::uint32_t version) noexcept;
 void controlled_pipeline_requirement(const unsigned requirement) noexcept;
+void controlled_session_capability(const unsigned variant) noexcept;
 
 static bool source_report(CBakedDocumentBlock& result, const std::uint64_t capture, const bool captured = false) noexcept
 {
@@ -299,6 +403,8 @@ struct SProbe
     bool owner_busy{}, owner_wake_failed{}, expect_owner_failure{}, owner_failure_observed{};
     bool device_result_busy{}, device_return_busy{}, device_grant_busy{};
     unsigned device_return_attempts{}, device_return_posts{};
+    bool device_terminal_return_busy{};
+    unsigned device_terminal_return_attempts{}, device_terminal_return_posts{};
     bool pipeline_hold_child_open{}, pipeline_hold_owner_closing{};
     const SDeviceWindowBridge* window_bridge{};
     bool pipeline_mode{};
@@ -314,11 +420,36 @@ struct SProbe
     threading::SBatchWork pipeline_held_work;
     threading::EBatchCompletion pipeline_completion{ threading::EBatchCompletion::executed };
     unsigned pipeline_pressure[11]{}, pipeline_posts[11]{};
+    unsigned session_pressure[7]{}, session_posts[7]{};
+    int session_wake_kind{ -1 };
+    bool session_mode{};
+    unsigned fixture_reply_busy{}, fixture_reply_attempts{}, fixture_reply_posts{};
+
+    static unsigned session_kind(const threading::CErasedPodMsg& pod) noexcept
+    {
+        SSessionMessage session;
+        SExecutionGate gate;
+        if (pod.copy_payload_to(session))
+        {
+            return static_cast<unsigned>(session.kind);
+        }
+        if (pod.copy_payload_to(gate))
+        {
+            return 5u + static_cast<unsigned>(gate.kind);
+        }
+        return 7u;
+    }
 
     static modules::ESubmission MV_STD_ABI_CALL owner_post(void* const cookie, const modules::SDestination& destination,
         const threading::CErasedPodMsg& message) noexcept
     {
         SProbe& self = *static_cast<SProbe*>(cookie);
+        const unsigned session_kind = self.session_kind(message);
+        if ((session_kind < 7u) && self.session_pressure[session_kind])
+        {
+            --self.session_pressure[session_kind];
+            return modules::ESubmission::busy;
+        }
         if (self.window_bridge && (destination.kind == modules::SDestination::EKind::host))
         {
             return self.window_bridge->communication.submit(destination, message);
@@ -360,6 +491,13 @@ struct SProbe
             return modules::ESubmission::busy;
         }
         self.replies.push_back(message);
+        if (session_kind < 7u) ++self.session_posts[session_kind];
+        if (static_cast<int>(session_kind) == self.session_wake_kind)
+        {
+            self.session_wake_kind = -1;
+            self.expect_owner_failure = true;
+            return modules::ESubmission::published_wake_failed;
+        }
         return self.owner_wake_failed ? modules::ESubmission::published_wake_failed : modules::ESubmission::accepted;
     }
     static modules::ESubmission MV_STD_ABI_CALL owner_intent(void* const cookie, const modules::SExecutionIntent& value) noexcept
@@ -368,7 +506,17 @@ struct SProbe
         if (value.kind == modules::SExecutionIntent::EKind::connection_quiescent) ++self.owner_retirements;
         return modules::ESubmission::accepted;
     }
-    static inline const modules::SCommunicationV1 owner_functions{ &owner_post, nullptr, &owner_intent };
+    static modules::ESubmission MV_STD_ABI_CALL owner_post_owner(void* const cookie,
+        const modules::SDestination& destination, threading::CErasedOwnerMsg&& message) noexcept
+    {
+        SProbe& self = *static_cast<SProbe*>(cookie);
+        if (self.window_bridge && message.is_message_a<modules::AcquireModuleDependencyRequest>())
+        {
+            return self.window_bridge->communication.submit(destination, std::move(message));
+        }
+        return modules::ESubmission::invalid;
+    }
+    static inline const modules::SCommunicationV1 owner_functions{ &owner_post, &owner_post_owner, &owner_intent };
 
     modules::SExecutionNotification owner_link() const noexcept
     {
@@ -378,15 +526,21 @@ struct SProbe
         return value;
     }
     void owner_event(const modules::EExecutionEvent event, const modules::SExecutionNotification notice = {},
-        const threading::CErasedPodMsg* const message = nullptr)
+        const threading::CErasedPodMsg* const message = nullptr, const std::uint64_t budget = 2000000u)
     {
         modules::SInvocation invocation;
+        invocation.time_budget_ns = budget;
         invocation.event = event;
         invocation.notification = notice;
         invocation.message = message;
         const modules::SExecutionNotification link = owner_link();
         invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
+        const unsigned calls = session_mode ? session_tests::calls() : 0u;
         TEST_EXPECT(test, (device_worker->dispatch(invocation, owner_progress) == modules::EExecutionStatus::success));
+        if (session_mode)
+        {
+            TEST_EXPECT(test, ((session_tests::calls() - calls) <= 1u));
+        }
     }
 
     modules::SExecutionNotification worker_link() const noexcept
@@ -434,10 +588,30 @@ struct SProbe
         value.address = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::render_prep);
         return value;
     }
-    static modules::ESubmission MV_STD_ABI_CALL post(void* const cookie, const modules::SDestination&,
+    static modules::ESubmission MV_STD_ABI_CALL post(void* const cookie, const modules::SDestination& destination,
         const threading::CErasedPodMsg& pod) noexcept
     {
         SProbe& self = *static_cast<SProbe*>(cookie);
+        modules::RunTestsResult fixture;
+        if (pod.copy_payload_to(fixture))
+        {
+            TEST_EXPECT(self.test, ((destination.token.value == 72u) && (pod.query_async_slot() == 17) &&
+                (fixture.status == modules::ETestRunStatus::failed) && !fixture.passed && (fixture.failed == 1u)));
+            ++self.fixture_reply_attempts;
+            if (self.fixture_reply_busy)
+            {
+                --self.fixture_reply_busy;
+                return modules::ESubmission::busy;
+            }
+            ++self.fixture_reply_posts;
+            return modules::ESubmission::accepted;
+        }
+        const unsigned session_kind = self.session_kind(pod);
+        if ((session_kind < 7u) && self.session_pressure[session_kind])
+        {
+            --self.session_pressure[session_kind];
+            return modules::ESubmission::busy;
+        }
         if (self.pipeline_coexist && (pod.query_async_slot() >= rendering::CResourceRequests::k_first_slot) &&
             (pod.query_async_slot() < (rendering::CResourceRequests::k_first_slot + 2)) &&
             (pod.is_payload_a<AssetAcquireRequest>() || pod.is_payload_a<AssetReleaseRequest>()))
@@ -542,6 +716,13 @@ struct SProbe
                 return modules::ESubmission::published_wake_failed;
             }
         }
+        const bool terminal_return = pod.copy_payload_to(device) && (device.kind == EDeviceMessage::result_returned);
+        if (terminal_return) ++self.device_terminal_return_attempts;
+        if (self.device_terminal_return_busy && terminal_return)
+        {
+            return modules::ESubmission::busy;
+        }
+        if (terminal_return) ++self.device_terminal_return_posts;
         const bool device_return = pod.copy_payload_to(device) && (device.kind == EDeviceMessage::returned);
         if (device_return) ++self.device_return_attempts;
         if (self.device_return_busy && device_return)
@@ -564,13 +745,20 @@ struct SProbe
         if (self.busy) return modules::ESubmission::busy;
         if (device_return) ++self.device_return_posts;
         self.pods.push_back(pod);
+        if (session_kind < 7u) ++self.session_posts[session_kind];
+        if (static_cast<int>(session_kind) == self.session_wake_kind)
+        {
+            self.session_wake_kind = -1;
+            self.expect_prep_failure = true;
+            return modules::ESubmission::published_wake_failed;
+        }
         return modules::ESubmission::accepted;
     }
     static modules::ESubmission MV_STD_ABI_CALL post_owner(void* const cookie, const modules::SDestination& destination,
         threading::CErasedOwnerMsg&& message) noexcept
     {
         SProbe& self = *static_cast<SProbe*>(cookie);
-        if (self.window_bridge && message.is_message_a<modules::AcquireModuleDependencyRequest>())
+        if (self.window_bridge && !self.device_worker && message.is_message_a<modules::AcquireModuleDependencyRequest>())
         {
             return self.window_bridge->communication.submit(destination, std::move(message));
         }
@@ -671,14 +859,16 @@ struct SProbe
     void consume_pod(const threading::CErasedPodMsg& pod)
     {
         if (device_worker && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
-            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>() || pod.is_payload_a<rendering::RequestsClosed>()))
+            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>() ||
+            pod.is_payload_a<SSessionMessage>() || pod.is_payload_a<SExecutionGate>() || pod.is_payload_a<rendering::RequestsClosed>()))
         {
             if (pod.is_payload_a<rendering::RequestsClosed>()) ++worker_markers;
             owner_event(modules::EExecutionEvent::message, {}, &pod);
             return;
         }
         if (device_owner && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
-            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>()))
+            pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>() ||
+            pod.is_payload_a<SSessionMessage>() || pod.is_payload_a<SExecutionGate>()))
         {
             TEST_EXPECT(test, device_owner->receive(pod, false));
             return;
@@ -796,6 +986,7 @@ struct SProbe
                 const threading::CErasedPodMsg valid = threading::make_pod_message(slot, result);
                 modules::SInvocation invocation;
                 invocation.event = modules::EExecutionEvent::message;
+                invocation.time_budget_ns = 2000000u;
                 invocation.message = &valid;
                 invocation.source.kind = connections::SSource::EKind::host;
                 invocation.source.address = system_ids::host;
@@ -1017,6 +1208,7 @@ struct SProbe
                 invocation.message = &message;
                 if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
                     message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>() ||
+                    message.is_payload_a<SSessionMessage>() || message.is_payload_a<SExecutionGate>() ||
                     message.is_payload_a<rendering::RequestsClosed>())
                 {
                     const modules::SExecutionNotification link = worker_link();
@@ -1035,7 +1227,8 @@ struct SProbe
                 TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
             }
             else if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
-                message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>())
+                message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>() ||
+                message.is_payload_a<SSessionMessage>() || message.is_payload_a<SExecutionGate>())
             {
                 TEST_EXPECT(test, prep.receive(message, false));
             }
@@ -1089,6 +1282,7 @@ struct SProbe
         {
             worker_event(modules::EExecutionEvent::service_async);
             owner_event(modules::EExecutionEvent::service_async);
+            if (window_bridge) window_bridge->step(window_bridge->context, *device_owner, SDevicePeerTestAccess::dependency(*device_owner));
             return;
         }
         if (lose_provider && source.is_ready())
@@ -2062,6 +2256,15 @@ void terminal_device_setup(tests::TTestContext& test) noexcept
     vulkan_tests::driver().supplementary = &device_supplement;
 }
 
+bool terminal_session_setup(COwnerPeer& owner, tests::TTestContext& test, const SDeviceAccess& access) noexcept
+{
+    return SSessionTestAccess::inject_retained_native(SDevicePeerTestAccess::session(owner), session_tests::retained_setup(test, access));
+}
+bool terminal_session_pending(COwnerPeer& owner) noexcept
+{
+    return SDevicePeerTestAccess::session(owner).native_pending() && !owner.pipelines().unresolved_children() && session_tests::live();
+}
+
 static bool finish_device(SProbe& probe, SDeviceResult& result)
 {
     for (unsigned turn = 0u; turn < 2000u; ++turn)
@@ -2439,26 +2642,1053 @@ void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& b
 
 void pipeline_geometry_comparison(tests::TTestContext& test, SBaselineComparison& result, const unsigned variant);
 
+static void session_review_schedule(SProbe& probe, COwnerPeer& owner, const SDeviceWindowBridge& bridge,
+    const SDeviceRequest& request, const std::uint64_t resource, const unsigned scenario)
+{
+    tests::TTestContext& test = probe.test;
+    CSessionPrep& session = probe.prep.session();
+    CSessionOwner& native = SDevicePeerTestAccess::session(owner);
+    unsigned turns{};
+    const auto turn = [&]()
+    {
+        const unsigned calls = session_tests::calls();
+        probe.turn();
+        // A queued message and service_async are separate bounded invocations.
+        TEST_EXPECT(test, ((session_tests::calls() - calls) <= (probe.device_worker ? 2u : 1u)));
+        if (!(++turns & 15u)) std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+    };
+    const auto until = [&](const auto& condition)
+    {
+        for (unsigned step = 0u; !condition() && (step < 6000u); ++step) turn();
+        TEST_EXPECT(test, condition());
+    };
+    if ((scenario >= 86u) && (scenario <= 88u))
+    {
+        session_tests::control(1u);
+        session_tests::control(2u);
+        TEST_EXPECT(test, (session.start(resource, request, 0u) == ESessionOutcome::success));
+        until([&]() { return session_tests::presents() == 1u; });
+        if (scenario == 86u)
+        {
+            bridge.change(bridge.context, 11u);
+            until([&]() { return SSessionTestAccess::querying(native); });
+        }
+        bridge.change(bridge.context, (scenario == 88u) ? 8u : 1u);
+        if (scenario == 88u)
+        {
+            std::uint64_t now{};
+            TEST_EXPECT(test, (platform::threading::query_awake_nanoseconds(now).code == platform::threading::EWaitError::none));
+            // Controlled absolute observation wait keeps the direct path
+            // selected independently of scheduler timing during the slow call.
+            SSessionTestAccess::observation_deadline(native, (now + 1000000000u));
+        }
+        const unsigned draws = session_tests::draws(), submits = session_tests::submits();
+        session_tests::COverrunLog log{ test, "session-owner-overrun" };
+        const unsigned calls = session_tests::calls();
+        probe.owner_event(modules::EExecutionEvent::service_async, {}, nullptr, 0u);
+        TEST_EXPECT(test, (session_tests::calls() == calls));
+        session_tests::control(15u);
+        until([&]() { return session_tests::delayed_calls() == 1u; });
+        TEST_EXPECT(test, (native.native_pending() && SDevicePeerTestAccess::live(owner) &&
+            (session_tests::draws() == draws) && (session_tests::submits() == submits) &&
+            (session_tests::presents() == 1u) && !SSessionTestAccess::result(native).graphics_completed &&
+            !SSessionTestAccess::result(native).presentation_released && (native.next_wake() <= 1000000u)));
+        log.expect(test, SSessionTestAccess::result(native).session, 1u);
+        TEST_EXPECT(test, session.stop());
+        session_tests::control(3u);
+        until([&]() { return session.status().result_ready; });
+        SSessionResult result;
+        TEST_EXPECT(test, (session.take_result(result) && result.session_cleanup_complete));
+        until([&]() { return !session.pending() && !native.pending(); });
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 389u;
+        if (!(scenario & 1u))
+        {
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        else
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        until([&]()
+        {
+            return (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete);
+        });
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, (probe.owner_progress.work_complete && probe.worker_progress.work_complete));
+        return;
+    }
+    if ((scenario >= 82u) && (scenario <= 85u))
+    {
+        if (scenario == 83u)
+        {
+            session_tests::control(1u);
+            session_tests::control(2u);
+        }
+        if (scenario == 84u) probe.session_pressure[4] = 100000u;
+        if (scenario == 85u) probe.session_pressure[3] = 100000u;
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::success));
+        if (scenario == 83u) until([&]() { return session_tests::presents() == 1u; });
+        if (scenario == 84u) until([&]() { return session.status().result_ready; });
+        if (scenario == 85u)
+        {
+            until([&]() { return session_tests::presents() && !native.native_pending(); });
+            TEST_EXPECT(test, !session.status().result_ready);
+        }
+        SBaselineTestAccess::session_fixture(probe.prep, resource);
+        probe.fixture_reply_busy = 100000u;
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 289u;
+        if (!(scenario & 1u))
+        {
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        else
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, ((probe.worker_progress.disposition == modules::EPreparationDisposition::pending) &&
+            probe.fixture_reply_attempts && !probe.fixture_reply_posts));
+        if (scenario == 83u)
+        {
+            TEST_EXPECT(test, (native.native_pending() && !device_tests::destroyed_devices()));
+        }
+        session_tests::control(3u);
+        probe.session_pressure[3] = probe.session_pressure[4] = probe.fixture_reply_busy = 0u;
+        const auto completed = [&]()
+        {
+            return (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete);
+        };
+        until(completed);
+        TEST_EXPECT(test, ((probe.fixture_reply_posts == 1u) && !native.native_pending() && !session_tests::live()));
+        if (!completed())
+        {
+            // Preserve the red assertions, then discard only the injected local
+            // fixture state so the unchanged production owners can finish cleanup.
+            TEST_EXPECT(test, (!native.native_pending() && !session_tests::live()));
+            MV_LOG(info, "Controlled failed regression: discarding injected fixture state after native drain");
+            if (!native.native_pending() && !session_tests::live())
+            {
+                SBaselineTestAccess::discard_session_fixture(probe.prep);
+            }
+            until(completed);
+        }
+        SSessionResult discarded;
+        TEST_EXPECT(test, (!session.take_result(discarded) && !session.pending() && !native.pending()));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, (probe.owner_progress.work_complete && probe.worker_progress.work_complete));
+        return;
+    }
+    if ((scenario == 80u) || (scenario == 81u))
+    {
+        session_tests::control(1u);
+        TEST_EXPECT(test, (session.start(resource, request, 0u) == ESessionOutcome::success));
+        until([&]() { return (scenario == 80u) ? SSessionTestAccess::before_submit(native) : SSessionTestAccess::before_present(native); });
+        bridge.change(bridge.context, 11u);
+        turn();
+        bridge.change(bridge.context, 8u);
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, (native.native_pending() && !session_tests::presents()));
+        session_tests::control(13u);
+        until([&]() { return !session_tests::live(); });
+        TEST_EXPECT(test, ((session_tests::submits() == 1u) && !session_tests::presents() &&
+            (SSessionTestAccess::result(native).graphics_completed == 1u)));
+        bridge.change(bridge.context, 9u);
+        TEST_EXPECT(test, session.stop());
+        until([&]() { return session.status().result_ready; });
+        SSessionResult result;
+        TEST_EXPECT(test, (session.take_result(result) && result.session_cleanup_complete));
+        until([&]() { return !session.pending() && !native.pending(); });
+        return;
+    }
+    if (scenario == 78u)
+    {
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::success));
+        TEST_EXPECT(test, probe.prep.devices().cancel());
+        SDeviceResult abandoned;
+        TEST_EXPECT(test, probe.prep.devices().take_result(abandoned));
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::status, request) == EDeviceOutcome::success));
+        TEST_EXPECT(test, probe.prep.devices().cancel());
+        bool continuation{};
+        TEST_EXPECT(test, session.progress(continuation));
+        SSessionResult result;
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::stale)));
+        SDeviceResult foreign;
+        TEST_EXPECT(test, (probe.prep.devices().take_result(foreign) && (foreign.operation == EControl::status)));
+        return;
+    }
+    if ((scenario <= 68u) || (scenario == 79u))
+    {
+        const bool published = (scenario == 65u) || (scenario == 68u) || (scenario == 79u);
+        probe.device_result_busy = published;
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::success));
+        if (published) until([&]() { return SDevicePeerTestAccess::awaiting_result(probe.prep.devices()); });
+        else if (scenario != 63u) until([&]() { return SDevicePeerTestAccess::auditing(probe.prep.devices()); });
+        if ((scenario == 66u) || (scenario == 79u))
+        {
+            const SSessionMessage tuple = SSessionTestAccess::start(session);
+            TEST_EXPECT(test, session.inhibit((native.epoch() + 1u), EExecutionReason::uncertainty,
+                tuple.instance, SDevicePeerTestAccess::result(owner).generation));
+        }
+        else TEST_EXPECT(test, session.stop(scenario != 63u));
+        if ((scenario == 67u) || (scenario == 68u))
+        {
+            probe.prep.close();
+            owner.close();
+            probe.device_result_busy = false;
+            until([&]() { return !session.pending() && !native.pending(); });
+            TEST_EXPECT(test, !session.status().result_ready);
+            return;
+        }
+        probe.device_terminal_return_busy = published;
+        probe.device_result_busy = false;
+        until([&]() { return session.status().result_ready; });
+        SSessionResult result;
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::cancelled)));
+        TEST_EXPECT(test, !session.take_result(result));
+        if (published)
+        {
+            for (unsigned step = 0u; step < 80u; ++step) turn();
+            TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::busy));
+            TEST_EXPECT(test, (probe.device_terminal_return_attempts > probe.device_terminal_return_posts));
+            probe.device_terminal_return_busy = false;
+        }
+        for (unsigned step = 0u; step < 80u; ++step) turn();
+        const ESessionOutcome restarted = session.start(resource, request, 1u);
+        TEST_EXPECT(test, (restarted == ESessionOutcome::success));
+        if (restarted != ESessionOutcome::success) return;
+        until([&]() { return session.status().result_ready; });
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::success) &&
+            (result.accepted_presents == 1u) && result.session_cleanup_complete));
+        until([&]() { return !session.pending() && !native.pending(); });
+        return;
+    }
+
+    session_tests::control(1u);
+    session_tests::control(2u);
+    TEST_EXPECT(test, (session.start(resource, request, 0u) == ESessionOutcome::success));
+    until([&]() { return session_tests::presents() == 1u; });
+    const bool refresh = (scenario == 71u) || (scenario == 72u);
+    const bool retry = (scenario == 70u) || (scenario == 72u);
+    if (refresh)
+    {
+        bridge.change(bridge.context, 11u);
+        until([&]() { return SSessionTestAccess::querying(native); });
+    }
+    if (scenario == 74u) bridge.change(bridge.context, 4u);
+    bridge.change(bridge.context, retry ? 8u : 1u);
+    const unsigned draws = session_tests::draws(), submits = session_tests::submits();
+    for (unsigned step = 0u; step < 160u; ++step) turn();
+    TEST_EXPECT(test, (native.native_pending() && SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices()));
+    TEST_EXPECT(test, (native.next_wake() <= 1000000u));
+    if ((scenario == 75u) || (scenario == 76u))
+    {
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 189u;
+        if (scenario == 75u)
+        {
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        else
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, ((probe.owner_progress.disposition == modules::EPreparationDisposition::pending) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::pending) &&
+            native.native_pending() && !device_tests::destroyed_devices()));
+        session_tests::control(13u);
+        until([&]() { return SSessionTestAccess::result(native).graphics_completed == 1u; });
+        TEST_EXPECT(test, (native.native_pending() && !SSessionTestAccess::result(native).presentation_released));
+        session_tests::control(14u);
+        until([&]()
+        {
+            return (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete);
+        });
+        SSessionResult discarded;
+        TEST_EXPECT(test, (!session.take_result(discarded) && !session.pending() && !native.native_pending() &&
+            !session_tests::live() && (probe.owner_markers == 1u) && (probe.worker_markers == 1u)));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, (probe.owner_progress.work_complete && probe.worker_progress.work_complete));
+        return;
+    }
+    if ((scenario == 73u) || (scenario == 74u))
+    {
+        bridge.change(bridge.context, (scenario == 73u) ? 2u : 3u);
+        for (unsigned step = 0u; step < 80u; ++step) turn();
+        TEST_EXPECT(test, (native.native_pending() && SDevicePeerTestAccess::window(owner).surface() &&
+            !device_tests::destroyed_devices()));
+    }
+    session_tests::control(13u);
+    until([&]() { return SSessionTestAccess::result(native).graphics_completed == 1u; });
+    // Closing drain schedules one immediate continuation after graphics proof.
+    // Let that continuation reach the held presentation poll before inspecting
+    // the delayed wake, rather than treating its deliberate immediate work as sleep.
+    turn();
+    TEST_EXPECT(test, !SSessionTestAccess::result(native).presentation_released);
+    TEST_EXPECT(test, (native.next_wake() <= 1000000u));
+    session_tests::control(14u);
+    until([&]() { return SSessionTestAccess::result(native).presentation_released == 1u; });
+    TEST_EXPECT(test, ((session_tests::draws() == draws) && (session_tests::submits() == submits) &&
+        (session_tests::presents() == 1u) && native.native_pending()));
+    if (retry) bridge.change(bridge.context, 9u);
+    if ((scenario != 73u) && (scenario != 74u)) TEST_EXPECT(test, session.stop());
+    until([&]() { return session.status().result_ready; });
+    SSessionResult result;
+    TEST_EXPECT(test, (session.take_result(result) && result.session_cleanup_complete &&
+        (result.graphics_completed == 1u) && (result.presentation_released == 1u)));
+    until([&]() { return !session.pending() && !native.pending(); });
+    if (scenario == 74u)
+    {
+        until([&]() { return !SDevicePeerTestAccess::window(owner).surface(); });
+        bridge.change(bridge.context, 5u);
+    }
+}
+
+static void session_window_schedule(SProbe& probe, COwnerPeer& owner, const SDeviceWindowBridge& bridge,
+    const SDeviceRequest& request, const std::uint64_t resource, const unsigned scenario)
+{
+    tests::TTestContext& test = probe.test;
+    CSessionPrep& session = probe.prep.session();
+    unsigned turns{};
+    const auto turn = [&]()
+    {
+        const unsigned calls = session_tests::calls();
+        probe.turn();
+        // A queued message and service_async are separate bounded invocations.
+        TEST_EXPECT(test, ((session_tests::calls() - calls) <= (probe.device_worker ? 2u : 1u)));
+        if (!(++turns & 15u)) std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+    };
+    const auto until = [&](const auto& condition)
+    {
+        for (unsigned step = 0u; !condition() && (step < 6000u); ++step) turn();
+        TEST_EXPECT(test, condition());
+    };
+    const bool held_graphics = (scenario == 7u) || (scenario == 9u) || (scenario == 14u);
+    const bool held_present = (scenario == 8u) || (scenario == 9u) || (scenario == 15u);
+    if (held_graphics) session_tests::control(1u);
+    if (held_present) session_tests::control(2u);
+    if (scenario == 23u) session_tests::control(1u);
+    if (scenario == 24u) session_tests::control(2u);
+    if (scenario == 10u) bridge.change(bridge.context, 1u);
+    if (scenario == 12u) session_tests::control(4u);
+    if (scenario == 13u) session_tests::control(5u);
+    if (scenario == 19u)
+    {
+        for (unsigned& pressure : probe.session_pressure) pressure = 3u;
+    }
+    if ((scenario == 5u) || (scenario == 6u)) probe.session_pressure[4] = 100000u;
+    if (scenario == 16u) probe.session_pressure[0] = 100000u;
+    const std::uint64_t budget = ((scenario == 4u) || (scenario == 5u) || (scenario == 6u) ||
+        (scenario == 19u) || (scenario == 21u)) ? 3u : 0u;
+    if (scenario == 20u) SSessionTestAccess::limits(test, session, request, resource);
+    if ((scenario == 21u) || (scenario == 22u) || ((scenario >= 50u) && (scenario <= 55u))) probe.session_pressure[4] = 100000u;
+    TEST_EXPECT(test, (session.start(resource, request, budget) == ESessionOutcome::success));
+    TEST_EXPECT(test, (session.start(resource, request, budget) == ESessionOutcome::busy));
+    if (((scenario >= 21u) && (scenario <= 24u)) || ((scenario >= 50u) && (scenario <= 55u)))
+    {
+        if (scenario == 21u) until([&]() { return session.status().result_ready; });
+        else if (scenario == 22u) until([&]() { return probe.session_posts[0] != 0u; });
+        else until([&]() { return session_tests::presents() != 0u; });
+        if (scenario >= 50u)
+        {
+            SSessionMessage untrusted = SSessionTestAccess::start(session);
+            untrusted.descriptor = reinterpret_cast<const void*>(std::uintptr_t{ 1u });
+            if (scenario == 54u)
+            {
+                untrusted.kind = ESessionMessage::result;
+                untrusted.descriptor_size = sizeof(SSessionResult);
+            }
+            const threading::CErasedPodMsg pod = threading::make_pod_message(SSessionTestAccess::slot(session), untrusted);
+            SExecutionGate gate;
+            gate.instance = untrusted.instance;
+            gate.device = untrusted.device;
+            gate.effect_epoch = 2u;
+            const threading::CErasedPodMsg gate_pod = threading::make_pod_message(99, gate);
+            modules::SInvocation invocation;
+            invocation.event = modules::EExecutionEvent::message;
+            invocation.message = (scenario == 55u) ? &gate_pod : &pod;
+            const modules::SExecutionNotification link = (scenario == 54u) ? probe.worker_link() : probe.owner_link();
+            invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
+            if ((scenario == 50u) || (scenario == 54u)) ++invocation.source.endpoint.value;
+            if ((scenario == 51u) || (scenario == 55u)) ++invocation.source.connection.value;
+            if (scenario == 52u) invocation.source.address = system_ids::executive;
+            if (scenario == 53u) invocation.source.kind = connections::SSource::EKind::host;
+            const modules::EExecutionStatus rejected = (scenario == 54u) ?
+                probe.worker.dispatch(invocation, probe.worker_progress) : probe.device_worker->dispatch(invocation, probe.owner_progress);
+            TEST_EXPECT(test, (rejected == modules::EExecutionStatus::failed));
+        }
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 89u;
+        const bool owner_first = (scenario == 21u) || (scenario == 23u);
+        if (owner_first)
+        {
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        else
+        {
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        }
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, ((probe.owner_progress.disposition == modules::EPreparationDisposition::pending) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::pending)));
+        TEST_EXPECT(test, !session.status().result_ready);
+        if ((scenario == 23u) || (scenario == 24u))
+        {
+            TEST_EXPECT(test, (session_tests::live() && SDevicePeerTestAccess::session(owner).native_pending() &&
+                !device_tests::destroyed_devices()));
+        }
+        probe.session_pressure[4] = 0u;
+        session_tests::control(3u);
+        until([&]()
+        {
+            return (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete);
+        });
+        TEST_EXPECT(test, (!session.pending() && !session_tests::live() && !owner.pending() && !probe.prep.pending()));
+        TEST_EXPECT(test, ((probe.owner_markers == 1u) && (probe.worker_markers == 1u)));
+        SSessionResult discarded;
+        TEST_EXPECT(test, !session.take_result(discarded));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, (probe.owner_progress.work_complete && probe.worker_progress.work_complete));
+        return;
+    }
+    if (scenario == 20u)
+    {
+        until([&]() { return SDevicePeerTestAccess::session(owner).native_pending(); });
+        const SSessionMessage original = SSessionTestAccess::start(session);
+        const std::int32_t slot = SSessionTestAccess::slot(session);
+        const auto reject = [&](const auto& alter)
+        {
+            SSessionMessage invalid = original;
+            alter(invalid);
+            TEST_EXPECT(test, !owner.receive(threading::make_pod_message(slot, invalid), false));
+        };
+        reject([](SSessionMessage& value) { --value.size; });
+        reject([](SSessionMessage& value) { ++value.version; });
+        reject([](SSessionMessage& value) { value.kind = static_cast<ESessionMessage>(255u); });
+        reject([](SSessionMessage& value) { value.flags = 1u; });
+        reject([](SSessionMessage& value) { value.reserved = 1u; });
+        reject([](SSessionMessage& value) { value.outcome = 1u; });
+        reject([](SSessionMessage& value) { --value.descriptor_size; });
+        reject([](SSessionMessage& value) { value.descriptor = nullptr; });
+        reject([](SSessionMessage& value) { ++value.instance; value.descriptor = reinterpret_cast<void*>(std::uintptr_t{ 1u }); });
+        reject([](SSessionMessage& value) { ++value.device; value.descriptor = reinterpret_cast<void*>(std::uintptr_t{ 1u }); });
+        reject([](SSessionMessage& value) { value.session = 0u; });
+#if UINTPTR_MAX == UINT32_MAX
+        reject([](SSessionMessage& value) { value.pointer_padding = 1u; });
+#endif
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message(-1, original), false));
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message(slot, original), true));
+        SSessionMessage stop = original;
+        stop.kind = ESessionMessage::stop;
+        stop.descriptor = nullptr;
+        stop.descriptor_size = 0u;
+        ++stop.session;
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message(slot, stop), false));
+        stop.session = original.session;
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message((slot + 1), stop), false));
+        stop.kind = ESessionMessage::result_returned;
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message(slot, stop), false));
+        SExecutionGate gate;
+        gate.instance = original.instance;
+        gate.device = original.device;
+        gate.effect_epoch = SDevicePeerTestAccess::session(owner).epoch() + 1u;
+        const auto reject_gate = [&](const auto& alter)
+        {
+            SExecutionGate invalid = gate;
+            alter(invalid);
+            TEST_EXPECT(test, !owner.receive(threading::make_pod_message(900, invalid), false));
+        };
+        reject_gate([](SExecutionGate& value) { --value.size; });
+        reject_gate([](SExecutionGate& value) { ++value.version; });
+        reject_gate([](SExecutionGate& value) { value.kind = EExecutionGate::closed; });
+        reject_gate([](SExecutionGate& value) { value.reason = static_cast<EExecutionReason>(255u); });
+        reject_gate([](SExecutionGate& value) { value.reserved = 1u; });
+        reject_gate([](SExecutionGate& value) { value.scope = 2u; });
+        reject_gate([](SExecutionGate& value) { value.scope_reserved = 1u; });
+        reject_gate([](SExecutionGate& value) { value.tail_reserved = 1u; });
+        reject_gate([](SExecutionGate& value) { ++value.instance; });
+        reject_gate([](SExecutionGate& value) { ++value.device; });
+        reject_gate([](SExecutionGate& value) { --value.effect_epoch; });
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message(-1, gate), false));
+        // A second admitted request reserves a separate retained busy terminal,
+        // without reading its deliberately inaccessible descriptor.
+        SSessionMessage second = original;
+        second.session = 1000u;
+        second.descriptor = reinterpret_cast<void*>(std::uintptr_t{ 1u });
+        TEST_EXPECT(test, owner.receive(threading::make_pod_message(1000, second), false));
+        TEST_EXPECT(test, owner.service(probe.owner_communication, { 71u }, false, probe.dependency));
+        bool busy_result{};
+        for (std::size_t index = 0u; index < probe.replies.size(); ++index)
+        {
+            SSessionMessage reply;
+            if (!probe.replies[index].copy_payload_to(reply) || (reply.session != second.session))
+            {
+                continue;
+            }
+            TEST_EXPECT(test, ((reply.kind == ESessionMessage::result) && (reply.outcome == static_cast<std::uint32_t>(ESessionOutcome::busy))));
+            TEST_EXPECT(test, !session.receive(probe.replies[index]));
+            probe.replies.erase(probe.replies.begin() + index);
+            reply.kind = ESessionMessage::result_returned;
+            reply.outcome = reply.descriptor_size = 0u;
+            reply.descriptor = nullptr;
+            TEST_EXPECT(test, !owner.receive(threading::make_pod_message(1001, reply), false));
+            TEST_EXPECT(test, owner.receive(threading::make_pod_message(1000, reply), false));
+            reply.kind = ESessionMessage::cancel;
+            TEST_EXPECT(test, owner.receive(threading::make_pod_message(1000, reply), false));
+            TEST_EXPECT(test, !owner.receive(threading::make_pod_message(1001, reply), false));
+            busy_result = true;
+            break;
+        }
+        TEST_EXPECT(test, (busy_result && SDevicePeerTestAccess::session(owner).native_pending()));
+        TEST_EXPECT(test, session.stop());
+        SSessionMessage terminal;
+        std::int32_t terminal_slot{ -1 };
+        until([&]()
+        {
+            for (const threading::CErasedPodMsg& pod : probe.replies)
+            {
+                if (pod.copy_payload_to(terminal) && (terminal.kind == ESessionMessage::result) &&
+                    (terminal.session == original.session))
+                {
+                    terminal_slot = pod.query_async_slot();
+                    return true;
+                }
+            }
+            return false;
+        });
+        const SSessionResult copied = *static_cast<const SSessionResult*>(terminal.descriptor);
+        const auto reject_result = [&](const auto& alter)
+        {
+            SSessionResult invalid = copied;
+            alter(invalid);
+            SSessionMessage reply = terminal;
+            reply.descriptor = &invalid;
+            TEST_EXPECT(test, !session.receive(threading::make_pod_message(terminal_slot, reply)));
+        };
+        reject_result([](SSessionResult& value) { --value.size; });
+        reject_result([](SSessionResult& value) { ++value.version; });
+        reject_result([](SSessionResult& value) { ++value.instance; });
+        reject_result([](SSessionResult& value) { ++value.device; });
+        reject_result([](SSessionResult& value) { ++value.session; });
+        reject_result([](SSessionResult& value) { ++value.resource; });
+        reject_result([](SSessionResult& value) { ++value.effect_epoch; });
+        reject_result([](SSessionResult& value) { ++value.binding.surface; });
+        reject_result([](SSessionResult& value) { value.reserved = 1u; });
+        reject_result([](SSessionResult& value) { value.session_cleanup_complete = 0u; });
+        reject_result([](SSessionResult& value) { value.first_failure.operation = static_cast<ESessionCall>(UINT32_MAX); });
+        reject_result([](SSessionResult& value) { value.accepted_presents = UINT64_MAX; });
+        reject_result([](SSessionResult& value) { value.graphics_completed = UINT64_MAX; });
+        reject_result([](SSessionResult& value) { value.presentation_released = UINT64_MAX; });
+        alignas(SSessionResult) const std::uint32_t short_prefix[]{ 8u, 1u };
+        SSessionMessage short_reply = terminal;
+        short_reply.descriptor = short_prefix;
+        TEST_EXPECT(test, !session.receive(threading::make_pod_message(terminal_slot, short_reply)));
+        TEST_EXPECT(test, !session.receive(threading::make_pod_message((terminal_slot + 1), terminal)));
+        ++short_reply.session;
+        short_reply.descriptor = reinterpret_cast<void*>(std::uintptr_t{ 1u });
+        TEST_EXPECT(test, !session.receive(threading::make_pod_message(terminal_slot, short_reply)));
+    }
+    if (scenario == 6u)
+    {
+        // Stop after publication, before its terminal can be copied locally.
+        until([&]() { return probe.session_posts[0] != 0u; });
+        session.close();
+    }
+    else if (scenario == 16u)
+    {
+        until([&]() { return probe.session_pressure[0] < 100000u; });
+        TEST_EXPECT(test, session.stop(true));
+        TEST_EXPECT(test, !probe.session_posts[0]);
+    }
+    else if (scenario == 10u)
+    {
+        until([&]() { return probe.session_posts[0] != 0u; });
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, (!session_tests::submits() && !session.status().result_ready));
+        bridge.change(bridge.context, 0u);
+    }
+    else if (scenario == 11u)
+    {
+        until([&]() { return session_tests::presents() >= 1u; });
+        bridge.change(bridge.context, 8u);
+        const unsigned before = session_tests::submits();
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, (session_tests::submits() == before));
+        bridge.change(bridge.context, 9u);
+    }
+    else if (scenario == 13u)
+    {
+        // Two same-fingerprint generations, followed by durable pause.
+        until([&]() { return SSessionTestAccess::outdated_paused(SDevicePeerTestAccess::session(owner)); });
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        const unsigned before = session_tests::calls();
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, ((session_tests::calls() == before) && !session_tests::live()));
+        session_tests::control(7u);
+        bridge.change(bridge.context, 0u);
+    }
+    if (held_graphics || held_present)
+    {
+        until([&]() { return session_tests::presents() >= 1u; });
+        TEST_EXPECT(test, SDevicePeerTestAccess::session(owner).native_pending());
+        if ((scenario == 14u) || (scenario == 15u))
+        {
+            SBaselineComparison comparison;
+            comparison.has_unresolved = true;
+            if (scenario == 15u)
+            {
+                comparison.has_unstored_impact = true;
+                comparison.unstored_impact.reason = EBaselineImpact::invalidate_prior_environment;
+            }
+            bool complete{};
+            TEST_EXPECT(test, (probe.prep.pipelines().effects(100u, comparison, complete) && !complete));
+            until([&]()
+            {
+                TEST_EXPECT(test, probe.prep.pipelines().effects(100u, comparison, complete));
+                return complete;
+            });
+            TEST_EXPECT(test, (SDevicePeerTestAccess::session(owner).native_pending() && !session.status().result_ready));
+            TEST_EXPECT(test, ((owner.pipelines().current() == resource) == (scenario == 14u)));
+        }
+        else if (scenario == 8u) TEST_EXPECT(test, (probe.prep.pipelines().withdraw(resource) == EPipelineOutcome::success));
+        else if (scenario == 9u) bridge.change(bridge.context, 0u);
+        else TEST_EXPECT(test, session.stop());
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        TEST_EXPECT(test, (SDevicePeerTestAccess::session(owner).native_pending() && session_tests::live()));
+        TEST_EXPECT(test, (!session.status().result_ready && !device_tests::destroyed_devices()));
+        session_tests::control(3u);
+    }
+    if ((scenario >= 9u) && (scenario <= 13u))
+    {
+        until([&]() { return session_tests::presents() >= 3u; });
+        TEST_EXPECT(test, session.stop());
+    }
+    if ((scenario == 17u) || (scenario == 18u))
+    {
+        until([&]() { return probe.session_posts[0] != 0u; });
+        TEST_EXPECT(test, session.stop(scenario == 17u));
+    }
+    if (scenario == 6u)
+    {
+        until([&]() { return probe.session_pressure[4] < 100000u; });
+        TEST_EXPECT(test, (session.pending() && !session.status().result_ready));
+    }
+    else
+    {
+        until([&]() { return session.status().result_ready; });
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::busy));
+        TEST_EXPECT(test, (!SDevicePeerTestAccess::session(owner).native_pending() && !session_tests::live()));
+    }
+    if (scenario == 5u)
+    {
+        session.close();
+        TEST_EXPECT(test, (session.pending() && !session.status().result_ready));
+    }
+    if ((scenario == 5u) || (scenario == 6u))
+    {
+        // H1B3/P2: no application take_result at either closure order. Busy
+        // return keeps both exact conversation obligations alive.
+        for (unsigned step = 0u; step < 16u; ++step) turn();
+        TEST_EXPECT(test, (session.pending() && SDevicePeerTestAccess::session(owner).pending()));
+        probe.session_pressure[4] = 0u;
+        until([&]() { return !session.pending(); });
+        SSessionResult unavailable;
+        TEST_EXPECT(test, !session.take_result(unavailable));
+    }
+    else
+    {
+        SSessionResult result;
+        TEST_EXPECT(test, (session.take_result(result) && result.session_cleanup_complete));
+        const ESessionOutcome expected = ((scenario == 16u) || (scenario == 17u)) ? ESessionOutcome::cancelled :
+            (((scenario == 8u) || (scenario == 15u)) ? ESessionOutcome::invalidated :
+                ((scenario == 14u) ? ESessionOutcome::inhibited : ESessionOutcome::success));
+        TEST_EXPECT(test, (result.outcome == expected));
+        if (budget) TEST_EXPECT(test, (result.accepted_presents == budget));
+        if (scenario == 12u) TEST_EXPECT(test, (result.rebuilds == 1u));
+        if (scenario == 9u) TEST_EXPECT(test, (result.rebuilds == 1u));
+        until([&]() { return !session.pending(); });
+    }
+    if (scenario == 14u)
+    {
+        TEST_EXPECT(test, (owner.pipelines().current() == resource));
+        TEST_EXPECT(test, (session.start(resource, request, 2u) == ESessionOutcome::success));
+        until([&]() { return session.status().result_ready; });
+        SSessionResult fresh;
+        TEST_EXPECT(test, (session.take_result(fresh) && (fresh.outcome == ESessionOutcome::success) &&
+            (fresh.accepted_presents == 2u) && (fresh.effect_epoch > 1u)));
+        until([&]() { return !session.pending(); });
+    }
+}
+
+static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SDeviceWindowBridge& bridge,
+    const SDeviceRequest& request, const std::uint64_t resource, const unsigned scenario)
+{
+    tests::TTestContext& test = probe.test;
+    CSessionPrep& session = probe.prep.session();
+    CSessionOwner& native = SDevicePeerTestAccess::session(owner);
+    const bool capability = (scenario >= 43u) && (scenario <= 49u);
+    const auto turn = [&]()
+    {
+        const unsigned before = session_tests::calls();
+        probe.turn();
+        TEST_EXPECT(test, ((session_tests::calls() - before) <= (probe.device_worker ? 2u : 1u)));
+        std::this_thread::sleep_for(std::chrono::microseconds{ 100 });
+    };
+    const auto until = [&](const auto& condition)
+    {
+        for (unsigned step = 0u; !condition() && (step < 6000u); ++step) turn();
+        TEST_EXPECT(test, condition());
+    };
+    const bool wake = (scenario >= 25u) && (scenario <= 31u);
+    if ((scenario == 59u) || (scenario == 60u))
+    {
+        session_tests::control(1u);
+        session_tests::control(2u);
+        TEST_EXPECT(test, (session.start(resource, request, 0u) == ESessionOutcome::success));
+        until([&]() { return session_tests::presents() != 0u; });
+        const rendering::SWorkerLink owner_link{ { 71u }, { 9u }, { 10u } };
+        const rendering::SWorkerLink prep_link{ { 71u }, { 10u }, { 9u } };
+        if (scenario == 59u)
+        {
+            owner.lost(owner_link);
+            probe.prep.lost(prep_link);
+        }
+        else
+        {
+            probe.prep.lost(prep_link);
+            owner.lost(owner_link);
+        }
+        TEST_EXPECT(test, (!owner.retired(owner_link) && native.native_pending() && session_tests::live()));
+        // Deliver no remote messages after loss: only owned native copies may
+        // service cleanup. Exact native completion still precedes pin release.
+        for (unsigned step = 0u; step < 40u; ++step)
+        {
+            bool immediate{};
+            TEST_EXPECT(test, owner.service_local(immediate));
+        }
+        TEST_EXPECT(test, (native.native_pending() && !device_tests::destroyed_devices()));
+        session_tests::control(3u);
+        for (unsigned step = 0u; native.native_pending() && (step < 4000u); ++step)
+        {
+            bool immediate{};
+            TEST_EXPECT(test, owner.service_local(immediate));
+            std::this_thread::sleep_for(std::chrono::microseconds{ 100 });
+        }
+        TEST_EXPECT(test, (!native.native_pending() && !session_tests::live()));
+        TEST_EXPECT(test, (!owner.retired(owner_link) && owner.pipelines().unresolved_children() &&
+            pipeline_tests::live_native_children() && !device_tests::destroyed_devices() && vulkan_tests::driver().live));
+        std::cout << "Expected retained-parent failure: both peer loss orders drain session native copies; unproved remote pipeline children retain device/instance/backing\n";
+        const int result = test.report("VulkanSessionLossRetention");
+        std::cout.flush();
+        std::cerr.flush();
+        std::_Exit(result ? result : 23);
+    }
+    const unsigned kind = wake ? (scenario - 25u) : 7u;
+    if (wake) probe.session_wake_kind = static_cast<int>(kind);
+    if ((scenario >= 32u) && (scenario <= 34u))
+    {
+        for (unsigned& pressure : probe.session_pressure) pressure = 3u;
+    }
+    const bool gate_case = (kind >= 5u) && (kind < 7u);
+    const bool finite = (wake && ((kind == 0u) || (kind == 3u) || (kind == 4u))) ||
+        (scenario == 43u) || (scenario == 44u) || (scenario == 61u);
+    const bool closing = (scenario == 39u) || (scenario == 40u);
+    if (closing)
+    {
+        bridge.change(bridge.context, 4u);
+        session_tests::control(1u);
+        session_tests::control(2u);
+    }
+    if ((scenario == 41u) || (scenario == 62u))
+    {
+        session_tests::control(1u);
+        session_tests::control(2u);
+    }
+    const SPipelineDescriptor* held{};
+    SPipelineDescriptor immutable;
+    if (capability)
+    {
+        held = owner.pipelines().acquire(resource);
+        TEST_EXPECT(test, (held != nullptr));
+        if (held) immutable = *held;
+        if ((scenario == 43u) || (scenario == 44u)) device_tests::session_capability(1u);
+        if (scenario == 45u) device_tests::session_capability(2u);
+        if (scenario == 46u) device_tests::session_capability(3u);
+        if (scenario == 47u) controlled_session_capability(1u);
+        if (scenario == 48u) controlled_session_capability(2u);
+        if (scenario == 49u) session_tests::control(12u);
+    }
+    TEST_EXPECT(test, (session.start(resource, request, finite ? 3u : 0u) == ESessionOutcome::success));
+    if ((scenario >= 56u) && (scenario <= 58u))
+    {
+        probe.session_pressure[0] = 100000u;
+        until([&]() { return SSessionTestAccess::ready_to_publish(session); });
+        if (scenario < 58u)
+        {
+            SSessionTestAccess::discard_ensure_facts(native);
+            tests::TAllocationFailureFixture failure;
+            failure.fail_on = scenario - 56u;
+            memory::CMemoryAllocator allocator{ &failure, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+            memory::CMemoryContext context{ allocator };
+            {
+                const tests::TMemoryContextScope allocation{ &context };
+                // Empty vectors bind their allocation context at construction.
+                SSessionTestAccess::discard_ensure_facts(native);
+                TEST_EXPECT(test, (!SSessionTestAccess::copy_ensure_facts(native) && failure.failed));
+            }
+            SSessionTestAccess::discard_ensure_facts(native);
+            TEST_EXPECT(test, context.is_attribution_empty());
+        }
+        else SSessionTestAccess::exhaust_swapchains(native);
+        probe.session_pressure[0] = 0u;
+        until([&]() { return session.status().result_ready; });
+        SSessionResult result;
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ((scenario == 58u) ? ESessionOutcome::exhausted : ESessionOutcome::stale))));
+        TEST_EXPECT(test, (!session_tests::calls() && !native.native_pending()));
+        until([&]() { return !session.pending() && !native.pending(); });
+        return;
+    }
+    if (capability)
+    {
+        until([&]() { return session.status().result_ready; });
+        SSessionResult result;
+        const ESessionOutcome expected = finite ? ESessionOutcome::success : ((scenario == 46u) ?
+            ESessionOutcome::needs_prepare : ((scenario == 49u) ? ESessionOutcome::missing_entry : ESessionOutcome::needs_setup));
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == expected) && result.session_cleanup_complete));
+        TEST_EXPECT(test, (held && !std::memcmp(held, &immutable, sizeof(immutable))));
+        TEST_EXPECT(test, (device_tests::created_devices() == 1u));
+        if (finite)
+        {
+            TEST_EXPECT(test, ((result.graphics_family == 0u) && (result.present_family == 1u) && (result.accepted_presents == 3u)));
+            TEST_EXPECT(test, session_tests::mapped_queues(1u, 2u));
+            if (scenario == 44u) TEST_EXPECT(test, !immutable.presentation);
+        }
+        else TEST_EXPECT(test, (!session_tests::submits() && !session_tests::live()));
+        TEST_EXPECT(test, owner.pipelines().release(resource));
+        until([&]() { return !session.pending() && !native.pending(); });
+        return;
+    }
+    if (scenario == 35u) until([&]() { return SSessionTestAccess::before_submit(native); });
+    else if (scenario == 36u) until([&]() { return probe.session_posts[0] != 0u; });
+    else until([&]() { return session_tests::presents() >= 1u; });
+    ESessionOutcome expected = ESessionOutcome::success;
+    if (gate_case || ((scenario >= 34u) && (scenario <= 36u)))
+    {
+        const SSessionMessage tuple = SSessionTestAccess::start(session);
+        if (scenario == 34u) probe.session_pressure[6] = 100000u;
+        const std::uint64_t epoch = native.epoch() + 1u;
+        TEST_EXPECT(test, session.inhibit(epoch, EExecutionReason::uncertainty, tuple.instance, tuple.device));
+        if (scenario == 34u)
+        {
+            until([&]() { return probe.session_posts[5] != 0u; });
+            const SExecutionGate published = SSessionTestAccess::gate(session);
+            const std::int32_t slot = SSessionTestAccess::gate_slot(session);
+            TEST_EXPECT(test, session.inhibit((epoch + 1u), EExecutionReason::uncertainty, tuple.instance, tuple.device));
+            TEST_EXPECT(test, session.inhibit((epoch + 2u), EExecutionReason::uncertainty, tuple.instance, tuple.device));
+            const SExecutionGate retained = SSessionTestAccess::gate(session);
+            TEST_EXPECT(test, !std::memcmp(&published, &retained, sizeof(published)));
+            SExecutionGate invalid = published;
+            invalid.kind = EExecutionGate::closed;
+            ++invalid.effect_epoch;
+            TEST_EXPECT(test, !session.gate_reply(threading::make_pod_message(slot, invalid)));
+            invalid = published;
+            invalid.kind = EExecutionGate::closed;
+            ++invalid.device;
+            TEST_EXPECT(test, !session.gate_reply(threading::make_pod_message(slot, invalid)));
+            invalid = published;
+            invalid.kind = EExecutionGate::closed;
+            TEST_EXPECT(test, !session.gate_reply(threading::make_pod_message((slot + 1), invalid)));
+            TEST_EXPECT(test, !session.effects_complete(epoch + 2u));
+            probe.session_pressure[6] = 0u;
+            until([&]() { return session.effects_complete(epoch + 2u); });
+            TEST_EXPECT(test, ((probe.session_posts[5] == 2u) && (probe.session_posts[6] == 2u)));
+            TEST_EXPECT(test, !session.gate_reply(threading::make_pod_message(slot, invalid)));
+        }
+        else until([&]() { return session.effects_complete(epoch); });
+        expected = ESessionOutcome::inhibited;
+        // Recorded work can exist before the gate; cleanup-only consumption is
+        // allowed, but no workload may reach presentation after this boundary.
+        if ((scenario == 35u) || (scenario == 36u)) TEST_EXPECT(test, !session_tests::presents());
+        TEST_EXPECT(test, (owner.pipelines().current() == resource));
+    }
+    else if (scenario == 61u)
+    {
+        // Stop invoking RenderPrep entirely while Rendering continues finite
+        // frames, native cleanup and retained terminal publication.
+        for (unsigned step = 0u; native.native_pending() && (step < 4000u); ++step)
+        {
+            bool immediate{};
+            TEST_EXPECT(test, owner.service_local(immediate));
+            TEST_EXPECT(test, owner.service(probe.owner_communication, { 71u }, false, probe.dependency));
+            bridge.step(bridge.context, owner, probe.dependency);
+            std::this_thread::sleep_for(std::chrono::microseconds{ 100 });
+        }
+        TEST_EXPECT(test, (!native.native_pending() && !session_tests::live() && (session_tests::presents() == 3u)));
+        TEST_EXPECT(test, (native.pending() && !session.status().result_ready && (owner.pipelines().current() == resource)));
+        TEST_EXPECT(test, (SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices()));
+    }
+    else if (scenario == 62u)
+    {
+        bridge.change(bridge.context, 12u);
+        bridge.change(bridge.context, 13u);
+        bridge.change(bridge.context, 12u);
+        for (unsigned step = 0u; step < 80u; ++step) turn();
+        TEST_EXPECT(test, (native.native_pending() && (session_tests::presents() == 1u)));
+        session_tests::control(3u);
+        until([&]() { return session_tests::presents() >= 3u; });
+        TEST_EXPECT(test, session.stop());
+    }
+    else if ((scenario == 41u) || (scenario == 42u))
+    {
+        if (scenario == 41u)
+        {
+            SDeviceRequest transition = request;
+            transition.device = SSessionTestAccess::start(session).device;
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, transition) == EDeviceOutcome::success));
+            until([&]() { return SDevicePeerTestAccess::draining(owner); });
+            for (unsigned step = 0u; step < 80u; ++step) turn();
+            TEST_EXPECT(test, (native.native_pending() && !device_tests::destroyed_devices()));
+            session_tests::control(3u);
+            expected = ESessionOutcome::closing;
+        }
+        else
+        {
+            session_tests::control(11u);
+            bridge.change(bridge.context, 0u);
+            expected = ESessionOutcome::native_failed;
+        }
+    }
+    else if ((scenario == 37u) || (scenario == 38u))
+    {
+        const unsigned before = session_tests::presents();
+        bridge.change(bridge.context, (scenario == 37u) ? 10u : 11u);
+        until([&]() { return session_tests::presents() >= (before + 2u); });
+        TEST_EXPECT(test, session.stop());
+    }
+    else if (closing)
+    {
+        bridge.change(bridge.context, (scenario == 39u) ? 2u : 3u);
+        for (unsigned step = 0u; step < 80u; ++step) turn();
+        TEST_EXPECT(test, (native.native_pending() && SDevicePeerTestAccess::window(owner).surface() &&
+            !device_tests::destroyed_devices()));
+        session_tests::control(3u);
+        until([&]() { return !native.native_pending() && !SDevicePeerTestAccess::window(owner).surface(); });
+        TEST_EXPECT(test, (SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices()));
+        bridge.change(bridge.context, 5u);
+        expected = ESessionOutcome::closing;
+    }
+    else if (!finite)
+    {
+        const bool cancel = (kind == 2u) || (scenario == 33u);
+        TEST_EXPECT(test, session.stop(cancel));
+        if (cancel) expected = ESessionOutcome::cancelled;
+    }
+    until([&]() { return session.status().result_ready; });
+    SSessionResult result;
+    TEST_EXPECT(test, (session.take_result(result) && (result.outcome == expected) && result.session_cleanup_complete));
+    TEST_EXPECT(test, (((scenario == 36u) || result.swapchain_generation) && !native.native_pending() && !session_tests::live()));
+    if ((scenario == 37u) || (scenario == 38u)) TEST_EXPECT(test, !result.rebuilds);
+    if (scenario == 62u) TEST_EXPECT(test, ((result.rebuilds == 1u) && (result.extent.width == 1600u) && (result.extent.height == 900u)));
+    if (finite) TEST_EXPECT(test, (result.accepted_presents == 3u));
+    until([&]() { return !session.pending() && !native.pending(); });
+    if (scenario == 41u)
+    {
+        SDeviceResult transition;
+        bool copied{};
+        until([&]() { copied |= probe.prep.devices().take_result(transition); return copied; });
+        TEST_EXPECT(test, ((transition.failure.outcome == EDeviceOutcome::success) && transition.old_retired));
+    }
+    if (wake)
+    {
+        TEST_EXPECT(test, ((probe.session_wake_kind == -1) && (probe.prep_failure_observed || probe.owner_failure_observed)));
+        TEST_EXPECT(test, (probe.session_posts[kind] == 1u));
+    }
+}
+
 void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario)
 {
     const tests::TMemoryContextScope scope{ test_environment::rendering_memory_context() };
     SProbe probe{ test };
     probe.window_bridge = &bridge;
     probe.pipeline_mode = true;
+    probe.session_mode = scenario >= 4u;
     probe.prep.bind(probe.pipeline_domain);
     TEST_EXPECT(test, probe.pipeline_domain.start());
     device_audit_dispatch = controlled_setup();
+    if ((scenario >= 43u) && (scenario <= 49u)) controlled_session_capability(0u);
     device_creation_dispatch = device_tests::controlled_dispatch(test);
     device_tests::presentation_setup();
-    device_tests::pipeline_dispatch(pipeline_tests::controlled_native(test));
+    const PFN_vkGetDeviceProcAddr pipeline = pipeline_tests::controlled_native(test);
+    device_tests::pipeline_dispatch((scenario >= 4u) ? session_tests::controlled_native(test, pipeline) : pipeline);
     device_surface_dispatch = bridge.surface;
     vulkan_tests::driver() = {};
     vulkan_tests::driver().khr = true;
     vulkan_tests::driver().supplementary = &device_supplement;
     const SLoader loader = vulkan_tests::loader();
-    COwnerPeer owner{ loader, probe.owner_communication };
+    COwnerPeer direct_owner{ loader, probe.owner_communication };
+    rendering::SWorkerConfiguration owner_configuration{ { 8u }, thread_ids::rendering };
+    modules::SExecutionContext owner_context = probe.context;
+    owner_context.endpoint = { 9u };
+    owner_context.address = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::rendering);
+    owner_context.creation_context = &owner_configuration;
+    owner_context.communication = &probe.owner_communication;
+    TDeviceWorker owner_worker{ owner_context };
+    const bool workers = ((scenario >= 21u) && (scenario <= 24u)) || ((scenario >= 50u) && (scenario <= 55u)) ||
+        (scenario == 75u) || (scenario == 76u) || ((scenario >= 82u) && (scenario <= 88u));
+    COwnerPeer& owner = workers ? owner_worker.peer_work() : direct_owner;
     probe.device_owner = &owner;
-    owner.activate({ { 71u }, { 9u }, { 10u } });
+    if (workers)
+    {
+        probe.device_worker = &owner_worker;
+        probe.start_worker();
+        probe.owner_event(modules::EExecutionEvent::start);
+        modules::SExecutionNotification participation;
+        participation.correlation = 0;
+        participation.connection_status = connections::EStatus::success;
+        probe.owner_event(modules::EExecutionEvent::participation, participation);
+        probe.owner_event(modules::EExecutionEvent::connection_offered, probe.owner_link());
+        probe.owner_event(modules::EExecutionEvent::connection_available, probe.owner_link());
+        TEST_EXPECT(test, probe.owner_progress.ready);
+    }
+    else owner.activate({ { 71u }, { 9u }, { 10u } });
     TEST_EXPECT(test, owner.begin(EControl::ensure, 0u, { EProfile::presentation, EDiagnostics::off }) == EOutcome::success);
     SMessage instance;
     for (unsigned turn = 0u; !instance.generation && (turn < 40u); ++turn)
@@ -2488,7 +3718,9 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
         bundle::CBundleView view;
         shader::CCompileRequest compile;
         TEST_EXPECT(test, pipeline_tests::inputs(sources, view, compile));
-        return probe.prep.pipelines().prepare(correlation, request, std::move(sources));
+        SDeviceRequest preparation = request;
+        if (scenario == 44u) preparation.purposes = k_purpose_graphics | k_purpose_compute;
+        return probe.prep.pipelines().prepare(correlation, preparation, std::move(sources));
     };
     const auto finish = [&](SPipelineResult& result)
     {
@@ -2532,7 +3764,7 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
     }
     SPipelineResult result;
     TEST_EXPECT(test, finish(result));
-    const bool accepted = (scenario == 0u) || (scenario == 3u);
+    const bool accepted = (scenario == 0u) || (scenario >= 3u);
     TEST_EXPECT(test, ((result.outcome == (accepted ? EPipelineOutcome::success : EPipelineOutcome::rejected)) &&
         (result.accepted == accepted) && result.created));
     if (scenario == 3u)
@@ -2557,7 +3789,13 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
         SBaselineComparison uncertainty;
         uncertainty.has_unresolved = true;
         bool complete{};
-        TEST_EXPECT(test, probe.prep.pipelines().effects(6u, uncertainty, complete) && complete);
+        TEST_EXPECT(test, (probe.prep.pipelines().effects(6u, uncertainty, complete) && !complete));
+        for (unsigned turn = 0u; !complete && (turn < 40u); ++turn)
+        {
+            probe.turn();
+            TEST_EXPECT(test, probe.prep.pipelines().effects(6u, uncertainty, complete));
+        }
+        TEST_EXPECT(test, complete);
         TEST_EXPECT(test, (owner.pipelines().current() == result.resource) && probe.prep.pipelines().status().fresh_check_required);
         const SDeviceRequest saved_request = request;
         request.selection = EDeviceSelection::current;
@@ -2583,11 +3821,92 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
         TEST_EXPECT(test, owner.pipelines().release(result.resource));
         for (unsigned turn = 0u; turn < 40u; ++turn) probe.turn();
         TEST_EXPECT(test, !pipeline_tests::live_native_children());
-        TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::success);
+        TEST_EXPECT(test, (prepare(2u) == EPipelineOutcome::success));
         SPipelineResult fresh;
         TEST_EXPECT(test, finish(fresh));
         TEST_EXPECT(test, fresh.accepted && (fresh.resource != result.resource) && (fresh.epoch > result.epoch));
     }
+    if (scenario == 77u)
+    {
+        CSessionPrep& session = probe.prep.session();
+        CSessionOwner& native = SDevicePeerTestAccess::session(owner);
+        const auto terminal = [&](SSessionResult& value)
+        {
+            bool copied{};
+            for (unsigned step = 0u; (!copied || session.pending() || native.pending()) && (step < 6000u); ++step)
+            {
+                probe.turn();
+                if (!copied) copied = session.take_result(value);
+                if (!(step & 15u)) std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+            }
+            TEST_EXPECT(test, (copied && !session.pending() && !native.pending()));
+        };
+        TEST_EXPECT(test, (session.start(result.resource, request, 1u) == ESessionOutcome::success));
+        SSessionResult first;
+        terminal(first);
+        TEST_EXPECT(test, (first.outcome == ESessionOutcome::success));
+        const SDevicePlan old_plan = SSessionTestAccess::ensure_plan(native);
+        const SSessionMessage old_tuple = SSessionTestAccess::start(session);
+        const std::int32_t old_slot = SSessionTestAccess::slot(session);
+        SBaselineComparison uncertainty;
+        uncertainty.has_unresolved = true;
+        const auto effect = [&](const std::uint64_t revision)
+        {
+            bool complete{};
+            for (unsigned step = 0u; !complete && (step < 2000u); ++step)
+            {
+                TEST_EXPECT(test, probe.prep.pipelines().effects(revision, uncertainty, complete));
+                probe.turn();
+            }
+            TEST_EXPECT(test, complete);
+        };
+        effect(50u);
+        const std::uint64_t closed_epoch = native.epoch();
+        TEST_EXPECT(test, SSessionTestAccess::gate_closed(native));
+        TEST_EXPECT(test, (probe.prep.pipelines().withdraw(result.resource) == EPipelineOutcome::success));
+        for (unsigned step = 0u; pipeline_tests::live_native_children() && (step < 2000u); ++step) probe.turn();
+        for (unsigned step = 0u; step < 40u; ++step) probe.turn();
+        TEST_EXPECT(test, (!pipeline_tests::live_native_children() && !owner.pipelines().current()));
+        effect(51u);
+        TEST_EXPECT(test, (native.epoch() == closed_epoch));
+        TEST_EXPECT(test, (prepare(2u) == EPipelineOutcome::success));
+        SPipelineResult fresh;
+        TEST_EXPECT(test, finish(fresh));
+        TEST_EXPECT(test, (fresh.accepted && (fresh.epoch > closed_epoch)));
+        TEST_EXPECT(test, ((native.epoch() == fresh.epoch) && SSessionTestAccess::gate_closed(native) &&
+            !SSessionTestAccess::ensured_epoch(native)));
+        native.ensured(old_plan, fresh.epoch);
+        TEST_EXPECT(test, !SSessionTestAccess::ensured_epoch(native));
+        SSessionMessage replay = old_tuple;
+        replay.kind = ESessionMessage::result;
+        replay.descriptor = &first;
+        replay.descriptor_size = sizeof(first);
+        TEST_EXPECT(test, !session.receive(threading::make_pod_message(old_slot, replay)));
+        replay = old_tuple;
+        ++replay.device;
+        replay.descriptor = reinterpret_cast<void*>(std::uintptr_t{ 1u });
+        TEST_EXPECT(test, !owner.receive(threading::make_pod_message((old_slot + 1), replay), false));
+        SExecutionGate obsolete = SSessionTestAccess::gate(session);
+        obsolete.kind = EExecutionGate::closed;
+        TEST_EXPECT(test, !session.gate_reply(threading::make_pod_message(SSessionTestAccess::gate_slot(session), obsolete)));
+        SDeviceRequest cached = request;
+        cached.selection = EDeviceSelection::current;
+        TEST_EXPECT(test, (session.start(fresh.resource, cached, 1u) == ESessionOutcome::invalid_request));
+        TEST_EXPECT(test, (SSessionTestAccess::gate_closed(native) && !SSessionTestAccess::ensured_epoch(native)));
+        TEST_EXPECT(test, (session.start(fresh.resource, request, 1u) == ESessionOutcome::success));
+        const std::uint64_t admitted_epoch = native.epoch();
+        for (unsigned step = 0u; !native.native_pending() && (step < 2000u); ++step) probe.turn();
+        TEST_EXPECT(test, native.native_pending());
+        native.unexposed_epoch(admitted_epoch + 1u);
+        TEST_EXPECT(test, (native.epoch() == admitted_epoch));
+        SSessionResult restarted;
+        terminal(restarted);
+        TEST_EXPECT(test, ((restarted.outcome == ESessionOutcome::success) && (restarted.effect_epoch == fresh.epoch) &&
+            (restarted.accepted_presents == 1u)));
+    }
+    else if (scenario >= 63u) session_review_schedule(probe, owner, bridge, request, result.resource, scenario);
+    else if ((scenario >= 25u) && !workers) session_boundary_schedule(probe, owner, bridge, request, result.resource, scenario);
+    else if (scenario >= 4u) session_window_schedule(probe, owner, bridge, request, result.resource, scenario);
     probe.prep.close();
     owner.close();
     for (unsigned turn = 0u; (owner.pending() || probe.prep.pending() || !probe.pods.empty() || !probe.replies.empty()) && (turn < 2000u); ++turn) probe.turn();
@@ -3002,7 +4321,13 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         surface.has_unstored_impact = true;
         surface.unstored_impact.reason = EBaselineImpact::surface_configuration;
         bool complete{};
-        TEST_EXPECT(test, pipelines.effects(1u, surface, complete) && complete);
+        TEST_EXPECT(test, (pipelines.effects(1u, surface, complete) && !complete));
+        for (unsigned turn = 0u; !complete && (turn < 40u); ++turn)
+        {
+            probe.turn();
+            TEST_EXPECT(test, pipelines.effects(1u, surface, complete));
+        }
+        TEST_EXPECT(test, complete);
         TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
         TEST_EXPECT(test, owner.pipelines().release(first.resource));
         TEST_EXPECT(test, !pipelines.effects(0u, surface, complete));

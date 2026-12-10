@@ -963,6 +963,23 @@ bool CPipelinePrep::effects(const std::uint64_t correlation, const SBaselineComp
                 record.invalidation |= invalid;
             }
         }
+        if (m_effect_epoch)
+        {
+            std::uint64_t instance{}, device{};
+            for (const SRecord& record : m_records)
+            {
+                if (record.occupied && record.exposed && !record.destroyed)
+                {
+                    instance = record.descriptor.instance;
+                    device = record.descriptor.device;
+                }
+            }
+            if (!m_prep.session().inhibit(m_effect_epoch,
+                ((invalid || withdraw_surface) ? EExecutionReason::affected_change : EExecutionReason::uncertainty), instance, device))
+            {
+                return false;
+            }
+        }
     }
     if (m_lost)
     {
@@ -979,6 +996,10 @@ bool CPipelinePrep::effects(const std::uint64_t correlation, const SBaselineComp
                 return true;
             }
         }
+    }
+    if (m_effect_epoch && !m_prep.session().effects_complete(m_effect_epoch))
+    {
+        return true;
     }
     m_effect_pending = false;
     complete = true;

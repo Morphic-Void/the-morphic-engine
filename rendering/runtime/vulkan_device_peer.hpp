@@ -12,6 +12,7 @@
 
 #include "runtime/vulkan_window.hpp"
 #include "runtime/vulkan_pipeline_peer.hpp"
+#include "runtime/vulkan_session.hpp"
 
 namespace rendering::vulkan
 {
@@ -23,8 +24,10 @@ class CDeviceOwner final
 {
 public:
     CDeviceOwner(COwnerPeer& owner, const modules::CCommunication communication = {}) noexcept
-        : m_owner{ owner }, m_pipelines{ *this }, m_communication{ communication } {}
+        : m_owner{ owner }, m_pipelines{ *this }, m_session{ *this }, m_communication{ communication } {}
     CPipelineConsumer& pipelines() noexcept { return m_pipelines; }
+    CSessionOwner& session() noexcept { return m_session; }
+    std::uint64_t next_wake() const noexcept;
     bool receive(const threading::CErasedPodMsg& message, const bool peer_closed) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept;
     bool progress(bool& continuation) noexcept;
@@ -39,6 +42,7 @@ public:
 
 private:
     friend class CPipelineConsumer;
+    friend class CSessionOwner;
     friend struct SDevicePeerTestAccess;
     enum class EPhase { idle, pin, pin_wait, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
     void finish(const EDeviceOutcome outcome) noexcept;
@@ -53,6 +57,7 @@ private:
     bool recheck(bool& complete) noexcept;
     COwnerPeer& m_owner;
     CPipelineConsumer m_pipelines;
+    CSessionOwner m_session;
     const modules::CCommunication m_communication;
     CPlatformDependency* m_dependency{};
     CWindowSession m_window;
@@ -68,6 +73,7 @@ private:
     EPhase m_phase{};
     EControl m_operation{};
     std::uint64_t m_generation{}, m_next_generation{}, m_next_grant{}, m_grant{}, m_previous{};
+    std::uint64_t m_control_epoch{};
     std::int32_t m_control_slot{ -1 }, m_last_control_slot{ -1 }, m_late_cancel_slot{ -1 },
         m_grant_slot{ -1 }, m_last_grant_slot{ -1 };
     SDeviceMessage m_grant_reply;
@@ -99,6 +105,7 @@ public:
     bool reading() const noexcept { return m_in_call || m_view; }
 private:
     friend class CPipelinePrep;
+    friend class CSessionPrep; // Authenticates its single prerequisite control slot.
     friend class CPrepPeer; // Explicit native qualification inspects its own local access phase.
     friend struct SDevicePeerTestAccess;
     enum class EControlPhase { idle, instance_access, acquiring, audit, auditing, send, waiting, result, local_result };

@@ -36,6 +36,8 @@ struct SPodPeerLifetime
     bool local_quiescent(const SWorkerLink&) const noexcept { return true; }
     bool retired(const SWorkerLink&) noexcept { return true; }
     bool service_local(bool&) noexcept { return true; }
+    void invocation_budget(const std::uint64_t) noexcept {}
+    std::uint64_t next_wake() const noexcept { return UINT64_MAX; }
     bool external_pending(const connections::SToken) const noexcept { return false; }
     bool handle_external(const connections::SToken, const threading::CErasedPodMsg&, bool& handled) noexcept
     {

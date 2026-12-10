@@ -11,6 +11,7 @@
 #include "runtime/vulkan_window.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "platform/platform_defines.hpp"
+#include "platform/threading/awake_clock.hpp"
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
 #include <vulkan/vulkan_win32.h>
@@ -77,6 +78,7 @@ void CWindowSession::close(const bool admission_closed) noexcept
 {
     m_admission_closed |= admission_closed;
     m_stopping = true;
+    m_read_deadline = UINT64_MAX;
     //  No more descriptor/latch reads. Native dependent cleanup is separate.
     m_reader = {};
     m_view = nullptr;
@@ -253,19 +255,43 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
 
 bool CWindowSession::current_binding(SSurfaceBinding& binding) noexcept
 {
+    platform::windows::SWindowSnapshot snapshot;
+    return current_observation(snapshot, binding) == platform::windows::EWindowRead::success;
+}
+
+platform::windows::EWindowRead CWindowSession::current_observation(platform::windows::SWindowSnapshot& snapshot,
+    SSurfaceBinding& binding) noexcept
+{
     binding = {};
+    snapshot = {};
     if (!ready() || !m_surface || !m_view->state || (m_reader.is_valid() && m_reader.failed()))
     {
-        return false;
+        return platform::windows::EWindowRead::failed;
     }
     platform::windows::SWindowSnapshot current;
-    if ((m_view->state->read(current) != platform::windows::EWindowRead::success) ||
-        (current.phase != platform::windows::EWindowPhase::open))
+    const platform::windows::EWindowRead read = m_view->state->read(current);
+    if (read != platform::windows::EWindowRead::success)
     {
-        return false;
+        return read;
     }
+    if (current.phase != platform::windows::EWindowPhase::open)
+    {
+        return platform::windows::EWindowRead::failed;
+    }
+    snapshot = current;
     binding = { m_provider.value, m_window.value, m_surface_generation, current.revision };
-    return true;
+    return platform::windows::EWindowRead::success;
+}
+
+std::uint64_t CWindowSession::next_wake() const noexcept
+{
+    if (m_read_deadline == UINT64_MAX) return UINT64_MAX;
+    std::uint64_t now{};
+    if (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none)
+    {
+        return 0u;
+    }
+    return (m_read_deadline > now) ? (m_read_deadline - now) : 0u;
 }
 
 bool CWindowSession::read(bool& continuation) noexcept
@@ -274,6 +300,16 @@ bool CWindowSession::read(bool& continuation) noexcept
     {
         return true;
     }
+    std::uint64_t now{};
+    if (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none)
+    {
+        return false;
+    }
+    if ((m_read_deadline != UINT64_MAX) && (now < m_read_deadline))
+    {
+        return true;
+    }
+    m_read_deadline = UINT64_MAX;
     if (m_reader.is_valid())
     {
         if (m_reader.failed())
@@ -288,7 +324,7 @@ bool CWindowSession::read(bool& continuation) noexcept
     const platform::windows::EWindowRead read = m_view->state->read(m_snapshot);
     if (read == platform::windows::EWindowRead::retry)
     {
-        continuation = true;
+        m_read_deadline = (now > (UINT64_MAX - 1000000u)) ? UINT64_MAX : (now + 1000000u);
         return true;
     }
     if ((read == platform::windows::EWindowRead::failed) || (m_snapshot.phase == platform::windows::EWindowPhase::closing))

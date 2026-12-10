@@ -436,6 +436,7 @@ public:
 
     modules::EExecutionStatus dispatch(const modules::SInvocation& invocation, modules::SExecutionProgress& progress) noexcept
     {
+        m_work.invocation_budget(invocation.time_budget_ns);
         const bool failed_before = m_failed;
         if (!notify(invocation)) m_failed = true;
         if (m_failed) close();
@@ -448,6 +449,7 @@ public:
         progress = {};
         progress.ready = m_participated && !m_closed && !m_failed;
         progress.work_pending = continuation;
+        progress.next_wake_ns = m_work.next_wake();
         progress.work_complete = m_stopping && settled();
         if (m_preparation)
         {

@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 import field_inventory
 import device_runner
 import pipeline_runner
+import session_runner
 
 ROOT = Path(__file__).resolve().parents[2]
 LIFETIME = ("retry", "native-text", "held-transition", "held-cancel", "held-prepare", "late-grant", "return-busy", "grant-lost", "return-lost",
@@ -99,6 +100,7 @@ def run(command, directory, log, environment, watchdog, on_poll=None):
             if on_poll is None:
                 with subprocess.Popen(command, cwd=directory, env=environment, stdout=output, stderr=subprocess.STDOUT) as process:
                     record["pid"] = process.pid
+                    log.with_suffix(".started.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
                     try:
                         record["exit_code"] = process.wait(timeout=watchdog)
                     except subprocess.TimeoutExpired:
@@ -108,6 +110,7 @@ def run(command, directory, log, environment, watchdog, on_poll=None):
             else:
                 with subprocess.Popen(command, cwd=directory, env=environment, stdout=output, stderr=subprocess.STDOUT) as process:
                     record["pid"] = process.pid
+                    log.with_suffix(".started.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
                     while process.poll() is None:
                         if time.monotonic() - started >= watchdog:
                             record["timed_out"] = True
@@ -157,12 +160,14 @@ def native(args, output, watchdog, runtime=None, label=None):
         environment.pop(name, None)
     selector = f"{args.profile}-{args.validation}"
     environment["MORPHIC_VULKAN_BOOTSTRAP_TEST"] = selector
-    if args.suite == "pipeline-native":
+    if args.suite in ("pipeline-native", "session-native"):
         environment["MORPHIC_VULKAN_DEVICE_TEST"] = "presentation" if args.profile == "presentation" else "graphics"
         environment["MORPHIC_VULKAN_DEVICE_SELECTION"] = args.device_selection or "automatic"
         if args.device_uuid:
             environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
-        environment["MORPHIC_VULKAN_PIPELINE_TEST"] = "triangle"
+        environment["MORPHIC_VULKAN_PIPELINE_TEST"] = "triangle-present" if args.suite == "session-native" else "triangle"
+        if args.suite == "session-native":
+            session_runner.configure(environment, runtime, args)
         shutil.copyfile(args.pipeline_sources, runtime / "stage1b2-triangle.bundle")
     if args.suite == "audit-native":
         environment["MORPHIC_VULKAN_AUDIT_TEST"] = getattr(args, "audit_selector", None) or ("stop-cancel" if args.shutdown == "cancelled-refresh" else
@@ -179,6 +184,8 @@ def native(args, output, watchdog, runtime=None, label=None):
     actions = []
     on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order)) if (
         args.suite == "device-native" and args.device_scenario.endswith("-close")) else None
+    if args.suite == "session-native":
+        on_poll = session_runner.observe_window(runtime)
     record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog, on_poll)
     if on_poll:
         record["window_actions"] = actions
@@ -209,7 +216,7 @@ def native(args, output, watchdog, runtime=None, label=None):
     if args.suite == "audit-native":
         checks[4] = r"Vulkan audit returned vkGetPhysicalDeviceProperties2"
         matches[4] = re.search(checks[4], ordered)
-    if args.suite in ("device-native", "pipeline-native"):
+    if args.suite in ("device-native", "pipeline-native", "session-native"):
         checks[4] = r"Vulkan device protected dispatch instance \d+ device \d+ resolved (true|1) purposes \d+"
         matches[4] = re.search(checks[4], ordered)
     record["missing"] = [pattern for pattern, match in zip(checks, matches) if match is None]
@@ -332,8 +339,10 @@ def native(args, output, watchdog, runtime=None, label=None):
         device_runner.qualify(record, ordered, args.device_scenario, args.device_selection or "automatic")
         if args.availability_order:
             device_runner.qualify_availability(record, ordered, args.availability_order, args.retire_order)
-    if args.suite == "pipeline-native":
+    if args.suite in ("pipeline-native", "session-native"):
         pipeline_runner.qualify(record, ordered, runtime, args)
+        if args.suite == "session-native":
+            session_runner.qualify(record, ordered, runtime, args)
     return [record]
 
 
@@ -428,7 +437,7 @@ def export_budget(args, output, watchdog):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native", "audit-controlled", "audit-native", "audit-budget",
-                                           "device-controlled", "device-native", "pipeline-native"), required=True)
+                                           "device-controlled", "device-native", "pipeline-native", "session-native"), required=True)
     binary = parser.add_mutually_exclusive_group(required=True)
     binary.add_argument("--binary", type=Path)
     binary.add_argument("--host", type=Path)
@@ -438,6 +447,7 @@ def main():
     parser.add_argument("--shutdown", choices=("none", "query", "platform", "schema", "cancelled-refresh"), default="none")
     parser.add_argument("--case", help="Run one named controlled case")
     parser.add_argument("--device-scenario", choices=device_runner.SCENARIOS)
+    parser.add_argument("--validation-layer", type=Path, help="Exact installed validation-layer manifest for session qualification")
     parser.add_argument("--pipeline-sources", type=Path, help="Current regenerated fixed triangle source bundle")
     parser.add_argument("--device-selection", choices=("automatic", "current", "uuid"),
                         help="After automatic setup, optionally verify explicit current/UUID reuse of the discovered GPU")
@@ -452,21 +462,23 @@ def main():
     parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
     parser.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
+    if args.suite == "session-native" and (args.profile != "presentation" or args.validation != "required" or not args.validation_layer):
+        parser.error("session-native requires presentation, required validation and an exact --validation-layer manifest")
     replay = bool(args.case and args.case.startswith("baseline-bounds-loaded-"))
     if replay != bool(args.baseline_previous and args.baseline_current) or (not replay and (args.baseline_previous or args.baseline_current)):
         parser.error("bounds replay requires both --baseline-previous and --baseline-current; these apply only to a loaded bounds case")
-    real = args.suite in ("bootstrap-native", "audit-native", "device-native", "pipeline-native")
-    if (args.suite == "pipeline-native") != bool(args.pipeline_sources):
-        parser.error("--pipeline-sources is required only for pipeline-native")
-    if args.suite == "pipeline-native" and args.watchdog is None:
-        parser.error("pipeline-native requires an explicit --watchdog runner budget")
+    real = args.suite in ("bootstrap-native", "audit-native", "device-native", "pipeline-native", "session-native")
+    if (args.suite in ("pipeline-native", "session-native")) != bool(args.pipeline_sources):
+        parser.error("--pipeline-sources is required for pipeline-native and session-native only")
+    if args.suite in ("pipeline-native", "session-native") and args.watchdog is None:
+        parser.error("pipeline-native and session-native require an explicit --watchdog runner budget")
     if (args.suite == "device-native") != bool(args.device_scenario):
         parser.error("--device-scenario is required only for device-native")
     if args.suite == "device-native" and args.watchdog is None:
         parser.error("device-native requires an explicit --watchdog runner budget")
-    if args.device_selection and args.suite not in ("device-native", "pipeline-native"):
+    if args.device_selection and args.suite not in ("device-native", "pipeline-native", "session-native"):
         parser.error("--device-selection applies only to device-native or pipeline-native")
-    if args.device_uuid and (args.suite not in ("device-native", "pipeline-native") or args.device_selection != "uuid" or
+    if args.device_uuid and (args.suite not in ("device-native", "pipeline-native", "session-native") or args.device_selection != "uuid" or
                             not re.fullmatch(r"[0-9a-fA-F]{32}", args.device_uuid) or not int(args.device_uuid, 16)):
         parser.error("--device-uuid requires a device/pipeline native suite, --device-selection uuid, and a nonzero 32-digit hex UUID")
     if args.availability_order and (args.suite != "device-native" or args.device_scenario != "presentation-close"):

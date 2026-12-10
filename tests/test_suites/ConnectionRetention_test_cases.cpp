@@ -520,7 +520,11 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
         {
             require(ctx, grant->retained_after_join(retired.notification.connection),
                 "actual Host join does not prove native children clean; owner retirement fails and retains parent/backing");
-            std::cout << "Expected native-clean failure: actual Host join completed; pipeline, layout, render pass, device, instance and runtime backing retained\n";
+            if (grant->session_unproved())
+            {
+                std::cout << "Expected native-clean failure: actual Host join completed; controlled session native ledger retains device, instance and backing independently of pipeline child scope\n";
+            }
+            else std::cout << "Expected native-clean failure: actual Host join completed; pipeline, layout, render pass, device, instance and runtime backing retained\n";
             const int result = ctx.report("VulkanPipelineTerminalRetention");
             std::cout.flush();
             std::cerr.flush();
@@ -587,6 +591,18 @@ int run_vulkan_pipeline_terminal_peer()
     run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
     // The selected failure path must terminate inside run_case with retained
     // owner state. Returning here would falsely imply ordinary cleanup.
+    std::_Exit(1);
+}
+
+int run_vulkan_session_terminal_peer()
+{
+    TTestContext ctx;
+    SAllocationLedger ledger;
+    memory::CMemoryAllocator allocator{ &ledger, &SAllocationLedger::allocate, &SAllocationLedger::free };
+    memory::CMemoryContext memory{ allocator };
+    const tests::TMemoryContextScope scope{ &memory };
+    vulkan_tests::CTerminalGrant grant{ &ctx, false, true };
+    run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
     std::_Exit(1);
 }
 

@@ -22,6 +22,7 @@
 #include <limits>
 
 namespace device_tests { void cases(tests::TTestContext& test); }
+namespace session_tests { void native_cases(tests::TTestContext& test); }
 namespace pipeline_tests
 {
 void artifact_cases(tests::TTestContext& test);
@@ -41,7 +42,7 @@ struct SDriver
     std::uint32_t api{ VK_API_VERSION_1_3 }, devices{ 1u }, calls{}, queue_calls{}, formats{}, driver_version{ 7u };
     bool unstable{}, queue_unstable{}, invalid_text{}, bad_memory{}, missing_driver{}, bad_chain{};
     unsigned fault{}, pipeline_requirement{};
-    bool ext_only{}, setup_ready{};
+    bool ext_only{}, setup_ready{}, session_queues{}, no_maintenance{};
     std::uint32_t extension_count{ UINT32_MAX }, queues{ 1u };
 } driver;
 
@@ -145,7 +146,7 @@ static VKAPI_ATTR void VKAPI_CALL features2(VkPhysicalDevice device, VkPhysicalD
     if (maintenance)
     {
         driver.bad_chain |= (maintenance->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR) || (maintenance->pNext != nullptr);
-        maintenance->swapchainMaintenance1 = VK_TRUE;
+        maintenance->swapchainMaintenance1 = driver.no_maintenance ? VK_FALSE : VK_TRUE;
     }
 }
 static VKAPI_ATTR VkResult VKAPI_CALL extensions(VkPhysicalDevice, const char*, std::uint32_t* const count, VkExtensionProperties* const output)
@@ -180,7 +181,18 @@ static VKAPI_ATTR void VKAPI_CALL queues1(VkPhysicalDevice, std::uint32_t* const
 {
     ++driver.calls;
     ++driver.queue_calls;
-    if (output) output[0] = queue();
+    if (output)
+    {
+        output[0] = queue();
+        if (driver.session_queues)
+        {
+            for (std::uint32_t i = 0u; i < std::min(*count, driver.queues); ++i)
+            {
+                output[i] = queue();
+                output[i].queueFlags = (i == 1u) ? VK_QUEUE_COMPUTE_BIT : VK_QUEUE_GRAPHICS_BIT;
+            }
+        }
+    }
     *count = (driver.queue_unstable && ((driver.queue_calls % 3u) == 0u)) ? 2u : driver.queues;
 }
 static VKAPI_ATTR void VKAPI_CALL queues2(VkPhysicalDevice, std::uint32_t* const count, VkQueueFamilyProperties2* const output)
@@ -191,6 +203,14 @@ static VKAPI_ATTR void VKAPI_CALL queues2(VkPhysicalDevice, std::uint32_t* const
     {
         driver.bad_chain |= (output[0].sType != VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2) || (output[0].pNext != nullptr);
         output[0].queueFamilyProperties = queue();
+        if (driver.session_queues)
+        {
+            for (std::uint32_t i = 0u; i < std::min(*count, driver.queues); ++i)
+            {
+                output[i].queueFamilyProperties = queue();
+                output[i].queueFamilyProperties.queueFlags = (i == 1u) ? VK_QUEUE_COMPUTE_BIT : VK_QUEUE_GRAPHICS_BIT;
+            }
+        }
     }
     *count = (driver.queue_unstable && ((driver.queue_calls % 3u) == 0u)) ? 2u : driver.queues;
 }
@@ -264,6 +284,16 @@ SAccess controlled_setup() noexcept
 
 void controlled_driver_version(const std::uint32_t version) noexcept { driver.driver_version = version; }
 void controlled_pipeline_requirement(const unsigned requirement) noexcept { driver.pipeline_requirement = requirement; }
+void controlled_session_capability(const unsigned variant) noexcept
+{
+    if (variant == 0u)
+    {
+        driver.session_queues = true;
+        driver.queues = 3u;
+    }
+    else if (variant == 1u) driver.no_maintenance = true;
+    else if (variant == 2u) driver.api = VK_API_VERSION_1_0;
+}
 
 void ownership_cases(tests::TTestContext& test, const unsigned group);
 void device_peer_cases(tests::TTestContext& test, const char* const scenario);
@@ -554,10 +584,15 @@ static void query_cases(tests::TTestContext& test)
 
 int run_vulkan_device_terminal_peer();
 int run_vulkan_pipeline_terminal_peer();
+int run_vulkan_session_terminal_peer();
 void run_platform_pipeline_cases(tests::TTestContext& test, const unsigned scenario);
 
 int run_vulkan_audit(const char* const scenario)
 {
+    if (std::strcmp(scenario, "session-terminal-peer") == 0)
+    {
+        return run_vulkan_session_terminal_peer();
+    }
     if (std::strcmp(scenario, "pipeline-terminal-peer") == 0)
     {
         return run_vulkan_pipeline_terminal_peer();
@@ -568,7 +603,13 @@ int run_vulkan_audit(const char* const scenario)
     }
     tests::TTestContext test;
     tests::TMemoryContextScope memory{ test_environment::rendering_memory_context() };
-    if ((std::strncmp(scenario, "pipeline-window-", 16u) == 0) && (std::strlen(scenario) == 17u) &&
+    if (std::strncmp(scenario, "session-window-", 15u) == 0)
+    {
+        const unsigned number = static_cast<unsigned>(std::atoi(scenario + 15u));
+        TEST_EXPECT(test, number < 85u);
+        if (number < 85u) run_platform_pipeline_cases(test, (number + 4u));
+    }
+    else if ((std::strncmp(scenario, "pipeline-window-", 16u) == 0) && (std::strlen(scenario) == 17u) &&
         (scenario[16] >= '0') && (scenario[16] <= '3'))
     {
         run_platform_pipeline_cases(test, static_cast<unsigned>(scenario[16] - '0'));
@@ -599,6 +640,7 @@ int run_vulkan_audit(const char* const scenario)
     else if (std::strcmp(scenario, "pipeline-native") == 0) pipeline_tests::native_cases(test, true);
     else if (std::strcmp(scenario, "pipeline-native-off") == 0) pipeline_tests::native_cases(test, false);
     else if (std::strcmp(scenario, "pipeline-native-faults") == 0) pipeline_tests::native_fault_cases(test);
+    else if (std::strcmp(scenario, "session-native") == 0) session_tests::native_cases(test);
     else if (std::strncmp(scenario, "pipeline-peer", 13u) == 0) audit_tests::pipeline_peer_cases(test, scenario);
     else if (std::strcmp(scenario, "pipeline-geometry") == 0) audit_tests::pipeline_geometry_cases(test);
     else if ((std::strncmp(scenario, "device-peer", 11u) == 0) ||

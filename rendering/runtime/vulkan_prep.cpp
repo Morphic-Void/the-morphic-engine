@@ -142,6 +142,7 @@ void CPrepPeer::bind(CRenderPrep& domain) noexcept
 void CPrepPeer::close() noexcept
 {
     m_closed = true;
+    m_session.close();
     m_pipelines.close();
     m_devices.close();
     m_baseline.close();
@@ -162,6 +163,7 @@ void CPrepPeer::lost(const SWorkerLink& link) noexcept
     if (!m_link.token.value) m_link = link;
     if (!m_link.matches(link)) return;
     m_lost = true;
+    m_session.lost();
     m_pipelines.lost();
     m_devices.lost();
     close();
@@ -177,6 +179,7 @@ bool CPrepPeer::retired(const SWorkerLink& link) noexcept
 {
     if (!local_quiescent(link)) return false;
     if (!m_devices.retired()) return false;
+    m_session.retired();
     if (!settle_selection()) return false;
     m_access_phase = EAccessPhase::idle;
     if (m_control_phase == EControlPhase::waiting)
@@ -195,11 +198,19 @@ bool CPrepPeer::pending() const noexcept
 {
     return (m_control_phase != EControlPhase::idle) || (m_access_phase != EAccessPhase::idle) ||
         (m_test != ETest::idle) || m_reject_client.value || (m_selection_slot >= 0) || m_devices.pending() ||
-        m_audit.pending() || m_baseline.pending() || m_pipelines.pending();
+        m_audit.pending() || m_baseline.pending() || m_pipelines.pending() || m_session.pending();
 }
 
 bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept
 {
+    if (pod.is_payload_a<SSessionMessage>())
+    {
+        return m_session.receive(pod);
+    }
+    if (pod.is_payload_a<SExecutionGate>())
+    {
+        return m_session.gate_reply(pod);
+    }
     if (pod.is_payload_a<SPipelineMessage>())
     {
         return m_pipelines.receive(pod);
@@ -278,11 +289,9 @@ bool CPrepPeer::service(const modules::CCommunication& communication, const conn
     CPlatformDependency& dependency) noexcept
 {
     m_dependency = &dependency;
+    if (!m_devices.service(communication, token)) return false;
+    if (!m_session.service(communication, token)) return false;
     if (!m_pipelines.service(communication, token))
-    {
-        return false;
-    }
-    if (!m_devices.service(communication, token))
     {
         return false;
     }
@@ -415,6 +424,7 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
     m_device_test_reselected = false;
     m_device_test_explicit_uuid = false;
     m_pipeline_test = false;
+    m_session_test = false;
     std::memset(m_device_test_uuid, 0, sizeof(m_device_test_uuid));
 #if MV_PLATFORM_WINDOWS
     char device_selection[64]{};
@@ -440,7 +450,8 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
 #endif
     if (pipeline_selection && pipeline_selection[0])
     {
-        m_pipeline_test = std::strcmp(pipeline_selection, "triangle") == 0;
+        m_session_test = std::strcmp(pipeline_selection, "triangle-present") == 0;
+        m_pipeline_test = m_session_test || (std::strcmp(pipeline_selection, "triangle") == 0);
         valid &= m_pipeline_test && device_test;
     }
     if (device_test)
@@ -946,6 +957,22 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             m_test_ok &= (result.outcome == EPipelineOutcome::success) && result.created && result.accepted &&
                 (result.native.outcome == EPipelineNative::success) && (result.native.calls == 5u);
             if (m_test_ok) m_test_ok &= pipeline_fixture_artifacts(result);
+            if (m_test_ok && m_session_test)
+            {
+                m_session_resource = result.resource;
+                SDeviceRequest request;
+                request.instance = m_generation;
+                request.device = m_device_test_generation;
+                request.purposes = k_purpose_graphics | k_purpose_presentation;
+                const ESessionOutcome outcome = m_session.start(result.resource, request, 600u);
+                m_test_ok &= outcome == ESessionOutcome::success;
+                if (m_test_ok)
+                {
+                    m_test = ETest::session_run;
+                    continuation = true;
+                    break;
+                }
+            }
             if (result.accepted)
             {
                 m_test_ok &= m_pipelines.withdraw(result.resource) == EPipelineOutcome::success;
@@ -960,6 +987,32 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             MV_LOG(info, "Vulkan pipeline fixture settled instance {} device {}", m_generation, m_device_test_generation);
             m_devices.return_access();
             m_test = ETest::device_return;
+            continuation = true;
+            break;
+        }
+        case ETest::session_run:
+        {
+            if (m_closed)
+            {
+                // Closure discards local session results. The scalar fixture
+                // reply must settle independently of native and remote duties.
+                m_test_ok = false;
+                m_test = ETest::replying;
+                continuation = true;
+                break;
+            }
+            SSessionResult result;
+            if (!m_session.take_result(result)) break;
+            MV_LOG(info, "Vulkan session terminal instance {} device {} session {} resource {} outcome {} cleanup {}",
+                result.instance, result.device, result.session, result.resource, static_cast<unsigned>(result.outcome), result.session_cleanup_complete);
+            MV_LOG(info, "Vulkan session counts acquired {} submitted {} accepted presents {} graphics completed {} presentation released {} rebuilds {}",
+                result.acquired, result.submitted, result.accepted_presents, result.graphics_completed, result.presentation_released, result.rebuilds);
+            m_test_ok &= (result.outcome == ESessionOutcome::success) && result.session_cleanup_complete &&
+                (result.accepted_presents == 600u) && (result.graphics_completed == result.submitted) &&
+                (result.presentation_released == result.accepted_presents);
+            m_test_ok &= write_audit_fixture_bytes("session-result.bin", { reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) });
+            m_test_ok &= m_pipelines.withdraw(m_session_resource) == EPipelineOutcome::success;
+            m_test = ETest::pipeline_return;
             continuation = true;
             break;
         }
@@ -1310,6 +1363,7 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
     {
         return false;
     }
+    if (!m_session.progress(continuation)) return false;
     if (!m_devices.progress(continuation)) return false;
     if (!m_pipelines.progress(continuation)) return false;
     if (m_closed && m_baseline_have_delayed)

@@ -213,6 +213,18 @@ public:
     [[nodiscard]] const SDevicePlan& plan() const noexcept { return m_plan; }
     [[nodiscard]] bool live() const noexcept { return m_access.device != VK_NULL_HANDLE; }
 private:
+    friend class CSessionOwner;
+    VkQueue queue(const std::uint32_t family) const noexcept
+    {
+        for (std::uint32_t i = 0u; i < m_access.enabled.queues.count; ++i)
+        {
+            if (m_access.enabled.queues.families[i] == family)
+            {
+                return m_queues[i];
+            }
+        }
+        return VK_NULL_HANDLE;
+    }
     SDeviceAccess m_access;
     SDevicePlan m_plan;
     SDeviceFailure m_failure;

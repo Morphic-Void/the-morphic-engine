@@ -108,4 +108,10 @@
     <ClInclude Include="..\rendering\runtime\vulkan_baseline_compare.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <None Include="..\rendering\runtime\vulkan_baseline_fields.def"><Filter>Rendering\src\runtime</Filter></None>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\rendering\runtime\vulkan_session_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_session_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_session_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan_session.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+  </ItemGroup>
 </Project>

@@ -756,6 +756,19 @@ struct SRenderingSessionProbe
         if (action == 0u) fixture.runtime->native_extent(1280u, 720u, 96u, false);
         else if (action == 1u) fixture.runtime->native_extent(0u, 0u, 96u, true);
         else if (action == 2u) fixture.runtime->native_close();
+        else if ((action == 10u) || (action == 11u))
+        {
+            SWindowSnapshot snapshot;
+            TEST_EXPECT(fixture.tests, (platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime).read(snapshot) == EWindowRead::success));
+            if (action == 10u) fixture.runtime->native_extent(snapshot.pixel_width, snapshot.pixel_height, 144u, false);
+            else
+            {
+                ++snapshot.logical_width;
+                TEST_EXPECT(fixture.tests, platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime).publish(snapshot));
+            }
+        }
+        else if (action == 12u) fixture.runtime->native_extent(1600u, 900u, 96u, false);
+        else if (action == 13u) fixture.runtime->native_extent(1920u, 1080u, 144u, false);
         else
         {
             fixture.router.close_provider_admission(fixture.provider);
@@ -892,7 +905,8 @@ void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, c
             (probe.surfaces == probe.destroyed_surfaces)));
         SWindowAvailabilitySnapshot snapshot;
         TEST_EXPECT(ctx, ((probe.observer->state->read(snapshot) == EWindowRead::success) && !snapshot.window &&
-            (snapshot.state == ((scenario == 5u) ? EWindowAvailability::unavailable : EWindowAvailability::no_window))));
+            (snapshot.state == (((scenario == 5u) || (scenario == 60u) || (scenario == 94u)) ?
+                EWindowAvailability::unavailable : EWindowAvailability::no_window))));
         fixture.release(observer);
         fixture.step(); fixture.step();
         std::printf("Combined device/window scenario %u: native %u/%u surfaces %u/%u observer state %u revision %llu\n",

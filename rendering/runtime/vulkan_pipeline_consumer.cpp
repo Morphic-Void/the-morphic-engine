@@ -125,6 +125,7 @@ void CPipelineConsumer::close() noexcept
 
 void CPipelineConsumer::drain() noexcept
 {
+    m_owner.session().close(ESessionOutcome::invalidated);
     m_current = 0u;
     for (SRecord& record : m_records)
     {
@@ -267,12 +268,19 @@ bool CPipelineConsumer::receive(const threading::CErasedPodMsg& pod) noexcept
             (view->size == sizeof(SPipelineDescriptor)) && (view->version == 1u) &&
             (view->resource == message.identity) && (view->instance == message.instance) &&
             (view->device == message.device) && eligible(*view);
+        bool previously_exposed{};
+        for (const SRecord& previous : m_records)
+        {
+            previously_exposed |= (&previous != record) && previous.accepted;
+        }
+        if (record->accepted && !previously_exposed) m_owner.session().unexposed_epoch(view->epoch);
         if (record->accepted) record->view = view;
         return true;
     }
     if (!record) return false;
     if (message.kind == EPipelineMessage::withdraw)
     {
+        if (m_owner.session().uses(message.identity)) m_owner.session().close(ESessionOutcome::invalidated);
         record->closing = true;
         if (m_current == message.identity) m_current = 0u;
         return true;
@@ -325,6 +333,7 @@ bool CPipelineConsumer::service(const modules::CCommunication& communication, co
     {
         if (record.slot < 0) continue;
         record.closing |= m_closed || m_owner.device_draining();
+        if (record.closing && m_owner.session().uses(record.tuple.identity)) m_owner.session().close(ESessionOutcome::invalidated);
         SPipelineMessage message = record.tuple;
         if (!record.reply_sent)
         {

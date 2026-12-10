@@ -151,4 +151,75 @@ static_assert(offsetof(SPipelineMessage, pointer_padding) == 44u);
 #endif
 static_assert(std::is_trivially_copyable_v<SPipelineMessage>);
 
+enum class ESessionMessage : std::uint8_t { start, stop, cancel, result, result_returned };
+enum class ESessionOutcome : std::uint32_t
+{
+    success, busy, cancelled, closing, stale, invalid_request, needs_setup, needs_prepare,
+    inhibited, invalidated, limit, exhausted, missing_entry, native_failed, surface_lost,
+    device_lost, retained, not_pending
+};
+struct alignas(8) SSessionMessage
+{
+    std::uint16_t size{ sizeof(SSessionMessage) }, version{ 1u };
+    ESessionMessage kind{};
+    std::uint8_t flags{};
+    std::uint16_t reserved{};
+    std::uint32_t outcome{}, descriptor_size{};
+    std::uint64_t instance{}, device{}, session{};
+    const void* descriptor{};
+#if UINTPTR_MAX == UINT32_MAX
+    std::uint32_t pointer_padding{};
+#endif
+    [[nodiscard]] bool valid() const noexcept;
+};
+
+enum class EExecutionGate : std::uint8_t { close, closed };
+enum class EExecutionReason : std::uint8_t { uncertainty, affected_change };
+struct alignas(8) SExecutionGate
+{
+    std::uint16_t size{ sizeof(SExecutionGate) }, version{ 1u };
+    EExecutionGate kind{};
+    EExecutionReason reason{};
+    std::uint16_t reserved{};
+    std::uint32_t scope{ 1u }, scope_reserved{};
+    std::uint64_t instance{}, device{}, effect_epoch{}, tail_reserved{};
+    [[nodiscard]] bool valid() const noexcept
+    {
+        return (size == sizeof(SExecutionGate)) && (version == 1u) && (kind <= EExecutionGate::closed) &&
+            (reason <= EExecutionReason::affected_change) && !reserved && (scope == 1u) && !scope_reserved &&
+            instance && device && effect_epoch && !tail_reserved;
+    }
+};
+static_assert(sizeof(SSessionMessage) == 48u);
+static_assert(alignof(SSessionMessage) == 8u);
+static_assert(offsetof(SSessionMessage, size) == 0u);
+static_assert(offsetof(SSessionMessage, version) == 2u);
+static_assert(offsetof(SSessionMessage, kind) == 4u);
+static_assert(offsetof(SSessionMessage, flags) == 5u);
+static_assert(offsetof(SSessionMessage, reserved) == 6u);
+static_assert(offsetof(SSessionMessage, outcome) == 8u);
+static_assert(offsetof(SSessionMessage, descriptor_size) == 12u);
+static_assert(offsetof(SSessionMessage, instance) == 16u);
+static_assert(offsetof(SSessionMessage, device) == 24u);
+static_assert(offsetof(SSessionMessage, session) == 32u);
+static_assert(offsetof(SSessionMessage, descriptor) == 40u);
+#if UINTPTR_MAX == UINT32_MAX
+static_assert(offsetof(SSessionMessage, pointer_padding) == 44u);
+#endif
+static_assert(std::is_trivially_copyable_v<SSessionMessage>);
+static_assert(sizeof(SExecutionGate) == 48u);
+static_assert(alignof(SExecutionGate) == 8u);
+static_assert(offsetof(SExecutionGate, size) == 0u);
+static_assert(offsetof(SExecutionGate, version) == 2u);
+static_assert(offsetof(SExecutionGate, kind) == 4u);
+static_assert(offsetof(SExecutionGate, reason) == 5u);
+static_assert(offsetof(SExecutionGate, reserved) == 6u);
+static_assert(offsetof(SExecutionGate, scope) == 8u);
+static_assert(offsetof(SExecutionGate, scope_reserved) == 12u);
+static_assert(offsetof(SExecutionGate, instance) == 16u);
+static_assert(offsetof(SExecutionGate, device) == 24u);
+static_assert(offsetof(SExecutionGate, effect_epoch) == 32u);
+static_assert(offsetof(SExecutionGate, tail_reserved) == 40u);
+static_assert(std::is_trivially_copyable_v<SExecutionGate>);
+
 }   //  namespace rendering::vulkan
