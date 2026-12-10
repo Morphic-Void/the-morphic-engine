@@ -23,7 +23,7 @@ ESessionOutcome CSessionPrep::start(const std::uint64_t resource, const SDeviceR
     {
         return ESessionOutcome::closing;
     }
-    if ((m_phase != EPhase::idle) || m_return_pending || m_gate_pending || m_latest_pending ||
+    if ((m_phase != EPhase::idle) || m_return_pending || graphics_gate_pending() || m_prep.compute().pending() ||
         m_prep.pipelines().status().operation_pending || m_prep.pipelines().status().effects_pending)
     {
         return ESessionOutcome::busy;
@@ -152,7 +152,7 @@ bool CSessionPrep::progress(bool& continuation) noexcept
         else if (m_ensure_slot != devices.m_control_slot) local_result(ESessionOutcome::stale);
         else if (!devices.take_result(result)) return true;
         else if (m_closed || m_stop) local_result(ESessionOutcome::cancelled);
-        else if ((m_request.effect_epoch != m_epoch) || m_gate_pending || m_latest_pending)
+        else if ((m_request.effect_epoch != m_epoch) || graphics_gate_pending())
         {
             local_result(ESessionOutcome::inhibited);
         }
@@ -215,39 +215,101 @@ bool CSessionPrep::receive(const threading::CErasedPodMsg& pod) noexcept
     return true;
 }
 
-bool CSessionPrep::inhibit(const std::uint64_t epoch, const EExecutionReason reason,
-    const std::uint64_t instance, const std::uint64_t device) noexcept
+bool CSessionPrep::inhibit(const std::uint64_t serial, const std::uint32_t scope,
+    const EExecutionReason reason, const std::uint64_t instance, const std::uint64_t device) noexcept
 {
-    if (!epoch || (epoch < m_epoch))
+    if (!serial || !scope || (scope & ~(k_execution_graphics | k_execution_compute)) ||
+        (serial < m_epoch) || (serial < m_compute_epoch))
     {
         return false;
     }
-    if (epoch == m_epoch) return true;
-    m_epoch = epoch;
-    (void)stop(true);
-    if (!instance || !device)
+    std::uint64_t target_instance = instance, target_device = device;
+    if ((!target_instance || !target_device) && m_gate_pending)
     {
-        // Caller proved no pipeline descriptor/session exposed to Rendering.
-        // Local ensure/send cancellation prevents any later publication.
-        if ((m_phase == EPhase::waiting) || m_return_pending)
+        target_instance = m_gate.instance;
+        target_device = m_gate.device;
+    }
+    if (!target_instance || !target_device)
+    {
+        // The caller must prove no included kind has exposed backing or use.
+        if (((scope & k_execution_graphics) &&
+                ((m_phase == EPhase::waiting) || m_return_pending)) ||
+            ((scope & k_execution_compute) && m_prep.compute().reading()))
         {
             return false;
         }
-        m_acknowledged = epoch;
+        if (m_gate_pending || m_latest_pending)
+        {
+            return false;
+        }
+        if (scope & k_execution_graphics)
+        {
+            m_epoch = serial;
+            (void)stop(true);
+        }
+        if (scope & k_execution_compute)
+        {
+            m_compute_epoch = serial;
+            m_prep.compute().inhibit(serial, reason);
+        }
+        m_acknowledged = serial;
         return true;
     }
     SExecutionGate gate;
-    gate.instance = instance;
-    gate.device = device;
-    gate.effect_epoch = epoch;
+    gate.instance = target_instance;
+    gate.device = target_device;
+    gate.effect_epoch = serial;
+    gate.scope = scope;
     gate.reason = reason;
+    if (m_gate_pending &&
+        ((m_gate.instance != target_instance) || (m_gate.device != target_device)))
+    {
+        return false;
+    }
+    if (m_gate_pending && m_gate_published)
+    {
+        if (m_latest_pending)
+        {
+            if ((m_latest.instance != target_instance) || (m_latest.device != target_device))
+            {
+                return false;
+            }
+            gate.scope |= m_latest.scope;
+            if (m_latest.reason == EExecutionReason::affected_change) gate.reason = m_latest.reason;
+        }
+    }
+    else if (m_gate_pending)
+    {
+        gate.scope |= m_gate.scope;
+        if (m_gate.reason == EExecutionReason::affected_change) gate.reason = m_gate.reason;
+    }
+    if (!m_gate_pending && (m_next_slot > INT32_MAX))
+    {
+        return false;
+    }
+    // A merged gate applies its newest serial to every included kind on both
+    // peers. The published gate remains immutable until its own exact ACK.
+    if (gate.scope & k_execution_graphics)
+    {
+        m_epoch = serial;
+        (void)stop(true);
+    }
+    if (gate.scope & k_execution_compute)
+    {
+        m_compute_epoch = serial;
+        m_prep.compute().inhibit(serial, gate.reason);
+    }
     if (m_gate_pending && m_gate_published)
     {
         m_latest = gate;
         m_latest_pending = true;
         return true;
     }
-    if (m_next_slot > INT32_MAX) return false;
+    if (m_gate_pending)
+    {
+        m_gate = gate;
+        return true;
+    }
     m_gate = gate;
     m_gate_slot = static_cast<std::int32_t>(m_next_slot++);
     m_gate_pending = true;
@@ -308,7 +370,7 @@ bool CSessionPrep::service(const modules::CCommunication& communication, const c
     }
     else if (m_phase == EPhase::send)
     {
-        if (m_closed || (m_request.effect_epoch != m_epoch) || m_gate_pending || m_latest_pending)
+        if (m_closed || (m_request.effect_epoch != m_epoch) || graphics_gate_pending())
         {
             local_result(ESessionOutcome::inhibited);
             return true;

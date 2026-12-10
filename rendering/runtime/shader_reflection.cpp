@@ -1428,6 +1428,7 @@ bool CResources::buffer(const SpvReflectDescriptorBinding& binding, const std::u
 {
     const bool uniform = binding.descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     const char* interpretation = nullptr;
+    bool absent_interpretation{};
     switch (binding.user_type)
     {
         case (SPV_REFLECT_USER_TYPE_CBUFFER):
@@ -1452,10 +1453,50 @@ bool CResources::buffer(const SpvReflectDescriptorBinding& binding, const std::u
         }
         default:
         {
-            return reject(EReason::unsupported_resource, binding.spirv_id);
+            if ((binding.user_type != SPV_REFLECT_USER_TYPE_INVALID) || uniform ||
+                (binding.descriptor_type != SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER))
+            {
+                return reject(EReason::unsupported_resource, binding.spirv_id);
+            }
+            // SPIRV-Reflect's INVALID enum also represents an unsupported
+            // present string. Prove actual module-wide UserType absence before
+            // omitting this source-only label from a stripped runtime artifact.
+            const std::uint32_t* const module = m_index.words();
+            for (std::size_t position = 5u; position < m_index.count();)
+            {
+                const std::uint32_t* const item = module + position;
+                const std::uint32_t count = item[0u] >> 16u;
+                const std::uint32_t opcode = item[0u] & 0xffffu;
+                if (!count || (count > (m_index.count() - position)))
+                {
+                    return reject(EReason::malformed_artifact, binding.spirv_id);
+                }
+                if (((opcode == SpvOpDecorateStringGOOGLE) && (count > 2u) &&
+                        (item[2u] == SpvDecorationUserTypeGOOGLE)) ||
+                    ((opcode == SpvOpMemberDecorateStringGOOGLE) && (count > 3u) &&
+                        (item[3u] == SpvDecorationUserTypeGOOGLE)))
+                {
+                    return reject(EReason::unsupported_resource, binding.spirv_id);
+                }
+                position += count;
+            }
+            const std::uint32_t* const block = m_index.instruction(id);
+            if (!block || ((block[0u] & 0xffffu) != SpvOpTypeStruct) ||
+                ((block[0u] >> 16u) != 3u))
+            {
+                return reject(EReason::unsupported_resource, binding.spirv_id);
+            }
+            const std::uint32_t* const sequence = m_index.instruction(block[2u]);
+            if (!sequence || ((sequence[0u] & 0xffffu) != SpvOpTypeRuntimeArray) ||
+                ((sequence[0u] >> 16u) != 3u))
+            {
+                return reject(EReason::unsupported_resource, binding.spirv_id);
+            }
+            absent_interpretation = true;
+            break;
         }
     }
-    if (!m_builder.string(details, "rendering.buffer.interpretation", interpretation))
+    if (!absent_interpretation && !m_builder.string(details, "rendering.buffer.interpretation", interpretation))
     {
         return false;
     }

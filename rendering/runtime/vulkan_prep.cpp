@@ -40,6 +40,17 @@ void CRenderPrep::bind(vulkan::CPipelinePrep& pipelines) noexcept
 namespace rendering::vulkan
 {
 
+void CPrepPeer::invocation_budget(const std::uint64_t duration) noexcept
+{
+    std::uint64_t now{};
+    if (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none)
+    {
+        m_invocation_deadline = 0u;
+        return;
+    }
+    m_invocation_deadline = (duration > (UINT64_MAX - now)) ? UINT64_MAX : (now + duration);
+}
+
 EOutcome CPrepPeer::control(const EControl operation, const std::uint64_t expected, const SConfig config) noexcept
 {
     if (m_closed || !m_link.token.value)
@@ -143,6 +154,7 @@ void CPrepPeer::close() noexcept
 {
     m_closed = true;
     m_session.close();
+    m_compute.close();
     m_pipelines.close();
     m_devices.close();
     m_baseline.close();
@@ -164,6 +176,7 @@ void CPrepPeer::lost(const SWorkerLink& link) noexcept
     if (!m_link.matches(link)) return;
     m_lost = true;
     m_session.lost();
+    m_compute.lost();
     m_pipelines.lost();
     m_devices.lost();
     close();
@@ -172,12 +185,14 @@ void CPrepPeer::lost(const SWorkerLink& link) noexcept
 
 bool CPrepPeer::local_quiescent(const SWorkerLink& link) const noexcept
 {
-    return m_lost && m_link.matches(link) && !m_in_call && !m_view && !m_devices.reading() && !m_pipelines.reading();
+    return m_lost && m_link.matches(link) && !m_in_call && !m_view && !m_devices.reading() &&
+        !m_pipelines.reading() && !m_compute.reading();
 }
 
 bool CPrepPeer::retired(const SWorkerLink& link) noexcept
 {
     if (!local_quiescent(link)) return false;
+    m_compute.retired();
     if (!m_devices.retired()) return false;
     m_session.retired();
     if (!settle_selection()) return false;
@@ -198,7 +213,7 @@ bool CPrepPeer::pending() const noexcept
 {
     return (m_control_phase != EControlPhase::idle) || (m_access_phase != EAccessPhase::idle) ||
         (m_test != ETest::idle) || m_reject_client.value || (m_selection_slot >= 0) || m_devices.pending() ||
-        m_audit.pending() || m_baseline.pending() || m_pipelines.pending() || m_session.pending();
+        m_audit.pending() || m_baseline.pending() || m_pipelines.pending() || m_session.pending() || m_compute.pending();
 }
 
 bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept
@@ -206,6 +221,10 @@ bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_clo
     if (pod.is_payload_a<SSessionMessage>())
     {
         return m_session.receive(pod);
+    }
+    if (pod.is_payload_a<SComputeMessage>())
+    {
+        return m_compute.receive(pod);
     }
     if (pod.is_payload_a<SExecutionGate>())
     {
@@ -291,6 +310,10 @@ bool CPrepPeer::service(const modules::CCommunication& communication, const conn
     m_dependency = &dependency;
     if (!m_devices.service(communication, token)) return false;
     if (!m_session.service(communication, token)) return false;
+    if (!m_compute.service(communication, token))
+    {
+        return false;
+    }
     if (!m_pipelines.service(communication, token))
     {
         return false;
@@ -425,6 +448,8 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
     m_device_test_explicit_uuid = false;
     m_pipeline_test = false;
     m_session_test = false;
+    m_compute_test = false;
+    m_compute_runs = 0u;
     std::memset(m_device_test_uuid, 0, sizeof(m_device_test_uuid));
 #if MV_PLATFORM_WINDOWS
     char device_selection[64]{};
@@ -453,6 +478,22 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
         m_session_test = std::strcmp(pipeline_selection, "triangle-present") == 0;
         m_pipeline_test = m_session_test || (std::strcmp(pipeline_selection, "triangle") == 0);
         valid &= m_pipeline_test && device_test;
+    }
+#if MV_PLATFORM_WINDOWS
+    char compute_selection[32]{};
+    std::size_t compute_length{};
+    if (getenv_s(&compute_length, compute_selection, sizeof(compute_selection), "MORPHIC_VULKAN_COMPUTE_TEST") != 0)
+    {
+        return false;
+    }
+#else
+    const char* const compute_selection = std::getenv("MORPHIC_VULKAN_COMPUTE_TEST");
+#endif
+    if (compute_selection && compute_selection[0])
+    {
+        m_compute_test = std::strcmp(compute_selection, "compute-u32") == 0;
+        valid &= m_compute_test && !m_pipeline_test && device_test;
+        m_pipeline_test = m_compute_test;
     }
     if (device_test)
     {
@@ -526,8 +567,9 @@ bool CPrepPeer::handle_external(const connections::SToken token, const threading
         if (m_pipeline_test)
         {
             valid &= !m_device_test_transition && !m_device_test_closing && !m_device_test_reuse &&
-                ((m_device_test_purposes == k_purpose_graphics) ||
-                    (m_device_test_purposes == device_purposes(k_purpose_presentation)));
+                (m_compute_test ? (m_device_test_purposes == k_purpose_compute) :
+                    ((m_device_test_purposes == k_purpose_graphics) ||
+                        (m_device_test_purposes == device_purposes(k_purpose_presentation))));
         }
         m_test_ok = valid && m_device_test_purposes && (control(EControl::ensure, 0u, config) == EOutcome::success);
         m_test = m_test_ok ? ETest::ensuring : ETest::replying;
@@ -617,13 +659,14 @@ static bool device_fixture_query(void*, const SDeviceAccess& access) noexcept
 }
 
 // Explicit RunTests fixture only. Startup never reads a pipeline source bundle.
-static bool pipeline_fixture_sources(CBakedDocumentBlock& sources) noexcept
+static bool pipeline_fixture_sources(CBakedDocumentBlock& sources, const bool compute = false) noexcept
 {
     FILE* file{};
+    const char* const path = compute ? "stage1c1-compute.bundle" : "stage1b2-triangle.bundle";
 #if MV_PLATFORM_WINDOWS
-    (void)fopen_s(&file, "stage1b2-triangle.bundle", "rb");
+    (void)fopen_s(&file, path, "rb");
 #else
-    file = std::fopen("stage1b2-triangle.bundle", "rb");
+    file = std::fopen(path, "rb");
 #endif
     if (!file) return false;
     const bool seek = std::fseek(file, 0, SEEK_END) == 0;
@@ -646,28 +689,86 @@ static bool pipeline_fixture_artifacts(const SPipelineResult& result) noexcept
     static constexpr const char* reflection_names[]{ "pipeline-vertex-reflection.json", "pipeline-fragment-reflection.json" };
     static constexpr const char* derived_names[]{ "pipeline-vertex-runtime-reflection.json", "pipeline-fragment-runtime-reflection.json" };
     bool written = true;
-    for (std::uint32_t i = 0u; i < 2u; ++i)
+    const bool compute = result.kind == EPipelineKind::compute_u32;
+    for (std::uint32_t i = 0u; i < (compute ? 1u : 2u); ++i)
     {
         const SPipelineDerivation& stage = result.derivation[i];
+        const char* const original_name = compute ? "pipeline-compute-original.spv" : original_names[i];
+        const char* const runtime_name = compute ? "pipeline-compute-runtime.spv" : runtime_names[i];
+        const char* const reflection_name = compute ? "pipeline-compute-reflection.json" : reflection_names[i];
+        const char* const derived_name = compute ? "pipeline-compute-runtime-reflection.json" : derived_names[i];
         MV_LOG(info, "Vulkan pipeline artifact stage {} original {} runtime {} words {} {} removed {} {}", i,
             stage.original_hash, stage.runtime_hash, stage.original_words, stage.runtime_words,
             stage.removed_annotations, stage.removed_extensions);
-        written &= write_audit_fixture_bytes(original_names[i], result.original[i].compilation.shader.view());
-        written &= write_audit_fixture_bytes(runtime_names[i], result.runtime[i].shader.view());
+        written &= write_audit_fixture_bytes(original_name, result.original[i].compilation.shader.view());
+        written &= write_audit_fixture_bytes(runtime_name, result.runtime[i].shader.view());
         const schema::CSchema* const reflected = result.original[i].reflection.schema();
         CBakedDocumentBlock document;
         schema::SSchemaDiagnostic diagnostic;
         written &= reflected && reflected->save(document, diagnostic) &&
-            write_audit_fixture(reflection_names[i], document_writer::write(document.document()));
+            write_audit_fixture(reflection_name, document_writer::write(document.document()));
         shader_reflection::CResult runtime_reflection;
         shader_reflection::SLimits limits;
         limits.artifact_bytes = k_pipeline_artifact_bytes;
-        const bool derived = shader_reflection::reflect({ &result.runtime[i], CStringView{ "stage1b2-runtime" } }, limits,
+        const bool derived = shader_reflection::reflect({ &result.runtime[i],
+            CStringView{ compute ? "stage1c1-runtime" : "stage1b2-runtime" } }, limits,
             runtime_reflection) == shader_reflection::EStatus::success;
         document = {};
         written &= derived && runtime_reflection.schema() && runtime_reflection.schema()->save(document, diagnostic) &&
-            write_audit_fixture(derived_names[i], document_writer::write(document.document()));
+            write_audit_fixture(derived_name, document_writer::write(document.document()));
     }
+    return written;
+}
+
+static bool compute_fixture_report(const SComputeReport& report, const std::uint32_t ordinal) noexcept
+{
+    char binary[40]{}, json[40]{};
+    if ((std::snprintf(binary, sizeof(binary), "compute-result-%u.bin", ordinal) <= 0) ||
+        (std::snprintf(json, sizeof(json), "compute-result-%u.json", ordinal) <= 0))
+    {
+        return false;
+    }
+    bool written = write_audit_fixture_bytes(binary,
+        { reinterpret_cast<const std::uint8_t*>(&report), sizeof(report) });
+    FILE* file{};
+#if MV_PLATFORM_WINDOWS
+    (void)fopen_s(&file, json, "wb");
+#else
+    file = std::fopen(json, "wb");
+#endif
+    if (!file) return false;
+    written &= std::fprintf(file,
+        "{\"operation\":%llu,\"resource\":%llu,\"device_grant\":%llu,"
+        "\"outcome\":%u,\"execution_outcome\":%u,\"family\":%u,"
+        "\"submissions\":%llu,\"completions\":%llu,\"buffer_use_quiescent\":%u,"
+        "\"execution_cleanup_complete\":%u,\"allocation_bytes\":%llu,\"alignment\":%llu,"
+        "\"type_bits\":%u,\"memory_type\":%u,\"memory_flags\":%u,\"memory_heap\":%u,"
+        "\"atom_bytes\":%llu,\"coherent\":%u,\"dedicated_required\":%u,"
+        "\"dedicated_preferred\":%u,\"first_call\":%u,\"first_native\":%d,"
+        "\"values_valid\":%u,\"checked\":%u,\"mismatches\":%u,\"first_mismatch\":%u,"
+        "\"first_expected\":%u,\"first_actual\":%u,\"readback_attempted\":%u,"
+        "\"verification_passed\":%u,\"buffer_returned\":%u,\"cleanup_complete\":%u,\"uuid\":\"",
+        static_cast<unsigned long long>(report.operation), static_cast<unsigned long long>(report.resource),
+        static_cast<unsigned long long>(report.device_grant), static_cast<unsigned>(report.outcome),
+        static_cast<unsigned>(report.execution.outcome), report.execution.family,
+        static_cast<unsigned long long>(report.execution.submissions),
+        static_cast<unsigned long long>(report.execution.completions), report.execution.buffer_use_quiescent,
+        report.execution.execution_cleanup_complete, static_cast<unsigned long long>(report.allocation_bytes),
+        static_cast<unsigned long long>(report.alignment), report.memory_type_bits, report.memory_type,
+        report.memory_flags, report.memory_heap, static_cast<unsigned long long>(report.atom_bytes),
+        report.memory_coherent, report.dedicated_required, report.dedicated_preferred,
+        static_cast<unsigned>(report.first_call), static_cast<int>(report.first_native),
+        report.values_valid, report.checked, report.mismatches, report.first_mismatch,
+        report.first_expected, report.first_actual, report.readback_attempted,
+        report.verification_passed, report.buffer_returned, report.cleanup_complete) > 0;
+    for (const std::uint8_t byte : report.selected.uuid) written &= std::fprintf(file, "%02x", byte) == 2;
+    written &= std::fprintf(file, "\",\"values\":[") > 0;
+    for (std::uint32_t i = 0u; i < 256u; ++i)
+    {
+        written &= std::fprintf(file, "%s%u", i ? "," : "", report.values[i]) > 0;
+    }
+    written &= std::fprintf(file, "]}\n") > 0;
+    written &= std::fclose(file) == 0;
     return written;
 }
 
@@ -810,8 +911,10 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
                         request.selection = EDeviceSelection::uuid;
                         std::memcpy(request.uuid, m_device_test_reselect.uuid, VK_UUID_SIZE);
                     }
-                    const bool loaded = pipeline_fixture_sources(sources);
-                    const EPipelineOutcome prepared = loaded ? m_pipelines.prepare(1u, request, std::move(sources)) : EPipelineOutcome::invalid_request;
+                    const bool loaded = pipeline_fixture_sources(sources, m_compute_test);
+                    const EPipelineOutcome prepared = loaded ? m_pipelines.prepare(1u, request, std::move(sources),
+                        m_compute_test ? EPipelineKind::compute_u32 : EPipelineKind::graphics_triangle) :
+                        EPipelineOutcome::invalid_request;
                     MV_LOG(info, "Vulkan pipeline fixture input loaded {} preparation {}", loaded, static_cast<unsigned>(prepared));
                     m_test_ok &= loaded && (prepared == EPipelineOutcome::success);
                     m_test = m_test_ok ? ETest::pipeline_prepare : ETest::device_return;
@@ -954,9 +1057,24 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             MV_LOG(info, "Vulkan pipeline terminal correlation {} resource {} epoch {} outcome {} created {} accepted {} native {} calls {}",
                 result.correlation, result.resource, result.epoch, static_cast<unsigned>(result.outcome), result.created,
                 result.accepted, static_cast<unsigned>(result.native.outcome), result.native.calls);
+            if (m_compute_test && (result.outcome != EPipelineOutcome::success))
+            {
+                MV_LOG(error, "Vulkan compute physical diagnostic outcome {} word {} field {} expected {} actual {} stage {}",
+                    static_cast<unsigned>(result.artifact.outcome), result.artifact.word, result.artifact.field,
+                    result.artifact.expected, result.artifact.actual, result.artifact.stage);
+                (void)write_audit_fixture_bytes("pipeline-compute-rejected.spv", result.original[0].compilation.shader.view());
+            }
             m_test_ok &= (result.outcome == EPipelineOutcome::success) && result.created && result.accepted &&
-                (result.native.outcome == EPipelineNative::success) && (result.native.calls == 5u);
+                (result.native.outcome == EPipelineNative::success) &&
+                (result.native.calls == (m_compute_test ? 4u : 5u));
             if (m_test_ok) m_test_ok &= pipeline_fixture_artifacts(result);
+            if (m_test_ok && m_compute_test)
+            {
+                m_compute_resource = result.resource;
+                m_test = ETest::compute_start;
+                continuation = true;
+                break;
+            }
             if (m_test_ok && m_session_test)
             {
                 m_session_resource = result.resource;
@@ -1013,6 +1131,83 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             m_test_ok &= write_audit_fixture_bytes("session-result.bin", { reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) });
             m_test_ok &= m_pipelines.withdraw(m_session_resource) == EPipelineOutcome::success;
             m_test = ETest::pipeline_return;
+            continuation = true;
+            break;
+        }
+        case ETest::compute_start:
+        {
+            if (m_closed)
+            {
+                m_test_ok = false;
+                m_test = ETest::replying;
+                continuation = true;
+                break;
+            }
+            if (m_compute.pending() || (m_devices.m_control_phase != CDevicePrep::EControlPhase::idle))
+            {
+                break;
+            }
+            SDeviceRequest request;
+            request.instance = m_generation;
+            request.device = m_device_test_generation;
+            request.purposes = k_purpose_compute;
+            if (m_device_test_selection == EDeviceSelection::uuid)
+            {
+                request.selection = EDeviceSelection::uuid;
+                std::memcpy(request.uuid, m_device_test_reselect.uuid, VK_UUID_SIZE);
+            }
+            const EComputeOutcome outcome = m_compute.start(m_compute_resource, request);
+            MV_LOG(info, "Vulkan compute fixture start ordinal {} resource {} outcome {}",
+                m_compute_runs + 1u, m_compute_resource, static_cast<unsigned>(outcome));
+            m_test_ok &= outcome == EComputeOutcome::success;
+            if (m_test_ok) m_test = ETest::compute_run;
+            else
+            {
+                (void)m_pipelines.withdraw(m_compute_resource);
+                m_test = ETest::pipeline_return;
+            }
+            continuation = true;
+            break;
+        }
+        case ETest::compute_run:
+        {
+            if (m_closed)
+            {
+                m_test_ok = false;
+                m_test = ETest::replying;
+                continuation = true;
+                break;
+            }
+            SComputeReport report;
+            if (!m_compute.take_result(report)) break;
+            ++m_compute_runs;
+            MV_LOG(info, "Vulkan compute fixture terminal ordinal {} operation {} resource {} outcome {} execution {}",
+                m_compute_runs, report.operation, report.resource, static_cast<unsigned>(report.outcome),
+                static_cast<unsigned>(report.execution.outcome));
+            MV_LOG(info, "Vulkan compute fixture evidence family {} submissions {} completions {} cleanup {} returned {} checked {} mismatches {}",
+                report.execution.family,
+                report.execution.submissions, report.execution.completions,
+                report.execution.execution_cleanup_complete, report.buffer_returned,
+                report.checked, report.mismatches);
+            m_test_ok &= (report.outcome == EComputeOutcome::success) &&
+                (report.execution.outcome == EComputeOutcome::success) &&
+                (report.execution.submissions == 1u) && (report.execution.completions == 1u) &&
+                report.execution.buffer_use_quiescent && report.execution.execution_cleanup_complete &&
+                report.values_valid && (report.checked == 256u) && !report.mismatches &&
+                (report.first_mismatch == UINT32_MAX) && report.verification_passed &&
+                report.buffer_returned && report.cleanup_complete &&
+                (report.operation == m_compute_runs) && (report.resource == m_compute_resource);
+            for (std::uint32_t i = 0u; i < 256u; ++i)
+            {
+                m_test_ok &= report.values[i] == (3u * i) + 7u;
+            }
+            m_test_ok &= compute_fixture_report(report, m_compute_runs);
+            if (m_test_ok && (m_compute_runs < 2u)) m_test = ETest::compute_start;
+            else
+            {
+                m_test_ok &= m_pipelines.withdraw(m_compute_resource) == EPipelineOutcome::success;
+                m_test = ETest::pipeline_return;
+            }
             continuation = true;
             break;
         }
@@ -1366,6 +1561,7 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
     if (!m_session.progress(continuation)) return false;
     if (!m_devices.progress(continuation)) return false;
     if (!m_pipelines.progress(continuation)) return false;
+    if (!m_compute.progress(continuation)) return false;
     if (m_closed && m_baseline_have_delayed)
     {
         // Explicit native fixture scheduling: retain the actual authenticated

@@ -10,6 +10,7 @@
 //  Exact authored compiler inputs, retained-word equality and rejecting derivation.
 
 #include "rendering/runtime/vulkan_pipeline_artifact.hpp"
+#include "rendering/runtime/shader_reflection_spirv.hpp"
 #include "assets/internal/bundle_builder_io.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/support/document_helpers.hpp"
@@ -20,19 +21,22 @@
 #include <cstdio>
 #include <vector>
 #include <initializer_list>
+#include <algorithm>
 
 namespace pipeline_tests
 {
 
 using namespace rendering::vulkan;
 
-static bool source_text(std::string& text)
+static bool source_text(std::string& text, const bool compute = false)
 {
     std::FILE* file{};
+    const char* const path = compute ? "tests/vulkan_audit/fixtures/compute_u32.hlsl" :
+        "tests/vulkan_audit/fixtures/triangle.hlsl";
 #if defined(_WIN32)
-    (void)fopen_s(&file, "tests/vulkan_audit/fixtures/triangle.hlsl", "rb");
+    (void)fopen_s(&file, path, "rb");
 #else
-    file = std::fopen("tests/vulkan_audit/fixtures/triangle.hlsl", "rb");
+    file = std::fopen(path, "rb");
 #endif
     if (!file) return false;
     char buffer[4096]{};
@@ -48,15 +52,16 @@ static bool source_text(std::string& text)
 }
 
 static bool source_inputs(const std::string& text, CBakedDocumentBlock& backing,
-    bundle::CBundleView& sources, shader::CCompileRequest& request)
+    bundle::CBundleView& sources, shader::CCompileRequest& request, const bool compute = false)
 {
     CLiveDocument inventory;
-    if (!tests::parse_document(R"({"triangle.hlsl":{}})", inventory))
+    if (!tests::parse_document(compute ? R"({"compute_u32.hlsl":{}})" : R"({"triangle.hlsl":{}})", inventory))
     {
         return false;
     }
     TPodVector<bundle::SBuildSource> files;
-    if (!files.push_back({ inventory.object_child(inventory.root(), CStringView{ "triangle.hlsl" }), text.c_str() }))
+    const char* const name = compute ? "compute_u32.hlsl" : "triangle.hlsl";
+    if (!files.push_back({ inventory.object_child(inventory.root(), CStringView{ name }), text.c_str() }))
     {
         return false;
     }
@@ -69,18 +74,19 @@ static bool source_inputs(const std::string& text, CBakedDocumentBlock& backing,
         }
     };
     if (!bundle::detail::build(inventory, inventory.root(), files.const_view(), backing, sources, io).succeeded() ||
-        !request.entries.initialise(2u))
+        !request.entries.initialise(compute ? 1u : 2u))
     {
         return false;
     }
-    for (std::uint32_t i = 0u; i < 2u; ++i)
+    for (std::uint32_t i = 0u; i < (compute ? 1u : 2u); ++i)
     {
         shader::SEntry& entry = request.entries[i];
-        if (!entry.source_path.set("triangle.hlsl") || !entry.entry_point.set(i ? "triangle_ps" : "triangle_vs"))
+        if (!entry.source_path.set(name) ||
+            !entry.entry_point.set(compute ? "compute_u32" : (i ? "triangle_ps" : "triangle_vs")))
         {
             return false;
         }
-        entry.stage = i ? shader::EStage::pixel : shader::EStage::vertex;
+        entry.stage = compute ? shader::EStage::compute : (i ? shader::EStage::pixel : shader::EStage::vertex);
         entry.options.optimisation = shader::EOptimisation::level_3;
         entry.options.debug = shader::EDebug::none;
         entry.options.warnings_as_errors = true;
@@ -92,6 +98,12 @@ bool inputs(CBakedDocumentBlock& backing, bundle::CBundleView& sources, shader::
 {
     std::string text;
     return source_text(text) && source_inputs(text, backing, sources, request);
+}
+
+bool compute_inputs(CBakedDocumentBlock& backing, bundle::CBundleView& sources, shader::CCompileRequest& request)
+{
+    std::string text;
+    return source_text(text, true) && source_inputs(text, backing, sources, request, true);
 }
 
 void fixture_cases(tests::TTestContext& test)
@@ -113,6 +125,25 @@ void fixture_cases(tests::TTestContext& test)
     if (!file) return;
     const CByteConstView bytes = backing.buffer_bytes().const_view();
     TEST_EXPECT(test, std::fwrite(bytes.data(), 1u, bytes.size(), file) == bytes.size());
+    TEST_EXPECT(test, std::fclose(file) == 0);
+    std::string compute_text;
+    CBakedDocumentBlock compute_backing;
+    bundle::CBundleView compute_sources;
+    shader::CCompileRequest compute_request;
+    const bool compute_ready = source_text(compute_text, true) &&
+        source_inputs(compute_text, compute_backing, compute_sources, compute_request, true);
+    TEST_EXPECT(test, compute_ready);
+    if (!compute_ready) return;
+    const std::string compute_path = test_environment::test_output_path("stage1c1-compute.bundle");
+#if defined(_WIN32)
+    (void)fopen_s(&file, compute_path.c_str(), "wb");
+#else
+    file = std::fopen(compute_path.c_str(), "wb");
+#endif
+    TEST_EXPECT(test, file != nullptr);
+    if (!file) return;
+    const CByteConstView compute_bytes = compute_backing.buffer_bytes().const_view();
+    TEST_EXPECT(test, std::fwrite(compute_bytes.data(), 1u, compute_bytes.size(), file) == compute_bytes.size());
     TEST_EXPECT(test, std::fclose(file) == 0);
 }
 
@@ -251,6 +282,25 @@ static bool copy_variant(const shader::CShaderCompileReport& base, const std::ve
     report.options = base.options;
     report.shader.target = base.shader.target;
     return true;
+}
+
+static void short_execution_mode_cases(tests::TTestContext& test, const shader::CShaderCompileReport& base)
+{
+    const auto* const input = reinterpret_cast<const std::uint32_t*>(base.shader.view().data());
+    const std::size_t count = base.shader.view().size() >> 2u;
+    std::vector<std::uint32_t> words(input, input + count);
+    for (const std::uint32_t length : { 1u, 6u })
+    {
+        words.push_back((length << 16u) | static_cast<std::uint32_t>(SpvOpExecutionMode));
+        shader::CShaderCompileReport altered, runtime;
+        SPipelineDerivation derivation;
+        SPipelineArtifactDiagnostic diagnostic;
+        TEST_EXPECT(test, copy_variant(base, words, altered));
+        TEST_EXPECT(test, derive_pipeline_runtime(altered, runtime, derivation, diagnostic) ==
+            EPipelineArtifact::malformed);
+        TEST_EXPECT(test, (runtime.status == shader::EStatus::not_executed) && !runtime.shader.bytes.is_ready());
+        words.pop_back();
+    }
 }
 
 static void export_variant(tests::TTestContext& test, const std::uint32_t stage, const std::uint32_t form,
@@ -457,6 +507,542 @@ static void metadata_variant_cases(tests::TTestContext& test, const shader::CSha
     }
 }
 
+static void compute_fallback_negative_cases(tests::TTestContext& test,
+    const shader::CShaderCompileReport& original, const shader::CShaderCompileReport& runtime)
+{
+    const auto* const source = reinterpret_cast<const std::uint32_t*>(runtime.shader.view().data());
+    const std::size_t total = runtime.shader.view().size() >> 2u;
+    std::vector<std::uint32_t> words(source, source + total);
+    std::uint32_t structure{}, array{}, unsigned_type{}, signed_type{}, zero{}, output{};
+    for (std::size_t at = 5u; at < total; at += words[at] >> 16u)
+    {
+        const std::uint32_t opcode = words[at] & 0xffffu;
+        const std::uint32_t count = words[at] >> 16u;
+        if ((opcode == SpvOpTypeRuntimeArray) && (count == 3u)) array = words[at + 1u];
+        if ((opcode == SpvOpTypeInt) && (count == 4u) && (words[at + 2u] == 32u))
+        {
+            if (words[at + 3u]) signed_type = words[at + 1u];
+            else unsigned_type = words[at + 1u];
+        }
+        if ((opcode == SpvOpDecorate) && (count == 4u) &&
+            (words[at + 2u] == SpvDecorationBinding) && !words[at + 3u]) output = words[at + 1u];
+    }
+    for (std::size_t at = 5u; at < total; at += words[at] >> 16u)
+    {
+        const std::uint32_t opcode = words[at] & 0xffffu;
+        const std::uint32_t count = words[at] >> 16u;
+        if ((opcode == SpvOpTypeStruct) && (count == 3u) && (words[at + 2u] == array))
+            structure = words[at + 1u];
+        if ((opcode == SpvOpConstant) && (count == 4u) && (words[at + 1u] == signed_type) &&
+            !words[at + 3u]) zero = words[at + 2u];
+    }
+    TEST_EXPECT(test, structure && array && unsigned_type && signed_type && zero && output);
+    if (!structure || !array || !unsigned_type || !signed_type || !zero || !output)
+    {
+        return;
+    }
+    const auto rejected = [&](const std::vector<std::uint32_t>& variant,
+        const shader::CShaderCompileReport& base, const char* const label)
+    {
+        shader::CShaderCompileReport report;
+        TEST_EXPECT(test, copy_variant(base, variant, report));
+        rendering::shader_reflection::CResult reflection;
+        const rendering::shader_reflection::EStatus status = rendering::shader_reflection::reflect(
+            { &report, CStringView{ label } }, {}, reflection);
+        std::printf("Compute fallback negative %s status %u reason %u\n", label,
+            static_cast<unsigned>(status), static_cast<unsigned>(reflection.diagnostic().reason));
+        TEST_EXPECT(test, (status != rendering::shader_reflection::EStatus::success) && !reflection.schema());
+    };
+
+    // The same unannotated one-member shape is not a storage buffer when its
+    // Block decoration denotes a uniform descriptor.
+    std::vector<std::uint32_t> uniform = words;
+    bool changed{};
+    for (std::size_t at = 5u; at < uniform.size(); at += uniform[at] >> 16u)
+    {
+        if (((uniform[at] & 0xffffu) == SpvOpDecorate) && (uniform[at + 1u] == structure) &&
+            (uniform[at + 2u] == SpvDecorationBufferBlock))
+        {
+            uniform[at + 2u] = SpvDecorationBlock;
+            changed = true;
+            break;
+        }
+    }
+    TEST_EXPECT(test, changed);
+    if (changed) rejected(uniform, runtime, "untagged-uniform");
+
+    // Add a real uint prefix, update member offsets and the access index, and
+    // retain a valid runtime array as member one. The fallback is one-member only.
+    std::vector<std::uint32_t> prefix(words.begin(), words.begin() + 5u);
+    const std::uint32_t one = prefix[3u]++;
+    bool annotation{}, member{}, constant{}, access{};
+    for (std::size_t at = 5u; at < total; at += words[at] >> 16u)
+    {
+        const std::uint32_t opcode = words[at] & 0xffffu;
+        const std::uint32_t count = words[at] >> 16u;
+        if (!annotation && (opcode >= SpvOpTypeVoid) && (opcode <= SpvOpTypeForwardPointer))
+        {
+            prefix.insert(prefix.end(), { (5u << 16u) | SpvOpMemberDecorate,
+                structure, 0u, SpvDecorationOffset, 0u });
+            annotation = true;
+        }
+        const std::size_t start = prefix.size();
+        prefix.insert(prefix.end(), words.begin() + at, words.begin() + at + count);
+        if ((opcode == SpvOpMemberDecorate) && (count == 5u) && (words[at + 1u] == structure) &&
+            !words[at + 2u] && (words[at + 3u] == SpvDecorationOffset))
+        {
+            prefix[start + 2u] = 1u;
+            prefix[start + 4u] = 4u;
+            member = true;
+        }
+        if ((opcode == SpvOpConstant) && (count == 4u) && (words[at + 2u] == zero))
+        {
+            prefix.insert(prefix.end(), { (4u << 16u) | SpvOpConstant, signed_type, one, 1u });
+            constant = true;
+        }
+        if ((opcode == SpvOpTypeStruct) && (words[at + 1u] == structure))
+        {
+            prefix[start] = (4u << 16u) | SpvOpTypeStruct;
+            prefix.insert(prefix.begin() + start + 2u, unsigned_type);
+        }
+        if ((opcode == SpvOpAccessChain) && (count >= 6u) &&
+            (words[at + 3u] == output) && (words[at + 4u] == zero))
+        {
+            prefix[start + 4u] = one;
+            access = true;
+        }
+    }
+    TEST_EXPECT(test, annotation && member && constant && access);
+    if (annotation && member && constant && access)
+    {
+        rejected(prefix, runtime, "untagged-fixed-prefix");
+    }
+
+    const auto* const rich = reinterpret_cast<const std::uint32_t*>(original.shader.view().data());
+    std::vector<std::uint32_t> wrong(rich, rich + (original.shader.view().size() >> 2u));
+    std::uint32_t input{};
+    for (std::size_t at = 5u; at < wrong.size(); at += wrong[at] >> 16u)
+    {
+        if (((wrong[at] & 0xffffu) == SpvOpDecorate) &&
+            (wrong[at + 2u] == SpvDecorationBuiltIn)) input = wrong[at + 1u];
+    }
+    changed = false;
+    std::size_t annotation_at{};
+    for (std::size_t at = 5u; at < wrong.size(); at += wrong[at] >> 16u)
+    {
+        if (((wrong[at] & 0xffffu) == SpvOpDecorateStringGOOGLE) &&
+            (wrong[at + 2u] == SpvDecorationUserTypeGOOGLE))
+        {
+            wrong[at + 1u] = input;
+            annotation_at = at;
+            changed = true;
+            break;
+        }
+    }
+    TEST_EXPECT(test, input && changed);
+    if (input && changed)
+    {
+        rejected(wrong, original, "wrong-target-user-type");
+    }
+    if (annotation_at)
+    {
+        std::vector<std::uint32_t> malformed(rich,
+            rich + (original.shader.view().size() >> 2u));
+        malformed[annotation_at] = (3u << 16u) | SpvOpDecorateStringGOOGLE;
+        shader::CShaderCompileReport input, output;
+        SPipelineDerivation derivation;
+        SPipelineArtifactDiagnostic diagnostic;
+        TEST_EXPECT(test, copy_variant(original, malformed, input));
+        TEST_EXPECT(test, derive_pipeline_runtime(input, output, derivation, diagnostic) !=
+            EPipelineArtifact::success);
+        TEST_EXPECT(test, (output.status == shader::EStatus::not_executed) &&
+            !output.shader.bytes.is_ready());
+    }
+}
+
+static void compute_artifact_cases(tests::TTestContext& test)
+{
+    std::string source;
+    CBakedDocumentBlock backing;
+    bundle::CBundleView sources;
+    shader::CCompileRequest request;
+    const bool ready = source_text(source, true) && source_inputs(source, backing, sources, request, true);
+    TEST_EXPECT(test, ready);
+    if (!ready) return;
+    rendering::shader_conditioning::CCompileReflectJob job;
+    TEST_EXPECT(test, job.prepare(request, 0u, sources, CStringView{ "stage1c1-compute" }) ==
+        rendering::shader_conditioning::EPreparation::ready);
+    TEST_EXPECT(test, job.run());
+    SPipelinePhysical original, derived;
+    SPipelineArtifactDiagnostic diagnostic;
+    TEST_EXPECT(test, check_pipeline_physical(job.report.compilation, job.report.reflection, original, diagnostic) ==
+        EPipelineArtifact::success);
+    shader::CShaderCompileReport runtime;
+    SPipelineDerivation derivation;
+    TEST_EXPECT(test, derive_pipeline_runtime(job.report.compilation, runtime, derivation, diagnostic) ==
+        EPipelineArtifact::success);
+    short_execution_mode_cases(test, job.report.compilation);
+    rendering::shader_reflection::CResult reflected;
+    TEST_EXPECT(test, rendering::shader_reflection::reflect({ &runtime, CStringView{ "stage1c1-runtime" } }, {}, reflected) ==
+        rendering::shader_reflection::EStatus::success);
+    if (!reflected.schema() || !job.report.reflection.schema())
+    {
+        return;
+    }
+    TEST_EXPECT(test, check_pipeline_physical(runtime, reflected, derived, diagnostic) == EPipelineArtifact::success);
+    TEST_EXPECT(test, original == derived);
+    compute_fallback_negative_cases(test, job.report.compilation, runtime);
+    for (std::uint32_t alteration = 0u; alteration < 10u; ++alteration)
+    {
+        rendering::shader_reflection::CResult changed;
+        TEST_EXPECT(test, rendering::shader_reflection::reflect(
+            { &runtime, CStringView{ "stage1c1-schema-negative" } }, {}, changed) ==
+            rendering::shader_reflection::EStatus::success);
+        if (!changed.schema()) continue;
+        CLiveDocument& document = const_cast<schema::CSchema*>(changed.schema())->edit();
+        const CNodeKey types = document.object_child(document.root(), CStringView{ "types" });
+        const CNodeKey interfaces = document.object_child(types, CStringView{ "interfaces" });
+        const CNodeKey associations = document.object_child(types, CStringView{ "associations" });
+        const CNodeKey component = document.object_child(interfaces, CStringView{ "component" });
+        const CNodeKey resources = document.object_child(interfaces, CStringView{ "resources" });
+        const CNodeKey occurrence = document.first_child(document.object_child(resources, CStringView{ "members" }));
+        const CStringView resource_name = document.name(occurrence);
+        const CNodeKey resource = document.object_child(associations, resource_name);
+        const CStringView layout_name = document.string_value(document.object_child(resource, CStringView{ "target" }));
+        const CNodeKey layout = document.object_child(interfaces, layout_name);
+        const CNodeKey region = document.first_child(document.object_child(layout, CStringView{ "members" }));
+        const CStringView sequence_name = document.string_value(document.object_child(region, CStringView{ "type" }));
+        const CNodeKey sequence = document.object_child(associations, sequence_name);
+        CNodeKey target;
+        const char* replacement = nullptr;
+        switch (alteration)
+        {
+            case 0u:
+            {
+                target = document.object_child(document.object_child(component, CStringView{ "decorations" }),
+                    CStringView{ "rendering.spirv.execution.LocalSize.x" });
+                replacement = "32";
+                break;
+            }
+            case 1u:
+            {
+                target = document.object_child(document.object_child(occurrence, CStringView{ "decorations" }),
+                    CStringView{ "rendering.vulkan.binding" });
+                replacement = "1";
+                break;
+            }
+            case 2u:
+            {
+                target = document.object_child(document.object_child(resource, CStringView{ "decorations" }),
+                    CStringView{ "rendering.resource.kind" });
+                replacement = "uniform_buffer";
+                break;
+            }
+            case 3u:
+            {
+                target = document.object_child(document.object_child(region, CStringView{ "decorations" }),
+                    CStringView{ "rendering.buffer.offset" });
+                replacement = "4";
+                break;
+            }
+            case 4u:
+            {
+                target = document.object_child(document.object_child(sequence, CStringView{ "decorations" }),
+                    CStringView{ "rendering.sequence.stride" });
+                replacement = "8";
+                break;
+            }
+            case 5u:
+            {
+                target = document.object_child(sequence, CStringView{ "target" });
+                replacement = "i32";
+                break;
+            }
+            case 6u:
+            {
+                target = document.object_child(occurrence, CStringView{ "count" });
+                break;
+            }
+            case 7u:
+            {
+                const CNodeKey members = document.object_child(resources, CStringView{ "members" });
+                TEST_EXPECT(test, document.append_child(members,
+                    document.create_object(CStringView{ "additional_resource" })).succeeded());
+                break;
+            }
+            case 8u:
+            {
+                TEST_EXPECT(test, document.append_child(document.object_child(resource, CStringView{ "decorations" }),
+                    document.create_string(CStringView{ "true" },
+                        CStringView{ "rendering.spirv.decoration.NonWritable" })).succeeded());
+                break;
+            }
+            case 9u:
+            {
+                const CNodeKey outputs = document.object_child(interfaces, CStringView{ "outputs" });
+                TEST_EXPECT(test, document.append_child(document.object_child(outputs, CStringView{ "members" }),
+                    document.create_object(CStringView{ "additional_output" })).succeeded());
+                break;
+            }
+        }
+        if (target.is_valid())
+        {
+            TEST_EXPECT(test, document.erase_payload(target));
+            const CNodeKey value = replacement ? document.create_string(CStringView{ replacement }) :
+                document.create_unsigned_integer(2u);
+            TEST_EXPECT(test, document.attach_payload(target, value).is_valid());
+        }
+        TEST_EXPECT(test, check_pipeline_physical(runtime, changed, derived, diagnostic) ==
+            EPipelineArtifact::physical_mismatch);
+        std::printf("Compute reflected-schema mismatch case %u word %u\n", alteration, diagnostic.word);
+    }
+    const CLiveDocument& source_document = job.report.reflection.schema()->document();
+    const CLiveDocument& runtime_document = reflected.schema()->document();
+    const auto interpretation = [](const CLiveDocument& document)
+    {
+        const CNodeKey types = document.object_child(document.root(), CStringView{ "types" });
+        const CNodeKey resources = document.object_child(types, CStringView{ "associations" });
+        const CNodeKey binding = document.object_child(resources, CStringView{ "r_0" });
+        return document.object_child(document.object_child(binding, CStringView{ "decorations" }),
+            CStringView{ "rendering.buffer.interpretation" });
+    };
+    TEST_EXPECT(test, source_document.string_value(interpretation(source_document)) == CStringView{ "structured" });
+    TEST_EXPECT(test, !interpretation(runtime_document).is_valid());
+    TEST_EXPECT(test, (derivation.removed_annotations == 2u) && (derivation.removed_extensions == 2u));
+
+    CLiveDocument& altered = const_cast<schema::CSchema*>(reflected.schema())->edit();
+    const CNodeKey types = altered.object_child(altered.root(), CStringView{ "types" });
+    const CNodeKey associations = altered.object_child(types, CStringView{ "associations" });
+    const CNodeKey binding = altered.object_child(associations, CStringView{ "r_0" });
+    const CNodeKey decorations = altered.object_child(binding, CStringView{ "decorations" });
+    TEST_EXPECT(test, altered.append_child(decorations,
+        altered.create_string(CStringView{ "true" }, CStringView{ "rendering.spirv.decoration.NonWritable" })).succeeded());
+    TEST_EXPECT(test, check_pipeline_physical(runtime, reflected, derived, diagnostic) ==
+        EPipelineArtifact::physical_mismatch);
+
+    auto* const words = reinterpret_cast<std::uint32_t*>(job.report.compilation.shader.bytes.data());
+    const std::size_t count = job.report.compilation.shader.view().size() >> 2u;
+    for (const std::uint32_t decoration : { static_cast<std::uint32_t>(SpvDecorationArrayStride),
+        static_cast<std::uint32_t>(SpvDecorationBinding),
+        static_cast<std::uint32_t>(SpvDecorationDescriptorSet),
+        static_cast<std::uint32_t>(SpvDecorationOffset) })
+    {
+        bool mutated{};
+        for (std::size_t offset = 5u; (offset < count) && !mutated; offset += words[offset] >> 16u)
+        {
+            const bool member = decoration == SpvDecorationOffset;
+            const std::uint32_t opcode = member ? SpvOpMemberDecorate : SpvOpDecorate;
+            const std::uint32_t argument = member ? 3u : 2u;
+            if (((words[offset] & 0xffffu) == opcode) && (words[offset + argument] == decoration))
+            {
+                const std::uint32_t saved = words[offset + argument + 1u];
+                words[offset + argument + 1u] = saved + 1u;
+                TEST_EXPECT(test, check_pipeline_physical(job.report.compilation, job.report.reflection,
+                    derived, diagnostic) == EPipelineArtifact::physical_mismatch);
+                words[offset + argument + 1u] = saved;
+                mutated = true;
+            }
+        }
+        TEST_EXPECT(test, mutated);
+    }
+    struct SVariant { const char* before; const char* after; };
+    static constexpr SVariant variants[]{
+        { "RWStructuredBuffer<uint>", "RWStructuredBuffer<int>" },
+        { "[numthreads(64, 1, 1)]", "[numthreads(32, 1, 1)]" },
+        { "[[vk::binding(0, 0)]]", "[[vk::binding(1, 0)]]" }
+    };
+    for (const SVariant& variant : variants)
+    {
+        std::string changed = source;
+        const std::size_t position = changed.find(variant.before);
+        TEST_EXPECT(test, position != std::string::npos);
+        if (position == std::string::npos) continue;
+        changed.replace(position, std::strlen(variant.before), variant.after);
+        CBakedDocumentBlock input;
+        bundle::CBundleView view;
+        shader::CCompileRequest altered_request;
+        TEST_EXPECT(test, source_inputs(changed, input, view, altered_request, true));
+        rendering::shader_conditioning::CCompileReflectJob negative;
+        TEST_EXPECT(test, negative.prepare(altered_request, 0u, view, CStringView{ "stage1c1-negative" }) ==
+            rendering::shader_conditioning::EPreparation::ready);
+        TEST_EXPECT(test, negative.run());
+        TEST_EXPECT(test, check_pipeline_physical(negative.report.compilation, negative.report.reflection,
+            derived, diagnostic) == EPipelineArtifact::physical_mismatch);
+    }
+    std::vector<std::uint32_t> qualifier(words, words + count);
+    std::uint32_t output_id{};
+    for (std::size_t at = 5u; at < count; at += words[at] >> 16u)
+    {
+        if (((words[at] & 0xffffu) == SpvOpDecorate) &&
+            (words[at + 2u] == SpvDecorationBinding)) output_id = words[at + 1u];
+    }
+    bool inserted{};
+    for (std::size_t at = 5u; at < qualifier.size(); at += qualifier[at] >> 16u)
+    {
+        const std::uint32_t opcode = qualifier[at] & 0xffffu;
+        if ((opcode >= SpvOpTypeVoid) && (opcode <= SpvOpTypeForwardPointer))
+        {
+            qualifier.insert(qualifier.begin() + at,
+                { (3u << 16u) | SpvOpDecorate, output_id, SpvDecorationNonWritable });
+            inserted = true;
+            break;
+        }
+    }
+    TEST_EXPECT(test, output_id && inserted);
+    if (output_id && inserted)
+    {
+        shader::CShaderCompileReport qualified;
+        TEST_EXPECT(test, copy_variant(job.report.compilation, qualifier, qualified));
+        TEST_EXPECT(test, check_pipeline_physical(qualified, job.report.reflection,
+            derived, diagnostic) == EPipelineArtifact::physical_mismatch);
+    }
+    std::string extra = "[[vk::binding(1, 0)]] RWStructuredBuffer<uint> extra;\n" + source;
+    const char* const statement = "output[thread_id.x] = (3u * thread_id.x) + 7u;";
+    const std::size_t statement_at = extra.find(statement);
+    TEST_EXPECT(test, statement_at != std::string::npos);
+    if (statement_at != std::string::npos)
+    {
+        extra.insert(statement_at + std::strlen(statement), " extra[thread_id.x] = 17u;");
+        CBakedDocumentBlock extra_backing;
+        bundle::CBundleView extra_sources;
+        shader::CCompileRequest extra_request;
+        TEST_EXPECT(test, source_inputs(extra, extra_backing, extra_sources, extra_request, true));
+        rendering::shader_conditioning::CCompileReflectJob extra_job;
+        TEST_EXPECT(test, extra_job.prepare(extra_request, 0u, extra_sources,
+            CStringView{ "stage1c1-extra-resource" }) == rendering::shader_conditioning::EPreparation::ready);
+        TEST_EXPECT(test, extra_job.run());
+        TEST_EXPECT(test, (extra_job.report.compilation.status == shader::EStatus::success) &&
+            (check_pipeline_physical(extra_job.report.compilation, extra_job.report.reflection,
+                derived, diagnostic) == EPipelineArtifact::physical_mismatch));
+    }
+
+    // Present source interpretation remains distinct even when derivation will
+    // later discard that descriptive annotation.
+    std::string raw = source;
+    const std::string structured_name{ "RWStructuredBuffer<uint>" };
+    const std::string structured_store{ "output[thread_id.x] = (3u * thread_id.x) + 7u;" };
+    const std::size_t name_at = raw.find(structured_name);
+    const std::size_t store_at = raw.find(structured_store);
+    TEST_EXPECT(test, (name_at != std::string::npos) && (store_at != std::string::npos));
+    if ((name_at != std::string::npos) && (store_at != std::string::npos))
+    {
+        raw.replace(store_at, structured_store.size(),
+            "output.Store((thread_id.x << 2u), (3u * thread_id.x) + 7u);");
+        raw.replace(name_at, structured_name.size(), "RWByteAddressBuffer");
+        CBakedDocumentBlock raw_backing;
+        bundle::CBundleView raw_sources;
+        shader::CCompileRequest raw_request;
+        TEST_EXPECT(test, source_inputs(raw, raw_backing, raw_sources, raw_request, true));
+        rendering::shader_conditioning::CCompileReflectJob raw_job;
+        TEST_EXPECT(test, raw_job.prepare(raw_request, 0u, raw_sources, CStringView{ "stage1c1-raw" }) ==
+            rendering::shader_conditioning::EPreparation::ready);
+        TEST_EXPECT(test, raw_job.run());
+        TEST_EXPECT(test, raw_job.report.reflection.schema() != nullptr);
+        if (raw_job.report.reflection.schema())
+        {
+            TEST_EXPECT(test, raw_job.report.reflection.schema()->document().string_value(
+                interpretation(raw_job.report.reflection.schema()->document())) == CStringView{ "raw" });
+            shader::CShaderCompileReport raw_runtime;
+            SPipelineDerivation raw_derivation;
+            SPipelineArtifactDiagnostic raw_diagnostic;
+            TEST_EXPECT(test, derive_pipeline_runtime(raw_job.report.compilation, raw_runtime,
+                raw_derivation, raw_diagnostic) == EPipelineArtifact::success);
+            rendering::shader_reflection::CResult raw_reflected;
+            TEST_EXPECT(test, rendering::shader_reflection::reflect(
+                { &raw_runtime, CStringView{ "stage1c1-raw-runtime" } }, {}, raw_reflected) ==
+                rendering::shader_reflection::EStatus::success);
+            if (raw_reflected.schema())
+            {
+                TEST_EXPECT(test, !interpretation(raw_reflected.schema()->document()).is_valid());
+                retained_words(test, raw_job.report.compilation, raw_runtime, raw_derivation);
+                rendering::shader_reflection::CResult raw_source_physical;
+                TEST_EXPECT(test, rendering::shader_reflection::reflect(
+                    { &raw_job.report.compilation, CStringView{ "stage1c1-raw-physical" } },
+                    {}, raw_source_physical) == rendering::shader_reflection::EStatus::success);
+                if (raw_source_physical.schema())
+                {
+                    CLiveDocument& physical_document =
+                        const_cast<schema::CSchema*>(raw_source_physical.schema())->edit();
+                    const CNodeKey descriptive = interpretation(physical_document);
+                    TEST_EXPECT(test, physical_document.string_value(descriptive) == CStringView{ "raw" });
+                    TEST_EXPECT(test, physical_document.erase(descriptive));
+                    TEST_EXPECT(test, !interpretation(physical_document).is_valid());
+                    TEST_EXPECT(test, raw_job.report.reflection.schema()->document().string_value(
+                        interpretation(raw_job.report.reflection.schema()->document())) == CStringView{ "raw" });
+                    SPipelinePhysical raw_original_physical, raw_runtime_physical;
+                    TEST_EXPECT(test, check_pipeline_physical(raw_job.report.compilation,
+                        raw_source_physical, raw_original_physical, raw_diagnostic) == EPipelineArtifact::success);
+                    TEST_EXPECT(test, check_pipeline_physical(raw_runtime, raw_reflected,
+                        raw_runtime_physical, raw_diagnostic) == EPipelineArtifact::success);
+                    TEST_EXPECT(test, raw_original_physical == raw_runtime_physical);
+                }
+            }
+        }
+    }
+    // Remove the only Offset decoration from the otherwise valid stripped
+    // artifact. Reflection or the independent physical check must reject it.
+    const auto* const runtime_words = reinterpret_cast<const std::uint32_t*>(runtime.shader.view().data());
+    const std::size_t runtime_count = runtime.shader.view().size() >> 2u;
+    std::vector<std::uint32_t> without_offset(runtime_words, runtime_words + runtime_count);
+    bool removed_offset{};
+    for (std::size_t at = 5u; at < without_offset.size(); at += without_offset[at] >> 16u)
+    {
+        const std::uint32_t opcode = without_offset[at] & 0xffffu;
+        const std::uint32_t length = without_offset[at] >> 16u;
+        if ((opcode == SpvOpMemberDecorate) && (length == 5u) &&
+            (without_offset[at + 3u] == SpvDecorationOffset))
+        {
+            without_offset.erase(without_offset.begin() + at, without_offset.begin() + at + length);
+            removed_offset = true;
+            break;
+        }
+    }
+    TEST_EXPECT(test, removed_offset);
+    if (removed_offset)
+    {
+        shader::CShaderCompileReport missing;
+        TEST_EXPECT(test, copy_variant(runtime, without_offset, missing));
+        rendering::shader_reflection::CResult missing_reflection;
+        const rendering::shader_reflection::EStatus status = rendering::shader_reflection::reflect(
+            { &missing, CStringView{ "stage1c1-missing-offset" } }, {}, missing_reflection);
+        if (status == rendering::shader_reflection::EStatus::success)
+        {
+            SPipelinePhysical rejected;
+            TEST_EXPECT(test, check_pipeline_physical(missing, missing_reflection,
+                rejected, diagnostic) == EPipelineArtifact::physical_mismatch);
+        }
+        else
+        {
+            TEST_EXPECT(test, !missing_reflection.schema());
+        }
+        std::printf("Compute missing Offset reflection status %u\n", static_cast<unsigned>(status));
+    }
+
+    // SPIRV-Reflect's INVALID user-type enum also represents an unsupported
+    // present string. A retained UserType instruction must never take the
+    // annotation-free fallback merely because the convenience enum is zero.
+    std::uint8_t* const artifact = job.report.compilation.shader.bytes.data();
+    const std::size_t artifact_bytes = job.report.compilation.shader.bytes.size();
+    static constexpr char known_type[] = "rwstructuredbuffer:";
+    const char* const found = std::search(reinterpret_cast<const char*>(artifact),
+        reinterpret_cast<const char*>(artifact) + artifact_bytes,
+        known_type, known_type + sizeof(known_type) - 1u);
+    TEST_EXPECT(test, found != reinterpret_cast<const char*>(artifact) + artifact_bytes);
+    if (found != reinterpret_cast<const char*>(artifact) + artifact_bytes)
+    {
+        const std::size_t position = static_cast<std::size_t>(found - reinterpret_cast<const char*>(artifact));
+        const std::uint8_t saved = artifact[position];
+        artifact[position] = static_cast<std::uint8_t>('x');
+        rendering::shader_reflection::CResult unsupported;
+        TEST_EXPECT(test, rendering::shader_reflection::reflect(
+            { &job.report.compilation, CStringView{ "stage1c1-present-unsupported" } }, {}, unsupported) !=
+            rendering::shader_reflection::EStatus::success);
+        TEST_EXPECT(test, unsupported.diagnostic().reason ==
+            rendering::shader_reflection::EReason::unsupported_resource);
+        artifact[position] = saved;
+    }
+}
+
 static void physical_negative_cases(tests::TTestContext& test)
 {
     struct SChange { const char* before; const char* after; std::uint32_t stage; };
@@ -563,6 +1149,7 @@ void artifact_cases(tests::TTestContext& test)
         shader::CShaderCompileReport runtime;
         SPipelineDerivation derivation;
         TEST_EXPECT(test, derive_pipeline_runtime(job.report.compilation, runtime, derivation, diagnostic) == EPipelineArtifact::success);
+        short_execution_mode_cases(test, job.report.compilation);
         if (runtime.status != shader::EStatus::success)
         {
             continue;
@@ -656,6 +1243,7 @@ void artifact_cases(tests::TTestContext& test)
         TEST_EXPECT(test, check_pipeline_physical(runtime, reflected, runtime_physical, diagnostic) == EPipelineArtifact::limit);
     }
     physical_negative_cases(test);
+    compute_artifact_cases(test);
 }
 
 }   // namespace pipeline_tests

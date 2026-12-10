@@ -29,6 +29,8 @@ struct SPipelineArtifactDiagnostic
 struct SPipelinePhysical
 {
     std::uint32_t stage{}, inputs{}, outputs{}, vertex_signed{}, position_invariant{};
+    std::uint32_t resources{}, set{}, binding{}, scalar_width{}, scalar_signed{}, offset{}, stride{};
+    std::uint32_t local_x{}, local_y{}, local_z{};
     bool operator==(const SPipelinePhysical& other) const noexcept;
 };
 struct SPipelineDerivation

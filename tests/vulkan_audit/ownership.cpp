@@ -49,12 +49,30 @@ namespace pipeline_tests
 {
 bool inputs(CBakedDocumentBlock& backing, bundle::CBundleView& sources, shader::CCompileRequest& request);
 PFN_vkGetDeviceProcAddr controlled_native(tests::TTestContext& test) noexcept;
+bool compute_inputs(CBakedDocumentBlock& backing, bundle::CBundleView& sources, shader::CCompileRequest& request);
 unsigned live_native_children() noexcept;
 unsigned native_calls() noexcept;
 void fail_next_native() noexcept;
 void hold_native_callback() noexcept;
 bool native_callback_entered() noexcept;
 void release_native_callback() noexcept;
+}
+
+namespace compute_tests
+{
+PFN_vkGetDeviceProcAddr peer_native(tests::TTestContext& test,
+    const PFN_vkGetDeviceProcAddr fallback, const bool graphics_calls = false) noexcept;
+std::uint32_t peer_submits() noexcept;
+std::uint32_t peer_dispatches() noexcept;
+std::uint32_t peer_live() noexcept;
+void peer_hold(const bool hold) noexcept;
+void peer_noncoherent() noexcept;
+void peer_mismatch(const std::uint32_t word) noexcept;
+void peer_graphics_calls(const bool graphics_calls) noexcept;
+void peer_unknown_status() noexcept;
+rendering::vulkan::SComputeSetup retained_setup(tests::TTestContext& test,
+    const rendering::vulkan::SDeviceAccess& access) noexcept;
+bool retained_live() noexcept;
 }
 
 namespace rendering
@@ -67,6 +85,67 @@ struct SRenderPrepTestAccess
 
 namespace rendering::vulkan
 {
+struct SComputeTestAccess
+{
+    static SComputeMessage tuple(const CComputePrep& prep) noexcept { return prep.m_tuple; }
+    static SComputeStart start(const CComputePrep& prep) noexcept { return prep.m_start; }
+    static bool cleanup(const CComputePrep& prep) noexcept { return prep.m_phase == CComputePrep::EPhase::cleanup; }
+    static unsigned buffer_step(const CComputePrep& prep) noexcept
+    {
+        return static_cast<unsigned>(prep.m_buffer.m_step);
+    }
+    static const SComputeReport& report(const CComputePrep& prep) noexcept { return prep.m_report; }
+    static SDevicePlan ensure_plan(const CComputeOwner& owner) noexcept { return owner.m_ensure; }
+    static std::uint64_t ensured_epoch(const CComputeOwner& owner) noexcept { return owner.m_ensure_epoch; }
+    static bool result_ready(const CComputePrep& prep) noexcept
+    {
+        return (prep.m_phase == CComputePrep::EPhase::result) && !prep.m_consumed;
+    }
+    static bool inject_retained_native(CComputeOwner& owner, const SComputeSetup& setup) noexcept
+    {
+        owner.m_result.instance = setup.access.instance;
+        owner.m_result.device = setup.access.generation;
+        owner.m_result.operation = owner.m_result.resource =
+            owner.m_result.buffer_grant = owner.m_result.epoch = 1u;
+        if (!owner.m_native.begin(setup, owner.m_result))
+        {
+            return false;
+        }
+        for (std::uint64_t step = 1u; !owner.m_native.retained() && (step < 128u); ++step)
+        {
+            bool continuation{};
+            if (!owner.m_native.advance((step * 1000000u), UINT64_MAX, continuation))
+            {
+                return false;
+            }
+        }
+        owner.m_reserved = true;
+        owner.m_phase = CComputeOwner::EPhase::retained;
+        return owner.m_native.retained() && owner.native_pending() &&
+            (owner.m_result.outcome == EComputeOutcome::retained) &&
+            (owner.m_result.first_call == EComputeCall::fence_status) &&
+            (owner.m_result.submissions == 1u) && !owner.m_result.completions &&
+            !owner.m_result.buffer_use_quiescent && !owner.m_result.execution_cleanup_complete;
+    }
+    static std::int32_t slot(const CComputePrep& prep) noexcept { return prep.m_slot; }
+    static void limits(tests::TTestContext& test, CComputePrep& prep,
+        const std::uint64_t resource, const SDeviceRequest& request)
+    {
+        const std::int64_t saved_slot = prep.m_next_slot;
+        const std::uint64_t saved_operation = prep.m_next_operation, saved_epoch = prep.m_epoch;
+        prep.m_next_slot = static_cast<std::int64_t>(INT32_MAX) + 1;
+        TEST_EXPECT(test, prep.start(resource, request) == EComputeOutcome::exhausted);
+        prep.m_next_slot = saved_slot;
+        prep.m_next_operation = UINT64_MAX;
+        TEST_EXPECT(test, prep.start(resource, request) == EComputeOutcome::exhausted);
+        prep.m_next_operation = saved_operation;
+        prep.m_epoch = UINT64_MAX;
+        TEST_EXPECT(test, prep.start(resource, request) == EComputeOutcome::exhausted);
+        prep.m_epoch = saved_epoch;
+        TEST_EXPECT(test, !prep.pending());
+    }
+};
+
 struct SSessionTestAccess
 {
     static SSessionMessage start(const CSessionPrep& session) noexcept
@@ -90,6 +169,7 @@ struct SSessionTestAccess
         return session.m_native.m_step == CSessionNative::EStep::reset_present;
     }
     static SExecutionGate gate(const CSessionPrep& session) noexcept { return session.m_gate; }
+    static std::uint64_t graphics_epoch(const CSessionPrep& session) noexcept { return session.m_epoch; }
     static std::int32_t gate_slot(const CSessionPrep& session) noexcept { return session.m_gate_slot; }
     static bool ready_to_publish(const CSessionPrep& session) noexcept { return session.m_phase == CSessionPrep::EPhase::send; }
     static bool querying(const CSessionOwner& session) noexcept { return session.m_phase == CSessionOwner::EPhase::query; }
@@ -184,6 +264,19 @@ struct SDevicePeerTestAccess
     static const SDeviceResult& result(const COwnerPeer& owner) noexcept { return owner.m_devices.m_result; }
     static bool live(const COwnerPeer& owner) noexcept { return owner.m_devices.m_device.live(); }
     static CSessionOwner& session(COwnerPeer& owner) noexcept { return owner.m_devices.session(); }
+    static CComputeOwner& compute(COwnerPeer& owner) noexcept { return owner.m_devices.compute(); }
+    static bool workload(const COwnerPeer& owner, const EPipelineKind kind) noexcept
+    {
+        return owner.m_devices.m_workload_reserved && (owner.m_devices.m_workload_kind == kind);
+    }
+    static bool reserve(COwnerPeer& owner, const EPipelineKind kind) noexcept
+    {
+        return owner.m_devices.reserve_workload(kind);
+    }
+    static void release(COwnerPeer& owner, const EPipelineKind kind) noexcept
+    {
+        owner.m_devices.release_workload(kind);
+    }
     static rendering::CPlatformDependency& dependency(COwnerPeer& owner) noexcept { return *owner.m_devices.m_dependency; }
     static bool preflight(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::preflight; }
     static bool result_pending(const COwnerPeer& owner) noexcept
@@ -206,6 +299,14 @@ struct SBaselineTestAccess
     {
         prep.m_test = CPrepPeer::ETest::session_run;
         prep.m_session_resource = resource;
+        prep.m_test_client = { 72u };
+        prep.m_test_slot = 17;
+        prep.m_test_ok = true;
+    }
+    static void compute_fixture(CPrepPeer& prep, const std::uint64_t resource) noexcept
+    {
+        prep.m_test = CPrepPeer::ETest::compute_run;
+        prep.m_compute_resource = resource;
         prep.m_test_client = { 72u };
         prep.m_test_slot = 17;
         prep.m_test_ok = true;
@@ -250,6 +351,8 @@ using namespace rendering::vulkan;
 using namespace platform_report_v1;
 SAccess controlled_access() noexcept;
 SAccess controlled_setup() noexcept;
+void controlled_compute_atom(const std::uint64_t atom) noexcept;
+void controlled_compute_noncoherent() noexcept;
 void controlled_driver_version(const std::uint32_t version) noexcept;
 void controlled_pipeline_requirement(const unsigned requirement) noexcept;
 void controlled_session_capability(const unsigned variant) noexcept;
@@ -393,6 +496,7 @@ struct SProbe
     bool boundary_prepare{}, boundary_hit{}, boundary_adopted{};
     std::uint64_t boundary_revision{};
     bool worker_lifecycle{};
+    bool compute_worker_budget{};
     unsigned worker_markers{}, worker_retirements{};
     modules::SExecutionProgress worker_progress;
     COwnerPeer* device_owner{};
@@ -421,6 +525,12 @@ struct SProbe
     threading::EBatchCompletion pipeline_completion{ threading::EBatchCompletion::executed };
     unsigned pipeline_pressure[11]{}, pipeline_posts[11]{};
     unsigned session_pressure[7]{}, session_posts[7]{};
+    unsigned compute_pressure[4]{}, compute_posts[4]{};
+    int compute_wake_kind{ -1 };
+    bool compute_wake_triggered{};
+    SComputeMessage compute_result_message;
+    SComputeExecutionResult compute_result_copy;
+    std::int32_t compute_result_slot{ -1 };
     int session_wake_kind{ -1 };
     bool session_mode{};
     unsigned fixture_reply_busy{}, fixture_reply_attempts{}, fixture_reply_posts{};
@@ -460,6 +570,7 @@ struct SProbe
         }
         SDeviceMessage device;
         SPipelineMessage pipeline;
+        SComputeMessage compute;
         if (self.pipeline_hold_owner_closing && (message.is_payload_a<rendering::RequestsClosed>() ||
             (message.copy_payload_to(device) && (device.kind == EDeviceMessage::closing))))
         {
@@ -482,6 +593,23 @@ struct SProbe
                 return modules::ESubmission::published_wake_failed;
             }
         }
+        if (message.copy_payload_to(compute))
+        {
+            const unsigned kind = static_cast<unsigned>(compute.kind);
+            if (self.compute_pressure[kind])
+            {
+                --self.compute_pressure[kind];
+                return modules::ESubmission::busy;
+            }
+            ++self.compute_posts[kind];
+            if ((compute.kind == EComputeMessage::result) && compute.descriptor &&
+                (compute.descriptor_size == sizeof(SComputeExecutionResult)))
+            {
+                self.compute_result_message = compute;
+                self.compute_result_copy = *static_cast<const SComputeExecutionResult*>(compute.descriptor);
+                self.compute_result_slot = message.query_async_slot();
+            }
+        }
         if (self.owner_busy || (self.device_result_busy && message.copy_payload_to(device) && (device.kind == EDeviceMessage::result)))
         {
             return modules::ESubmission::busy;
@@ -492,6 +620,13 @@ struct SProbe
         }
         self.replies.push_back(message);
         if (session_kind < 7u) ++self.session_posts[session_kind];
+        if (message.copy_payload_to(compute) &&
+            (self.compute_wake_kind == static_cast<int>(compute.kind)))
+        {
+            self.compute_wake_kind = -1;
+            self.compute_wake_triggered = self.expect_owner_failure = true;
+            return modules::ESubmission::published_wake_failed;
+        }
         if (static_cast<int>(session_kind) == self.session_wake_kind)
         {
             self.session_wake_kind = -1;
@@ -536,7 +671,14 @@ struct SProbe
         const modules::SExecutionNotification link = owner_link();
         invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
         const unsigned calls = session_mode ? session_tests::calls() : 0u;
-        TEST_EXPECT(test, (device_worker->dispatch(invocation, owner_progress) == modules::EExecutionStatus::success));
+        const modules::EExecutionStatus status = device_worker->dispatch(invocation, owner_progress);
+        if (status == modules::EExecutionStatus::failed)
+        {
+            TEST_EXPECT(test, expect_owner_failure);
+            owner_failure_observed = true;
+            expect_owner_failure = false;
+        }
+        else TEST_EXPECT(test, status == modules::EExecutionStatus::success);
         if (session_mode)
         {
             TEST_EXPECT(test, ((session_tests::calls() - calls) <= 1u));
@@ -555,9 +697,17 @@ struct SProbe
     void worker_event(const modules::EExecutionEvent event, const modules::SExecutionNotification notice = {})
     {
         modules::SInvocation invocation;
+        if (compute_worker_budget) invocation.time_budget_ns = 2000000u;
         invocation.event = event;
         invocation.notification = notice;
-        TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
+        const modules::EExecutionStatus status = worker.dispatch(invocation, worker_progress);
+        if (status == modules::EExecutionStatus::failed)
+        {
+            TEST_EXPECT(test, expect_prep_failure);
+            prep_failure_observed = true;
+            expect_prep_failure = false;
+        }
+        else TEST_EXPECT(test, status == modules::EExecutionStatus::success);
     }
     void start_worker()
     {
@@ -621,6 +771,7 @@ struct SProbe
         }
         SDeviceMessage device;
         SPipelineMessage pipeline;
+        SComputeMessage compute;
         if (pod.copy_payload_to(pipeline))
         {
             const unsigned kind = static_cast<unsigned>(pipeline.kind);
@@ -716,6 +867,16 @@ struct SProbe
                 return modules::ESubmission::published_wake_failed;
             }
         }
+        if (pod.copy_payload_to(compute))
+        {
+            const unsigned kind = static_cast<unsigned>(compute.kind);
+            if (self.compute_pressure[kind])
+            {
+                --self.compute_pressure[kind];
+                return modules::ESubmission::busy;
+            }
+            ++self.compute_posts[kind];
+        }
         const bool terminal_return = pod.copy_payload_to(device) && (device.kind == EDeviceMessage::result_returned);
         if (terminal_return) ++self.device_terminal_return_attempts;
         if (self.device_terminal_return_busy && terminal_return)
@@ -746,6 +907,13 @@ struct SProbe
         if (device_return) ++self.device_return_posts;
         self.pods.push_back(pod);
         if (session_kind < 7u) ++self.session_posts[session_kind];
+        if (pod.copy_payload_to(compute) &&
+            (self.compute_wake_kind == static_cast<int>(compute.kind)))
+        {
+            self.compute_wake_kind = -1;
+            self.compute_wake_triggered = self.expect_prep_failure = true;
+            return modules::ESubmission::published_wake_failed;
+        }
         if (static_cast<int>(session_kind) == self.session_wake_kind)
         {
             self.session_wake_kind = -1;
@@ -860,7 +1028,8 @@ struct SProbe
     {
         if (device_worker && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
             pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>() ||
-            pod.is_payload_a<SSessionMessage>() || pod.is_payload_a<SExecutionGate>() || pod.is_payload_a<rendering::RequestsClosed>()))
+            pod.is_payload_a<SSessionMessage>() || pod.is_payload_a<SComputeMessage>() ||
+            pod.is_payload_a<SExecutionGate>() || pod.is_payload_a<rendering::RequestsClosed>()))
         {
             if (pod.is_payload_a<rendering::RequestsClosed>()) ++worker_markers;
             owner_event(modules::EExecutionEvent::message, {}, &pod);
@@ -868,7 +1037,8 @@ struct SProbe
         }
         if (device_owner && (pod.is_payload_a<SMessage>() || pod.is_payload_a<SSelectionMessage>() ||
             pod.is_payload_a<SDeviceMessage>() || pod.is_payload_a<SPipelineMessage>() ||
-            pod.is_payload_a<SSessionMessage>() || pod.is_payload_a<SExecutionGate>()))
+            pod.is_payload_a<SSessionMessage>() || pod.is_payload_a<SComputeMessage>() ||
+            pod.is_payload_a<SExecutionGate>()))
         {
             TEST_EXPECT(test, device_owner->receive(pod, false));
             return;
@@ -1208,14 +1378,22 @@ struct SProbe
                 invocation.message = &message;
                 if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
                     message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>() ||
-                    message.is_payload_a<SSessionMessage>() || message.is_payload_a<SExecutionGate>() ||
+                    message.is_payload_a<SSessionMessage>() || message.is_payload_a<SComputeMessage>() ||
+                    message.is_payload_a<SExecutionGate>() ||
                     message.is_payload_a<rendering::RequestsClosed>())
                 {
                     const modules::SExecutionNotification link = worker_link();
                     invocation.source = { connections::SSource::EKind::direct, link.peer, link.first, link.connection };
                     if (message.is_payload_a<rendering::RequestsClosed>()) ++owner_markers;
                 }
-                TEST_EXPECT(test, (worker.dispatch(invocation, worker_progress) == modules::EExecutionStatus::success));
+                const modules::EExecutionStatus status = worker.dispatch(invocation, worker_progress);
+                if (status == modules::EExecutionStatus::failed)
+                {
+                    TEST_EXPECT(test, expect_prep_failure);
+                    prep_failure_observed = true;
+                    expect_prep_failure = false;
+                }
+                else TEST_EXPECT(test, status == modules::EExecutionStatus::success);
             }
             else if (worker_lifecycle && message.is_payload_a<rendering::RequestsClosed>())
             {
@@ -1228,7 +1406,8 @@ struct SProbe
             }
             else if (message.is_payload_a<SMessage>() || message.is_payload_a<SSelectionMessage>() ||
                 message.is_payload_a<SDeviceMessage>() || message.is_payload_a<SPipelineMessage>() ||
-                message.is_payload_a<SSessionMessage>() || message.is_payload_a<SExecutionGate>())
+                message.is_payload_a<SSessionMessage>() || message.is_payload_a<SComputeMessage>() ||
+                message.is_payload_a<SExecutionGate>())
             {
                 TEST_EXPECT(test, prep.receive(message, false));
             }
@@ -2264,6 +2443,26 @@ bool terminal_session_pending(COwnerPeer& owner) noexcept
 {
     return SDevicePeerTestAccess::session(owner).native_pending() && !owner.pipelines().unresolved_children() && session_tests::live();
 }
+bool terminal_compute_setup(COwnerPeer& owner, tests::TTestContext& test, const SDeviceAccess& access) noexcept
+{
+    if (!SDevicePeerTestAccess::reserve(owner, EPipelineKind::compute_u32))
+    {
+        return false;
+    }
+    if (SComputeTestAccess::inject_retained_native(SDevicePeerTestAccess::compute(owner),
+        compute_tests::retained_setup(test, access)))
+    {
+        return true;
+    }
+    SDevicePeerTestAccess::release(owner, EPipelineKind::compute_u32);
+    return false;
+}
+bool terminal_compute_pending(COwnerPeer& owner) noexcept
+{
+    return SDevicePeerTestAccess::workload(owner, EPipelineKind::compute_u32) &&
+        SDevicePeerTestAccess::compute(owner).native_pending() &&
+        compute_tests::retained_live() && !device_tests::destroyed_devices();
+}
 
 static bool finish_device(SProbe& probe, SDeviceResult& result)
 {
@@ -2846,7 +3045,7 @@ static void session_review_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         if ((scenario == 66u) || (scenario == 79u))
         {
             const SSessionMessage tuple = SSessionTestAccess::start(session);
-            TEST_EXPECT(test, session.inhibit((native.epoch() + 1u), EExecutionReason::uncertainty,
+            TEST_EXPECT(test, session.inhibit((native.epoch() + 1u), k_execution_graphics, EExecutionReason::uncertainty,
                 tuple.instance, SDevicePeerTestAccess::result(owner).generation));
         }
         else TEST_EXPECT(test, session.stop(scenario != 63u));
@@ -3141,7 +3340,7 @@ static void session_window_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         reject_gate([](SExecutionGate& value) { value.kind = EExecutionGate::closed; });
         reject_gate([](SExecutionGate& value) { value.reason = static_cast<EExecutionReason>(255u); });
         reject_gate([](SExecutionGate& value) { value.reserved = 1u; });
-        reject_gate([](SExecutionGate& value) { value.scope = 2u; });
+        reject_gate([](SExecutionGate& value) { value.scope = 4u; });
         reject_gate([](SExecutionGate& value) { value.scope_reserved = 1u; });
         reject_gate([](SExecutionGate& value) { value.tail_reserved = 1u; });
         reject_gate([](SExecutionGate& value) { ++value.instance; });
@@ -3515,14 +3714,14 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
         const SSessionMessage tuple = SSessionTestAccess::start(session);
         if (scenario == 34u) probe.session_pressure[6] = 100000u;
         const std::uint64_t epoch = native.epoch() + 1u;
-        TEST_EXPECT(test, session.inhibit(epoch, EExecutionReason::uncertainty, tuple.instance, tuple.device));
+        TEST_EXPECT(test, session.inhibit(epoch, k_execution_graphics, EExecutionReason::uncertainty, tuple.instance, tuple.device));
         if (scenario == 34u)
         {
             until([&]() { return probe.session_posts[5] != 0u; });
             const SExecutionGate published = SSessionTestAccess::gate(session);
             const std::int32_t slot = SSessionTestAccess::gate_slot(session);
-            TEST_EXPECT(test, session.inhibit((epoch + 1u), EExecutionReason::uncertainty, tuple.instance, tuple.device));
-            TEST_EXPECT(test, session.inhibit((epoch + 2u), EExecutionReason::uncertainty, tuple.instance, tuple.device));
+            TEST_EXPECT(test, session.inhibit((epoch + 1u), k_execution_graphics, EExecutionReason::uncertainty, tuple.instance, tuple.device));
+            TEST_EXPECT(test, session.inhibit((epoch + 2u), k_execution_graphics, EExecutionReason::uncertainty, tuple.instance, tuple.device));
             const SExecutionGate retained = SSessionTestAccess::gate(session);
             TEST_EXPECT(test, !std::memcmp(&published, &retained, sizeof(published)));
             SExecutionGate invalid = published;
@@ -3653,11 +3852,15 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
     probe.prep.bind(probe.pipeline_domain);
     TEST_EXPECT(test, probe.pipeline_domain.start());
     device_audit_dispatch = controlled_setup();
+    if ((scenario == 89u) || (scenario == 90u) || (scenario == 91u)) controlled_compute_atom(64u);
     if ((scenario >= 43u) && (scenario <= 49u)) controlled_session_capability(0u);
     device_creation_dispatch = device_tests::controlled_dispatch(test);
     device_tests::presentation_setup();
     const PFN_vkGetDeviceProcAddr pipeline = pipeline_tests::controlled_native(test);
-    device_tests::pipeline_dispatch((scenario >= 4u) ? session_tests::controlled_native(test, pipeline) : pipeline);
+    const PFN_vkGetDeviceProcAddr graphics = (scenario >= 4u) ?
+        session_tests::controlled_native(test, pipeline) : pipeline;
+    device_tests::pipeline_dispatch(((scenario == 89u) || (scenario == 90u) || (scenario == 91u)) ?
+        compute_tests::peer_native(test, graphics, scenario == 89u) : graphics);
     device_surface_dispatch = bridge.surface;
     vulkan_tests::driver() = {};
     vulkan_tests::driver().khr = true;
@@ -3826,7 +4029,186 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
         TEST_EXPECT(test, finish(fresh));
         TEST_EXPECT(test, fresh.accepted && (fresh.resource != result.resource) && (fresh.epoch > result.epoch));
     }
-    if (scenario == 77u)
+    if (scenario == 89u)
+    {
+        SDeviceRequest compute_request = request;
+        compute_request.purposes = k_purpose_compute;
+        compute_request.device = device.generation;
+        CBakedDocumentBlock backing;
+        bundle::CBundleView sources;
+        shader::CCompileRequest compilation;
+        TEST_EXPECT(test, pipeline_tests::compute_inputs(backing, sources, compilation));
+        TEST_EXPECT(test, probe.prep.pipelines().prepare(2u, compute_request, std::move(backing),
+            EPipelineKind::compute_u32) == EPipelineOutcome::success);
+        SPipelineResult compute_pipeline;
+        TEST_EXPECT(test, finish(compute_pipeline));
+        TEST_EXPECT(test, compute_pipeline.accepted &&
+            (compute_pipeline.kind == EPipelineKind::compute_u32) &&
+            (compute_pipeline.outcome == EPipelineOutcome::success) &&
+            (compute_pipeline.resource != result.resource) &&
+            (probe.prep.pipelines().status().occupied == 2u) &&
+            (compute_tests::peer_live() == 3u));
+        CSessionPrep& session = probe.prep.session();
+        CSessionOwner& native = SDevicePeerTestAccess::session(owner);
+        session_tests::control(1u);
+        TEST_EXPECT(test, session.start(result.resource, request, 0u) == ESessionOutcome::success);
+        for (unsigned turn = 0u; !session_tests::presents() && (turn < 6000u); ++turn) probe.turn();
+        TEST_EXPECT(test, session_tests::presents() && native.native_pending() &&
+            SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle) &&
+            !compute_tests::peer_submits());
+        TEST_EXPECT(test, probe.prep.compute().start(compute_pipeline.resource, compute_request) ==
+            EComputeOutcome::busy);
+        const auto rejected_compute = [&](const std::int32_t slot, const std::uint64_t operation)
+        {
+            SComputeMessage start;
+            start.kind = EComputeMessage::start;
+            start.instance = request.instance;
+            start.device = device.generation;
+            start.operation = operation;
+            start.descriptor = reinterpret_cast<const void*>(std::uintptr_t{ 1u });
+            start.descriptor_size = sizeof(SComputeStart);
+            TEST_EXPECT(test, owner.receive(threading::make_pod_message(slot, start), false));
+            const std::size_t before = probe.replies.size();
+            TEST_EXPECT(test, SDevicePeerTestAccess::compute(owner).service(
+                probe.owner_communication, { 71u }));
+            TEST_EXPECT(test, probe.replies.size() == (before + 1u));
+            if (probe.replies.size() > before)
+            {
+                SComputeMessage reply;
+                TEST_EXPECT(test, probe.replies.back().copy_payload_to(reply) &&
+                    (probe.replies.back().query_async_slot() == slot) &&
+                    (reply.kind == EComputeMessage::result) &&
+                    (reply.outcome == static_cast<std::uint32_t>(EComputeOutcome::busy)));
+                const SComputeExecutionResult* const terminal =
+                    static_cast<const SComputeExecutionResult*>(reply.descriptor);
+                TEST_EXPECT(test, terminal && terminal->valid() &&
+                    (terminal->outcome == EComputeOutcome::busy) &&
+                    !terminal->submissions && !terminal->completions &&
+                    terminal->buffer_use_quiescent && terminal->execution_cleanup_complete);
+                probe.replies.pop_back();
+                start.kind = EComputeMessage::result_returned;
+                start.descriptor = nullptr;
+                start.descriptor_size = 0u;
+                TEST_EXPECT(test, owner.receive(threading::make_pod_message(slot, start), false));
+            }
+        };
+        rejected_compute(100, 1u);
+        TEST_EXPECT(test, SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle) &&
+            !compute_tests::peer_submits());
+        session_tests::control(3u);
+        bridge.change(bridge.context, 8u);
+        for (unsigned turn = 0u; turn < 160u; ++turn) probe.turn();
+        const unsigned before = session_tests::submits();
+        for (unsigned turn = 0u; turn < 160u; ++turn) probe.turn();
+        // The paused session can retain an idle swapchain scope; no additional
+        // frame submission and the device reservation are the relevant facts.
+        TEST_EXPECT(test, session.pending());
+        TEST_EXPECT(test, SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle));
+        TEST_EXPECT(test, session_tests::submits() == before);
+        TEST_EXPECT(test, !compute_tests::peer_submits());
+        rejected_compute(101, 2u);
+        TEST_EXPECT(test, session.stop());
+        bridge.change(bridge.context, 9u);
+        SSessionResult stopped;
+        bool terminal{};
+        for (unsigned turn = 0u; !terminal && (turn < 6000u); ++turn)
+        {
+            probe.turn();
+            terminal = session.take_result(stopped);
+        }
+        TEST_EXPECT(test, terminal && (stopped.outcome == ESessionOutcome::success) &&
+            stopped.session_cleanup_complete && !native.native_pending() &&
+            !SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle) &&
+            !compute_tests::peer_submits());
+    }
+    else if ((scenario == 90u) || (scenario == 91u))
+    {
+        SDeviceRequest compute_request = request;
+        compute_request.purposes = k_purpose_compute;
+        compute_request.device = device.generation;
+        CBakedDocumentBlock backing;
+        bundle::CBundleView sources;
+        shader::CCompileRequest compilation;
+        TEST_EXPECT(test, pipeline_tests::compute_inputs(backing, sources, compilation));
+        TEST_EXPECT(test, probe.prep.pipelines().prepare(2u, compute_request, std::move(backing),
+            EPipelineKind::compute_u32) == EPipelineOutcome::success);
+        SPipelineResult compute_pipeline;
+        TEST_EXPECT(test, finish(compute_pipeline));
+        TEST_EXPECT(test, compute_pipeline.accepted &&
+            (compute_pipeline.outcome == EPipelineOutcome::success) &&
+            (probe.prep.pipelines().status().occupied == 2u));
+        compute_tests::peer_hold(true);
+        TEST_EXPECT(test, probe.prep.compute().start(compute_pipeline.resource, compute_request) ==
+            EComputeOutcome::success);
+        for (unsigned turn = 0u;
+            !SDevicePeerTestAccess::workload(owner, EPipelineKind::compute_u32) &&
+            (turn < 5000u); ++turn) probe.turn();
+        TEST_EXPECT(test, SDevicePeerTestAccess::workload(owner, EPipelineKind::compute_u32) &&
+            !compute_tests::peer_submits() && !session_tests::submits());
+        TEST_EXPECT(test, probe.prep.session().start(result.resource, request, 1u) ==
+            ESessionOutcome::busy);
+        for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) && (turn < 5000u); ++turn)
+            probe.turn();
+        TEST_EXPECT(test, (compute_tests::peer_submits() == 1u) &&
+            SDevicePeerTestAccess::compute(owner).native_pending() &&
+            SDevicePeerTestAccess::workload(owner, EPipelineKind::compute_u32) &&
+            !session_tests::submits());
+        if (scenario == 91u)
+        {
+            bridge.change(bridge.context, 2u);
+            for (unsigned turn = 0u; window.pending() && (turn < 2000u); ++turn) probe.turn();
+            TEST_EXPECT(test, !window.pending() && !window.surface() &&
+                SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices() &&
+                SDevicePeerTestAccess::compute(owner).native_pending() &&
+                SDevicePeerTestAccess::workload(owner, EPipelineKind::compute_u32) &&
+                (compute_tests::peer_submits() == 1u) && !session_tests::submits());
+        }
+        else
+        {
+            TEST_EXPECT(test, probe.prep.session().start(result.resource, request, 1u) ==
+                ESessionOutcome::busy);
+        }
+        compute_tests::peer_hold(false);
+        SComputeReport compute_result;
+        bool verified{};
+        for (unsigned turn = 0u; !verified && (turn < 5000u); ++turn)
+        {
+            probe.turn();
+            verified = probe.prep.compute().take_result(compute_result);
+        }
+        TEST_EXPECT(test, verified && (compute_result.outcome == EComputeOutcome::success) &&
+            (compute_result.execution.submissions == 1u) &&
+            (compute_result.execution.completions == 1u) &&
+            (compute_result.checked == 256u) && !compute_result.mismatches &&
+            compute_result.values_valid && compute_result.buffer_returned &&
+            compute_result.cleanup_complete);
+        for (std::uint32_t i = 0u; verified && (i < 256u); ++i)
+            TEST_EXPECT(test, compute_result.values[i] == (3u * i) + 7u);
+        for (unsigned turn = 0u; (probe.prep.compute().pending() ||
+            SDevicePeerTestAccess::compute(owner).pending()) && (turn < 80u); ++turn) probe.turn();
+        TEST_EXPECT(test, !probe.prep.compute().pending() &&
+            !SDevicePeerTestAccess::compute(owner).pending() &&
+            !SDevicePeerTestAccess::workload(owner, EPipelineKind::compute_u32));
+        if (scenario == 90u)
+        {
+            compute_tests::peer_graphics_calls(true);
+            CSessionPrep& session = probe.prep.session();
+            TEST_EXPECT(test, session.start(result.resource, request, 1u) == ESessionOutcome::success);
+            SSessionResult graphics_result;
+            bool complete{};
+            for (unsigned turn = 0u; !complete && (turn < 6000u); ++turn)
+            {
+                probe.turn();
+                complete = session.take_result(graphics_result);
+            }
+            TEST_EXPECT(test, complete && (graphics_result.outcome == ESessionOutcome::success) &&
+                (graphics_result.accepted_presents == 1u) &&
+                graphics_result.session_cleanup_complete &&
+                !SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle) &&
+                (session_tests::submits() == 1u) && (compute_tests::peer_submits() == 1u));
+        }
+    }
+    else if (scenario == 77u)
     {
         CSessionPrep& session = probe.prep.session();
         CSessionOwner& native = SDevicePeerTestAccess::session(owner);
@@ -3904,14 +4286,17 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
         TEST_EXPECT(test, ((restarted.outcome == ESessionOutcome::success) && (restarted.effect_epoch == fresh.epoch) &&
             (restarted.accepted_presents == 1u)));
     }
-    else if (scenario >= 63u) session_review_schedule(probe, owner, bridge, request, result.resource, scenario);
+    else if ((scenario >= 63u) && (scenario != 89u) && (scenario != 90u) && (scenario != 91u))
+        session_review_schedule(probe, owner, bridge, request, result.resource, scenario);
     else if ((scenario >= 25u) && !workers) session_boundary_schedule(probe, owner, bridge, request, result.resource, scenario);
     else if (scenario >= 4u) session_window_schedule(probe, owner, bridge, request, result.resource, scenario);
     probe.prep.close();
     owner.close();
     for (unsigned turn = 0u; (owner.pending() || probe.prep.pending() || !probe.pods.empty() || !probe.replies.empty()) && (turn < 2000u); ++turn) probe.turn();
     TEST_EXPECT(test, (!owner.pending() && !probe.prep.pending() && !window.pending() && !vulkan_tests::driver().live));
-    TEST_EXPECT(test, !pipeline_tests::live_native_children() && (device_tests::created_devices() == device_tests::destroyed_devices()));
+    TEST_EXPECT(test, !pipeline_tests::live_native_children() &&
+        (((scenario != 89u) && (scenario != 90u) && (scenario != 91u)) || !compute_tests::peer_live()) &&
+        (device_tests::created_devices() == device_tests::destroyed_devices()));
     device_surface_dispatch = nullptr;
 }
 
@@ -3920,13 +4305,23 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     SProbe probe{ test };
     const bool terminals = std::strcmp(scenario, "pipeline-peer-terminals") == 0;
     const bool epoch_case = std::strcmp(scenario, "pipeline-peer-epoch") == 0;
-    const bool offer_effect = std::strcmp(scenario, "pipeline-peer-offer-effects") == 0;
-    const bool effects_case = (std::strcmp(scenario, "pipeline-peer-effects") == 0) || offer_effect;
+    const bool compute_batch_effect = std::strcmp(scenario, "pipeline-peer-compute-batch-effects") == 0;
+    const bool compute_offer_effect = std::strcmp(scenario, "pipeline-peer-compute-offer-effects") == 0;
+    const bool compute_effects = compute_batch_effect || compute_offer_effect;
+    const bool offer_effect = (std::strcmp(scenario, "pipeline-peer-offer-effects") == 0) ||
+        compute_offer_effect;
+    const bool effects_case = (std::strcmp(scenario, "pipeline-peer-effects") == 0) ||
+        offer_effect || compute_batch_effect;
     const bool ineligible = (std::strncmp(scenario, "pipeline-peer-ineligible-", 25u) == 0) && (std::strlen(scenario) == 26u);
     const bool child_cancel = std::strcmp(scenario, "pipeline-peer-child-cancel") == 0;
     const bool access_cancel = std::strcmp(scenario, "pipeline-peer-access-cancel") == 0;
-    const bool refused_before = std::strcmp(scenario, "pipeline-peer-child-refused-before") == 0;
-    const bool refused_after = std::strcmp(scenario, "pipeline-peer-child-refused-after") == 0;
+    const bool compute_refused_before = std::strcmp(scenario, "pipeline-peer-compute-child-refused-before") == 0;
+    const bool compute_refused_after = std::strcmp(scenario, "pipeline-peer-compute-child-refused-after") == 0;
+    const bool compute_refused = compute_refused_before || compute_refused_after;
+    const bool refused_before = (std::strcmp(scenario, "pipeline-peer-child-refused-before") == 0) ||
+        compute_refused_before;
+    const bool refused_after = (std::strcmp(scenario, "pipeline-peer-child-refused-after") == 0) ||
+        compute_refused_after;
     const bool child_refused = refused_before || refused_after;
     const bool coexist = std::strcmp(scenario, "pipeline-peer-coexist") == 0;
     const bool capability_reuse = std::strcmp(scenario, "pipeline-peer-capability-reuse") == 0;
@@ -3964,7 +4359,10 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, probe.pipeline_domain.start());
     device_audit_dispatch = controlled_setup();
     device_creation_dispatch = device_tests::controlled_dispatch(test);
-    device_tests::pipeline_dispatch(pipeline_tests::controlled_native(test));
+    const PFN_vkGetDeviceProcAddr pipeline_dispatch = pipeline_tests::controlled_native(test);
+    device_tests::pipeline_dispatch((compute_refused || compute_effects) ?
+        compute_tests::peer_native(test, pipeline_dispatch) :
+        pipeline_dispatch);
     vulkan_tests::driver() = {};
     vulkan_tests::driver().supplementary = &device_supplement;
     const SLoader loader = vulkan_tests::loader();
@@ -4003,7 +4401,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, ((instance.outcome == EOutcome::success) && (instance.generation == 1u)));
     SDeviceRequest request;
     request.instance = instance.generation;
-    request.purposes = k_purpose_graphics;
+    request.purposes = (compute_refused || compute_effects) ? k_purpose_compute : k_purpose_graphics;
     SDeviceAccess creation_access;
     if (capability_reuse)
     {
@@ -4028,8 +4426,11 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         CBakedDocumentBlock source;
         bundle::CBundleView view;
         shader::CCompileRequest compile;
-        TEST_EXPECT(test, pipeline_tests::inputs(source, view, compile));
-        return probe.prep.pipelines().prepare(correlation, request, std::move(source));
+        TEST_EXPECT(test, (compute_refused || compute_effects) ?
+            pipeline_tests::compute_inputs(source, view, compile) :
+            pipeline_tests::inputs(source, view, compile));
+        return probe.prep.pipelines().prepare(correlation, request, std::move(source),
+            (compute_refused || compute_effects) ? EPipelineKind::compute_u32 : EPipelineKind::graphics_triangle);
     };
     const auto finish = [&](SPipelineResult& result)
     {
@@ -4218,7 +4619,8 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, ((first.outcome == EPipelineOutcome::success) && first.created && first.accepted &&
         (first.submission.status == (queued ? threading::EBatchSubmission::queued : threading::EBatchSubmission::completed_inline))));
     const SPipelineDescriptor* const held = owner.pipelines().acquire(first.resource);
-    TEST_EXPECT(test, (held && (owner.pipelines().current() == first.resource)));
+    TEST_EXPECT(test, (held && (owner.pipelines().current(
+        compute_effects ? EPipelineKind::compute_u32 : EPipelineKind::graphics_triangle) == first.resource)));
     if (capability_reuse)
     {
         SDeviceAccess current;
@@ -4244,7 +4646,9 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, !probe.prep.pipelines().receive(threading::make_pod_message(first_slot, duplicate)));
     ++duplicate.device;
     TEST_EXPECT(test, !probe.prep.pipelines().receive(threading::make_pod_message(first_slot, duplicate)));
-    TEST_EXPECT(test, (owner.pipelines().current() == first.resource) && (pipeline_tests::live_native_children() == 3u));
+    TEST_EXPECT(test, (owner.pipelines().current(
+        compute_effects ? EPipelineKind::compute_u32 : EPipelineKind::graphics_triangle) == first.resource) &&
+        ((compute_effects ? compute_tests::peer_live() : pipeline_tests::live_native_children()) == 3u));
     if (worker_loss)
     {
         TEST_EXPECT(test, owner.pipelines().release(first.resource));
@@ -4321,17 +4725,20 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         surface.has_unstored_impact = true;
         surface.unstored_impact.reason = EBaselineImpact::surface_configuration;
         bool complete{};
-        TEST_EXPECT(test, (pipelines.effects(1u, surface, complete) && !complete));
+        TEST_EXPECT(test, pipelines.effects(1u, surface, complete));
         for (unsigned turn = 0u; !complete && (turn < 40u); ++turn)
         {
             probe.turn();
             TEST_EXPECT(test, pipelines.effects(1u, surface, complete));
         }
-        TEST_EXPECT(test, complete);
+        TEST_EXPECT(test, complete &&
+            (!compute_effects || ((first.epoch == probe.prep.compute().epoch()) &&
+                (first.epoch == SDevicePeerTestAccess::compute(owner).epoch()))));
         TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
         TEST_EXPECT(test, owner.pipelines().release(first.resource));
         TEST_EXPECT(test, !pipelines.effects(0u, surface, complete));
-        TEST_EXPECT(test, held && held->pipeline && (pipeline_tests::live_native_children() == 3u));
+        TEST_EXPECT(test, held && held->pipeline &&
+            ((compute_effects ? compute_tests::peer_live() : pipeline_tests::live_native_children()) == 3u));
         if (effects_case)
         {
             // Hold the actual queued native work while its old epoch closes.
@@ -4373,7 +4780,8 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         }
         TEST_EXPECT(test, complete && (successful == effects_case));
         TEST_EXPECT(test, !pipelines.effects(1u, surface, complete));
-        TEST_EXPECT(test, held && held->pipeline && (pipeline_tests::live_native_children() >= 3u));
+        TEST_EXPECT(test, held && held->pipeline &&
+            ((compute_effects ? compute_tests::peer_live() : pipeline_tests::live_native_children()) >= 3u));
         if (effects_case)
         {
             if (!offer_effect)
@@ -4391,7 +4799,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         else TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::exhausted);
         TEST_EXPECT(test, owner.pipelines().release(first.resource));
         for (unsigned turn = 0u; turn < 40u; ++turn) probe.turn();
-        TEST_EXPECT(test, !pipeline_tests::live_native_children());
+        TEST_EXPECT(test, !(compute_effects ? compute_tests::peer_live() : pipeline_tests::live_native_children()));
         probe.prep.close();
         owner.close();
         for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
@@ -4703,6 +5111,1229 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     probe.prep.lost({ { 71u }, { 10u }, { 9u } });
     TEST_EXPECT(test, probe.prep.retired({ { 71u }, { 10u }, { 9u } }));
     TEST_EXPECT(test, !probe.prep.pending());
+}
+
+void compute_peer_cases(tests::TTestContext& test, const char* const scenario)
+{
+    const bool wake_case = (std::strncmp(scenario, "compute-peer-wake-", 18u) == 0) &&
+        (std::strlen(scenario) == 19u) && (scenario[18] >= '0') && (scenario[18] <= '3');
+    const bool pressure = std::strcmp(scenario, "compute-peer-pressure") == 0;
+    const bool cancellation = (std::strcmp(scenario, "compute-peer-cancel") == 0) ||
+        (wake_case && (scenario[18] == '1'));
+    const bool late_cancel = std::strcmp(scenario, "compute-peer-cancel-late-terminal") == 0;
+    const bool cleanup_cancel = std::strcmp(scenario, "compute-peer-cancel-cleanup") == 0;
+    const bool mismatch_cancel = std::strcmp(scenario, "compute-peer-cancel-mismatch") == 0;
+    const bool malformed_terminal = std::strcmp(scenario, "compute-peer-malformed-terminal") == 0;
+    const bool cleanup_parent_hold = std::strcmp(scenario, "compute-peer-cleanup-parent-hold") == 0;
+    const bool worker_guard_owner = std::strcmp(scenario, "compute-peer-worker-guards-owner-first") == 0;
+    const bool worker_guard_prep = std::strcmp(scenario, "compute-peer-worker-guards-prep-first") == 0;
+    const bool worker_guards = worker_guard_owner || worker_guard_prep;
+    const bool worker_wake = (std::strncmp(scenario, "compute-peer-worker-wake-", 25u) == 0) &&
+        (std::strlen(scenario) == 26u) && (scenario[25] >= '0') && (scenario[25] <= '5');
+    const bool prerequisite = (std::strcmp(scenario, "compute-peer-prerequisite-cancel") == 0) || worker_guards;
+    const bool publication = std::strcmp(scenario, "compute-peer-publication-cancel") == 0;
+    const bool foreign = (std::strcmp(scenario, "compute-peer-foreign-result") == 0) || worker_guards;
+    const bool worker_output_owner = std::strcmp(scenario, "compute-peer-worker-output-owner-first") == 0;
+    const bool worker_output_prep = std::strcmp(scenario, "compute-peer-worker-output-prep-first") == 0;
+    const bool worker_late_owner = std::strcmp(scenario, "compute-peer-worker-late-owner-first") == 0;
+    const bool worker_late_prep = std::strcmp(scenario, "compute-peer-worker-late-prep-first") == 0;
+    const bool worker_late = worker_late_owner || worker_late_prep;
+    const bool worker_output = worker_output_owner || worker_output_prep || worker_late;
+    const bool unconsumed = (std::strcmp(scenario, "compute-peer-unconsumed") == 0) || worker_output;
+    const bool duplicate = (std::strcmp(scenario, "compute-peer-duplicate-terminal") == 0) || worker_guards;
+    const bool busy_conflict = std::strcmp(scenario, "compute-peer-busy-conflict") == 0;
+    const bool graphics_reserved = std::strcmp(scenario, "compute-peer-graphics-reserved") == 0;
+    const bool graphics_effect = std::strcmp(scenario, "compute-peer-graphics-effect") == 0;
+    const bool environment_restart = std::strcmp(scenario, "compute-peer-environment-restart") == 0;
+    const bool mixed_unstored = std::strcmp(scenario, "compute-peer-mixed-unstored") == 0;
+    const bool environment_effect = (std::strcmp(scenario, "compute-peer-environment-effect") == 0) ||
+        environment_restart || mixed_unstored;
+    const bool recorded_effect = std::strcmp(scenario, "compute-peer-recorded-effect") == 0;
+    const bool gate_wake = (std::strncmp(scenario, "compute-peer-gate-wake-", 23u) == 0) &&
+        (std::strlen(scenario) == 24u) && ((scenario[23] == '5') || (scenario[23] == '6'));
+    const bool mixed_gates = (std::strcmp(scenario, "compute-peer-mixed-gates") == 0) || gate_wake;
+    const bool merged_unpublished = (std::strcmp(scenario, "compute-peer-merge-unpublished-cg") == 0) ||
+        (std::strcmp(scenario, "compute-peer-merge-unpublished-gc") == 0);
+    const bool merged_latest = (std::strcmp(scenario, "compute-peer-merge-latest-cg") == 0) ||
+        (std::strcmp(scenario, "compute-peer-merge-latest-gc") == 0);
+    const bool merged = merged_unpublished || merged_latest;
+    const bool compute_first = (std::strstr(scenario, "-cg") != nullptr);
+    const bool retained_status = std::strcmp(scenario, "compute-peer-retained-status") == 0;
+    const bool withdraw_held = std::strcmp(scenario, "compute-peer-withdraw-held") == 0;
+    const bool limits = std::strcmp(scenario, "compute-peer-limits") == 0;
+    const bool replace_compute = std::strcmp(scenario, "compute-peer-replace-compute") == 0;
+    const bool coexist = (std::strcmp(scenario, "compute-peer-coexist") == 0) ||
+        graphics_effect || replace_compute;
+    const bool owner_first = std::strcmp(scenario, "compute-peer-held-owner-first") == 0;
+    const bool prep_first = std::strcmp(scenario, "compute-peer-held-prep-first") == 0;
+    const bool worker_loss = std::strcmp(scenario, "compute-peer-worker-loss") == 0;
+    const bool workers = owner_first || prep_first || worker_loss || worker_output || worker_guards || worker_wake;
+    const bool basic = (std::strcmp(scenario, "compute-peer") == 0) || wake_case;
+    const bool known = basic || pressure || cancellation || late_cancel || cleanup_cancel ||
+        mismatch_cancel || malformed_terminal || cleanup_parent_hold || prerequisite || publication || foreign ||
+        unconsumed || duplicate || busy_conflict || graphics_reserved || coexist || environment_effect || recorded_effect || mixed_gates || merged ||
+        retained_status || withdraw_held || limits || workers;
+    TEST_EXPECT(test, known);
+    if (!known) return;
+    SProbe probe{ test };
+    static constexpr unsigned k_poll_turn_shift = 7u;
+    static constexpr unsigned k_poll_turn_mask = (1u << k_poll_turn_shift) - 1u;
+    const auto paced_turn = [&](const unsigned turn)
+    {
+        probe.turn();
+        // Only a later fence-status call proves execution. This permits the
+        // production absolute 1 ms wake to elapse in optimized test builds.
+        if ((turn & k_poll_turn_mask) == k_poll_turn_mask)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+        }
+    };
+    if (wake_case) probe.compute_wake_kind = scenario[18] - '0';
+    if (gate_wake) probe.session_wake_kind = scenario[23] - '0';
+    if (worker_wake)
+    {
+        const int kind = scenario[25] - '0';
+        if (kind < 4) probe.compute_wake_kind = kind;
+        else probe.session_wake_kind = kind + 1;
+    }
+    if (pressure)
+    {
+        probe.compute_pressure[static_cast<unsigned>(EComputeMessage::start)] = 2u;
+        probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] = 2u;
+        probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)] = 2u;
+    }
+    if (worker_output)
+    {
+        probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)] = 100000u;
+        if (worker_late) probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] = 100000u;
+    }
+    probe.batch_shared.runner_count = 1u;
+    probe.pipeline_mode = true;
+    probe.prep.bind(probe.pipeline_domain);
+    TEST_EXPECT(test, probe.pipeline_domain.start());
+    device_audit_dispatch = controlled_setup();
+    controlled_compute_atom(64u);
+    if (cleanup_parent_hold) controlled_compute_noncoherent();
+    device_creation_dispatch = device_tests::controlled_dispatch(test);
+    const PFN_vkGetDeviceProcAddr pipeline = pipeline_tests::controlled_native(test);
+    device_tests::pipeline_dispatch(compute_tests::peer_native(test, pipeline));
+    if (cleanup_parent_hold) compute_tests::peer_noncoherent();
+    vulkan_tests::driver() = {};
+    vulkan_tests::driver().supplementary = &device_supplement;
+    const SLoader loader = vulkan_tests::loader();
+    COwnerPeer direct_owner{ loader, probe.owner_communication };
+    rendering::SWorkerConfiguration owner_configuration{ { 8u }, thread_ids::rendering };
+    modules::SExecutionContext owner_context = probe.context;
+    owner_context.endpoint = { 9u };
+    owner_context.address = system_ids::ops::make_system_id(module_ids::rendering, thread_ids::rendering);
+    owner_context.creation_context = &owner_configuration;
+    owner_context.communication = &probe.owner_communication;
+    TDeviceWorker owner_worker{ owner_context };
+    COwnerPeer& owner = workers ? owner_worker.peer_work() : direct_owner;
+    probe.device_owner = &owner;
+    if (workers)
+    {
+        probe.compute_worker_budget = true;
+        probe.device_worker = &owner_worker;
+        probe.start_worker();
+        probe.owner_event(modules::EExecutionEvent::start);
+        modules::SExecutionNotification participation;
+        participation.correlation = 0;
+        participation.connection_status = connections::EStatus::success;
+        probe.owner_event(modules::EExecutionEvent::participation, participation);
+        probe.owner_event(modules::EExecutionEvent::connection_offered, probe.owner_link());
+        probe.owner_event(modules::EExecutionEvent::connection_available, probe.owner_link());
+        TEST_EXPECT(test, probe.owner_progress.ready);
+    }
+    else owner.activate({ { 71u }, { 9u }, { 10u } });
+    TEST_EXPECT(test, owner.begin(EControl::ensure, 0u, {}) == EOutcome::success);
+    SMessage instance;
+    for (unsigned turn = 0u; !instance.generation && (turn < 40u); ++turn)
+    {
+        bool continuation{};
+        TEST_EXPECT(test, owner.service_local(continuation));
+        (void)owner.take_result(instance);
+    }
+    TEST_EXPECT(test, (instance.outcome == EOutcome::success) && (instance.generation == 1u));
+    SDeviceRequest request;
+    request.instance = instance.generation;
+    request.purposes = k_purpose_compute;
+    CBakedDocumentBlock source;
+    bundle::CBundleView sources;
+    shader::CCompileRequest compilation;
+    TEST_EXPECT(test, pipeline_tests::compute_inputs(source, sources, compilation));
+    TEST_EXPECT(test, probe.prep.pipelines().prepare(1u, request, std::move(source),
+        EPipelineKind::compute_u32) == EPipelineOutcome::success);
+    SPipelineResult pipeline_result;
+    bool prepared{};
+    for (unsigned turn = 0u; !prepared && (turn < 2000u); ++turn)
+    {
+        probe.turn();
+        prepared = probe.prep.pipelines().take_result(pipeline_result);
+    }
+    TEST_EXPECT(test, prepared && (pipeline_result.outcome == EPipelineOutcome::success) &&
+        pipeline_result.accepted && (pipeline_result.kind == EPipelineKind::compute_u32) &&
+        pipeline_result.resource && (compute_tests::peer_live() == 3u));
+    if (prepared && pipeline_result.accepted)
+    {
+        request.device = 1u;
+        if (worker_wake)
+        {
+            const unsigned kind = static_cast<unsigned>(scenario[25] - '0');
+            const bool held = (kind == 1u) || (kind >= 4u);
+            if (held) compute_tests::peer_hold(true);
+            TEST_EXPECT(test, probe.prep.compute().start(pipeline_result.resource, request) == EComputeOutcome::success);
+            if (held)
+            {
+                for (unsigned turn = 0u; !compute_tests::peer_submits() && (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 1u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                if (kind == 1u) TEST_EXPECT(test, probe.prep.compute().cancel());
+                else TEST_EXPECT(test, probe.prep.session().inhibit(2u, k_execution_compute,
+                    EExecutionReason::uncertainty, request.instance, request.device));
+            }
+            for (unsigned turn = 0u;
+                !(probe.prep_failure_observed || probe.owner_failure_observed) && (turn < 5000u);
+                ++turn) paced_turn(turn);
+            const bool triggered = (kind < 4u) ? probe.compute_wake_triggered :
+                (probe.session_wake_kind == -1);
+            TEST_EXPECT(test, triggered &&
+                (probe.prep_failure_observed || probe.owner_failure_observed) &&
+                !probe.expect_prep_failure && !probe.expect_owner_failure &&
+                ((kind < 4u) ?
+                    (probe.compute_posts[kind] == 1u) : (probe.session_posts[kind + 1u] == 1u)) &&
+                !((probe.prep_failure_observed ? probe.worker_progress.ready : probe.owner_progress.ready)) &&
+                (compute_tests::peer_submits() <= 1u));
+            if (held) compute_tests::peer_hold(false);
+            modules::SExecutionNotification preparation;
+            preparation.instance = { 8u };
+            preparation.preparation = 92u;
+            preparation.first = { 10u };
+            probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { 9u };
+            probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            for (unsigned turn = 0u;
+                ((probe.owner_progress.disposition != modules::EPreparationDisposition::complete) ||
+                    (probe.worker_progress.disposition != modules::EPreparationDisposition::complete)) &&
+                (turn < 5000u); ++turn) paced_turn(turn);
+            SComputeReport discarded;
+            TEST_EXPECT(test, (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete) &&
+                !probe.prep.compute().take_result(discarded) &&
+                !owner.pending() && !probe.prep.pending() &&
+                !compute_tests::peer_live() && !pipeline_tests::live_native_children() &&
+                (device_tests::destroyed_devices() == device_tests::created_devices()) &&
+                (compute_tests::peer_submits() <= 1u));
+            probe.owner_event(modules::EExecutionEvent::stop);
+            probe.worker_event(modules::EExecutionEvent::stop);
+            TEST_EXPECT(test, probe.owner_progress.work_complete && probe.worker_progress.work_complete);
+            device_audit_dispatch = {};
+            device_creation_dispatch = nullptr;
+            return;
+        }
+        if (merged)
+        {
+            CSessionPrep& gate = probe.prep.session();
+            const std::uint32_t first_scope = compute_first ? k_execution_compute : k_execution_graphics;
+            const std::uint32_t second_scope = compute_first ? k_execution_graphics : k_execution_compute;
+            if (merged_latest) probe.session_pressure[6u] = 100000u;
+            TEST_EXPECT(test, gate.inhibit(2u, first_scope, EExecutionReason::uncertainty,
+                request.instance, request.device));
+            SExecutionGate published;
+            if (merged_latest)
+            {
+                for (unsigned turn = 0u; !probe.session_posts[5u] && (turn < 2000u); ++turn) probe.turn();
+                TEST_EXPECT(test, probe.session_posts[5u] == 1u);
+                published = SSessionTestAccess::gate(gate);
+                TEST_EXPECT(test, gate.inhibit(3u, second_scope, EExecutionReason::uncertainty,
+                    request.instance, request.device));
+                TEST_EXPECT(test, gate.inhibit(4u, first_scope, EExecutionReason::uncertainty,
+                    request.instance, request.device));
+                const SExecutionGate unchanged = SSessionTestAccess::gate(gate);
+                TEST_EXPECT(test, !std::memcmp(&published, &unchanged, sizeof(published)));
+            }
+            else
+            {
+                TEST_EXPECT(test, gate.inhibit(3u, second_scope, EExecutionReason::uncertainty,
+                    request.instance, request.device));
+            }
+            const std::uint64_t serial = merged_latest ? 4u : 3u;
+            TEST_EXPECT(test, (SSessionTestAccess::graphics_epoch(gate) == serial) &&
+                (gate.compute_epoch() == serial) && (probe.prep.compute().epoch() == serial) &&
+                !gate.effects_complete(serial) && !compute_tests::peer_submits());
+            probe.session_pressure[6u] = 0u;
+            for (unsigned turn = 0u; !gate.effects_complete(serial) && (turn < 2000u); ++turn) probe.turn();
+            TEST_EXPECT(test, gate.effects_complete(serial) &&
+                (SDevicePeerTestAccess::session(owner).epoch() == serial) &&
+                (SDevicePeerTestAccess::compute(owner).epoch() == serial) &&
+                !compute_tests::peer_submits());
+        }
+        if (limits) SComputeTestAccess::limits(test, probe.prep.compute(), pipeline_result.resource, request);
+        if (retained_status)
+        {
+            compute_tests::peer_unknown_status();
+            TEST_EXPECT(test, probe.prep.compute().start(pipeline_result.resource, request) ==
+                EComputeOutcome::success);
+            SComputeReport retained;
+            bool terminal{};
+            for (unsigned turn = 0u; !terminal && (turn < 5000u); ++turn)
+            {
+                paced_turn(turn);
+                terminal = probe.prep.compute().take_result(retained);
+            }
+            for (unsigned turn = 0u; turn < 24u; ++turn) probe.turn();
+            TEST_EXPECT(test, terminal && (retained.outcome == EComputeOutcome::retained) &&
+                (retained.execution.outcome == EComputeOutcome::retained) &&
+                (retained.execution.first_call == EComputeCall::fence_status) &&
+                (retained.execution.submissions == 1u) && !retained.execution.completions &&
+                !retained.execution.buffer_use_quiescent && !retained.execution.execution_cleanup_complete &&
+                !retained.values_valid && !retained.checked && !retained.buffer_returned &&
+                !retained.cleanup_complete &&
+                (probe.compute_posts[static_cast<unsigned>(EComputeMessage::result_returned)] == 1u) &&
+                SDevicePeerTestAccess::compute(owner).native_pending() &&
+                probe.prep.compute().pending() && (compute_tests::peer_live() == 8u));
+            probe.prep.close();
+            owner.close();
+            for (unsigned turn = 0u; turn < 24u; ++turn) probe.turn();
+            TEST_EXPECT(test, !owner.retired({ { 71u }, { 9u }, { 10u } }) &&
+                owner.pending() && probe.prep.pending() &&
+                !device_tests::destroyed_devices() && vulkan_tests::driver().live);
+            std::puts("Controlled unknown compute status: result backing returned, buffer/native/parents retained");
+            const int result = test.report("VulkanComputeRetainedStatus");
+            std::fflush(nullptr);
+            std::_Exit(result ? result : 23);
+        }
+        std::uint64_t graphics_resource{};
+        if (coexist)
+        {
+            SDeviceRequest graphics_request = request;
+            graphics_request.purposes = k_purpose_graphics;
+            const auto graphics_prepare = [&](const std::uint64_t correlation)
+            {
+                CBakedDocumentBlock backing;
+                bundle::CBundleView view;
+                shader::CCompileRequest compile;
+                TEST_EXPECT(test, pipeline_tests::inputs(backing, view, compile));
+                return probe.prep.pipelines().prepare(correlation, graphics_request, std::move(backing));
+            };
+            TEST_EXPECT(test, graphics_prepare(2u) == EPipelineOutcome::success);
+            SPipelineResult graphics;
+            bool complete{};
+            for (unsigned turn = 0u; !complete && (turn < 2000u); ++turn)
+            {
+                probe.turn();
+                complete = probe.prep.pipelines().take_result(graphics);
+            }
+            std::printf("Compute coexist graphics complete %u outcome %u accepted %u resource %llu\n",
+                static_cast<unsigned>(complete), static_cast<unsigned>(graphics.outcome),
+                static_cast<unsigned>(graphics.accepted), static_cast<unsigned long long>(graphics.resource));
+            TEST_EXPECT(test, complete && (graphics.outcome == EPipelineOutcome::success) &&
+                graphics.accepted && (graphics.kind == EPipelineKind::graphics_triangle) &&
+                (graphics.resource != pipeline_result.resource));
+            graphics_resource = graphics.resource;
+            const SPipelineDescriptor* const compute_view = owner.pipelines().acquire(pipeline_result.resource);
+            const SPipelineDescriptor* const graphics_view = owner.pipelines().acquire(graphics_resource);
+            TEST_EXPECT(test, compute_view && graphics_view &&
+                (compute_view->kind == EPipelineKind::compute_u32) &&
+                (graphics_view->kind == EPipelineKind::graphics_triangle) &&
+                (compute_view->resource == pipeline_result.resource) &&
+                (graphics_view->resource == graphics_resource));
+            if (compute_view) TEST_EXPECT(test, owner.pipelines().release(pipeline_result.resource));
+            if (graphics_view) TEST_EXPECT(test, owner.pipelines().release(graphics_resource));
+            TEST_EXPECT(test, graphics_prepare(3u) == EPipelineOutcome::busy);
+            TEST_EXPECT(test, probe.prep.pipelines().withdraw(graphics_resource) == EPipelineOutcome::success);
+            for (unsigned turn = 0u; pipeline_tests::live_native_children() &&
+                (turn < 2000u); ++turn) probe.turn();
+            TEST_EXPECT(test, !pipeline_tests::live_native_children() &&
+                !probe.prep.pipelines().status().operation_pending);
+            TEST_EXPECT(test, graphics_prepare(4u) == EPipelineOutcome::success);
+            graphics = {};
+            complete = false;
+            for (unsigned turn = 0u; !complete && (turn < 2000u); ++turn)
+            {
+                probe.turn();
+                complete = probe.prep.pipelines().take_result(graphics);
+            }
+            TEST_EXPECT(test, complete && graphics.accepted &&
+                (graphics.outcome == EPipelineOutcome::success) &&
+                (graphics.resource != graphics_resource) &&
+                owner.pipelines().acquire(pipeline_result.resource));
+            TEST_EXPECT(test, owner.pipelines().release(pipeline_result.resource));
+            graphics_resource = graphics.resource;
+            if (graphics_effect)
+            {
+                const std::uint64_t compute_epoch = probe.prep.compute().epoch();
+                const std::uint64_t owner_epoch = SDevicePeerTestAccess::compute(owner).epoch();
+                SBaselineComparison attachment;
+                attachment.has_unstored_impact = true;
+                attachment.unstored_impact.reason = EBaselineImpact::attachment_format;
+                bool effects_complete{};
+                TEST_EXPECT(test, probe.prep.pipelines().effects(1u, attachment, effects_complete));
+                for (unsigned turn = 0u; !effects_complete && (turn < 2000u); ++turn)
+                {
+                    probe.turn();
+                    TEST_EXPECT(test, probe.prep.pipelines().effects(1u, attachment, effects_complete));
+                }
+                TEST_EXPECT(test, effects_complete && (probe.prep.compute().epoch() == compute_epoch) &&
+                    (SDevicePeerTestAccess::compute(owner).epoch() == owner_epoch));
+                for (unsigned turn = 0u; pipeline_tests::live_native_children() &&
+                    (turn < 2000u); ++turn) probe.turn();
+                TEST_EXPECT(test, !pipeline_tests::live_native_children());
+                const SPipelineDescriptor* const survivor = owner.pipelines().acquire(pipeline_result.resource);
+                TEST_EXPECT(test, survivor && (survivor->kind == EPipelineKind::compute_u32));
+                if (survivor) TEST_EXPECT(test, owner.pipelines().release(pipeline_result.resource));
+                graphics_resource = 0u;
+            }
+        }
+        if (owner_first || prep_first || worker_loss)
+        {
+            compute_tests::peer_hold(true);
+            TEST_EXPECT(test, probe.prep.compute().start(pipeline_result.resource, request) ==
+                EComputeOutcome::success);
+            for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) && (turn < 5000u); ++turn) probe.turn();
+            TEST_EXPECT(test, compute_tests::peer_submits() == 1u);
+            modules::SExecutionNotification preparation;
+            preparation.instance = { 8u };
+            preparation.preparation = 89u;
+            if (worker_loss)
+            {
+                probe.owner_event(modules::EExecutionEvent::stop);
+                probe.owner_event(modules::EExecutionEvent::connection_closing, probe.owner_link());
+                modules::SInvocation retired;
+                retired.event = modules::EExecutionEvent::connection_retired;
+                retired.notification = probe.owner_link();
+                TEST_EXPECT(test, owner_worker.dispatch(retired, probe.owner_progress) == modules::EExecutionStatus::failed);
+                TEST_EXPECT(test, !probe.owner_progress.work_complete && owner.pending() &&
+                    SDevicePeerTestAccess::compute(owner).native_pending() && compute_tests::peer_live() &&
+                    !device_tests::destroyed_devices() && vulkan_tests::driver().live);
+                std::puts("Controlled compute peer retirement failed: unproved fence retained native and parents");
+                const int result = test.report("VulkanComputeWorkerLossRetention");
+                std::fflush(nullptr);
+                std::_Exit(result ? result : 23);
+            }
+            preparation.first = { owner_first ? 9u : 10u };
+            if (owner_first) probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            else probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            preparation.first = { owner_first ? 10u : 9u };
+            if (owner_first) probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            else probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+            for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+            TEST_EXPECT(test, (probe.owner_progress.disposition == modules::EPreparationDisposition::pending) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::pending) &&
+                SDevicePeerTestAccess::compute(owner).native_pending() &&
+                !device_tests::destroyed_devices());
+            compute_tests::peer_hold(false);
+            for (unsigned turn = 0u;
+                ((probe.owner_progress.disposition != modules::EPreparationDisposition::complete) ||
+                    (probe.worker_progress.disposition != modules::EPreparationDisposition::complete)) &&
+                (turn < 5000u); ++turn) probe.turn();
+            TEST_EXPECT(test, (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                (probe.worker_progress.disposition == modules::EPreparationDisposition::complete) &&
+                !compute_tests::peer_live() && !pipeline_tests::live_native_children() &&
+                (device_tests::destroyed_devices() == device_tests::created_devices()));
+            probe.owner_event(modules::EExecutionEvent::stop);
+            probe.worker_event(modules::EExecutionEvent::stop);
+            TEST_EXPECT(test, probe.owner_progress.work_complete && probe.worker_progress.work_complete);
+            device_audit_dispatch = {};
+            device_creation_dispatch = nullptr;
+            return;
+        }
+        for (std::uint32_t ordinal = 1u;
+            ordinal <= ((environment_effect || recorded_effect || mixed_gates || withdraw_held || worker_output ||
+                cleanup_parent_hold) ?
+                1u : 2u); ++ordinal)
+        {
+            if (((cancellation || mismatch_cancel || malformed_terminal) && (ordinal == 1u)) ||
+                cleanup_parent_hold ||
+                (busy_conflict && (ordinal == 2u)) ||
+                environment_effect || mixed_gates || withdraw_held)
+                compute_tests::peer_hold(true);
+            if (late_cancel && (ordinal == 1u))
+                probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] = 100000u;
+            if (mismatch_cancel && (ordinal == 1u)) compute_tests::peer_mismatch(0u);
+            if (publication && (ordinal == 1u))
+                probe.compute_pressure[static_cast<unsigned>(EComputeMessage::start)] = 100000u;
+            if (graphics_reserved && (ordinal == 1u))
+                TEST_EXPECT(test, SDevicePeerTestAccess::reserve(owner, EPipelineKind::graphics_triangle));
+            const EComputeOutcome started = probe.prep.compute().start(pipeline_result.resource, request);
+            TEST_EXPECT(test, started == EComputeOutcome::success);
+            if (started != EComputeOutcome::success) break;
+            if (graphics_reserved && (ordinal == 1u))
+            {
+                SComputeReport rejected;
+                bool delivered{};
+                for (unsigned turn = 0u; !delivered && (turn < 5000u); ++turn)
+                {
+                    probe.turn();
+                    delivered = probe.prep.compute().take_result(rejected);
+                }
+                std::printf("Graphics reservation busy delivered %u outcome %u execution %u resource %llu/%llu epoch %llu/%llu family %u submits %llu completes %llu quiescent %u cleanup %u values %u checked %u returned %u finished %u GPU submits %u reservation %u\n",
+                    static_cast<unsigned>(delivered), static_cast<unsigned>(rejected.outcome),
+                    static_cast<unsigned>(rejected.execution.outcome),
+                    static_cast<unsigned long long>(rejected.execution.resource),
+                    static_cast<unsigned long long>(pipeline_result.resource),
+                    static_cast<unsigned long long>(rejected.execution.epoch),
+                    static_cast<unsigned long long>(SComputeTestAccess::start(probe.prep.compute()).epoch),
+                    rejected.execution.family,
+                    static_cast<unsigned long long>(rejected.execution.submissions),
+                    static_cast<unsigned long long>(rejected.execution.completions),
+                    rejected.execution.buffer_use_quiescent,
+                    rejected.execution.execution_cleanup_complete, rejected.values_valid,
+                    rejected.checked, rejected.buffer_returned, rejected.cleanup_complete,
+                    compute_tests::peer_submits(),
+                    static_cast<unsigned>(SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle)));
+                TEST_EXPECT(test, delivered && (rejected.outcome == EComputeOutcome::busy) &&
+                    (rejected.execution.outcome == EComputeOutcome::busy) &&
+                    !rejected.execution.resource && !rejected.execution.epoch &&
+                    (rejected.execution.family == UINT32_MAX) &&
+                    !rejected.execution.submissions && !rejected.execution.completions &&
+                    rejected.execution.buffer_use_quiescent &&
+                    rejected.execution.execution_cleanup_complete &&
+                    !rejected.values_valid && !rejected.checked && rejected.buffer_returned &&
+                    rejected.cleanup_complete && !compute_tests::peer_submits() &&
+                    SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle));
+                SDevicePeerTestAccess::release(owner, EPipelineKind::graphics_triangle);
+                for (unsigned turn = 0u; probe.prep.compute().pending() && (turn < 40u); ++turn) probe.turn();
+                TEST_EXPECT(test, !probe.prep.compute().pending());
+                continue;
+            }
+            if (recorded_effect)
+            {
+                for (unsigned turn = 0u; !compute_tests::peer_dispatches() && (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_dispatches() == 1u) && !compute_tests::peer_submits() &&
+                    SDevicePeerTestAccess::compute(owner).native_pending() && (compute_tests::peer_live() == 8u));
+                SBaselineComparison environment;
+                environment.invalidate_prior_environment = true;
+                environment.has_unresolved = true;
+                environment.has_unstored_impact = true;
+                environment.unstored_impact.reason = EBaselineImpact::invalidate_prior_environment;
+                bool effects_complete{};
+                TEST_EXPECT(test, probe.prep.pipelines().effects(1u, environment, effects_complete) &&
+                    !effects_complete);
+                TEST_EXPECT(test, probe.prep.service(probe.communication, { 71u }, false, probe.dependency));
+                SExecutionGate gate;
+                const bool gate_front = !probe.pods.empty() && probe.pods.front().copy_payload_to(gate) &&
+                    (gate.kind == EExecutionGate::close) && (gate.scope ==
+                        (k_execution_graphics | k_execution_compute));
+                TEST_EXPECT(test, gate_front && !compute_tests::peer_submits());
+                if (gate_front)
+                {
+                    const threading::CErasedPodMsg pod = probe.pods.front();
+                    probe.pods.erase(probe.pods.begin());
+                    probe.consume_pod(pod);
+                }
+                for (unsigned turn = 0u; !effects_complete && (turn < 2000u); ++turn)
+                {
+                    probe.turn();
+                    TEST_EXPECT(test, probe.prep.pipelines().effects(1u, environment, effects_complete));
+                }
+                TEST_EXPECT(test, effects_complete && !compute_tests::peer_submits());
+                SComputeReport invalidated;
+                bool delivered{};
+                for (unsigned turn = 0u; !delivered && (turn < 5000u); ++turn)
+                {
+                    probe.turn();
+                    delivered = probe.prep.compute().take_result(invalidated);
+                }
+                TEST_EXPECT(test, delivered && (invalidated.outcome == EComputeOutcome::invalidated) &&
+                    (invalidated.execution.outcome == EComputeOutcome::invalidated) &&
+                    !invalidated.execution.submissions && !invalidated.execution.completions &&
+                    invalidated.execution.buffer_use_quiescent && invalidated.execution.execution_cleanup_complete &&
+                    !invalidated.values_valid && !invalidated.checked && invalidated.cleanup_complete &&
+                    invalidated.buffer_returned && !compute_tests::peer_submits());
+                for (unsigned turn = 0u; (owner.pending() || probe.prep.pending()) && (turn < 2000u);
+                    ++turn) probe.turn();
+                probe.prep.close();
+                owner.close();
+                for (unsigned turn = 0u; (owner.pending() || probe.prep.pending()) && (turn < 2000u);
+                    ++turn) probe.turn();
+                TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !compute_tests::peer_live() &&
+                    !pipeline_tests::live_native_children() && !vulkan_tests::driver().live &&
+                    (device_tests::destroyed_devices() == device_tests::created_devices()) &&
+                    !compute_tests::peer_submits());
+                device_audit_dispatch = {};
+                device_creation_dispatch = nullptr;
+                return;
+            }
+            if ((prerequisite || publication) && (ordinal == 1u))
+            {
+                if (publication)
+                {
+                    for (unsigned turn = 0u;
+                        (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::start)] == 100000u) &&
+                        (turn < 5000u); ++turn) probe.turn();
+                    TEST_EXPECT(test, (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::start)] < 100000u) &&
+                        !probe.compute_posts[static_cast<unsigned>(EComputeMessage::start)]);
+                    probe.compute_pressure[static_cast<unsigned>(EComputeMessage::start)] = 0u;
+                }
+                TEST_EXPECT(test, probe.prep.compute().cancel());
+            }
+            if ((cancellation || mismatch_cancel) && (ordinal == 1u))
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) && (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, compute_tests::peer_submits() == 1u);
+                TEST_EXPECT(test, probe.prep.compute().cancel());
+                compute_tests::peer_hold(false);
+            }
+            if (late_cancel && (ordinal == 1u))
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) &&
+                    (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, compute_tests::peer_submits() == 1u);
+                for (unsigned turn = 0u; (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] == 100000u) &&
+                    (turn < 5000u); ++turn) paced_turn(turn);
+                TEST_EXPECT(test, (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] < 100000u) &&
+                    !probe.compute_posts[static_cast<unsigned>(EComputeMessage::result)] &&
+                    probe.prep.compute().reading());
+                TEST_EXPECT(test, probe.prep.compute().cancel());
+                probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] = 0u;
+            }
+            if (environment_effect)
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) &&
+                    (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 1u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                SBaselineComparison environment;
+                environment.invalidate_prior_environment = !mixed_unstored;
+                environment.has_unresolved = true;
+                if (mixed_unstored)
+                {
+                    environment.impacts[0].reason = EBaselineImpact::attachment_format;
+                    environment.has_unstored_impact = true;
+                    environment.unstored_impact.reason = EBaselineImpact::invalidate_prior_environment;
+                    probe.session_pressure[6u] = 100000u;
+                }
+                bool effects_complete{};
+                TEST_EXPECT(test, probe.prep.pipelines().effects(1u, environment, effects_complete));
+                if (mixed_unstored)
+                {
+                    for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+                    TEST_EXPECT(test, probe.prep.pipelines().effects(1u, environment, effects_complete) &&
+                        !effects_complete && (probe.session_posts[5u] == 1u) &&
+                        (probe.session_pressure[6u] < 100000u) &&
+                        SDevicePeerTestAccess::compute(owner).native_pending() &&
+                        (compute_tests::peer_submits() == 1u));
+                    probe.session_pressure[6u] = 0u;
+                }
+                for (unsigned turn = 0u; !effects_complete && (turn < 2000u); ++turn)
+                {
+                    probe.turn();
+                    TEST_EXPECT(test, probe.prep.pipelines().effects(1u, environment, effects_complete));
+                }
+                TEST_EXPECT(test, effects_complete && SDevicePeerTestAccess::compute(owner).native_pending() &&
+                    (compute_tests::peer_submits() == 1u) && !device_tests::destroyed_devices() &&
+                    (probe.prep.compute().epoch() > 1u));
+                compute_tests::peer_hold(false);
+            }
+            if (mixed_gates)
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) &&
+                    (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 1u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                probe.session_pressure[6u] = 100000u;
+                TEST_EXPECT(test, probe.prep.session().inhibit(2u, k_execution_graphics,
+                    EExecutionReason::affected_change, request.instance, request.device));
+                for (unsigned turn = 0u; !probe.session_posts[5u] &&
+                    (turn < 2000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (probe.session_posts[5u] == 1u) &&
+                    (SDevicePeerTestAccess::compute(owner).epoch() == 1u) &&
+                    (probe.prep.compute().epoch() == 1u));
+                TEST_EXPECT(test, probe.prep.session().inhibit(3u, k_execution_compute,
+                    EExecutionReason::uncertainty, request.instance, request.device));
+                for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+                TEST_EXPECT(test, !probe.prep.session().effects_complete(2u) &&
+                    (SDevicePeerTestAccess::compute(owner).epoch() == 1u) &&
+                    (probe.prep.compute().epoch() == 3u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                probe.session_pressure[6u] = 0u;
+                for (unsigned turn = 0u; !probe.prep.session().effects_complete(3u) &&
+                    (turn < 2000u); ++turn) probe.turn();
+                TEST_EXPECT(test, probe.prep.session().effects_complete(3u) &&
+                    (SDevicePeerTestAccess::compute(owner).epoch() == 3u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending() &&
+                    (compute_tests::peer_submits() == 1u));
+                compute_tests::peer_hold(false);
+            }
+            if (withdraw_held)
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) &&
+                    (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 1u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending() &&
+                    (compute_tests::peer_live() == 8u));
+                TEST_EXPECT(test, probe.prep.pipelines().withdraw(pipeline_result.resource) ==
+                    EPipelineOutcome::success);
+                for (unsigned turn = 0u; turn < 24u; ++turn) probe.turn();
+                TEST_EXPECT(test, probe.prep.pipelines().pending() && owner.pipelines().pending() &&
+                    probe.prep.compute().pending() && SDevicePeerTestAccess::compute(owner).native_pending() &&
+                    (compute_tests::peer_live() == 8u) &&
+                    !device_tests::destroyed_devices() && vulkan_tests::driver().live);
+                compute_tests::peer_hold(false);
+            }
+            if (foreign && (ordinal == (worker_guards ? 2u : 1u)))
+            {
+                SComputeMessage impostor;
+                impostor.kind = EComputeMessage::result;
+                impostor.instance = request.instance;
+                impostor.device = request.device;
+                impostor.operation = ordinal;
+                impostor.outcome = static_cast<std::uint32_t>(EComputeOutcome::busy);
+                SComputeExecutionResult forged;
+                forged.instance = request.instance;
+                forged.device = request.device;
+                forged.operation = ordinal;
+                forged.buffer_grant = ordinal;
+                forged.outcome = EComputeOutcome::busy;
+                forged.buffer_use_quiescent = 1u;
+                forged.execution_cleanup_complete = 1u;
+                impostor.descriptor = &forged;
+                impostor.descriptor_size = sizeof(forged);
+                TEST_EXPECT(test, !probe.prep.compute().receive(threading::make_pod_message(999, impostor)));
+                const std::int32_t actual_slot = SComputeTestAccess::slot(probe.prep.compute());
+                impostor.descriptor = reinterpret_cast<const void*>(std::uintptr_t{ 1u });
+                ++impostor.instance;
+                TEST_EXPECT(test, !probe.prep.compute().receive(
+                    threading::make_pod_message(actual_slot, impostor)));
+                --impostor.instance;
+                ++impostor.device;
+                TEST_EXPECT(test, !probe.prep.compute().receive(
+                    threading::make_pod_message(actual_slot, impostor)));
+                --impostor.device;
+                ++impostor.operation;
+                TEST_EXPECT(test, !probe.prep.compute().receive(
+                    threading::make_pod_message(actual_slot, impostor)));
+            }
+            if (malformed_terminal && (ordinal == 1u))
+            {
+                for (unsigned turn = 0u; !probe.prep.compute().reading() && (turn < 5000u); ++turn) probe.turn();
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) && (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, probe.prep.compute().reading() &&
+                    SDevicePeerTestAccess::compute(owner).native_pending() &&
+                    (compute_tests::peer_submits() == 1u));
+                const SComputeStart start = SComputeTestAccess::start(probe.prep.compute());
+                SComputeMessage tuple = SComputeTestAccess::tuple(probe.prep.compute());
+                tuple.kind = EComputeMessage::result;
+                tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::success);
+                SComputeExecutionResult invalid;
+                invalid.instance = tuple.instance;
+                invalid.device = tuple.device;
+                invalid.operation = tuple.operation;
+                invalid.resource = start.resource;
+                invalid.buffer_grant = start.buffer_grant;
+                invalid.epoch = start.epoch;
+                invalid.outcome = EComputeOutcome::success;
+                invalid.family = 0u;
+                invalid.buffer_use_quiescent = invalid.execution_cleanup_complete = 1u;
+                tuple.descriptor = &invalid;
+                tuple.descriptor_size = sizeof(invalid);
+                const std::int32_t slot = SComputeTestAccess::slot(probe.prep.compute());
+                for (unsigned altered = 0u; altered < 12u; ++altered)
+                {
+                    invalid.submissions = invalid.completions = 1u;
+                    invalid.first_call = EComputeCall::none;
+                    invalid.first_native = VK_SUCCESS;
+                    invalid.cleanup_call = EComputeCall::none;
+                    invalid.cleanup_native = VK_SUCCESS;
+                    invalid.buffer_use_quiescent = invalid.execution_cleanup_complete = 1u;
+                    invalid.outcome = EComputeOutcome::success;
+                    invalid.family = 0u;
+                    if (altered == 0u) invalid.submissions = invalid.completions = 0u;
+                    else if (altered == 1u)
+                    {
+                        invalid.first_call = EComputeCall::submit;
+                        invalid.first_native = VK_ERROR_OUT_OF_HOST_MEMORY;
+                    }
+                    else if (altered == 2u) invalid.execution_cleanup_complete = 0u;
+                    else if (altered == 3u)
+                    {
+                        invalid.outcome = EComputeOutcome::busy;
+                        tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::busy);
+                    }
+                    else if (altered == 4u) invalid.completions = 0u;
+                    else if (altered == 5u)
+                    {
+                        invalid.cleanup_call = EComputeCall::command_destroy;
+                        invalid.cleanup_native = VK_ERROR_OUT_OF_HOST_MEMORY;
+                    }
+                    else if (altered == 6u)
+                    {
+                        invalid.outcome = EComputeOutcome::stale;
+                        tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::stale);
+                    }
+                    else if (altered == 7u)
+                    {
+                        invalid.outcome = EComputeOutcome::cancelled;
+                        tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::cancelled);
+                        invalid.completions = 0u;
+                    }
+                    else if (altered == 8u)
+                    {
+                        invalid.outcome = EComputeOutcome::native_failed;
+                        tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::native_failed);
+                    }
+                    else if (altered == 9u)
+                    {
+                        invalid.outcome = EComputeOutcome::native_failed;
+                        tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::native_failed);
+                        invalid.first_call = EComputeCall::submit;
+                        invalid.first_native = VK_ERROR_OUT_OF_HOST_MEMORY;
+                        invalid.completions = 0u;
+                    }
+                    else if (altered == 10u)
+                    {
+                        invalid.outcome = EComputeOutcome::device_lost;
+                        tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::device_lost);
+                        invalid.first_call = EComputeCall::submit;
+                        invalid.first_native = VK_ERROR_DEVICE_LOST;
+                    }
+                    else invalid.family = UINT32_MAX;
+                    TEST_EXPECT(test, !probe.prep.compute().receive(threading::make_pod_message(slot, tuple)) &&
+                        probe.prep.compute().reading() &&
+                        SDevicePeerTestAccess::compute(owner).native_pending() &&
+                        (compute_tests::peer_submits() == 1u));
+                    tuple.outcome = static_cast<std::uint32_t>(EComputeOutcome::success);
+                }
+                compute_tests::peer_hold(false);
+            }
+            if (busy_conflict && (ordinal == 2u))
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 2u) &&
+                    (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 2u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                SComputeMessage conflict;
+                conflict.kind = EComputeMessage::start;
+                conflict.instance = request.instance;
+                conflict.device = request.device;
+                conflict.operation = 3u;
+                conflict.descriptor = reinterpret_cast<const void*>(std::uintptr_t{ 1u });
+                conflict.descriptor_size = sizeof(SComputeStart);
+                TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, conflict), false));
+                TEST_EXPECT(test, SDevicePeerTestAccess::compute(owner).service(probe.owner_communication, { 71u }));
+                TEST_EXPECT(test, probe.replies.size() == 1u);
+                if (probe.replies.size() == 1u)
+                {
+                    SComputeMessage rejection;
+                    TEST_EXPECT(test, (probe.replies[0].query_async_slot() == 100) &&
+                        probe.replies[0].copy_payload_to(rejection) && (rejection.kind == EComputeMessage::result) &&
+                        (rejection.outcome == static_cast<std::uint32_t>(EComputeOutcome::busy)));
+                    const SComputeExecutionResult* const report =
+                        static_cast<const SComputeExecutionResult*>(rejection.descriptor);
+                    TEST_EXPECT(test, report && report->valid() && (report->outcome == EComputeOutcome::busy) &&
+                        !report->resource && !report->epoch && (report->family == UINT32_MAX) &&
+                        !report->submissions && !report->completions && report->buffer_use_quiescent &&
+                        report->execution_cleanup_complete);
+                    probe.replies.clear();
+                    conflict.kind = EComputeMessage::result_returned;
+                    conflict.descriptor = nullptr;
+                    conflict.descriptor_size = 0u;
+                    TEST_EXPECT(test, owner.receive(threading::make_pod_message(100, conflict), false));
+                }
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 2u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                compute_tests::peer_hold(false);
+            }
+            if (unconsumed && (ordinal == 1u))
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) && (turn < 5000u); ++turn) probe.turn();
+                for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+                TEST_EXPECT(test, probe.prep.compute().start(pipeline_result.resource, request) == EComputeOutcome::busy);
+            }
+            if (worker_output)
+            {
+                for (unsigned turn = 0u;
+                    (worker_late ?
+                        (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] == 100000u) :
+                        !SComputeTestAccess::result_ready(probe.prep.compute())) &&
+                    (turn < 5000u); ++turn) paced_turn(turn);
+                TEST_EXPECT(test, (worker_late ?
+                    (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] < 100000u) :
+                    SComputeTestAccess::result_ready(probe.prep.compute())) &&
+                    (compute_tests::peer_submits() == 1u) &&
+                    (worker_late || ((probe.compute_result_copy.submissions == 1u) &&
+                        (probe.compute_result_copy.completions == 1u) &&
+                        probe.compute_result_copy.buffer_use_quiescent &&
+                        probe.compute_result_copy.execution_cleanup_complete)) &&
+                    !probe.compute_posts[static_cast<unsigned>(EComputeMessage::result_returned)]);
+                SBaselineTestAccess::compute_fixture(probe.prep, pipeline_result.resource);
+                probe.fixture_reply_busy = 100000u;
+                modules::SExecutionNotification preparation;
+                preparation.instance = { 8u };
+                preparation.preparation = 90u;
+                const bool owner_first = worker_output_owner || worker_late_owner;
+                preparation.first = { owner_first ? 9u : 10u };
+                if (owner_first) probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+                else probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+                preparation.first = { owner_first ? 10u : 9u };
+                if (owner_first) probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+                else probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+                for (unsigned turn = 0u; turn < 16u; ++turn) probe.turn();
+                TEST_EXPECT(test, probe.owner_progress.disposition == modules::EPreparationDisposition::pending);
+                TEST_EXPECT(test, probe.worker_progress.disposition == modules::EPreparationDisposition::pending);
+                if (worker_late)
+                {
+                    TEST_EXPECT(test, !probe.compute_posts[static_cast<unsigned>(EComputeMessage::result)] &&
+                        (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] < 100000u) &&
+                        !probe.compute_posts[static_cast<unsigned>(EComputeMessage::result_returned)]);
+                    probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] = 0u;
+                    for (unsigned turn = 0u;
+                        !probe.compute_posts[static_cast<unsigned>(EComputeMessage::result_returned)] &&
+                        (turn < 5000u); ++turn) paced_turn(turn);
+                }
+                TEST_EXPECT(test,
+                    (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)] > 0u) &&
+                    (probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)] < 100000u));
+                TEST_EXPECT(test, probe.fixture_reply_attempts && !probe.fixture_reply_posts &&
+                    (probe.fixture_reply_busy > 0u) && (probe.fixture_reply_busy < 100000u));
+                probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)] = 0u;
+                probe.fixture_reply_busy = 0u;
+                for (unsigned turn = 0u;
+                    ((probe.owner_progress.disposition != modules::EPreparationDisposition::complete) ||
+                        (probe.worker_progress.disposition != modules::EPreparationDisposition::complete)) &&
+                    (turn < 5000u); ++turn) probe.turn();
+                SComputeReport discarded;
+                TEST_EXPECT(test, !probe.prep.compute().take_result(discarded) &&
+                    (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+                    (probe.worker_progress.disposition == modules::EPreparationDisposition::complete) &&
+                    (probe.compute_posts[static_cast<unsigned>(EComputeMessage::result_returned)] == 1u) &&
+                    (probe.fixture_reply_posts == 1u) &&
+                    !compute_tests::peer_live() && !pipeline_tests::live_native_children() &&
+                    (device_tests::destroyed_devices() == device_tests::created_devices()));
+                probe.owner_event(modules::EExecutionEvent::stop);
+                probe.worker_event(modules::EExecutionEvent::stop);
+                TEST_EXPECT(test, probe.owner_progress.work_complete && probe.worker_progress.work_complete);
+                device_audit_dispatch = {};
+                device_creation_dispatch = nullptr;
+                return;
+            }
+            if (cleanup_parent_hold)
+            {
+                for (unsigned turn = 0u; (compute_tests::peer_submits() < 1u) && (turn < 5000u); ++turn) probe.turn();
+                TEST_EXPECT(test, (compute_tests::peer_submits() == 1u) &&
+                    SDevicePeerTestAccess::compute(owner).native_pending());
+                compute_tests::peer_hold(false);
+                for (unsigned turn = 0u;
+                    !probe.compute_posts[static_cast<unsigned>(EComputeMessage::result)] &&
+                    (turn < 5000u); ++turn) paced_turn(turn);
+                TEST_EXPECT(test, (probe.compute_posts[static_cast<unsigned>(EComputeMessage::result)] == 1u) &&
+                    !probe.replies.empty() && (SComputeTestAccess::buffer_step(probe.prep.compute()) == 10u));
+                if (!probe.replies.empty())
+                {
+                    const threading::CErasedPodMsg terminal = probe.replies.front();
+                    probe.replies.erase(probe.replies.begin());
+                    TEST_EXPECT(test, probe.prep.compute().receive(terminal) &&
+                        SComputeTestAccess::cleanup(probe.prep.compute()) &&
+                        (SComputeTestAccess::buffer_step(probe.prep.compute()) == 11u));
+                }
+                probe.prep.close();
+                owner.close();
+                for (unsigned stage = 11u; stage <= 15u; ++stage)
+                {
+                    TEST_EXPECT(test, (SComputeTestAccess::buffer_step(probe.prep.compute()) == stage) &&
+                        SDevicePeerTestAccess::live(owner) && !device_tests::destroyed_devices() &&
+                        probe.prep.compute().pending() && probe.prep.pending());
+                    probe.turn();
+                }
+                const SComputeReport& held = SComputeTestAccess::report(probe.prep.compute());
+                TEST_EXPECT(test, (SComputeTestAccess::buffer_step(probe.prep.compute()) == 16u) &&
+                    (held.outcome == EComputeOutcome::cancelled) && (held.checked == 256u) &&
+                    held.values_valid && held.verification_passed && held.buffer_returned &&
+                    (compute_tests::peer_submits() == 1u));
+                for (std::uint32_t i = 0u; i < 256u; ++i)
+                    TEST_EXPECT(test, held.values[i] == (3u * i) + 7u);
+                for (unsigned turn = 0u; (owner.pending() || probe.prep.pending()) &&
+                    (turn < 2000u); ++turn) probe.turn();
+                TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() &&
+                    !compute_tests::peer_live() && !pipeline_tests::live_native_children() &&
+                    !vulkan_tests::driver().live &&
+                    (device_tests::destroyed_devices() == device_tests::created_devices()));
+                device_audit_dispatch = {};
+                device_creation_dispatch = nullptr;
+                return;
+            }
+            if (cleanup_cancel && (ordinal == 1u))
+            {
+                for (unsigned turn = 0u; !SComputeTestAccess::cleanup(probe.prep.compute()) &&
+                    (turn < 5000u); ++turn) paced_turn(turn);
+                TEST_EXPECT(test, SComputeTestAccess::cleanup(probe.prep.compute()) &&
+                    (compute_tests::peer_submits() == 1u));
+                probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)] = 2u;
+                TEST_EXPECT(test, probe.prep.compute().cancel());
+            }
+            SComputeReport report;
+            bool complete{};
+            for (unsigned turn = 0u; !complete && (turn < 5000u); ++turn)
+            {
+                paced_turn(turn);
+                complete = probe.prep.compute().take_result(report);
+            }
+            std::printf("Compute peer ordinal %u complete %u outcome %u execution %u prep_call %u native_call %u submits %llu completes %llu checked %u mismatch %u\n",
+                ordinal, static_cast<unsigned>(complete), static_cast<unsigned>(report.outcome),
+                static_cast<unsigned>(report.execution.outcome), static_cast<unsigned>(report.first_call),
+                static_cast<unsigned>(report.execution.first_call),
+                static_cast<unsigned long long>(report.execution.submissions),
+                static_cast<unsigned long long>(report.execution.completions), report.checked, report.mismatches);
+            const EComputeOutcome expected = ((cancellation || late_cancel || cleanup_cancel || mismatch_cancel ||
+                prerequisite || publication) && (ordinal == 1u)) ?
+                EComputeOutcome::cancelled : EComputeOutcome::success;
+            const bool unsubmitted = (prerequisite || publication) && (ordinal == 1u);
+            const bool mismatch = mismatch_cancel && (ordinal == 1u);
+            TEST_EXPECT(test, complete && (report.operation == ordinal) &&
+                (report.outcome == expected) &&
+                (report.execution.outcome == (unsubmitted ? EComputeOutcome::not_pending :
+                    ((late_cancel || cleanup_cancel) && (ordinal == 1u) ? EComputeOutcome::success : expected))) &&
+                (report.execution.submissions == static_cast<std::uint32_t>(!unsubmitted)) &&
+                (report.execution.completions == static_cast<std::uint32_t>(!unsubmitted)) &&
+                (!report.execution.submissions || (report.execution.buffer_use_quiescent &&
+                    report.execution.execution_cleanup_complete)) &&
+                (report.values_valid == static_cast<std::uint32_t>(!unsubmitted)) &&
+                (report.checked == (unsubmitted ? 0u : 256u)) &&
+                (report.mismatches == static_cast<std::uint32_t>(mismatch)) &&
+                (report.first_mismatch == (mismatch ? 0u : UINT32_MAX)) && report.cleanup_complete &&
+                (unsubmitted || report.buffer_returned) &&
+                (report.cancelled == static_cast<std::uint32_t>(expected == EComputeOutcome::cancelled)));
+            if (!complete || (report.outcome != expected))
+            {
+                break;
+            }
+            for (std::uint32_t i = 0u; !unsubmitted && (i < 256u); ++i)
+            {
+                TEST_EXPECT(test, report.values[i] == (((3u * i) + 7u) ^ static_cast<std::uint32_t>(mismatch && !i)));
+            }
+            if (mismatch) compute_tests::peer_mismatch(UINT32_MAX);
+            for (unsigned turn = 0u; probe.prep.compute().pending() && (turn < 40u); ++turn) probe.turn();
+            TEST_EXPECT(test, !probe.prep.compute().pending());
+            if (duplicate && (ordinal == (worker_guards ? 2u : 1u)))
+            {
+                for (unsigned turn = 0u; SDevicePeerTestAccess::compute(owner).pending() &&
+                    (turn < 40u); ++turn) probe.turn();
+                TEST_EXPECT(test, !SDevicePeerTestAccess::compute(owner).pending());
+                SComputeMessage copied = probe.compute_result_message;
+                copied.descriptor = &probe.compute_result_copy;
+                TEST_EXPECT(test, probe.prep.compute().receive(
+                    threading::make_pod_message(probe.compute_result_slot, copied)));
+                copied.kind = EComputeMessage::result_returned;
+                copied.descriptor = nullptr;
+                copied.descriptor_size = 0u;
+                copied.outcome = 0u;
+                TEST_EXPECT(test, owner.receive(threading::make_pod_message(probe.compute_result_slot, copied), false));
+                TEST_EXPECT(test, !SDevicePeerTestAccess::compute(owner).pending() &&
+                    !probe.prep.compute().pending() && (compute_tests::peer_submits() == 1u));
+            }
+            if (replace_compute && (ordinal == 1u))
+            {
+                const std::uint64_t prior = pipeline_result.resource;
+                TEST_EXPECT(test, probe.prep.pipelines().withdraw(prior) == EPipelineOutcome::success);
+                for (unsigned turn = 0u; compute_tests::peer_live() && (turn < 2000u); ++turn) probe.turn();
+                TEST_EXPECT(test, !compute_tests::peer_live() &&
+                    (probe.prep.pipelines().status().occupied == 1u) &&
+                    owner.pipelines().acquire(graphics_resource));
+                TEST_EXPECT(test, owner.pipelines().release(graphics_resource));
+                CBakedDocumentBlock backing;
+                bundle::CBundleView sources;
+                shader::CCompileRequest compilation;
+                TEST_EXPECT(test, pipeline_tests::compute_inputs(backing, sources, compilation));
+                TEST_EXPECT(test, probe.prep.pipelines().prepare(5u, request, std::move(backing),
+                    EPipelineKind::compute_u32) == EPipelineOutcome::success);
+                SPipelineResult fresh;
+                bool complete{};
+                for (unsigned turn = 0u; !complete && (turn < 2000u); ++turn)
+                {
+                    probe.turn();
+                    complete = probe.prep.pipelines().take_result(fresh);
+                }
+                TEST_EXPECT(test, complete && fresh.accepted &&
+                    (fresh.outcome == EPipelineOutcome::success) &&
+                    (fresh.kind == EPipelineKind::compute_u32) && (fresh.resource != prior) &&
+                    (probe.prep.pipelines().status().occupied == 2u) &&
+                    owner.pipelines().acquire(graphics_resource));
+                TEST_EXPECT(test, owner.pipelines().release(graphics_resource));
+                pipeline_result.resource = fresh.resource;
+                pipeline_result.epoch = fresh.epoch;
+            }
+        }
+        if (environment_restart)
+        {
+            const std::uint64_t stale_resource = pipeline_result.resource;
+            const SComputeStart stale_start = SComputeTestAccess::start(probe.prep.compute());
+            const SDevicePlan stale_plan = SComputeTestAccess::ensure_plan(SDevicePeerTestAccess::compute(owner));
+            for (unsigned turn = 0u;
+                (owner.pipelines().pending() || probe.prep.pipelines().pending()) && (turn < 2000u);
+                ++turn) probe.turn();
+            TEST_EXPECT(test, !owner.pipelines().pending() && !probe.prep.pipelines().pending() &&
+                (probe.prep.compute().start(stale_resource, request) == EComputeOutcome::needs_prepare));
+            SBaselineComparison second_effect;
+            second_effect.has_unresolved = true;
+            const std::uint64_t prior_epoch = probe.prep.compute().epoch();
+            bool second_complete{};
+            for (unsigned turn = 0u; !second_complete && (turn < 2000u); ++turn)
+            {
+                TEST_EXPECT(test, probe.prep.pipelines().effects(2u, second_effect, second_complete));
+                probe.turn();
+            }
+            const std::uint64_t caught_up = probe.prep.compute().epoch();
+            std::printf("Compute no-exposure effect complete %u epochs %llu/%llu owner %llu pipeline pending %u/%u compute pending %u live %u ensure %llu\n",
+                static_cast<unsigned>(second_complete), static_cast<unsigned long long>(prior_epoch),
+                static_cast<unsigned long long>(caught_up),
+                static_cast<unsigned long long>(SDevicePeerTestAccess::compute(owner).epoch()),
+                static_cast<unsigned>(owner.pipelines().pending()),
+                static_cast<unsigned>(probe.prep.pipelines().pending()),
+                static_cast<unsigned>(probe.prep.compute().pending()), compute_tests::peer_live(),
+                static_cast<unsigned long long>(SComputeTestAccess::ensured_epoch(SDevicePeerTestAccess::compute(owner))));
+            TEST_EXPECT(test, second_complete && (caught_up > prior_epoch) &&
+                (SDevicePeerTestAccess::compute(owner).epoch() == prior_epoch) &&
+                !owner.pipelines().pending() && !probe.prep.pipelines().pending() &&
+                !probe.prep.compute().pending() && !compute_tests::peer_live() &&
+                !SComputeTestAccess::ensured_epoch(SDevicePeerTestAccess::compute(owner)));
+            SDeviceRequest cached = request;
+            cached.selection = EDeviceSelection::current;
+            TEST_EXPECT(test, probe.prep.compute().start(stale_resource, cached) ==
+                EComputeOutcome::invalid_request);
+            SExecutionGate old_ack = SSessionTestAccess::gate(probe.prep.session());
+            old_ack.kind = EExecutionGate::closed;
+            TEST_EXPECT(test, !probe.prep.session().gate_reply(threading::make_pod_message(
+                SSessionTestAccess::gate_slot(probe.prep.session()), old_ack)));
+            SComputeMessage old_result = probe.compute_result_message;
+            old_result.descriptor = &probe.compute_result_copy;
+            old_result.descriptor_size = sizeof(probe.compute_result_copy);
+            TEST_EXPECT(test, probe.prep.compute().receive(
+                threading::make_pod_message(probe.compute_result_slot, old_result)));
+            ++old_result.device;
+            TEST_EXPECT(test, !probe.prep.compute().receive(
+                threading::make_pod_message(probe.compute_result_slot, old_result)));
+            --old_result.device;
+            TEST_EXPECT(test, !probe.prep.compute().receive(
+                threading::make_pod_message((probe.compute_result_slot + 1), old_result)));
+            CBakedDocumentBlock backing;
+            bundle::CBundleView sources;
+            shader::CCompileRequest compilation;
+            TEST_EXPECT(test, pipeline_tests::compute_inputs(backing, sources, compilation));
+            TEST_EXPECT(test, probe.prep.pipelines().prepare(5u, request, std::move(backing),
+                EPipelineKind::compute_u32) == EPipelineOutcome::success);
+            SPipelineResult fresh;
+            bool complete{};
+            for (unsigned turn = 0u; !complete && (turn < 2000u); ++turn)
+            {
+                probe.turn();
+                complete = probe.prep.pipelines().take_result(fresh);
+            }
+            TEST_EXPECT(test, complete && fresh.accepted && (fresh.outcome == EPipelineOutcome::success) &&
+                (fresh.kind == EPipelineKind::compute_u32) && (fresh.resource != stale_resource) &&
+                (fresh.epoch == caught_up) &&
+                (SDevicePeerTestAccess::compute(owner).epoch() == caught_up));
+            SDevicePeerTestAccess::compute(owner).ensured(stale_plan, caught_up);
+            TEST_EXPECT(test, !SComputeTestAccess::ensured_epoch(SDevicePeerTestAccess::compute(owner)) &&
+                (stale_start.epoch < caught_up));
+            pipeline_result.resource = fresh.resource;
+            TEST_EXPECT(test, probe.prep.compute().start(fresh.resource, request) == EComputeOutcome::success);
+            SComputeMessage stale = old_result;
+            ++stale.instance;
+            TEST_EXPECT(test, !probe.prep.compute().receive(
+                threading::make_pod_message(probe.compute_result_slot, stale)) &&
+                probe.prep.compute().pending());
+            --stale.instance;
+            ++stale.operation;
+            TEST_EXPECT(test, !probe.prep.compute().receive(
+                threading::make_pod_message(probe.compute_result_slot, stale)) &&
+                probe.prep.compute().pending());
+            TEST_EXPECT(test, probe.prep.compute().receive(
+                threading::make_pod_message(probe.compute_result_slot, old_result)) &&
+                probe.prep.compute().pending());
+            SComputeReport restarted;
+            bool delivered{};
+            for (unsigned turn = 0u; !delivered && (turn < 5000u); ++turn)
+            {
+                paced_turn(turn);
+                delivered = probe.prep.compute().take_result(restarted);
+            }
+            TEST_EXPECT(test, delivered && (restarted.operation == 2u) &&
+                (restarted.resource == fresh.resource) && (restarted.outcome == EComputeOutcome::success) &&
+                (restarted.execution.submissions == 1u) && (restarted.execution.completions == 1u) &&
+                restarted.values_valid && (restarted.checked == 256u) && !restarted.mismatches &&
+                restarted.cleanup_complete && restarted.buffer_returned);
+            for (std::uint32_t i = 0u; delivered && (i < 256u); ++i)
+            {
+                TEST_EXPECT(test, restarted.values[i] == (3u * i) + 7u);
+            }
+            for (unsigned turn = 0u; probe.prep.compute().pending() && (turn < 40u); ++turn) probe.turn();
+            TEST_EXPECT(test, !probe.prep.compute().pending());
+        }
+        TEST_EXPECT(test, compute_tests::peer_submits() ==
+            ((prerequisite || publication || environment_effect || mixed_gates || withdraw_held || graphics_reserved) ?
+                (environment_restart ? 2u : 1u) : 2u));
+        if (pressure)
+        {
+            TEST_EXPECT(test, !probe.compute_pressure[static_cast<unsigned>(EComputeMessage::start)] &&
+                !probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result)] &&
+                !probe.compute_pressure[static_cast<unsigned>(EComputeMessage::result_returned)]);
+        }
+        if (wake_case)
+        {
+            TEST_EXPECT(test, probe.compute_wake_triggered &&
+                (probe.prep_failure_observed || probe.owner_failure_observed) &&
+                !probe.expect_prep_failure && !probe.expect_owner_failure &&
+                (probe.compute_posts[static_cast<unsigned>(EComputeMessage::start)] == 2u) &&
+                (probe.compute_posts[static_cast<unsigned>(EComputeMessage::cancel)] ==
+                    static_cast<unsigned>(cancellation)) &&
+                (probe.compute_posts[static_cast<unsigned>(EComputeMessage::result)] == 2u) &&
+                (probe.compute_posts[static_cast<unsigned>(EComputeMessage::result_returned)] == 2u));
+        }
+        if (gate_wake)
+        {
+            TEST_EXPECT(test, (probe.session_wake_kind == -1) &&
+                (probe.prep_failure_observed || probe.owner_failure_observed) &&
+                !probe.expect_prep_failure && !probe.expect_owner_failure &&
+                (probe.session_posts[5u] == 2u) && (probe.session_posts[6u] == 2u));
+        }
+        if ((!environment_effect || environment_restart) && !withdraw_held)
+            TEST_EXPECT(test, probe.prep.pipelines().withdraw(pipeline_result.resource) == EPipelineOutcome::success);
+        if (graphics_resource)
+        {
+            for (unsigned turn = 0u; (compute_tests::peer_live() > 0u) &&
+                (turn < 2000u); ++turn) probe.turn();
+            TEST_EXPECT(test, probe.prep.pipelines().withdraw(graphics_resource) == EPipelineOutcome::success);
+        }
+        for (unsigned turn = 0u; (owner.pipelines().pending() || probe.prep.pipelines().pending()) &&
+            (turn < 80u); ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pipelines().pending() && !probe.prep.pipelines().pending() &&
+            !compute_tests::peer_live() && !pipeline_tests::live_native_children());
+    }
+    if (worker_guards)
+    {
+        modules::SExecutionNotification preparation;
+        preparation.instance = { 8u };
+        preparation.preparation = 91u;
+        preparation.first = { worker_guard_owner ? 9u : 10u };
+        if (worker_guard_owner) probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        else probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        preparation.first = { worker_guard_owner ? 10u : 9u };
+        if (worker_guard_owner) probe.worker_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        else probe.owner_event(modules::EExecutionEvent::prepare_shutdown, preparation);
+        for (unsigned turn = 0u;
+            ((probe.owner_progress.disposition != modules::EPreparationDisposition::complete) ||
+                (probe.worker_progress.disposition != modules::EPreparationDisposition::complete)) &&
+            (turn < 5000u); ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.owner_progress.disposition == modules::EPreparationDisposition::complete) &&
+            (probe.worker_progress.disposition == modules::EPreparationDisposition::complete) &&
+            !owner.pending() && !probe.prep.pending() && !compute_tests::peer_live() &&
+            !pipeline_tests::live_native_children() &&
+            (device_tests::destroyed_devices() == device_tests::created_devices()));
+        probe.owner_event(modules::EExecutionEvent::stop);
+        probe.worker_event(modules::EExecutionEvent::stop);
+        TEST_EXPECT(test, probe.owner_progress.work_complete && probe.worker_progress.work_complete);
+        device_audit_dispatch = {};
+        device_creation_dispatch = nullptr;
+        return;
+    }
+    probe.prep.close();
+    owner.close();
+    for (unsigned turn = 0u; (owner.pending() || probe.prep.pending()) && (turn < 200u); ++turn) probe.turn();
+    TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live &&
+        (device_tests::destroyed_devices() == device_tests::created_devices()));
+    device_audit_dispatch = {};
+    device_creation_dispatch = nullptr;
 }
 
 void device_peer_cases(tests::TTestContext& test, const char* const scenario)

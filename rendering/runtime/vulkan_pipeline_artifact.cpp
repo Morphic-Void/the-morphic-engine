@@ -11,7 +11,9 @@
 #include "runtime/vulkan_pipeline_artifact.hpp"
 #define SPV_ENABLE_UTILITY_CODE
 #include "runtime/shader_reflection_spirv.hpp"
+#include <charconv>
 #include <cstring>
+#include <initializer_list>
 
 namespace rendering::vulkan
 {
@@ -19,7 +21,11 @@ namespace rendering::vulkan
 bool SPipelinePhysical::operator==(const SPipelinePhysical& other) const noexcept
 {
     return (stage == other.stage) && (inputs == other.inputs) && (outputs == other.outputs) &&
-        (vertex_signed == other.vertex_signed) && (position_invariant == other.position_invariant);
+        (vertex_signed == other.vertex_signed) && (position_invariant == other.position_invariant) &&
+        (resources == other.resources) && (set == other.set) && (binding == other.binding) &&
+        (scalar_width == other.scalar_width) && (scalar_signed == other.scalar_signed) &&
+        (offset == other.offset) && (stride == other.stride) &&
+        (local_x == other.local_x) && (local_y == other.local_y) && (local_z == other.local_z);
 }
 
 static bool equal(const CStringView value, const char* const text) noexcept
@@ -37,11 +43,259 @@ static std::uint32_t text_identity(const CStringView value) noexcept
 static bool report_valid(const shader::CShaderCompileReport& report) noexcept
 {
     const bool vertex = report.stage == shader::EStage::vertex;
-    return (report.status == shader::EStatus::success) && (vertex || (report.stage == shader::EStage::pixel)) &&
+    const bool compute = report.stage == shader::EStage::compute;
+    return (report.status == shader::EStatus::success) && (vertex || (report.stage == shader::EStage::pixel) || compute) &&
         (report.stage == report.shader.stage) && (report.options.target == shader::ETarget::vulkan_1_1) &&
         (report.shader.target == report.options.target) && (report.options.features == shader::EFeatures::conventional_32_bit) &&
         (report.options.optimisation == shader::EOptimisation::level_3) && (report.options.debug == shader::EDebug::none) &&
-        report.options.warnings_as_errors && equal(report.entry_point.view(), vertex ? "triangle_vs" : "triangle_ps");
+        report.options.warnings_as_errors && equal(report.entry_point.view(),
+            compute ? "compute_u32" : (vertex ? "triangle_vs" : "triangle_ps"));
+}
+
+static EPipelineArtifact check_compute_physical(const shader::CShaderCompileReport& compilation,
+    SPipelinePhysical& physical, SPipelineArtifactDiagnostic& diagnostic) noexcept;
+
+static std::uint32_t child_count(const CLiveDocument& document, const CNodeKey node) noexcept
+{
+    std::uint32_t count{};
+    for (CNodeKey child = document.first_child(node); child.is_valid(); child = document.next_sibling(child))
+    {
+        if (++count > k_pipeline_schema_visits)
+        {
+            return UINT32_MAX;
+        }
+    }
+    return count;
+}
+
+static bool only_keys(const CLiveDocument& document, const CNodeKey node,
+    const std::initializer_list<const char*> allowed) noexcept
+{
+    if (!node.is_valid()) return false;
+    for (CNodeKey child = document.first_child(node); child.is_valid(); child = document.next_sibling(child))
+    {
+        bool found{};
+        for (const char* const key : allowed) found |= document.name(child) == CStringView{ key };
+        if (!found) return false;
+    }
+    return true;
+}
+
+static bool text_is(const CLiveDocument& document, const CNodeKey node,
+    const char* const key, const char* const expected) noexcept
+{
+    return document.string_value(document.object_child(node, CStringView{ key })) == CStringView{ expected };
+}
+
+static bool decimal(const CLiveDocument& document, const CNodeKey node,
+    const char* const key, std::uint32_t& value) noexcept
+{
+    const CStringView source = document.string_value(document.object_child(node, CStringView{ key }));
+    if (!source.length()) return false;
+    const char* const end = source.cstring() + source.length();
+    const std::from_chars_result parsed = std::from_chars(source.cstring(), end, value);
+    return (parsed.ec == std::errc{}) && (parsed.ptr == end);
+}
+
+static bool compute_schema_physical(const shader_reflection::CResult& reflection,
+    SPipelinePhysical& physical, SPipelineArtifactDiagnostic& diagnostic) noexcept
+{
+    diagnostic.word = 1u;
+    const CLiveDocument& document = reflection.schema()->document();
+    const CNodeKey types = document.object_child(document.root(), CStringView{ "types" });
+    const CNodeKey interfaces = document.object_child(types, CStringView{ "interfaces" });
+    const CNodeKey associations = document.object_child(types, CStringView{ "associations" });
+    const CNodeKey component = document.object_child(interfaces, CStringView{ "component" });
+    const CNodeKey resources = document.object_child(interfaces, CStringView{ "resources" });
+    const CNodeKey inputs = document.object_child(interfaces, CStringView{ "inputs" });
+    const CNodeKey outputs = document.object_child(interfaces, CStringView{ "outputs" });
+    const CNodeKey root_details = document.object_child(component, CStringView{ "decorations" });
+    if ((child_count(document, document.root()) != 1u) || (child_count(document, types) != 2u) ||
+        (child_count(document, interfaces) != 7u) || (child_count(document, associations) != 2u) ||
+        !only_keys(document, document.root(), { "types" }) ||
+        !only_keys(document, types, { "interfaces", "associations" }) ||
+        !only_keys(document, component, { "members", "decorations" }) ||
+        !only_keys(document, root_details, { "rendering.schema.version", "rendering.interface.kind",
+            "rendering.shader.stage", "rendering.shader.entry_point", "rendering.shader.target",
+            "rendering.spirv.execution.LocalSize.x", "rendering.spirv.execution.LocalSize.y",
+            "rendering.spirv.execution.LocalSize.z" }) || (child_count(document, root_details) != 8u) ||
+        !text_is(document, root_details, "rendering.schema.version", "1") ||
+        !text_is(document, root_details, "rendering.interface.kind", "component") ||
+        !text_is(document, root_details, "rendering.shader.stage", "compute") ||
+        !text_is(document, root_details, "rendering.shader.entry_point", "compute_u32") ||
+        !text_is(document, root_details, "rendering.shader.target", "vulkan_1_1") ||
+        !decimal(document, root_details, "rendering.spirv.execution.LocalSize.x", physical.local_x) ||
+        !decimal(document, root_details, "rendering.spirv.execution.LocalSize.y", physical.local_y) ||
+        !decimal(document, root_details, "rendering.spirv.execution.LocalSize.z", physical.local_z))
+    {
+        return false;
+    }
+    physical.stage = static_cast<std::uint32_t>(shader::EStage::compute);
+
+    diagnostic.word = 2u;
+    const CNodeKey component_members = document.object_child(component, CStringView{ "members" });
+    if (child_count(document, component_members) != 3u)
+    {
+        return false;
+    }
+    CNodeKey component_member = document.first_child(component_members);
+    std::uint32_t component_ordinal{};
+    for (const char* const name : { "resources", "inputs", "outputs" })
+    {
+        diagnostic.word = 20u + component_ordinal;
+        if (!(document.name(component_member) == CStringView{ name }) ||
+            !only_keys(document, component_member, { "type" }) ||
+            !text_is(document, component_member, "type", name))
+        {
+            return false;
+        }
+        component_member = document.next_sibling(component_member);
+        ++component_ordinal;
+    }
+    diagnostic.word = 3u;
+    if (!only_keys(document, resources, { "members", "decorations" }) ||
+        !only_keys(document, inputs, { "members", "decorations" }) ||
+        !only_keys(document, outputs, { "members", "decorations" }) ||
+        !text_is(document, document.object_child(resources, CStringView{ "decorations" }), "rendering.interface.kind", "resources") ||
+        !text_is(document, document.object_child(inputs, CStringView{ "decorations" }), "rendering.interface.kind", "inputs") ||
+        !text_is(document, document.object_child(outputs, CStringView{ "decorations" }), "rendering.interface.kind", "outputs") ||
+        (child_count(document, document.object_child(resources, CStringView{ "decorations" })) != 1u) ||
+        (child_count(document, document.object_child(inputs, CStringView{ "decorations" })) != 1u) ||
+        (child_count(document, document.object_child(outputs, CStringView{ "decorations" })) != 1u))
+    {
+        return false;
+    }
+
+    diagnostic.word = 4u;
+    const CNodeKey resource_members = document.object_child(resources, CStringView{ "members" });
+    const CNodeKey input_members = document.object_child(inputs, CStringView{ "members" });
+    if ((child_count(document, resource_members) != 1u) ||
+        (child_count(document, input_members) != 1u) ||
+        child_count(document, document.object_child(outputs, CStringView{ "members" })))
+    {
+        return false;
+    }
+    const CNodeKey resource_occurrence = document.first_child(resource_members);
+    const CStringView resource_name = document.name(resource_occurrence);
+    const CNodeKey resource_details = document.object_child(resource_occurrence, CStringView{ "decorations" });
+    std::uint64_t descriptor_count{};
+    if (!resource_name.length() ||
+        !only_keys(document, resource_occurrence, { "decorations", "type", "count" }) ||
+        !(document.string_value(document.object_child(resource_occurrence, CStringView{ "type" })) == resource_name) ||
+        !document.unsigned_integer_value(document.object_child(resource_occurrence, CStringView{ "count" }), descriptor_count) ||
+        (descriptor_count != 1u) ||
+        !only_keys(document, resource_details, { "rendering.vulkan.set", "rendering.vulkan.binding",
+            "rendering.source.name" }) ||
+        !decimal(document, resource_details, "rendering.vulkan.set", physical.set) ||
+        !decimal(document, resource_details, "rendering.vulkan.binding", physical.binding))
+    {
+        return false;
+    }
+    diagnostic.word = 5u;
+    const CNodeKey resource = document.object_child(associations, resource_name);
+    const CNodeKey association_details = document.object_child(resource, CStringView{ "decorations" });
+    if (!only_keys(document, resource, { "decorations", "target" }) ||
+        !only_keys(document, association_details, { "rendering.resource.kind", "rendering.buffer.interpretation" }) ||
+        !text_is(document, association_details, "rendering.resource.kind", "storage_buffer"))
+    {
+        return false;
+    }
+    const CNodeKey interpretation = document.object_child(association_details,
+        CStringView{ "rendering.buffer.interpretation" });
+    if (interpretation.is_valid() &&
+        !(document.string_value(interpretation) == CStringView{ "structured" }))
+    {
+        return false;
+    }
+    diagnostic.word = 6u;
+    const CStringView layout_name = document.string_value(document.object_child(resource, CStringView{ "target" }));
+    const CNodeKey layout = document.object_child(interfaces, layout_name);
+    const CNodeKey layout_details = document.object_child(layout, CStringView{ "decorations" });
+    const CNodeKey layout_members = document.object_child(layout, CStringView{ "members" });
+    if (!layout_name.length() || !only_keys(document, layout, { "members", "decorations" }) ||
+        !only_keys(document, layout_details, { "rendering.interface.kind", "rendering.source.name" }) ||
+        !text_is(document, layout_details, "rendering.interface.kind", "buffer_layout") ||
+        (child_count(document, layout_members) != 1u))
+    {
+        return false;
+    }
+    diagnostic.word = 7u;
+    const CNodeKey region = document.first_child(layout_members);
+    const CNodeKey region_details = document.object_child(region, CStringView{ "decorations" });
+    if (!(document.name(region) == CStringView{ "elements" }) ||
+        !only_keys(document, region, { "type", "decorations" }) ||
+        !only_keys(document, region_details, { "rendering.buffer.offset" }) ||
+        !decimal(document, region_details, "rendering.buffer.offset", physical.offset))
+    {
+        return false;
+    }
+    diagnostic.word = 8u;
+    const CStringView sequence_name = document.string_value(document.object_child(region, CStringView{ "type" }));
+    const CNodeKey sequence = document.object_child(associations, sequence_name);
+    const CNodeKey sequence_details = document.object_child(sequence, CStringView{ "decorations" });
+    if (!sequence_name.length() || (sequence_name == resource_name) ||
+        !only_keys(document, sequence, { "decorations", "target" }) ||
+        !only_keys(document, sequence_details, { "rendering.sequence.kind", "rendering.sequence.stride" }) ||
+        !text_is(document, sequence_details, "rendering.sequence.kind", "runtime") ||
+        !text_is(document, sequence, "target", "u32") ||
+        !decimal(document, sequence_details, "rendering.sequence.stride", physical.stride))
+    {
+        return false;
+    }
+    physical.resources = 1u;
+    physical.scalar_width = 32u;
+
+    diagnostic.word = 9u;
+    const CNodeKey system = document.first_child(input_members);
+    const CStringView group_name = document.string_value(document.object_child(system, CStringView{ "type" }));
+    const CNodeKey group = document.object_child(interfaces, group_name);
+    const CNodeKey group_details = document.object_child(group, CStringView{ "decorations" });
+    const CNodeKey group_members = document.object_child(group, CStringView{ "members" });
+    if (!(document.name(system) == CStringView{ "system_values" }) ||
+        !only_keys(document, system, { "type" }) || !group_name.length() ||
+        !only_keys(document, group, { "members", "decorations" }) ||
+        !only_keys(document, group_details, { "rendering.interface.kind", "rendering.interface.domain" }) ||
+        !text_is(document, group_details, "rendering.interface.kind", "value_group") ||
+        !text_is(document, group_details, "rendering.interface.domain", "system") ||
+        (child_count(document, group_members) != 1u))
+    {
+        return false;
+    }
+    diagnostic.word = 10u;
+    const CNodeKey value = document.first_child(group_members);
+    const CStringView value_name = document.name(value);
+    const CNodeKey value_details = document.object_child(value, CStringView{ "decorations" });
+    const CStringView vector_name = document.string_value(document.object_child(value, CStringView{ "type" }));
+    const CNodeKey vector = document.object_child(interfaces, vector_name);
+    const CNodeKey vector_members = document.object_child(vector, CStringView{ "members" });
+    const CNodeKey vector_details = document.object_child(vector, CStringView{ "decorations" });
+    if (!value_name.length() ||
+        !only_keys(document, value, { "type", "decorations" }) ||
+        !only_keys(document, value_details, { "rendering.spirv.builtin", "rendering.hlsl.semantic",
+            "rendering.source.name" }) ||
+        !text_is(document, value_details, "rendering.spirv.builtin", "GlobalInvocationId") ||
+        !vector_name.length() || !only_keys(document, vector, { "members", "decorations" }) ||
+        !only_keys(document, vector_details, { "rendering.shape.kind" }) ||
+        !text_is(document, vector_details, "rendering.shape.kind", "vector") ||
+        (child_count(document, vector_members) != 1u))
+    {
+        return false;
+    }
+    diagnostic.word = 11u;
+    const CNodeKey element = document.first_child(vector_members);
+    std::uint64_t element_count{};
+    if (!(document.name(element) == CStringView{ "element" }) ||
+        !only_keys(document, element, { "type", "count" }) ||
+        !text_is(document, element, "type", "u32") ||
+        !document.unsigned_integer_value(document.object_child(element, CStringView{ "count" }), element_count) ||
+        (element_count != 3u) || (physical.set != 0u) || (physical.binding != 0u) ||
+        (physical.offset != 0u) || (physical.stride != 4u) ||
+        (physical.local_x != 64u) || (physical.local_y != 1u) || (physical.local_z != 1u))
+    {
+        return false;
+    }
+    physical.inputs = 1u;
+    return true;
 }
 
 // Meter the source before resolution, then charge every repeated semantic visit.
@@ -262,6 +516,25 @@ EPipelineArtifact check_pipeline_physical(const shader::CShaderCompileReport& co
     {
         return diagnostic.outcome = EPipelineArtifact::limit;
     }
+    if (compilation.stage == shader::EStage::compute)
+    {
+        SPipelinePhysical reflected, raw;
+        if (!compute_schema_physical(reflection, reflected, diagnostic))
+        {
+            return diagnostic.outcome = EPipelineArtifact::physical_mismatch;
+        }
+        const EPipelineArtifact status = check_compute_physical(compilation, raw, diagnostic);
+        if (status != EPipelineArtifact::success)
+        {
+            return status;
+        }
+        if (!(reflected == raw))
+        {
+            return diagnostic.outcome = EPipelineArtifact::physical_mismatch;
+        }
+        physical = reflected;
+        return diagnostic.outcome = EPipelineArtifact::success;
+    }
     schema::CResolvedTypes types;
     schema::SDiagnostic resolve;
     if (!types.resolve(document.types_query(), resolve))
@@ -340,6 +613,218 @@ static bool string_operand(const std::uint32_t* const words, const std::uint32_t
     return true;
 }
 
+static const std::uint32_t* find_type(const std::uint32_t* const words, const std::uint32_t total,
+    const std::uint32_t id, const SpvOp expected, const std::uint32_t length) noexcept
+{
+    for (std::uint32_t offset = 5u; offset < total;)
+    {
+        const std::uint32_t* const item = words + offset;
+        const std::uint32_t count = item[0] >> 16u;
+        if (!count || (count > (total - offset)))
+        {
+            return nullptr;
+        }
+        if (((item[0] & 0xffffu) == expected) && (count == length) && (item[1] == id))
+        {
+            return item;
+        }
+        offset += count;
+    }
+    return nullptr;
+}
+
+static EPipelineArtifact check_compute_physical(const shader::CShaderCompileReport& compilation,
+    SPipelinePhysical& physical, SPipelineArtifactDiagnostic& diagnostic) noexcept
+{
+    const CByteConstView bytes = compilation.shader.view();
+    diagnostic.outcome = EPipelineArtifact::physical_mismatch;
+    if (!bytes.data() || (bytes.size() < 20u) || (bytes.size() > k_pipeline_artifact_bytes) ||
+        (bytes.size() & 3u) || (reinterpret_cast<std::uintptr_t>(bytes.data()) & 3u))
+    {
+        return diagnostic.outcome = EPipelineArtifact::malformed;
+    }
+    const std::uint32_t* const words = reinterpret_cast<const std::uint32_t*>(bytes.data());
+    const std::uint32_t total = static_cast<std::uint32_t>(bytes.size() >> 2u);
+    if ((words[0] != SpvMagicNumber) || (words[1] < 0x00010000u) || (words[1] > 0x00010300u) ||
+        !words[3] || (words[3] > 262144u) || words[4])
+    {
+        return diagnostic.outcome;
+    }
+    std::uint32_t entry{}, interface_id{}, input{}, resource{}, resource_pointer{}, input_pointer{};
+    std::uint32_t set_id{}, binding_id{}, stride_id{}, block_id{}, offset_id{}, builtin_id{};
+    std::uint32_t set{}, binding{}, stride{}, offset{}, local_x{}, local_y{}, local_z{};
+    std::uint32_t entry_count{}, mode_count{}, input_count{}, resource_count{};
+    for (std::uint32_t position = 5u; position < total;)
+    {
+        diagnostic.word = position;
+        const std::uint32_t* const item = words + position;
+        const std::uint32_t count = item[0] >> 16u;
+        const std::uint32_t op = item[0] & 0xffffu;
+        if (!count || (count > (total - position)))
+        {
+            return diagnostic.outcome = EPipelineArtifact::malformed;
+        }
+        if (op == SpvOpEntryPoint)
+        {
+            CStringView name;
+            std::uint32_t after{};
+            if ((count < 5u) || !string_operand(item, count, 3u, name, after) ||
+                !equal(name, "compute_u32") || (item[1] != SpvExecutionModelGLCompute) ||
+                (after + 1u != count) || (++entry_count != 1u))
+            {
+                return diagnostic.outcome;
+            }
+            entry = item[2];
+            interface_id = item[after];
+        }
+        else if (op == SpvOpExecutionMode)
+        {
+            if ((count != 6u) || (item[2] != SpvExecutionModeLocalSize) ||
+                (++mode_count != 1u))
+            {
+                return diagnostic.outcome;
+            }
+            local_x = item[3];
+            local_y = item[4];
+            local_z = item[5];
+            if (entry && (item[1] != entry))
+            {
+                return diagnostic.outcome;
+            }
+        }
+        else if (op == SpvOpExecutionModeId)
+        {
+            return diagnostic.outcome;
+        }
+        else if (op == SpvOpVariable)
+        {
+            if (count < 4u) return diagnostic.outcome;
+            if (item[3] == SpvStorageClassInput)
+            {
+                if (++input_count != 1u)
+                {
+                    return diagnostic.outcome;
+                }
+                input = item[2];
+                input_pointer = item[1];
+            }
+            else if (item[3] == SpvStorageClassUniform)
+            {
+                if (++resource_count != 1u)
+                {
+                    return diagnostic.outcome;
+                }
+                resource = item[2];
+                resource_pointer = item[1];
+            }
+            else if (item[3] != SpvStorageClassFunction)
+            {
+                return diagnostic.outcome;
+            }
+        }
+        else if (op == SpvOpDecorate)
+        {
+            if (count < 3u) return diagnostic.outcome;
+            if (item[2] == SpvDecorationDescriptorSet)
+            {
+                if ((count != 4u) || set_id)
+                {
+                    return diagnostic.outcome;
+                }
+                set_id = item[1];
+                set = item[3];
+            }
+            else if (item[2] == SpvDecorationBinding)
+            {
+                if ((count != 4u) || binding_id)
+                {
+                    return diagnostic.outcome;
+                }
+                binding_id = item[1];
+                binding = item[3];
+            }
+            else if (item[2] == SpvDecorationArrayStride)
+            {
+                if ((count != 4u) || stride_id)
+                {
+                    return diagnostic.outcome;
+                }
+                stride_id = item[1];
+                stride = item[3];
+            }
+            else if (item[2] == SpvDecorationBufferBlock)
+            {
+                if ((count != 3u) || block_id)
+                {
+                    return diagnostic.outcome;
+                }
+                block_id = item[1];
+            }
+            else if (item[2] == SpvDecorationBuiltIn)
+            {
+                if ((count != 4u) || builtin_id || (item[3] != SpvBuiltInGlobalInvocationId))
+                {
+                    return diagnostic.outcome;
+                }
+                builtin_id = item[1];
+            }
+            else return diagnostic.outcome;
+        }
+        else if (op == SpvOpMemberDecorate)
+        {
+            if ((count != 5u) || offset_id || item[2] || (item[3] != SpvDecorationOffset))
+            {
+                return diagnostic.outcome;
+            }
+            offset_id = item[1];
+            offset = item[4];
+        }
+        position += count;
+    }
+    if ((entry_count != 1u) || (mode_count != 1u) || (input_count != 1u) || (resource_count != 1u) ||
+        !entry || (interface_id != input) || (set_id != resource) || (binding_id != resource) ||
+        (builtin_id != input) || !block_id || (block_id != offset_id) ||
+        (local_x != 64u) || (local_y != 1u) || (local_z != 1u) || set || binding || offset || (stride != 4u))
+    {
+        return diagnostic.outcome;
+    }
+    const std::uint32_t* const pointer = find_type(words, total, resource_pointer, SpvOpTypePointer, 4u);
+    if (!pointer || (pointer[2] != SpvStorageClassUniform) || (pointer[3] != block_id))
+    {
+        return diagnostic.outcome;
+    }
+    const std::uint32_t* const structure = find_type(words, total, block_id, SpvOpTypeStruct, 3u);
+    if (!structure || (structure[2] != stride_id))
+    {
+        return diagnostic.outcome;
+    }
+    const std::uint32_t* const sequence = find_type(words, total, stride_id, SpvOpTypeRuntimeArray, 3u);
+    if (!sequence) return diagnostic.outcome;
+    const std::uint32_t* const scalar = find_type(words, total, sequence[2], SpvOpTypeInt, 4u);
+    if (!scalar || (scalar[2] != 32u) || scalar[3])
+    {
+        return diagnostic.outcome;
+    }
+    const std::uint32_t* const input_type = find_type(words, total, input_pointer, SpvOpTypePointer, 4u);
+    if (!input_type || (input_type[2] != SpvStorageClassInput))
+    {
+        return diagnostic.outcome;
+    }
+    const std::uint32_t* const vector = find_type(words, total, input_type[3], SpvOpTypeVector, 4u);
+    if (!vector || (vector[2] != sequence[2]) || (vector[3] != 3u))
+    {
+        return diagnostic.outcome;
+    }
+    physical.stage = static_cast<std::uint32_t>(shader::EStage::compute);
+    physical.inputs = physical.resources = 1u;
+    physical.scalar_width = 32u;
+    physical.stride = stride;
+    physical.local_x = local_x;
+    physical.local_y = local_y;
+    physical.local_z = local_z;
+    return diagnostic.outcome = EPipelineArtifact::success;
+}
+
 static std::uint64_t artifact_hash(const CByteConstView bytes) noexcept
 {
     std::uint64_t hash = 14695981039346656037ull;
@@ -384,7 +869,7 @@ EPipelineArtifact derive_pipeline_runtime(const shader::CShaderCompileReport& or
     }
     auto* const target = reinterpret_cast<std::uint32_t*>(output.data());
     std::memcpy(target, words, 20u);
-    std::uint32_t written = 5u, entry{}, memory{}, shader{}, origin{};
+    std::uint32_t written = 5u, entry{}, memory{}, shader{}, origin{}, local{};
     bool matrix{};
     for (std::uint32_t offset = 5u; offset < total;)
     {
@@ -493,7 +978,8 @@ EPipelineArtifact derive_pipeline_runtime(const shader::CShaderCompileReport& or
         {
             if ((count < 4u) || !item[2] || (item[2] >= words[3]) ||
                 !string_operand(item, count, 3u, text, following) || !(text == original.entry_point.view()) || entry ||
-                (item[1] != ((original.stage == shader::EStage::vertex) ? SpvExecutionModelVertex : SpvExecutionModelFragment)))
+                (item[1] != ((original.stage == shader::EStage::vertex) ? SpvExecutionModelVertex :
+                    ((original.stage == shader::EStage::compute) ? SpvExecutionModelGLCompute : SpvExecutionModelFragment))))
             {
                 return diagnostic.outcome;
             }
@@ -508,8 +994,13 @@ EPipelineArtifact derive_pipeline_runtime(const shader::CShaderCompileReport& or
         }
         else if (op == SpvOpExecutionMode)
         {
-            if ((count != 3u) || (original.stage != shader::EStage::pixel) || (item[1] != entry) ||
-                (item[2] != SpvExecutionModeOriginUpperLeft) || (++origin != 1u))
+            if (count < 2u) return diagnostic.outcome;
+            const bool compute = original.stage == shader::EStage::compute;
+            if ((item[1] != entry) || (compute ?
+                ((count != 6u) || (item[2] != SpvExecutionModeLocalSize) ||
+                    (item[3] != 64u) || (item[4] != 1u) || (item[5] != 1u) || (++local != 1u)) :
+                ((count != 3u) || (original.stage != shader::EStage::pixel) ||
+                    (item[2] != SpvExecutionModeOriginUpperLeft) || (++origin != 1u))))
             {
                 return diagnostic.outcome = EPipelineArtifact::unsupported;
             }
@@ -545,7 +1036,9 @@ EPipelineArtifact derive_pipeline_runtime(const shader::CShaderCompileReport& or
         }
         offset += count;
     }
-    if ((shader != 1u) || (memory != 1u) || !entry || ((original.stage == shader::EStage::pixel) && (origin != 1u)))
+    if ((shader != 1u) || (memory != 1u) || !entry ||
+        ((original.stage == shader::EStage::pixel) && (origin != 1u)) ||
+        ((original.stage == shader::EStage::compute) && (local != 1u)))
     {
         return diagnostic.outcome = EPipelineArtifact::unsupported;
     }
@@ -553,7 +1046,9 @@ EPipelineArtifact derive_pipeline_runtime(const shader::CShaderCompileReport& or
     if (!output.set_size(static_cast<std::size_t>(written) << 2u) ||
         !derived.source_path.set(original.source_path.string(), original.source_path.length()) ||
         !derived.entry_point.set(original.entry_point.string(), original.entry_point.length()) ||
-        !derived.provenance.set("Rendering stage1b2 runtime derivation; original retained separately") ||
+        !derived.provenance.set((original.stage == shader::EStage::compute) ?
+            "Rendering stage1c1 runtime derivation; original retained separately" :
+            "Rendering stage1b2 runtime derivation; original retained separately") ||
         !derived.shader.requirements.set(matrix ? "capability=1\ncapability=0\n" : "capability=1\n"))
     {
         return diagnostic.outcome = EPipelineArtifact::allocation_failed;

@@ -16,6 +16,8 @@
 namespace rendering::vulkan
 {
 
+enum class EPipelineKind : std::uint32_t { graphics_triangle, compute_u32 };
+
 struct SPipelineRecipe
 {
     std::uint32_t version{ 1u };
@@ -35,7 +37,10 @@ struct SPipelineRecipe
 };
 
 enum class EPipelineNative : std::uint32_t { not_executed, success, invalid_input, missing_entry, creation_failed };
-enum class EPipelineCall : std::uint32_t { none, vertex_module, fragment_module, render_pass, layout, pipeline };
+enum class EPipelineCall : std::uint32_t
+{
+    none, vertex_module, fragment_module, render_pass, layout, pipeline, descriptor_set_layout, compute_pipeline
+};
 struct SPipelineNativeResult
 {
     EPipelineNative outcome{ EPipelineNative::not_executed };
@@ -49,10 +54,11 @@ struct SPipelineHandles
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
     VkRenderPass render_pass{};
+    VkDescriptorSetLayout descriptor_set_layout{};
     VkShaderModule modules[2]{};
     [[nodiscard]] bool empty() const noexcept
     {
-        return !pipeline && !layout && !render_pass && !modules[0] && !modules[1];
+        return !pipeline && !layout && !render_pass && !descriptor_set_layout && !modules[0] && !modules[1];
     }
 };
 
@@ -64,6 +70,7 @@ class CPipelineNativeJob final
 public:
     [[nodiscard]] bool prepare(const SDeviceAccess& access, const SPipelineRecipe recipe,
         const CByteConstView vertex, const CByteConstView fragment) noexcept;
+    [[nodiscard]] bool prepare_compute(const SDeviceAccess& access, const CByteConstView code) noexcept;
     void run() noexcept;
     static void MV_STD_ABI_CALL execute(void* const object) noexcept { static_cast<CPipelineNativeJob*>(object)->run(); }
     void destroy_modules() noexcept;
@@ -82,7 +89,11 @@ private:
     PFN_vkCreatePipelineLayout m_create_layout{};
     PFN_vkDestroyPipelineLayout m_destroy_layout{};
     PFN_vkCreateGraphicsPipelines m_create_pipeline{};
+    PFN_vkCreateComputePipelines m_create_compute_pipeline{};
+    PFN_vkCreateDescriptorSetLayout m_create_set_layout{};
+    PFN_vkDestroyDescriptorSetLayout m_destroy_set_layout{};
     PFN_vkDestroyPipeline m_destroy_pipeline{};
+    EPipelineKind m_kind{};
     bool m_prepared{}, m_started{};
 };
 

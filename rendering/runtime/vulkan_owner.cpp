@@ -288,9 +288,13 @@ bool COwnerPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_cl
     {
         return m_devices.session().receive(pod, peer_closed);
     }
+    if (pod.is_payload_a<SComputeMessage>())
+    {
+        return m_devices.compute().receive(pod, peer_closed);
+    }
     if (pod.is_payload_a<SExecutionGate>())
     {
-        return m_devices.session().gate(pod);
+        return m_devices.execution_gate(pod);
     }
     if (pod.is_payload_a<SPipelineMessage>())
     {

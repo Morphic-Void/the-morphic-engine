@@ -175,7 +175,6 @@ class CSessionOwner final
 public:
     explicit CSessionOwner(CDeviceOwner& owner) noexcept : m_owner{ owner } {}
     bool receive(const threading::CErasedPodMsg& message, const bool peer_closed) noexcept;
-    bool gate(const threading::CErasedPodMsg& message) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token) noexcept;
     bool progress(bool& continuation) noexcept;
     void close(const ESessionOutcome outcome = ESessionOutcome::closing) noexcept;
@@ -187,7 +186,8 @@ public:
     std::uint64_t epoch() const noexcept { return m_epoch; }
     void ensured(const SDevicePlan& plan, const std::uint64_t epoch) noexcept;
     void ensure_started() noexcept { m_ensure_epoch = 0u; }
-    bool ensure_admissible() const noexcept { return !m_gate_pending; }
+    bool ensure_admissible() const noexcept;
+    void inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept;
     void unexposed_epoch(const std::uint64_t epoch) noexcept;
     std::uint64_t next_wake() const noexcept;
 private:
@@ -204,7 +204,6 @@ private:
     SSessionStart m_request;
     SSessionResult m_result, m_busy_result;
     SSessionMessage m_tuple, m_busy_tuple, m_last_tuple, m_last_busy_tuple;
-    SExecutionGate m_gate, m_last_gate;
     SDevicePlan m_ensure;
     SAuditFacts m_facts;
     SAuditDevice m_fact_device;
@@ -213,11 +212,11 @@ private:
     SSurfaceConfiguration m_configuration, m_last_rebuilt;
     EPhase m_phase{};
     std::int32_t m_slot{ -1 }, m_last_slot{ -1 }, m_returned_slot{ -1 }, m_busy_slot{ -1 },
-        m_returned_busy_slot{ -1 }, m_gate_slot{ -1 }, m_last_gate_slot{ -1 };
+        m_returned_busy_slot{ -1 };
     std::uint64_t m_last_session{}, m_epoch{ 1u }, m_ensure_epoch{}, m_boundary_capture{}, m_poll_deadline{ UINT64_MAX };
     std::uint32_t m_query_attempts{};
     std::uint64_t m_wait_revision{}, m_next_generation{};
-    bool m_pin{}, m_closed{}, m_lost{}, m_exposed{}, m_busy_exposed{}, m_gate_pending{}, m_gate_closed{},
+    bool m_pin{}, m_reserved{}, m_closed{}, m_lost{}, m_exposed{}, m_busy_exposed{}, m_gate_closed{},
         m_have_rebuilt{}, m_rebuilding{}, m_paused_outdated{}, m_refresh{};
 };
 
@@ -233,9 +232,21 @@ public:
     bool receive(const threading::CErasedPodMsg& message) noexcept;
     bool gate_reply(const threading::CErasedPodMsg& message) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token) noexcept;
-    bool inhibit(const std::uint64_t epoch, const EExecutionReason reason, const std::uint64_t instance,
-        const std::uint64_t device) noexcept;
+    bool inhibit(const std::uint64_t serial, const std::uint32_t scope, const EExecutionReason reason,
+        const std::uint64_t instance, const std::uint64_t device) noexcept;
     bool effects_complete(const std::uint64_t epoch) const noexcept;
+    bool operation_pending() const noexcept { return (m_phase != EPhase::idle) || m_return_pending; }
+    bool compute_gate_pending() const noexcept
+    {
+        return (m_gate_pending && ((m_gate.scope & k_execution_compute) != 0u)) ||
+            (m_latest_pending && ((m_latest.scope & k_execution_compute) != 0u));
+    }
+    bool graphics_gate_pending() const noexcept
+    {
+        return (m_gate_pending && ((m_gate.scope & k_execution_graphics) != 0u)) ||
+            (m_latest_pending && ((m_latest.scope & k_execution_graphics) != 0u));
+    }
+    std::uint64_t compute_epoch() const noexcept { return m_compute_epoch; }
     void close() noexcept;
     void lost() noexcept;
     void retired() noexcept;
@@ -252,7 +263,7 @@ private:
     EPhase m_phase{};
     std::int64_t m_next_slot{};
     std::int32_t m_slot{ -1 }, m_gate_slot{ -1 }, m_ensure_slot{ -1 };
-    std::uint64_t m_next_session{}, m_epoch{ 1u }, m_acknowledged{ 1u };
+    std::uint64_t m_next_session{}, m_epoch{ 1u }, m_compute_epoch{ 1u }, m_acknowledged{ 1u };
     bool m_closed{}, m_lost{}, m_stop{}, m_cancel{}, m_stop_sent{}, m_consumed{}, m_return_pending{},
         m_gate_pending{}, m_gate_published{}, m_latest_pending{};
 };

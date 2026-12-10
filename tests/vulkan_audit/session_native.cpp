@@ -44,13 +44,15 @@ COverrunLog::~COverrunLog() noexcept
     if (m_installed) (void)debug_system::uninstall_service(m_service.operator->());
     if (m_service.is_ready()) (void)m_service->stop();
 }
-void COverrunLog::expect(tests::TTestContext& test, const std::uint64_t session, const unsigned expected)
+void COverrunLog::expect(tests::TTestContext& test, const std::uint64_t session, const unsigned expected,
+    const char* const marker_prefix)
 {
     if (!m_service.is_ready()) return;
     TEST_EXPECT(test, debug_system::uninstall_service(m_service.operator->()));
     m_installed = false;
     TEST_EXPECT(test, m_service->stop());
-    const std::string marker = "Vulkan session step exceeded supplied budget session " + std::to_string(session) + " step ";
+    const std::string marker = std::string(marker_prefix ? marker_prefix :
+        "Vulkan session step exceeded supplied budget session ") + std::to_string(session) + " step ";
     unsigned warnings{};
     for (const std::string& path : { m_path, m_direct })
     {
@@ -78,7 +80,8 @@ void COverrunLog::expect(tests::TTestContext& test, const std::uint64_t session,
             position += marker.size();
         }
     }
-    std::printf("Session overrun diagnostics session %llu: %u warning(s), expected %u\n",
+    std::printf("%s overrun diagnostics identity %llu: %u warning(s), expected %u\n",
+        marker_prefix ? "Compute" : "Session",
         static_cast<unsigned long long>(session), warnings, expected);
     TEST_EXPECT(test, (warnings == expected));
     m_service.reset();

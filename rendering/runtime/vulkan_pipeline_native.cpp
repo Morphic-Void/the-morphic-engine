@@ -51,6 +51,7 @@ bool CPipelineNativeJob::prepare(const SDeviceAccess& access, const SPipelineRec
     }
     m_access = access;
     m_recipe = recipe;
+    m_kind = EPipelineKind::graphics_triangle;
     m_code[0] = vertex;
     m_code[1] = fragment;
     m_create_module = reinterpret_cast<PFN_vkCreateShaderModule>(access.resolve(access.device, "vkCreateShaderModule"));
@@ -63,6 +64,39 @@ bool CPipelineNativeJob::prepare(const SDeviceAccess& access, const SPipelineRec
     m_destroy_pipeline = reinterpret_cast<PFN_vkDestroyPipeline>(access.resolve(access.device, "vkDestroyPipeline"));
     if (!m_create_module || !m_destroy_module || !m_create_pass || !m_destroy_pass || !m_create_layout ||
         !m_destroy_layout || !m_create_pipeline || !m_destroy_pipeline)
+    {
+        result.outcome = EPipelineNative::missing_entry;
+        return false;
+    }
+    m_prepared = true;
+    return true;
+}
+
+bool CPipelineNativeJob::prepare_compute(const SDeviceAccess& access, const CByteConstView code) noexcept
+{
+    if (m_prepared || m_started || !handles.empty() ||
+        (access.size != sizeof(SDeviceAccess)) || (access.version != 1u) || access.reserved || !access.device ||
+        !access.resolve || !access.instance || !access.generation || !enabled_device_valid(access.enabled) ||
+        (access.enabled.api < VK_API_VERSION_1_1) || !code.data() || (code.size() < 20u) ||
+        (code.size() > k_pipeline_artifact_bytes) || (code.size() & 3u) ||
+        (reinterpret_cast<std::uintptr_t>(code.data()) & 3u))
+    {
+        result.outcome = EPipelineNative::invalid_input;
+        return false;
+    }
+    m_access = access;
+    m_kind = EPipelineKind::compute_u32;
+    m_code[0] = code;
+    m_create_module = reinterpret_cast<PFN_vkCreateShaderModule>(access.resolve(access.device, "vkCreateShaderModule"));
+    m_destroy_module = reinterpret_cast<PFN_vkDestroyShaderModule>(access.resolve(access.device, "vkDestroyShaderModule"));
+    m_create_set_layout = reinterpret_cast<PFN_vkCreateDescriptorSetLayout>(access.resolve(access.device, "vkCreateDescriptorSetLayout"));
+    m_destroy_set_layout = reinterpret_cast<PFN_vkDestroyDescriptorSetLayout>(access.resolve(access.device, "vkDestroyDescriptorSetLayout"));
+    m_create_layout = reinterpret_cast<PFN_vkCreatePipelineLayout>(access.resolve(access.device, "vkCreatePipelineLayout"));
+    m_destroy_layout = reinterpret_cast<PFN_vkDestroyPipelineLayout>(access.resolve(access.device, "vkDestroyPipelineLayout"));
+    m_create_compute_pipeline = reinterpret_cast<PFN_vkCreateComputePipelines>(access.resolve(access.device, "vkCreateComputePipelines"));
+    m_destroy_pipeline = reinterpret_cast<PFN_vkDestroyPipeline>(access.resolve(access.device, "vkDestroyPipeline"));
+    if (!m_create_module || !m_destroy_module || !m_create_set_layout || !m_destroy_set_layout ||
+        !m_create_layout || !m_destroy_layout || !m_create_compute_pipeline || !m_destroy_pipeline)
     {
         result.outcome = EPipelineNative::missing_entry;
         return false;
@@ -92,7 +126,8 @@ void CPipelineNativeJob::run() noexcept
         return;
     }
     m_started = true;
-    for (std::uint32_t i = 0u; i < 2u; ++i)
+    const std::uint32_t stage_count = (m_kind == EPipelineKind::compute_u32) ? 1u : 2u;
+    for (std::uint32_t i = 0u; i < stage_count; ++i)
     {
         VkShaderModuleCreateInfo module{};
         module.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -103,6 +138,47 @@ void CPipelineNativeJob::run() noexcept
         {
             return;
         }
+    }
+    if (m_kind == EPipelineKind::compute_u32)
+    {
+        VkDescriptorSetLayoutBinding binding{};
+        binding.binding = 0u;
+        binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        binding.descriptorCount = 1u;
+        binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        VkDescriptorSetLayoutCreateInfo set{};
+        set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set.bindingCount = 1u;
+        set.pBindings = &binding;
+        VkResult value = m_create_set_layout(m_access.device, &set, nullptr, &handles.descriptor_set_layout);
+        if (!record(value, EPipelineCall::descriptor_set_layout, handles.descriptor_set_layout != VK_NULL_HANDLE))
+        {
+            return;
+        }
+        VkPipelineLayoutCreateInfo layout{};
+        layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layout.setLayoutCount = 1u;
+        layout.pSetLayouts = &handles.descriptor_set_layout;
+        value = m_create_layout(m_access.device, &layout, nullptr, &handles.layout);
+        if (!record(value, EPipelineCall::layout, handles.layout != VK_NULL_HANDLE))
+        {
+            return;
+        }
+        VkComputePipelineCreateInfo pipeline{};
+        pipeline.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pipeline.stage.module = handles.modules[0];
+        pipeline.stage.pName = "compute_u32";
+        pipeline.layout = handles.layout;
+        pipeline.basePipelineIndex = -1;
+        value = m_create_compute_pipeline(m_access.device, VK_NULL_HANDLE, 1u, &pipeline, nullptr, &handles.pipeline);
+        if (!record(value, EPipelineCall::compute_pipeline, handles.pipeline != VK_NULL_HANDLE))
+        {
+            return;
+        }
+        result.outcome = EPipelineNative::success;
+        return;
     }
     VkAttachmentDescription attachment{};
     attachment.format = m_recipe.colour;
@@ -223,6 +299,8 @@ void CPipelineNativeJob::destroy() noexcept
     handles.pipeline = VK_NULL_HANDLE;
     if (handles.layout) m_destroy_layout(m_access.device, handles.layout, nullptr);
     handles.layout = VK_NULL_HANDLE;
+    if (handles.descriptor_set_layout) m_destroy_set_layout(m_access.device, handles.descriptor_set_layout, nullptr);
+    handles.descriptor_set_layout = VK_NULL_HANDLE;
     if (handles.render_pass) m_destroy_pass(m_access.device, handles.render_pass, nullptr);
     handles.render_pass = VK_NULL_HANDLE;
     destroy_modules();

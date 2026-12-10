@@ -24,7 +24,8 @@ class COverrunLog
 public:
     COverrunLog(tests::TTestContext& test, const char* const name);
     ~COverrunLog() noexcept;
-    void expect(tests::TTestContext& test, const std::uint64_t session, const unsigned expected);
+    void expect(tests::TTestContext& test, const std::uint64_t session, const unsigned expected,
+        const char* const marker_prefix = nullptr);
 private:
     TInstance<debug_system::CDebugServiceState> m_service;
     std::string m_path, m_direct;

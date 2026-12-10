@@ -106,6 +106,10 @@
     <ClCompile Include="..\rendering\runtime\vulkan_device.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_artifact.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_native.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_native.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_buffer.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_owner.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_consumer.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan_session_native.cpp" />
@@ -139,6 +143,10 @@
     <ClInclude Include="..\rendering\runtime\vulkan_device.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_pipeline_artifact.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_pipeline_native.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_compute.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_compute_native.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_compute_buffer.hpp" />
+    <ClInclude Include="..\rendering\runtime\vulkan_compute_peer.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_pipeline_peer.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_session.hpp" />
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp" />

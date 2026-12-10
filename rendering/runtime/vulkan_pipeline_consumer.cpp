@@ -61,14 +61,29 @@ bool CPipelineConsumer::eligible(const SPipelineDescriptor& descriptor) noexcept
         (m_owner.m_result.failure.outcome != EDeviceOutcome::success) ||
         !enabled_device_satisfies(m_owner.m_device.access().enabled, selected.enabled) ||
         (descriptor.size != sizeof(SPipelineDescriptor)) || (descriptor.version != 1u) || descriptor.reserved ||
-        (descriptor.presentation > 1u) || !descriptor.correlation || !descriptor.epoch || !descriptor.source_hash ||
+        (descriptor.kind > EPipelineKind::compute_u32) || (descriptor.presentation > 1u) ||
+        !descriptor.correlation || !descriptor.epoch || !descriptor.source_hash ||
         (descriptor.link.token.value != link.token.value) || (descriptor.link.local.value != link.remote.value) ||
         (descriptor.link.remote.value != link.local.value) || (descriptor.instance != m_child.instance) ||
         (descriptor.device != m_child.device) || (descriptor.device_grant != m_child.identity) ||
-        !descriptor.pipeline || !descriptor.layout || !descriptor.render_pass || !descriptor.recipe.valid() ||
+        !descriptor.pipeline || !descriptor.layout ||
         (descriptor.selected.owner != selected.owner) || (descriptor.selected.capture != selected.capture) ||
         (descriptor.selected.local != selected.local) ||
         (std::memcmp(descriptor.selected.uuid, selected.identity.deviceUUID, VK_UUID_SIZE) != 0))
+    {
+        return false;
+    }
+    if (descriptor.kind == EPipelineKind::compute_u32)
+    {
+        SPipelineRecipe empty;
+        std::memset(&empty, 0, sizeof(empty));
+        return (descriptor.stage_count == 1u) && !descriptor.presentation && !descriptor.render_pass &&
+            descriptor.descriptor_set_layout && !std::memcmp(&descriptor.recipe, &empty, sizeof(empty)) &&
+            !descriptor.surface.provider && !descriptor.surface.window && !descriptor.surface.surface &&
+            !descriptor.surface.revision && (selected.enabled.queues.compute != k_no_queue);
+    }
+    if ((descriptor.stage_count != 2u) || descriptor.descriptor_set_layout || !descriptor.render_pass ||
+        !descriptor.recipe.valid())
     {
         return false;
     }
@@ -126,7 +141,7 @@ void CPipelineConsumer::close() noexcept
 void CPipelineConsumer::drain() noexcept
 {
     m_owner.session().close(ESessionOutcome::invalidated);
-    m_current = 0u;
+    m_current[0] = m_current[1] = 0u;
     for (SRecord& record : m_records)
     {
         if (record.slot >= 0) record.closing = true;
@@ -263,7 +278,7 @@ bool CPipelineConsumer::receive(const threading::CErasedPodMsg& pod) noexcept
         record->tuple.descriptor_size = 0u;
         const SPipelineDescriptor* const view = message.descriptor;
         // The envelope exact-size check precedes even reading the descriptor prefix.
-        record->accepted = m_child_open && (message.instance == m_child.instance) && (message.device == m_child.device) &&
+            record->accepted = m_child_open && (message.instance == m_child.instance) && (message.device == m_child.device) &&
             (message.instance == m_owner.m_grant_reply.instance) && (message.device == m_owner.m_generation) &&
             (view->size == sizeof(SPipelineDescriptor)) && (view->version == 1u) &&
             (view->resource == message.identity) && (view->instance == message.instance) &&
@@ -271,9 +286,14 @@ bool CPipelineConsumer::receive(const threading::CErasedPodMsg& pod) noexcept
         bool previously_exposed{};
         for (const SRecord& previous : m_records)
         {
-            previously_exposed |= (&previous != record) && previous.accepted;
+            previously_exposed |= (&previous != record) && previous.accepted && previous.view &&
+                (previous.view->kind == view->kind);
         }
-        if (record->accepted && !previously_exposed) m_owner.session().unexposed_epoch(view->epoch);
+        if (record->accepted && !previously_exposed)
+        {
+            if (view->kind == EPipelineKind::compute_u32) m_owner.compute().unexposed_epoch(view->epoch);
+            else m_owner.session().unexposed_epoch(view->epoch);
+        }
         if (record->accepted) record->view = view;
         return true;
     }
@@ -282,7 +302,8 @@ bool CPipelineConsumer::receive(const threading::CErasedPodMsg& pod) noexcept
     {
         if (m_owner.session().uses(message.identity)) m_owner.session().close(ESessionOutcome::invalidated);
         record->closing = true;
-        if (m_current == message.identity) m_current = 0u;
+        const std::uint32_t kind = static_cast<std::uint32_t>(record->view ? record->view->kind : EPipelineKind::graphics_triangle);
+        if (m_current[kind] == message.identity) m_current[kind] = 0u;
         return true;
     }
     if (message.kind != EPipelineMessage::retired)
@@ -360,9 +381,10 @@ bool CPipelineConsumer::service(const modules::CCommunication& communication, co
                 {
                     for (SRecord& previous : m_records)
                     {
-                        if (&previous != &record) previous.closing = true;
+                        if ((&previous != &record) && previous.view && record.view &&
+                            (previous.view->kind == record.view->kind)) previous.closing = true;
                     }
-                    m_current = record.tuple.identity;
+                    m_current[static_cast<std::uint32_t>(record.view->kind)] = record.tuple.identity;
                 }
             }
             else if (message.kind == EPipelineMessage::closed) record.closed_sent = true;

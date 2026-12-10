@@ -12,6 +12,7 @@
 #include <local_type_ids.hpp>
 #include "runtime/vulkan_peer.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
+#include <cstring>
 #include <new>
 
 namespace rendering::vulkan
@@ -28,7 +29,9 @@ void CPipelinePrep::SStage::execute(void* const object) noexcept
     if (job.outcome != EPipelineArtifact::success) return;
     shader_reflection::SLimits limits;
     limits.artifact_bytes = k_pipeline_artifact_bytes;
-    const shader_reflection::EStatus reflected = job.reflect.run({ &job.runtime, CStringView{ "stage1b2-runtime" } }, limits, job.reflection);
+    const shader_reflection::EStatus reflected = job.reflect.run({ &job.runtime,
+        CStringView{ (job.runtime.stage == shader::EStage::compute) ? "stage1c1-runtime" : "stage1b2-runtime" } },
+        limits, job.reflection);
     if (reflected != shader_reflection::EStatus::success)
     {
         job.outcome = (reflected == shader_reflection::EStatus::limit_exceeded) ? EPipelineArtifact::limit :
@@ -48,7 +51,7 @@ void CPipelinePrep::SStage::execute(void* const object) noexcept
 }
 
 EPipelineOutcome CPipelinePrep::prepare(const std::uint64_t correlation, const SDeviceRequest& request,
-    CBakedDocumentBlock&& sources) noexcept
+    CBakedDocumentBlock&& sources, const EPipelineKind kind) noexcept
 {
     if (m_closed || m_lost)
     {
@@ -58,14 +61,17 @@ EPipelineOutcome CPipelinePrep::prepare(const std::uint64_t correlation, const S
     {
         return EPipelineOutcome::exhausted;
     }
-    if ((m_phase != EPhase::idle) || m_effect_pending || (m_scope == EScope::cleaning) ||
+    if ((m_phase != EPhase::idle) || m_effect_pending || m_prep.compute().pending() ||
+        (m_scope == EScope::cleaning) ||
         (m_scope == EScope::clean_wait) || ((m_scope == EScope::done) &&
         (m_prep.m_devices.m_access_phase != CDevicePrep::EAccessPhase::idle)))
     {
         return EPipelineOutcome::busy;
     }
     if (!m_batch || !correlation || (correlation <= m_last_correlation) || !request.valid() ||
-        !(device_purposes(request.purposes) & k_purpose_graphics) || !sources.is_ready())
+        (kind > EPipelineKind::compute_u32) ||
+        ((kind == EPipelineKind::graphics_triangle) && !(device_purposes(request.purposes) & k_purpose_graphics)) ||
+        ((kind == EPipelineKind::compute_u32) && (request.purposes != k_purpose_compute)) || !sources.is_ready())
     {
         return EPipelineOutcome::invalid_request;
     }
@@ -95,16 +101,24 @@ EPipelineOutcome CPipelinePrep::prepare(const std::uint64_t correlation, const S
     m_cancelled = false;
     m_stage = 0u;
     m_result = {};
+    m_result.kind = kind;
     m_result.correlation = correlation;
-    m_result.epoch = m_epoch;
+    m_result.epoch = (kind == EPipelineKind::compute_u32) ? m_compute_epoch : m_epoch;
     SRecord& record = m_records[slot];
     record = {};
     record.occupied = true;
     record.descriptor.link = m_prep.m_link;
     record.descriptor.correlation = correlation;
     record.descriptor.resource = ++m_next_resource;
-    record.descriptor.epoch = m_epoch;
-    record.descriptor.presentation = (request.purposes & k_purpose_presentation) != 0u;
+    record.descriptor.epoch = (kind == EPipelineKind::compute_u32) ? m_compute_epoch : m_epoch;
+    record.descriptor.kind = kind;
+    record.descriptor.stage_count = (kind == EPipelineKind::compute_u32) ? 1u : 2u;
+    record.descriptor.presentation = (kind == EPipelineKind::graphics_triangle) &&
+        ((request.purposes & k_purpose_presentation) != 0u);
+    if (kind == EPipelineKind::compute_u32)
+    {
+        std::memset(&record.descriptor.recipe, 0, sizeof(record.descriptor.recipe));
+    }
     std::uint64_t hash = 14695981039346656037ull;
     for (std::size_t i = 0u; i < bytes.size(); ++i) hash = (hash ^ bytes.data()[i]) * 1099511628211ull;
     record.descriptor.source_hash = hash;
@@ -184,7 +198,7 @@ void CPipelinePrep::lost() noexcept
 
 bool CPipelinePrep::pending() const noexcept
 {
-    if ((m_phase != EPhase::idle) || m_queued || m_effect_pending ||
+    if ((m_phase != EPhase::idle) || m_queued || m_effect_pending || m_buffer_obligation ||
         ((m_scope != EScope::idle) && (m_scope != EScope::done)))
     {
         return true;
@@ -192,6 +206,58 @@ bool CPipelinePrep::pending() const noexcept
     for (const SRecord& record : m_records)
     {
         if (record.occupied) return true;
+    }
+    return false;
+}
+
+const SPipelineDescriptor* CPipelinePrep::hold_compute(const std::uint64_t resource) noexcept
+{
+    if (m_closed || m_lost || m_buffer_obligation || (m_scope != EScope::open) ||
+        ((m_phase != EPhase::idle) && (m_phase != EPhase::result)))
+    {
+        return nullptr;
+    }
+    for (SRecord& record : m_records)
+    {
+        if (record.occupied && record.accepted && !record.closing && !record.destroyed &&
+            !record.local_compute_pin && (record.descriptor.kind == EPipelineKind::compute_u32) &&
+            (record.descriptor.resource == resource))
+        {
+            record.local_compute_pin = true;
+            m_buffer_obligation = true;
+            return &record.descriptor;
+        }
+    }
+    return nullptr;
+}
+
+void CPipelinePrep::release_compute(const std::uint64_t resource) noexcept
+{
+    if (!m_buffer_obligation) return;
+    for (SRecord& record : m_records)
+    {
+        if (record.local_compute_pin && (record.descriptor.resource == resource))
+        {
+            record.local_compute_pin = false;
+            m_buffer_obligation = false;
+            return;
+        }
+    }
+}
+
+bool CPipelinePrep::compute_available(const std::uint64_t resource) const noexcept
+{
+    if (m_closed || m_lost || (m_scope != EScope::open))
+    {
+        return false;
+    }
+    for (const SRecord& record : m_records)
+    {
+        if (record.local_compute_pin && record.accepted && !record.closing && !record.destroyed &&
+            (record.descriptor.resource == resource))
+        {
+            return true;
+        }
     }
     return false;
 }
@@ -212,6 +278,10 @@ SPipelineStatus CPipelinePrep::status() const noexcept
         const SRecord& record = m_records[i];
         if (!record.occupied) continue;
         value.resources[i] = record.descriptor.resource;
+        if (record.accepted && !record.closing)
+        {
+            value.current[static_cast<std::uint32_t>(record.descriptor.kind)] = record.descriptor.resource;
+        }
         ++value.occupied;
         value.exposed += record.exposed;
         value.accepted += record.accepted;
@@ -245,10 +315,11 @@ bool CPipelinePrep::facts() noexcept
         }
     }
     SPipelineDescriptor& descriptor = m_records[m_active].descriptor;
+    const std::uint32_t purpose = (descriptor.kind == EPipelineKind::compute_u32) ? k_purpose_compute : k_purpose_graphics;
     valid = valid && device &&
         (std::memcmp(device->identity.deviceUUID, selected.uuid, VK_UUID_SIZE) == 0) &&
-        (device_eligibility(*view->facts, *device, k_purpose_graphics).status == EEligibility::eligible);
-    if (valid)
+        (device_eligibility(*view->facts, *device, purpose).status == EEligibility::eligible);
+    if (valid && (descriptor.kind == EPipelineKind::graphics_triangle))
     {
         const SAuditFacts& facts = *view->facts;
         valid = (device->format_first <= facts.formats.size()) &&
@@ -291,7 +362,7 @@ bool CPipelinePrep::facts() noexcept
     MV_LOG(info, "Vulkan pipeline recipe resource {} version {} format {} presentation {} source {} owner {} capture {} local {}",
         descriptor.resource, descriptor.recipe.version, static_cast<unsigned>(descriptor.recipe.colour), descriptor.presentation,
         descriptor.source_hash, selected.owner, selected.capture, selected.local);
-    m_records[m_active].checked_epoch = m_epoch;
+    m_records[m_active].checked_epoch = descriptor.epoch;
     if (descriptor.presentation)
     {
         descriptor.surface = { m_device_result.provider, m_device_result.window, m_device_result.surface, m_device_result.observation };
@@ -309,15 +380,21 @@ bool CPipelinePrep::reserve_stage() noexcept
 {
     if (!m_compile.entries.count())
     {
-        if (!m_compile.entries.initialise(2u)) return false;
-        for (std::uint32_t i = 0u; i < 2u; ++i)
+        const bool compute = m_records[m_active].descriptor.kind == EPipelineKind::compute_u32;
+        const std::uint32_t count = compute ? 1u : 2u;
+        if (!m_compile.entries.initialise(count))
+        {
+            return false;
+        }
+        for (std::uint32_t i = 0u; i < count; ++i)
         {
             shader::SEntry& entry = m_compile.entries[i];
-            if (!entry.source_path.set("triangle.hlsl") || !entry.entry_point.set(i ? "triangle_ps" : "triangle_vs"))
+            if (!entry.source_path.set(compute ? "compute_u32.hlsl" : "triangle.hlsl") ||
+                !entry.entry_point.set(compute ? "compute_u32" : (i ? "triangle_ps" : "triangle_vs")))
             {
                 return false;
             }
-            entry.stage = i ? shader::EStage::pixel : shader::EStage::vertex;
+            entry.stage = compute ? shader::EStage::compute : (i ? shader::EStage::pixel : shader::EStage::vertex);
             entry.options.optimisation = shader::EOptimisation::level_3;
             entry.options.debug = shader::EDebug::none;
             entry.options.warnings_as_errors = true;
@@ -334,7 +411,8 @@ bool CPipelinePrep::reserve_stage() noexcept
     // Two compiler and two original-reflection reports share the 64 KiB cap.
     compile.diagnostic_bytes = reflection.diagnostic_bytes = 16384u;
     const shader_conditioning::EPreparation prepared = m_job->compile.prepare(m_compile, m_stage, m_bundle,
-        CStringView{ "stage1b2-triangle" }, compile, reflection);
+        CStringView{ (m_records[m_active].descriptor.kind == EPipelineKind::compute_u32) ?
+            "stage1c1-compute" : "stage1b2-triangle" }, compile, reflection);
     return (prepared == shader_conditioning::EPreparation::ready) && m_job->reflect.prepare();
 }
 
@@ -399,7 +477,7 @@ void CPipelinePrep::collect(const threading::EBatchCompletion completion) noexce
             finish((outcome == EPipelineArtifact::limit) ? EPipelineOutcome::limit :
                 ((outcome == EPipelineArtifact::allocation_failed) ? EPipelineOutcome::allocation_failed : EPipelineOutcome::physical_mismatch));
         }
-        else if (++m_stage == 2u) m_phase = EPhase::native;
+        else if (++m_stage == record.descriptor.stage_count) m_phase = EPhase::native;
     }
     else if (m_phase == EPhase::native)
     {
@@ -420,6 +498,7 @@ void CPipelinePrep::collect(const threading::EBatchCompletion completion) noexce
             record.descriptor.pipeline = record.native.handles.pipeline;
             record.descriptor.layout = record.native.handles.layout;
             record.descriptor.render_pass = record.native.handles.render_pass;
+            record.descriptor.descriptor_set_layout = record.native.handles.descriptor_set_layout;
             m_phase = EPhase::offering;
         }
     }
@@ -443,7 +522,8 @@ bool CPipelinePrep::cleanup() noexcept
     for (SRecord& record : m_records)
     {
         if (!record.occupied) continue;
-        if ((record.closing || record.rejected || record.returned) && (!record.exposed || record.rejected || record.returned))
+        if (!record.local_compute_pin && (record.closing || record.rejected || record.returned) &&
+            (!record.exposed || record.rejected || record.returned))
         {
             if (!record.destroyed)
             {
@@ -456,9 +536,10 @@ bool CPipelinePrep::cleanup() noexcept
         }
         any |= record.occupied;
     }
-    if (!any && ((m_phase == EPhase::idle) || (m_phase == EPhase::result) || (m_phase == EPhase::finish)) &&
+    if (!any && !m_buffer_obligation &&
+        ((m_phase == EPhase::idle) || (m_phase == EPhase::result) || (m_phase == EPhase::finish)) &&
         (m_scope == EScope::open)) m_scope = EScope::cleaning;
-    if (!any && (m_scope == EScope::send))
+    if (!any && !m_buffer_obligation && (m_scope == EScope::send))
     {
         m_scope = EScope::done;
         m_prep.m_devices.m_child_hold = false;
@@ -576,7 +657,10 @@ bool CPipelinePrep::progress(bool& continuation) noexcept
         {
             SRecord& record = m_records[m_active];
             if ((m_scope != EScope::open) || device.m_returning) finish(EPipelineOutcome::closing);
-            else if (!record.native.prepare(m_access, record.descriptor.recipe, m_result.runtime[0].shader.view(), m_result.runtime[1].shader.view()))
+            else if (!(record.descriptor.kind == EPipelineKind::compute_u32 ?
+                record.native.prepare_compute(m_access, m_result.runtime[0].shader.view()) :
+                record.native.prepare(m_access, record.descriptor.recipe,
+                    m_result.runtime[0].shader.view(), m_result.runtime[1].shader.view())))
             {
                 m_result.native = record.native.result;
                 finish((record.native.result.outcome == EPipelineNative::missing_entry) ? EPipelineOutcome::missing_entry : EPipelineOutcome::invalid_request);
@@ -733,7 +817,8 @@ bool CPipelinePrep::service(const modules::CCommunication& communication, const 
         message.device = record.descriptor.device;
         message.identity = record.descriptor.resource;
         if ((&record == &m_records[m_active]) && (m_phase == EPhase::offering) && !record.exposed && !record.closing &&
-            (!m_inhibit || (record.checked_epoch == m_epoch)))
+            (!m_inhibit || (record.checked_epoch ==
+                ((record.descriptor.kind == EPipelineKind::compute_u32) ? m_compute_epoch : m_epoch))))
         {
             message.kind = EPipelineMessage::offer;
             message.descriptor = &record.descriptor;
@@ -925,42 +1010,53 @@ bool CPipelinePrep::effects(const std::uint64_t correlation, const SBaselineComp
         m_effect_epoch = 0u;
         m_effect_pending = true;
         m_inhibit |= comparison.has_unresolved;
-        bool invalid = comparison.invalidate_prior_environment;
-        bool surface{}, uncertain = comparison.has_unresolved;
+        bool environment = comparison.invalidate_prior_environment;
+        bool attachment{}, surface{}, uncertain = comparison.has_unresolved;
         for (std::size_t i = 0u; i < comparison.impacts.size(); ++i)
         {
             const SBaselineImpact& impact = comparison.impacts[i];
-            invalid |= (impact.reason == EBaselineImpact::invalidate_prior_environment) || (impact.reason == EBaselineImpact::attachment_format);
+            environment |= impact.reason == EBaselineImpact::invalidate_prior_environment;
+            attachment |= impact.reason == EBaselineImpact::attachment_format;
             surface |= impact.reason == EBaselineImpact::surface_configuration;
             uncertain |= impact.reason == EBaselineImpact::new_use_not_authorised;
         }
         if (comparison.has_unstored_impact)
         {
-            invalid |= (comparison.unstored_impact.reason == EBaselineImpact::invalidate_prior_environment) ||
-                (comparison.unstored_impact.reason == EBaselineImpact::attachment_format);
+            environment |= comparison.unstored_impact.reason == EBaselineImpact::invalidate_prior_environment;
+            attachment |= comparison.unstored_impact.reason == EBaselineImpact::attachment_format;
             surface |= comparison.unstored_impact.reason == EBaselineImpact::surface_configuration;
             uncertain |= comparison.unstored_impact.reason == EBaselineImpact::new_use_not_authorised;
         }
         const bool withdraw_surface = surface && !pipeline_surface_geometry_only(comparison);
         m_inhibit |= uncertain;
-        if (invalid || uncertain || withdraw_surface)
+        const std::uint32_t scope = ((environment || uncertain) ?
+            (k_execution_graphics | k_execution_compute) : 0u) |
+            ((attachment || withdraw_surface) ? k_execution_graphics : 0u);
+        if (scope)
         {
             // Exhaustion permanently fences new work, but never skips known
             // closure or lets a failed effect report imply successful adoption.
-            m_epoch_exhausted |= m_epoch == UINT64_MAX;
-            if (!m_epoch_exhausted) ++m_epoch;
-            m_effect_epoch = m_epoch;
+            m_epoch_exhausted |= m_barrier_serial == UINT64_MAX;
+            if (!m_epoch_exhausted)
+            {
+                m_effect_epoch = ++m_barrier_serial;
+                if (scope & k_execution_graphics) m_epoch = m_effect_epoch;
+                if (scope & k_execution_compute) m_compute_epoch = m_effect_epoch;
+            }
         }
         for (std::uint32_t i = 0u; i < 2u; ++i)
         {
             SRecord& record = m_records[i];
             m_effect_resources[i] = 0u;
-            const bool affected = invalid || (withdraw_surface && record.descriptor.presentation) || (uncertain && !record.accepted);
+            const bool graphics = record.descriptor.kind == EPipelineKind::graphics_triangle;
+            const bool affected = environment || (graphics && attachment) ||
+                (graphics && withdraw_surface && record.descriptor.presentation) ||
+                (uncertain && !record.accepted);
             if (record.occupied && affected)
             {
                 m_effect_resources[i] = record.descriptor.resource;
                 record.closing = record.superseded = true;
-                record.invalidation |= invalid;
+                record.invalidation |= environment || (graphics && attachment);
             }
         }
         if (m_effect_epoch)
@@ -974,8 +1070,9 @@ bool CPipelinePrep::effects(const std::uint64_t correlation, const SBaselineComp
                     device = record.descriptor.device;
                 }
             }
-            if (!m_prep.session().inhibit(m_effect_epoch,
-                ((invalid || withdraw_surface) ? EExecutionReason::affected_change : EExecutionReason::uncertainty), instance, device))
+            if (!m_prep.session().inhibit(m_effect_epoch, scope,
+                ((environment || attachment || withdraw_surface) ? EExecutionReason::affected_change :
+                    EExecutionReason::uncertainty), instance, device))
             {
                 return false;
             }

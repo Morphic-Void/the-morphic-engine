@@ -102,6 +102,7 @@ void CDeviceOwner::finish(const EDeviceOutcome outcome) noexcept
     if ((outcome == EDeviceOutcome::success) && (m_operation == EControl::ensure))
     {
         m_session.ensured(m_plan, m_control_epoch);
+        m_compute.ensured(m_plan, m_control_compute_epoch);
     }
     m_selection.stop_reads();
     m_recheck = {};
@@ -128,7 +129,9 @@ bool CDeviceOwner::begin(const EControl control, const SDeviceRequest& request) 
     m_request = request;
     m_operation = control;
     if ((control == EControl::ensure) || (control == EControl::transition)) m_session.ensure_started();
+    if ((control == EControl::ensure) || (control == EControl::transition)) m_compute.ensure_started();
     m_control_epoch = m_session.ensure_admissible() ? m_session.epoch() : 0u;
+    m_control_compute_epoch = execution_gate_pending(k_execution_compute) ? 0u : m_compute.epoch();
     m_previous = m_generation;
     m_result = {};
     m_plan = {};
@@ -180,6 +183,7 @@ void CDeviceOwner::cancel() noexcept
 void CDeviceOwner::close(const bool admission_closed) noexcept
 {
     m_session.close();
+    m_compute.close();
     if (admission_closed) m_pipelines.close();
     else m_pipelines.drain();
     m_closed |= admission_closed;
@@ -192,6 +196,7 @@ void CDeviceOwner::close(const bool admission_closed) noexcept
 void CDeviceOwner::lost() noexcept
 {
     m_session.lost();
+    m_compute.lost();
     m_pipelines.lost();
     m_lost = true;
     close(true);
@@ -206,11 +211,15 @@ void CDeviceOwner::lost() noexcept
 
 bool CDeviceOwner::retired() noexcept
 {
-    if (!m_lost || reading() || m_pipelines.unresolved_children() || m_session.native_pending())
+    if (!m_lost || reading() || m_pipelines.unresolved_children() || m_session.native_pending() ||
+        m_compute.native_pending())
     {
         return false;
     }
     if (!m_session.retired()) return false;
+    if (!m_compute.retired()) return false;
+    m_gate_pending = false;
+    m_gate_slot = -1;
     m_result_exposed = m_grant_exposed = false;
     m_grant_slot = m_control_slot = m_busy_slot = -1;
     m_grant = 0u;
@@ -221,12 +230,14 @@ bool CDeviceOwner::retired() noexcept
 bool CDeviceOwner::pending() const noexcept
 {
     return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) ||
-        m_window.pending() || m_pipelines.pending() || m_session.pending() || ((m_closed || m_instance_drain) && m_device.live());
+        m_window.pending() || m_pipelines.pending() || m_session.pending() || m_compute.pending() || m_gate_pending ||
+        ((m_closed || m_instance_drain) && m_device.live());
 }
 
 bool CDeviceOwner::retains_instance() const noexcept
 {
     return m_device.live() || m_window.pending() || m_window.surface() || m_session.native_pending() ||
+        m_compute.native_pending() ||
         ((m_phase != EPhase::idle) && (m_phase != EPhase::result));
 }
 
@@ -239,7 +250,8 @@ bool CDeviceOwner::drain_instance() noexcept
 
 bool CDeviceOwner::retire_device() noexcept
 {
-    if ((m_grant_slot >= 0) || m_pipelines.unresolved_children() || m_session.native_pending())
+    if ((m_grant_slot >= 0) || m_pipelines.unresolved_children() || m_session.native_pending() ||
+        m_compute.native_pending())
     {
         return false;
     }
@@ -351,6 +363,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
     }
     if (m_committed || m_closed || m_instance_drain || m_window.closing()) m_session.close();
     if (!m_session.progress(continuation)) return false;
+    if (!m_compute.progress(continuation)) return false;
     if (m_window.closing() && m_device.live() && (m_device.access().enabled.purposes & k_purpose_presentation) &&
         !m_independent_admission)
     {
@@ -514,7 +527,8 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         }
         case EPhase::drain:
         {
-            if ((m_grant_slot >= 0) || m_pipelines.unresolved_children() || m_session.native_pending())
+            if ((m_grant_slot >= 0) || m_pipelines.unresolved_children() || m_session.native_pending() ||
+                m_compute.native_pending())
             {
                 break;
             }
@@ -590,7 +604,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         }
     }
     if ((m_closed || m_instance_drain || m_window_drain) && (m_grant_slot < 0) && !m_pipelines.unresolved_children() &&
-        !m_session.native_pending() && m_device.live() &&
+        !m_session.native_pending() && !m_compute.native_pending() && m_device.live() &&
         ((m_phase == EPhase::idle) || (m_phase == EPhase::result)))
     {
         if (!retire_device()) return false;
@@ -742,7 +756,15 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
 
 bool CDeviceOwner::service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept
 {
+    if (!service_execution_gate(communication, token))
+    {
+        return false;
+    }
     if (!m_session.service(communication, token)) return false;
+    if (!m_compute.service(communication, token))
+    {
+        return false;
+    }
     if (!m_pipelines.service(communication, token))
     {
         return false;
@@ -829,7 +851,72 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
 
 std::uint64_t CDeviceOwner::next_wake() const noexcept
 {
-    return std::min(m_window.next_wake(), m_session.next_wake());
+    return std::min(std::min(m_window.next_wake(), m_session.next_wake()), m_compute.next_wake());
+}
+
+bool CDeviceOwner::reserve_workload(const EPipelineKind kind) noexcept
+{
+    if (m_workload_reserved || m_closed || m_lost || m_instance_drain || device_draining())
+    {
+        return false;
+    }
+    m_workload_kind = kind;
+    m_workload_reserved = true;
+    return true;
+}
+
+void CDeviceOwner::release_workload(const EPipelineKind kind) noexcept
+{
+    if (m_workload_reserved && (m_workload_kind == kind)) m_workload_reserved = false;
+}
+
+bool CDeviceOwner::execution_gate(const threading::CErasedPodMsg& pod) noexcept
+{
+    SExecutionGate gate;
+    const std::int32_t slot = pod.query_async_slot();
+    if (m_lost || (slot < 0) || !pod.copy_payload_to(gate) || !gate.valid() ||
+        (gate.kind != EExecutionGate::close))
+    {
+        return false;
+    }
+    if (((slot == m_gate_slot) && m_gate_pending && !std::memcmp(&gate, &m_gate, sizeof(gate))) ||
+        ((slot == m_last_gate_slot) && !std::memcmp(&gate, &m_last_gate, sizeof(gate))))
+    {
+        return true;
+    }
+    if (m_gate_pending || (slot <= m_last_gate_slot) || (gate.effect_epoch <= m_barrier_serial) ||
+        !m_device.live() || (gate.instance != m_device.access().instance) ||
+        (gate.device != m_generation))
+    {
+        return false;
+    }
+    m_gate = gate;
+    m_gate_slot = slot;
+    m_gate_pending = true;
+    m_barrier_serial = gate.effect_epoch;
+    if (gate.scope & k_execution_graphics) m_session.inhibit(gate.effect_epoch, gate.reason);
+    if (gate.scope & k_execution_compute) m_compute.inhibit(gate.effect_epoch, gate.reason);
+    return true;
+}
+
+bool CDeviceOwner::service_execution_gate(const modules::CCommunication& communication,
+    const connections::SToken token) noexcept
+{
+    if (!m_gate_pending || m_lost)
+    {
+        return true;
+    }
+    SExecutionGate reply = m_gate;
+    reply.kind = EExecutionGate::closed;
+    const modules::ESubmission sent = communication.submit(
+        { modules::SDestination::EKind::connection, {}, token }, threading::make_pod_message(m_gate_slot, reply));
+    if (modules::accepted(sent))
+    {
+        m_gate_pending = false;
+        m_last_gate = m_gate;
+        m_last_gate_slot = m_gate_slot;
+    }
+    return (sent == modules::ESubmission::accepted) || (sent == modules::ESubmission::busy);
 }
 
 }   //  namespace rendering::vulkan

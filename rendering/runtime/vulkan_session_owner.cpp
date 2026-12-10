@@ -76,7 +76,8 @@ void COwnerPeer::invocation_budget(const std::uint64_t duration) noexcept
 void CSessionOwner::ensured(const SDevicePlan& plan, const std::uint64_t epoch) noexcept
 {
     m_ensure_epoch = 0u;
-    if (m_pin || (epoch != m_epoch) || m_gate_pending || !(plan.enabled.purposes & k_purpose_presentation) ||
+    if (m_pin || (epoch != m_epoch) || m_owner.execution_gate_pending(k_execution_graphics) ||
+        !(plan.enabled.purposes & k_purpose_presentation) ||
         (m_gate_closed && (plan.capture == m_boundary_capture)))
     {
         return;
@@ -105,6 +106,21 @@ void CSessionOwner::unexposed_epoch(const std::uint64_t epoch) noexcept
     }
 }
 
+bool CSessionOwner::ensure_admissible() const noexcept
+{
+    return !m_owner.execution_gate_pending(k_execution_graphics);
+}
+
+void CSessionOwner::inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept
+{
+    if (epoch <= m_epoch) return;
+    m_epoch = epoch;
+    m_boundary_capture = m_ensure.capture;
+    m_ensure_epoch = 0u;
+    m_gate_closed = true;
+    close((reason == EExecutionReason::uncertainty) ? ESessionOutcome::inhibited : ESessionOutcome::invalidated);
+}
+
 void CSessionOwner::finish(const ESessionOutcome outcome) noexcept
 {
     if (m_result.outcome == ESessionOutcome::success) m_result.outcome = outcome;
@@ -128,6 +144,11 @@ void CSessionOwner::finish(const ESessionOutcome outcome) noexcept
             return;
         }
         m_pin = false;
+    }
+    if (m_reserved)
+    {
+        m_owner.release_workload(EPipelineKind::graphics_triangle);
+        m_reserved = false;
     }
     m_result.session_cleanup_complete = 1u;
     m_phase = EPhase::result;
@@ -156,15 +177,15 @@ bool CSessionOwner::retired() noexcept
     {
         return false;
     }
-    m_slot = m_busy_slot = m_gate_slot = -1;
-    m_exposed = m_busy_exposed = m_gate_pending = false;
+    m_slot = m_busy_slot = -1;
+    m_exposed = m_busy_exposed = false;
     m_phase = EPhase::idle;
     return true;
 }
 
 bool CSessionOwner::pending() const noexcept
 {
-    return (m_phase != EPhase::idle) || (m_busy_slot >= 0) || m_gate_pending || native_pending();
+    return (m_phase != EPhase::idle) || (m_busy_slot >= 0) || native_pending();
 }
 
 bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& request) noexcept
@@ -186,7 +207,8 @@ bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& r
     }
     if (!m_owner.m_device.live() || (message.device != m_owner.m_generation) ||
         (message.instance != m_owner.m_device.access().instance) || (request.effect_epoch != m_epoch) ||
-        m_gate_pending || (m_ensure_epoch != m_epoch) || (m_ensure.owner != request.owner) ||
+        m_owner.execution_gate_pending(k_execution_graphics) || (m_ensure_epoch != m_epoch) ||
+        (m_ensure.owner != request.owner) ||
         (m_ensure.capture != request.capture) || (m_ensure.local != request.local) ||
         (m_ensure.physical != m_owner.m_device.plan().physical) || !same_binding(request.binding, m_ensure.binding) ||
         !enabled_device_satisfies(m_owner.m_device.access().enabled, m_ensure.enabled))
@@ -219,6 +241,12 @@ bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& r
     m_result.graphics_family = m_ensure.enabled.queues.graphics;
     m_result.present_family = m_ensure.enabled.queues.present;
     m_result.maintenance = actual.maintenance;
+    if (!m_owner.reserve_workload(EPipelineKind::graphics_triangle))
+    {
+        finish(ESessionOutcome::busy);
+        return true;
+    }
+    m_reserved = true;
     // This evidence admits this session once. A later start needs another ensure.
     m_ensure_epoch = 0u;
     m_gate_closed = false;
@@ -319,55 +347,10 @@ bool CSessionOwner::receive(const threading::CErasedPodMsg& pod, const bool peer
     return admit(message, *request);
 }
 
-bool CSessionOwner::gate(const threading::CErasedPodMsg& pod) noexcept
-{
-    SExecutionGate gate;
-    const std::int32_t slot = pod.query_async_slot();
-    if (m_lost || (slot < 0) || !pod.copy_payload_to(gate) || !gate.valid() || (gate.kind != EExecutionGate::close))
-    {
-        return false;
-    }
-    if (((slot == m_gate_slot) && !std::memcmp(&gate, &m_gate, sizeof(gate))) ||
-        ((slot == m_last_gate_slot) && !std::memcmp(&gate, &m_last_gate, sizeof(gate))))
-    {
-        return true;
-    }
-    if (m_gate_pending || (slot <= m_last_gate_slot) || (gate.instance != m_owner.m_device.access().instance) ||
-        (gate.device != m_owner.m_generation) || (gate.effect_epoch <= m_epoch))
-    {
-        return false;
-    }
-    m_gate = gate;
-    m_gate_slot = slot;
-    m_gate_pending = m_gate_closed = true;
-    m_epoch = gate.effect_epoch;
-    m_boundary_capture = m_ensure.capture;
-    m_ensure_epoch = 0u;
-    close((gate.reason == EExecutionReason::uncertainty) ? ESessionOutcome::inhibited : ESessionOutcome::invalidated);
-    return true;
-}
-
 bool CSessionOwner::service(const modules::CCommunication& communication, const connections::SToken token) noexcept
 {
     if (m_lost) return true;
     const modules::SDestination destination{ modules::SDestination::EKind::connection, {}, token };
-    if (m_gate_pending)
-    {
-        SExecutionGate reply = m_gate;
-        reply.kind = EExecutionGate::closed;
-        const modules::ESubmission sent = communication.submit(destination, threading::make_pod_message(m_gate_slot, reply));
-        if (modules::accepted(sent))
-        {
-            m_gate_pending = false;
-            m_last_gate = m_gate;
-            m_last_gate_slot = m_gate_slot;
-        }
-        if (sent == modules::ESubmission::busy) return true;
-        if (sent != modules::ESubmission::accepted)
-        {
-            return false;
-        }
-    }
     const bool busy = (m_busy_slot >= 0) && !m_busy_exposed;
     if (!busy && ((m_phase != EPhase::result) || m_exposed))
     {

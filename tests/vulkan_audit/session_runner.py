@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -49,6 +50,36 @@ def configure(environment, runtime, args):
     (runtime / "validation-configuration.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
+def qualify_validation(record, runtime):
+    checks = {}
+    configuration = json.loads((runtime / "validation-configuration.json").read_text(encoding="utf-8"))
+    installed = configuration["installed"]
+    checks["installed_layer_identity"] = len(installed) == 2 and all(
+        hashlib.sha256(Path(item["source"]).read_bytes()).hexdigest() == item["sha256"] ==
+        hashlib.sha256(Path(item["evidence"]).read_bytes()).hexdigest() for item in installed)
+    settings = Path(configuration["isolated_settings"])
+    checks["isolated_settings_identity"] = (
+        hashlib.sha256(settings.read_bytes()).hexdigest() == configuration["settings_sha256"] and
+        configuration["process_settings"]["VK_LAYER_SETTINGS_PATH"] == str(settings) and
+        configuration["process_settings"]["VK_VALIDATION_VALIDATE_SYNC"] == "1")
+    console = Path(record["console"]).read_text(encoding="utf-8", errors="replace")
+    loaded = re.findall(r"Loading layer library ([^\r\n]+VkLayer_khronos_validation\.dll)", console, re.I)
+    library = installed[1]["source"] if len(installed) == 2 else ""
+    checks["loaded_layer_identity"] = bool(loaded and library and all(
+        os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(library))
+        for path in loaded))
+    layer_log = runtime / "validation.log"
+    text = layer_log.read_text(encoding="utf-8", errors="replace") if layer_log.exists() else ""
+    active = re.search(r"Current Validation Enabled:\s*((?:\s+- [^\n]+\n)+)", text)
+    checks["effective_validation_confirmed"] = bool(active and
+        {"Core Checks", "Synchronization", "Stateless Parameter", "Object lifetime", "Thread Safety"}
+        <= set(re.findall(r"- ([^\n]+)", active[1])))
+    checks["no_layer_errors"] = not re.search(r"Validation Error|SYNC-HAZARD|VUID-", text)
+    record["validation_log"] = str(layer_log)
+    record["validation_configuration"] = str(runtime / "validation-configuration.json")
+    return checks
+
+
 def qualify(record, ordered, runtime, args):
     terminal = re.search(r"Vulkan session terminal instance (\d+) device (\d+) session (\d+) resource (\d+) outcome (\d+) cleanup (\d+)", ordered)
     counts = re.search(r"Vulkan session counts acquired (\d+) submitted (\d+) accepted presents (\d+) graphics completed (\d+) presentation released (\d+) rebuilds (\d+)", ordered)
@@ -59,20 +90,11 @@ def qualify(record, ordered, runtime, args):
     if terminal:
         returned = re.search(rf"Vulkan pipeline consumed resource kind 7 instance {terminal[1]} device {terminal[2]} resource {terminal[4]}", ordered)
         checks["pipeline_pinned_until_terminal"] = bool(returned and terminal.start() < returned.start())
-    layer_log = runtime / "validation.log"
-    text = layer_log.read_text(encoding="utf-8", errors="replace") if layer_log.exists() else ""
-    # Startup information from the installed layer must confirm effective checks.
-    # The runner never treats a configured environment or silence as activation.
-    active = re.search(r"Current Validation Enabled:\s*((?:\s+- [^\n]+\n)+)", text)
-    checks["effective_validation_confirmed"] = bool(active and
-        {"Core Checks", "Synchronization", "Stateless Parameter", "Object lifetime", "Thread Safety"}
-        <= set(re.findall(r"- ([^\n]+)", active[1])))
-    checks["no_layer_errors"] = not re.search(r"Validation Error|SYNC-HAZARD|VUID-", text)
+    checks.update(qualify_validation(record, runtime))
     result = runtime / "session-result.bin"
     checks["retained_terminal_bytes"] = result.is_file()
     record["session_checks"] = checks
     record["session_counts"] = counts.groups() if counts else None
-    record["validation_log"] = str(layer_log)
     record["visual_evidence"] = "Requires separately retained and inspected PID/window-bound capture."
     record["passed"] &= all(checks.values())
 

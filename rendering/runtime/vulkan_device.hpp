@@ -214,6 +214,7 @@ public:
     [[nodiscard]] bool live() const noexcept { return m_access.device != VK_NULL_HANDLE; }
 private:
     friend class CSessionOwner;
+    friend class CComputeOwner;
     VkQueue queue(const std::uint32_t family) const noexcept
     {
         for (std::uint32_t i = 0u; i < m_access.enabled.queues.count; ++i)

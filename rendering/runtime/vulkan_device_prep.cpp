@@ -236,6 +236,11 @@ bool CDevicePrep::progress(bool& continuation) noexcept
         {
             SAuditResult result;
             if (!m_prep.m_audit.take_result(result)) break;
+            if (m_prep.compute().pending())
+            {
+                MV_LOG_IMMEDIATE(info, "Vulkan compute prerequisite audit correlation {} outcome {} published {} cleanup {}",
+                    result.correlation, static_cast<unsigned>(result.outcome), result.published, result.cleanup_complete);
+            }
             if (result.correlation != m_audit_correlation)
             {
                 return false;

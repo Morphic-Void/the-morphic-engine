@@ -48,6 +48,10 @@
     <ClCompile Include="..\rendering\runtime\vulkan_device.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_artifact.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_buffer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan_compute_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_consumer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_pipeline_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
@@ -63,6 +67,10 @@
     <ClInclude Include="..\rendering\runtime\vulkan_device.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_pipeline_artifact.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_pipeline_native.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_compute.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_compute_native.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_compute_buffer.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan_compute_peer.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_pipeline_peer.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\worker_link.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>

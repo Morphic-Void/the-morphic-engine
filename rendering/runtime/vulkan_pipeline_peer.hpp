@@ -33,12 +33,15 @@ struct SPipelineDescriptor
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
     VkRenderPass render_pass{};
-    std::uint32_t presentation{}, reserved{};
+    VkDescriptorSetLayout descriptor_set_layout{};
+    EPipelineKind kind{};
+    std::uint32_t stage_count{ 2u }, presentation{}, reserved{};
 };
 static_assert(std::is_trivially_copyable_v<SPipelineDescriptor>);
 
 struct SPipelineResult
 {
+    EPipelineKind kind{};
     std::uint64_t correlation{}, resource{}, epoch{};
     EPipelineOutcome outcome{ EPipelineOutcome::not_pending };
     SDeviceFailure device;
@@ -55,6 +58,7 @@ struct SPipelineResult
 struct SPipelineStatus
 {
     std::uint64_t correlation{}, epoch{}, resources[2]{};
+    std::uint64_t current[2]{};
     std::uint32_t occupied{}, exposed{}, accepted{}, closing{}, returned{};
     bool operation_pending{}, result_ready{}, job_pending{}, child_pending{}, effects_pending{}, fresh_check_required{};
 };
@@ -73,7 +77,10 @@ public:
     bool unresolved_children() const noexcept { return m_child_open; }
     const SPipelineDescriptor* acquire(const std::uint64_t resource) noexcept;
     bool release(const std::uint64_t resource) noexcept;
-    std::uint64_t current() const noexcept { return m_current; }
+    std::uint64_t current(const EPipelineKind kind = EPipelineKind::graphics_triangle) const noexcept
+    {
+        return (kind <= EPipelineKind::compute_u32) ? m_current[static_cast<std::uint32_t>(kind)] : 0u;
+    }
 private:
     friend struct SPipelineTestAccess;
     struct SRecord
@@ -91,7 +98,7 @@ private:
     SPipelineMessage m_refused;
     std::int32_t m_refused_slot{ -1 };
     std::int32_t m_child_slot{ -1 }, m_last_slot{ -1 };
-    std::uint64_t m_current{}, m_last_resource{}, m_last_retired{}, m_opened_grant{};
+    std::uint64_t m_current[2]{}, m_last_resource{}, m_last_retired{}, m_opened_grant{};
     bool m_child_open{}, m_child_reply{}, m_clean_reply{}, m_closed{}, m_lost{};
 };
 
@@ -100,7 +107,7 @@ class CPipelinePrep final
 public:
     CPipelinePrep(CPrepPeer& prep, threading::CBatchClient* const batch) noexcept : m_prep{ prep }, m_batch{ batch } {}
     EPipelineOutcome prepare(const std::uint64_t correlation, const SDeviceRequest& request,
-        CBakedDocumentBlock&& sources) noexcept;
+        CBakedDocumentBlock&& sources, const EPipelineKind kind = EPipelineKind::graphics_triangle) noexcept;
     bool cancel(const std::uint64_t correlation) noexcept;
     EPipelineOutcome withdraw(const std::uint64_t resource, const bool invalidation = false) noexcept;
     bool take_result(SPipelineResult& result) noexcept;
@@ -115,6 +122,9 @@ public:
     bool reading() const noexcept { return m_queued; }
     bool effects(const std::uint64_t correlation, const SBaselineComparison& comparison, bool& complete) noexcept;
     std::uint64_t effect_epoch() const noexcept { return m_effect_epoch; }
+    [[nodiscard]] const SPipelineDescriptor* hold_compute(const std::uint64_t resource) noexcept;
+    [[nodiscard]] bool compute_available(const std::uint64_t resource) const noexcept;
+    void release_compute(const std::uint64_t resource) noexcept;
 private:
     friend struct SPipelineTestAccess;
     enum class EPhase { idle, ensure, ensuring, facts, access, acquiring, child, stages, native, offering, finish, result };
@@ -137,6 +147,7 @@ private:
         std::int32_t slot{ -1 };
         std::uint64_t checked_epoch{};
         bool occupied{}, exposed{}, accepted{}, rejected{}, closing{}, invalidation{}, superseded{}, withdraw_sent{}, closed{}, returned{}, destroyed{};
+        bool local_compute_pin{};
     };
     bool submit(const threading::FBatchWork function, void* const object) noexcept;
     void collect(const threading::EBatchCompletion completion) noexcept;
@@ -150,7 +161,8 @@ private:
     EScope m_scope{};
     std::int64_t m_next_slot{};
     std::int32_t m_scope_slot{ -1 };
-    std::uint64_t m_next_resource{}, m_last_correlation{}, m_epoch{ 1u }, m_effect{}, m_effect_epoch{};
+    std::uint64_t m_next_resource{}, m_last_correlation{}, m_epoch{ 1u }, m_compute_epoch{ 1u },
+        m_barrier_serial{ 1u }, m_effect{}, m_effect_epoch{};
     std::uint64_t m_effect_resources[2]{};
     SRecord m_records[2];
     std::uint32_t m_active{}, m_stage{};
@@ -164,7 +176,8 @@ private:
     SDeviceAccess m_access;
     SPipelineMessage m_child;
     SPipelineResult m_result;
-    bool m_cancelled{}, m_closed{}, m_lost{}, m_queued{}, m_effect_pending{}, m_inhibit{}, m_epoch_exhausted{};
+    bool m_cancelled{}, m_closed{}, m_lost{}, m_queued{}, m_effect_pending{}, m_inhibit{}, m_epoch_exhausted{},
+        m_buffer_obligation{};
 };
 
 }   // namespace rendering::vulkan

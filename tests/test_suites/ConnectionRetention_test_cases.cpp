@@ -520,12 +520,17 @@ void run_case(TTestContext& ctx, memory::CMemoryContext& memory, SAllocationLedg
         {
             require(ctx, grant->retained_after_join(retired.notification.connection),
                 "actual Host join does not prove native children clean; owner retirement fails and retains parent/backing");
-            if (grant->session_unproved())
+            if (grant->compute_unproved())
+            {
+                std::cout << "Expected native-clean failure: actual Host join completed; controlled compute fence, device, instance and backing remain retained\n";
+            }
+            else if (grant->session_unproved())
             {
                 std::cout << "Expected native-clean failure: actual Host join completed; controlled session native ledger retains device, instance and backing independently of pipeline child scope\n";
             }
             else std::cout << "Expected native-clean failure: actual Host join completed; pipeline, layout, render pass, device, instance and runtime backing retained\n";
-            const int result = ctx.report("VulkanPipelineTerminalRetention");
+            const int result = ctx.report(grant->compute_unproved() ?
+                "VulkanComputeTerminalRetention" : "VulkanPipelineTerminalRetention");
             std::cout.flush();
             std::cerr.flush();
             // Deliberately unresolved native children have no recovery protocol.
@@ -602,6 +607,18 @@ int run_vulkan_session_terminal_peer()
     memory::CMemoryContext memory{ allocator };
     const tests::TMemoryContextScope scope{ &memory };
     vulkan_tests::CTerminalGrant grant{ &ctx, false, true };
+    run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
+    std::_Exit(1);
+}
+
+int run_vulkan_compute_terminal_peer()
+{
+    TTestContext ctx;
+    SAllocationLedger ledger;
+    memory::CMemoryAllocator allocator{ &ledger, &SAllocationLedger::allocate, &SAllocationLedger::free };
+    memory::CMemoryContext memory{ allocator };
+    const tests::TMemoryContextScope scope{ &memory };
+    vulkan_tests::CTerminalGrant grant{ &ctx, false, false, true };
     run_case(ctx, memory, ledger, ECase::native_exit, false, false, false, true, &grant);
     std::_Exit(1);
 }

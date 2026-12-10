@@ -398,6 +398,11 @@ int main(const int argc, char** const argv)
             const int result = run_rendering_workers();
             return test_environment::is_clean() ? result : 1;
         }
+        if (std::strcmp(argv[i], "--shader-reflection") == 0)
+        {
+            const int result = run_shader_reflection_tests();
+            return test_environment::is_clean() ? result : 1;
+        }
         if ((std::strcmp(argv[i], "--vulkan-bootstrap") == 0) && ((i + 1) < argc))
         {
             const int result = run_vulkan_bootstrap(argv[i + 1]);

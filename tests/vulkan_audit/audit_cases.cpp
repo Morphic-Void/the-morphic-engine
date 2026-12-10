@@ -23,6 +23,7 @@
 
 namespace device_tests { void cases(tests::TTestContext& test); }
 namespace session_tests { void native_cases(tests::TTestContext& test); }
+namespace compute_tests { void controlled_cases(tests::TTestContext& test); }
 namespace pipeline_tests
 {
 void artifact_cases(tests::TTestContext& test);
@@ -34,6 +35,7 @@ void native_fault_cases(tests::TTestContext& test);
 namespace audit_tests
 {
 void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario);
+void compute_peer_cases(tests::TTestContext& test, const char* const scenario);
 void pipeline_geometry_cases(tests::TTestContext& test);
 
 using namespace rendering::vulkan;
@@ -42,8 +44,9 @@ struct SDriver
     std::uint32_t api{ VK_API_VERSION_1_3 }, devices{ 1u }, calls{}, queue_calls{}, formats{}, driver_version{ 7u };
     bool unstable{}, queue_unstable{}, invalid_text{}, bad_memory{}, missing_driver{}, bad_chain{};
     unsigned fault{}, pipeline_requirement{};
-    bool ext_only{}, setup_ready{}, session_queues{}, no_maintenance{};
+    bool ext_only{}, setup_ready{}, session_queues{}, no_maintenance{}, compute_noncoherent{};
     std::uint32_t extension_count{ UINT32_MAX }, queues{ 1u };
+    std::uint64_t compute_atom{};
 } driver;
 
 static void properties(VkPhysicalDeviceProperties& output)
@@ -61,6 +64,7 @@ static void properties(VkPhysicalDeviceProperties& output)
     output.limits.minTexelOffset = -8;
     output.limits.minMemoryMapAlignment = 256u;
     output.limits.maxComputeWorkGroupCount[2] = 4096u;
+    output.limits.nonCoherentAtomSize = driver.compute_atom;
     output.limits.pointSizeRange[1] = 3.5f;
     output.sparseProperties.residencyAlignedMipSize = VK_TRUE;
     if (driver.setup_ready)
@@ -222,7 +226,8 @@ static VKAPI_ATTR void VKAPI_CALL memory1(VkPhysicalDevice, VkPhysicalDeviceMemo
     if (driver.fault == 5u) output->memoryHeapCount = VK_MAX_MEMORY_HEAPS + 1u;
     output->memoryTypeCount = driver.bad_memory ? (VK_MAX_MEMORY_TYPES + 1u) : 1u;
     output->memoryHeaps[0] = { UINT64_C(1024) << 20u, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
-    output->memoryTypes[0] = { VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0u };
+    output->memoryTypes[0] = { VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+        (driver.compute_noncoherent ? 0u : VK_MEMORY_PROPERTY_HOST_COHERENT_BIT), 0u };
 }
 static VKAPI_ATTR void VKAPI_CALL memory2(VkPhysicalDevice device, VkPhysicalDeviceMemoryProperties2* const output)
 {
@@ -281,6 +286,9 @@ SAccess controlled_setup() noexcept
     driver.extension_count = 6u;
     return access;
 }
+
+void controlled_compute_atom(const std::uint64_t atom) noexcept { driver.compute_atom = atom; }
+void controlled_compute_noncoherent() noexcept { driver.compute_noncoherent = true; }
 
 void controlled_driver_version(const std::uint32_t version) noexcept { driver.driver_version = version; }
 void controlled_pipeline_requirement(const unsigned requirement) noexcept { driver.pipeline_requirement = requirement; }
@@ -585,6 +593,7 @@ static void query_cases(tests::TTestContext& test)
 int run_vulkan_device_terminal_peer();
 int run_vulkan_pipeline_terminal_peer();
 int run_vulkan_session_terminal_peer();
+int run_vulkan_compute_terminal_peer();
 void run_platform_pipeline_cases(tests::TTestContext& test, const unsigned scenario);
 
 int run_vulkan_audit(const char* const scenario)
@@ -592,6 +601,10 @@ int run_vulkan_audit(const char* const scenario)
     if (std::strcmp(scenario, "session-terminal-peer") == 0)
     {
         return run_vulkan_session_terminal_peer();
+    }
+    if (std::strcmp(scenario, "compute-terminal-peer") == 0)
+    {
+        return run_vulkan_compute_terminal_peer();
     }
     if (std::strcmp(scenario, "pipeline-terminal-peer") == 0)
     {
@@ -609,6 +622,12 @@ int run_vulkan_audit(const char* const scenario)
         TEST_EXPECT(test, number < 85u);
         if (number < 85u) run_platform_pipeline_cases(test, (number + 4u));
     }
+    else if (std::strcmp(scenario, "compute-session-window") == 0)
+        run_platform_pipeline_cases(test, 89u);
+    else if (std::strcmp(scenario, "compute-session-window-inverse") == 0)
+        run_platform_pipeline_cases(test, 90u);
+    else if (std::strcmp(scenario, "compute-session-window-close") == 0)
+        run_platform_pipeline_cases(test, 91u);
     else if ((std::strncmp(scenario, "pipeline-window-", 16u) == 0) && (std::strlen(scenario) == 17u) &&
         (scenario[16] >= '0') && (scenario[16] <= '3'))
     {
@@ -641,7 +660,9 @@ int run_vulkan_audit(const char* const scenario)
     else if (std::strcmp(scenario, "pipeline-native-off") == 0) pipeline_tests::native_cases(test, false);
     else if (std::strcmp(scenario, "pipeline-native-faults") == 0) pipeline_tests::native_fault_cases(test);
     else if (std::strcmp(scenario, "session-native") == 0) session_tests::native_cases(test);
+    else if (std::strcmp(scenario, "compute-controlled") == 0) compute_tests::controlled_cases(test);
     else if (std::strncmp(scenario, "pipeline-peer", 13u) == 0) audit_tests::pipeline_peer_cases(test, scenario);
+    else if (std::strncmp(scenario, "compute-peer", 12u) == 0) audit_tests::compute_peer_cases(test, scenario);
     else if (std::strcmp(scenario, "pipeline-geometry") == 0) audit_tests::pipeline_geometry_cases(test);
     else if ((std::strncmp(scenario, "device-peer", 11u) == 0) ||
         (std::strncmp(scenario, "device-worker-", 14u) == 0) || (std::strncmp(scenario, "selection-worker-", 17u) == 0))

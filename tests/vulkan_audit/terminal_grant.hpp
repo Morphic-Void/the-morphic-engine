@@ -22,6 +22,9 @@ void terminal_device_setup(tests::TTestContext& test) noexcept;
 bool terminal_session_setup(rendering::vulkan::COwnerPeer& owner, tests::TTestContext& test,
     const rendering::vulkan::SDeviceAccess& access) noexcept;
 bool terminal_session_pending(rendering::vulkan::COwnerPeer& owner) noexcept;
+bool terminal_compute_setup(rendering::vulkan::COwnerPeer& owner, tests::TTestContext& test,
+    const rendering::vulkan::SDeviceAccess& access) noexcept;
+bool terminal_compute_pending(rendering::vulkan::COwnerPeer& owner) noexcept;
 }
 namespace device_tests
 {
@@ -44,9 +47,9 @@ class CTerminalGrant final
 {
 public:
     explicit CTerminalGrant(tests::TTestContext* const device_test = nullptr, const bool children = false,
-        const bool session = false) noexcept
+        const bool session = false, const bool compute = false) noexcept
         : m_functions{ loader() }, m_owner{ m_functions }, m_device{ device_test != nullptr }, m_children{ children },
-          m_session{ session }, m_test{ device_test }
+          m_session{ session }, m_compute{ compute }, m_test{ device_test }
     {
         if (device_test) audit_tests::terminal_device_setup(*device_test);
         if (children && device_test) device_tests::pipeline_dispatch(pipeline_tests::controlled_native(*device_test));
@@ -154,12 +157,13 @@ public:
         return !m_owner.pending() && !driver().live && (driver().destroys == 1u) && (driver().unloads == 1u) &&
             (!m_device || (device_tests::destroyed_devices() == 1u));
     }
-    bool children_unproved() const noexcept { return m_children || m_session; }
+    bool children_unproved() const noexcept { return m_children || m_session || m_compute; }
     bool session_unproved() const noexcept { return m_session; }
+    bool compute_unproved() const noexcept { return m_compute; }
     bool retained_after_join(const connections::SToken actual) noexcept
     {
         const rendering::SWorkerLink notice{ actual, m_link.local, m_link.remote };
-        if ((!m_children && !m_session) || m_owner.retired(notice))
+        if ((!m_children && !m_session && !m_compute) || m_owner.retired(notice))
         {
             return false;
         }
@@ -167,6 +171,11 @@ public:
         {
             bool more{};
             if (!m_owner.service_local(more)) return false;
+        }
+        if (m_compute)
+        {
+            return m_owner.pending() && audit_tests::terminal_compute_pending(m_owner) && driver().live &&
+                !driver().destroys && !driver().unloads && !device_tests::destroyed_devices();
         }
         if (m_session)
         {
@@ -253,6 +262,10 @@ private:
         {
             return false;
         }
+        if (m_compute)
+        {
+            return audit_tests::terminal_compute_setup(m_owner, *m_test, m_child_access);
+        }
         if (m_session)
         {
             return audit_tests::terminal_session_setup(m_owner, *m_test, m_child_access);
@@ -334,7 +347,7 @@ private:
         {
             return self.prepare_response(pod) ? modules::ESubmission::accepted : modules::ESubmission::invalid;
         }
-        if (self.m_children || self.m_session)
+        if (self.m_children || self.m_session || self.m_compute)
         {
             SDeviceMessage grant;
             if (pod.copy_payload_to(grant) && (grant.kind == EDeviceMessage::grant) && grant.descriptor)
@@ -358,7 +371,7 @@ private:
     rendering::CPlatformDependency m_platform;
     rendering::SWorkerLink m_link;
     const host::SDirectEndpointDescriptor* m_route{};
-    const bool m_device, m_children, m_session;
+    const bool m_device, m_children, m_session, m_compute;
     tests::TTestContext* const m_test;
     SDeviceAccess m_child_access;
     CPipelineNativeJob m_native;

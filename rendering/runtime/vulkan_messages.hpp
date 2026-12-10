@@ -175,21 +175,88 @@ struct alignas(8) SSessionMessage
 
 enum class EExecutionGate : std::uint8_t { close, closed };
 enum class EExecutionReason : std::uint8_t { uncertainty, affected_change };
+inline constexpr std::uint32_t k_execution_graphics = 1u, k_execution_compute = 2u;
 struct alignas(8) SExecutionGate
 {
     std::uint16_t size{ sizeof(SExecutionGate) }, version{ 1u };
     EExecutionGate kind{};
     EExecutionReason reason{};
     std::uint16_t reserved{};
-    std::uint32_t scope{ 1u }, scope_reserved{};
+    std::uint32_t scope{ k_execution_graphics }, scope_reserved{};
     std::uint64_t instance{}, device{}, effect_epoch{}, tail_reserved{};
     [[nodiscard]] bool valid() const noexcept
     {
         return (size == sizeof(SExecutionGate)) && (version == 1u) && (kind <= EExecutionGate::closed) &&
-            (reason <= EExecutionReason::affected_change) && !reserved && (scope == 1u) && !scope_reserved &&
+            (reason <= EExecutionReason::affected_change) && !reserved && scope &&
+            !(scope & ~(k_execution_graphics | k_execution_compute)) && !scope_reserved &&
             instance && device && effect_epoch && !tail_reserved;
     }
 };
+enum class EComputeMessage : std::uint8_t { start, cancel, result, result_returned };
+enum class EComputeOutcome : std::uint32_t
+{
+    success, busy, cancelled, closing, stale, invalid_request, needs_setup, needs_prepare,
+    inhibited, invalidated, unsupported, limit, exhausted, allocation_failed, missing_entry,
+    native_failed, device_lost, retained, verification_failed, not_pending
+};
+enum class EComputeCall : std::uint32_t
+{
+    none, resolve, descriptor_pool, descriptor_allocate, descriptor_write, command_pool,
+    command_allocate, fence_create, command_begin, host_barrier, bind_pipeline,
+    bind_descriptor, dispatch, host_read_barrier, command_end, submit, fence_status,
+    command_destroy, descriptor_destroy, fence_destroy
+};
+struct alignas(8) SComputeMessage
+{
+    std::uint16_t size{ sizeof(SComputeMessage) }, version{ 1u };
+    EComputeMessage kind{};
+    std::uint8_t flags{};
+    std::uint16_t reserved{};
+    std::uint32_t outcome{}, descriptor_size{};
+    std::uint64_t instance{}, device{}, operation{};
+    const void* descriptor{};
+#if UINTPTR_MAX == UINT32_MAX
+    std::uint32_t pointer_padding{};
+#endif
+    [[nodiscard]] bool valid() const noexcept
+    {
+        if ((size != sizeof(SComputeMessage)) || (version != 1u) || (kind > EComputeMessage::result_returned) ||
+            flags || reserved || !instance || !device || !operation ||
+            (outcome > static_cast<std::uint32_t>(EComputeOutcome::not_pending)))
+        {
+            return false;
+        }
+#if UINTPTR_MAX == UINT32_MAX
+        if (pointer_padding) return false;
+#endif
+        if (kind == EComputeMessage::start)
+        {
+            return !outcome && descriptor && (descriptor_size == 112u);
+        }
+        if (kind == EComputeMessage::result)
+        {
+            return descriptor && (descriptor_size == 128u);
+        }
+        return !outcome && !descriptor && !descriptor_size;
+    }
+};
+static_assert(sizeof(SComputeMessage) == 48u);
+static_assert(alignof(SComputeMessage) == 8u);
+static_assert(offsetof(SComputeMessage, size) == 0u);
+static_assert(offsetof(SComputeMessage, version) == 2u);
+static_assert(offsetof(SComputeMessage, kind) == 4u);
+static_assert(offsetof(SComputeMessage, flags) == 5u);
+static_assert(offsetof(SComputeMessage, reserved) == 6u);
+static_assert(offsetof(SComputeMessage, outcome) == 8u);
+static_assert(offsetof(SComputeMessage, descriptor_size) == 12u);
+static_assert(offsetof(SComputeMessage, instance) == 16u);
+static_assert(offsetof(SComputeMessage, device) == 24u);
+static_assert(offsetof(SComputeMessage, operation) == 32u);
+static_assert(offsetof(SComputeMessage, descriptor) == 40u);
+#if UINTPTR_MAX == UINT32_MAX
+static_assert(offsetof(SComputeMessage, pointer_padding) == 44u);
+#endif
+static_assert(std::is_trivially_copyable_v<SComputeMessage>);
 static_assert(sizeof(SSessionMessage) == 48u);
 static_assert(alignof(SSessionMessage) == 8u);
 static_assert(offsetof(SSessionMessage, size) == 0u);

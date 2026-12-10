@@ -64,6 +64,7 @@ private:
     friend class CDeviceOwner;
     friend class CPipelineConsumer;
     friend class CSessionOwner;
+    friend class CComputeOwner;
     friend struct SDevicePeerTestAccess;
     CDeviceOwner m_devices;
     std::uint64_t m_invocation_deadline{ UINT64_MAX };
@@ -109,6 +110,7 @@ public:
     using SPodPeerLifetime::bind;
     CPrepPeer(const CPrepPeer&) = delete;
     CPrepPeer& operator=(const CPrepPeer&) = delete;
+    void invocation_budget(const std::uint64_t duration) noexcept;
     void activate(const SWorkerLink& link) noexcept { m_link = link; }
     void close() noexcept;
     void lost(const SWorkerLink& link) noexcept;
@@ -138,6 +140,7 @@ public:
     CDevicePrep& devices() noexcept { return m_devices; }
     CPipelinePrep& pipelines() noexcept { return m_pipelines; }
     CSessionPrep& session() noexcept { return m_session; }
+    CComputePrep& compute() noexcept { return m_compute; }
     bool host(const threading::CErasedPodMsg& message, bool& handled) noexcept
     {
         handled = CAuditCapture::owns_slot(message.query_async_slot()) || CBaseline::owns_slot(message.query_async_slot());
@@ -161,10 +164,13 @@ private:
     friend class CDevicePrep;
     friend class CPipelinePrep;
     friend class CSessionPrep;
+    friend class CComputePrep;
     friend struct SBaselineTestAccess;
     CDevicePrep m_devices;
     CPipelinePrep m_pipelines;
     CSessionPrep m_session;
+    CComputePrep m_compute{ *this };
+    std::uint64_t m_invocation_deadline{ UINT64_MAX };
     bool receive_selection(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
     bool service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept;
     bool settle_selection() noexcept;
@@ -190,7 +196,8 @@ private:
     bool m_in_call{}, m_close_access{}, m_closing_seen{}, m_late_closing{}, m_closed{}, m_lost{};
     bool m_cancel_requested{}, m_cancel_published{};
     enum class ETest { idle, ensuring, acquiring, device_ensure, device_access, device_transition, device_reselect, device_reuse, device_return, device_retire, device_close,
-        pipeline_prepare, session_run, pipeline_return, auditing_current, auditing_refresh, auditing_shutdown,
+        pipeline_prepare, session_run, compute_start, compute_run, pipeline_return,
+        auditing_current, auditing_refresh, auditing_shutdown,
         baseline_current, baseline_refresh, baseline_retry, using_access, retiring, replying };
     ETest m_test{};
     connections::SToken m_test_client;
@@ -209,7 +216,10 @@ private:
     bool m_device_test_explicit_uuid{};
     bool m_pipeline_test{};
     bool m_session_test{};
+    bool m_compute_test{};
     std::uint64_t m_session_resource{};
+    std::uint64_t m_compute_resource{};
+    std::uint32_t m_compute_runs{};
     SConfig m_audit_test_config;
     std::uint64_t m_audit_test_request{};
     std::uint64_t m_audit_cancel_ready_ns{};

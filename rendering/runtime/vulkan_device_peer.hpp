@@ -13,6 +13,7 @@
 #include "runtime/vulkan_window.hpp"
 #include "runtime/vulkan_pipeline_peer.hpp"
 #include "runtime/vulkan_session.hpp"
+#include "runtime/vulkan_compute_peer.hpp"
 
 namespace rendering::vulkan
 {
@@ -24,9 +25,18 @@ class CDeviceOwner final
 {
 public:
     CDeviceOwner(COwnerPeer& owner, const modules::CCommunication communication = {}) noexcept
-        : m_owner{ owner }, m_pipelines{ *this }, m_session{ *this }, m_communication{ communication } {}
+        : m_owner{ owner }, m_pipelines{ *this }, m_session{ *this }, m_compute{ *this }, m_communication{ communication } {}
     CPipelineConsumer& pipelines() noexcept { return m_pipelines; }
     CSessionOwner& session() noexcept { return m_session; }
+    CComputeOwner& compute() noexcept { return m_compute; }
+    bool reserve_workload(const EPipelineKind kind) noexcept;
+    void release_workload(const EPipelineKind kind) noexcept;
+    bool execution_gate(const threading::CErasedPodMsg& message) noexcept;
+    bool service_execution_gate(const modules::CCommunication& communication, const connections::SToken token) noexcept;
+    bool execution_gate_pending(const std::uint32_t scope) const noexcept
+    {
+        return m_gate_pending && ((m_gate.scope & scope) != 0u);
+    }
     std::uint64_t next_wake() const noexcept;
     bool receive(const threading::CErasedPodMsg& message, const bool peer_closed) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept;
@@ -43,6 +53,7 @@ public:
 private:
     friend class CPipelineConsumer;
     friend class CSessionOwner;
+    friend class CComputeOwner;
     friend struct SDevicePeerTestAccess;
     enum class EPhase { idle, pin, pin_wait, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
     void finish(const EDeviceOutcome outcome) noexcept;
@@ -58,6 +69,7 @@ private:
     COwnerPeer& m_owner;
     CPipelineConsumer m_pipelines;
     CSessionOwner m_session;
+    CComputeOwner m_compute;
     const modules::CCommunication m_communication;
     CPlatformDependency* m_dependency{};
     CWindowSession m_window;
@@ -74,6 +86,13 @@ private:
     EControl m_operation{};
     std::uint64_t m_generation{}, m_next_generation{}, m_next_grant{}, m_grant{}, m_previous{};
     std::uint64_t m_control_epoch{};
+    std::uint64_t m_control_compute_epoch{};
+    SExecutionGate m_gate, m_last_gate;
+    std::int32_t m_gate_slot{ -1 }, m_last_gate_slot{ -1 };
+    std::uint64_t m_barrier_serial{ 1u };
+    bool m_gate_pending{};
+    EPipelineKind m_workload_kind{};
+    bool m_workload_reserved{};
     std::int32_t m_control_slot{ -1 }, m_last_control_slot{ -1 }, m_late_cancel_slot{ -1 },
         m_grant_slot{ -1 }, m_last_grant_slot{ -1 };
     SDeviceMessage m_grant_reply;
@@ -106,6 +125,7 @@ public:
 private:
     friend class CPipelinePrep;
     friend class CSessionPrep; // Authenticates its single prerequisite control slot.
+    friend class CComputePrep;
     friend class CPrepPeer; // Explicit native qualification inspects its own local access phase.
     friend struct SDevicePeerTestAccess;
     enum class EControlPhase { idle, instance_access, acquiring, audit, auditing, send, waiting, result, local_result };
