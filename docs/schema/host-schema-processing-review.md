@@ -8,8 +8,8 @@ Date:    18 Nov 26
 # Generic Host schema processing coordinator review
 
 The focused stage-1 coordinator reviewed the uncommitted service against baseline
-`c818202c319c542f16cd948a2818996f23ff1ac8` and the agreed contract in
-[the staged design](../modules/pso_creation_stage1.md#agreed-generic-host-schema-service-contract).
+`c818202c319c542f16cd948a2818996f23ff1ac8` and the agreed service contract. The
+[current Host schema reference](host-schema-processing.md) describes the delivered API.
 The review includes the new untracked Host implementation, usage guide and
 validation record, together with the tracked Foundation, Framework, Host, fixture
 and build changes. The coordinator's agreement/handoff documentation changes are

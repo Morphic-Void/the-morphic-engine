@@ -8,6 +8,14 @@ Date:   25 Oct 2026
 
 # Shader compilation direction
 
+**Current implementation:** Stage 1 is complete through audit/baseline, fixed
+pipeline creation, triangle presentation and verified compute/readback. See the
+[current Rendering/Vulkan reference](rendering_vulkan.md) for behaviour, source
+entry points and qualification limits. General resource/structure binding,
+component and PSO libraries, semantic/provider facilities and Executive data
+integration remain separate future work in the [roadmap](../backlog/shader_system_stages.md).
+The broader proposals below are not uniformly implemented contracts.
+
 This records implemented shader-conditioning contracts and agreed future direction.
 Request/result structure choices, compilation defaults, feature restrictions and
 configurable service limits were agreed on 21 October 2026. The initial
@@ -29,13 +37,15 @@ proof production and validation sets are empty; preprocessing/debug metadata do
 not provide the planned evidence facility.
 
 [Opaque Host bulk distribution](direct_bulk_connections.md) is implemented under
-direct-connection quiescence. Schema-aware acknowledgement, independent acquisition
-leases and generic observation support remain extensions in the combined design.
+direct-connection quiescence. The broader shader-aware acknowledgement, independent bulk acquisition and closure-
+observation proposals remain extensions in the combined design. Implemented generic
+facility snapshots and module lifecycle observers are separate current Host contracts;
+see the [completed prerequisite ledger](../project/completed_milestones.md#rendering-audit-and-host-prerequisites).
 
 The user's review led to [staged development](../backlog/shader_system_stages.md):
 refine, implement and review one selected increment, adapting earlier stages as needed.
-The first [PSO scope proposal](pso_creation_stage1.md) is not an approved implementation
-contract. The combined reference's [scope inventory](shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
+The [current Rendering/Vulkan implementation](rendering_vulkan.md) supplies the
+fixed native workloads; broader component/library work remains separate. The combined reference's [scope inventory](shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
 and [ownership glossary](shader_reflection_design.md#ownership-and-lifecycle-glossary)
 separate work areas, dependencies and ownership roles. Design approval does not
 select an implementing task.
@@ -137,7 +147,10 @@ bytes/documents; later conditioning operations may keep reports within Rendering
 and publish a finished package at an explicit boundary.
 
 CPU readback, pipeline assembly and validation, DirectX output, mesh/task shaders
-and ray tracing are outside the initial scope. Stream output/transform feedback
+and ray tracing are outside this implemented compilation scope. The separate
+[compute implementation](rendering_vulkan.md#compute-and-readback)
+delivers the fixed GPU execution/readback path; a general transfer facility remains
+outside that scope. Stream output/transform feedback
 is no longer planned; its legacy status and the preferred compute direction are
 recorded below. All six compilation stages remain in scope.
 
@@ -147,7 +160,8 @@ The renderer obtains and holds one complete-bundle reference across the group.
 Each job borrows the immutable view and serves source and include bytes directly
 from it. Include processing makes no further Host requests and performs no
 filesystem reads. This permits compilation on any assigned batch runner,
-including the existing inline fallback on the rendering thread.
+including inline fallback on the RenderPrep worker. RenderPrep owns preparation,
+source-bundle retention and completion settlement for the group.
 
 The [bundle contract](../assets/bundle_specification.md) remains authoritative.
 A copied view does not retain its backing allocation. The bundle owner must
@@ -518,8 +532,9 @@ requirements rather than unrestricted execution extensions; see
 [VK_GOOGLE_hlsl_functionality1](https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_hlsl_functionality1.html)
 and [VK_GOOGLE_user_type](https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_user_type.html).
 Loading the unstripped artifact requires its declared extensions to be supported
-and enabled. Later stripping must remove unsupported metadata and its associated
-extension requirements consistently.
+and enabled. The [Rendering-local runtime derivation](rendering_vulkan.md#shader-artifacts-and-prepared-pipelines)
+removes the selected descriptive metadata and its extension requirements under
+strict bounds and residual-use checks; compiler output remains unchanged.
 
 Use a typed feature policy translated into DXC's extension allowlist. Optional
 core SPIR-V capabilities also require checking in the emitted artifact: an
@@ -625,8 +640,9 @@ reconsideration, but no stream-output options, reflection metadata or backend
 support are currently planned. Geometry and tessellation compilation remain
 independent of this decision.
 
-CPU readback remains separate deferred work and can consume compute-generated
-buffers; it needs its own transfer, synchronisation and ownership design.
+General CPU readback remains separate deferred work. The implemented deterministic
+[compute/readback path](rendering_vulkan.md#compute-and-readback) has a fixed
+buffer recipe and explicit native/host ownership; it is not a general transfer facility.
 
 ## Integration checks before declaring support
 

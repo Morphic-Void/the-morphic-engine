@@ -176,9 +176,13 @@ do not masquerade as ordinary raw or baked cached assets.
 
 `read_policy = EAssetReadPolicy::backing_file` requests fresh input from a
 directory-backed logical path. It follows redirects, accepts read-only roots and
-requires existing parent directories, but permits an absent final leaf so the
-native open can report actual absence. It neither creates directories nor reads,
-installs or replaces a cache association. Disposing its retained asset therefore
+requires the effective physical parent to exist after directory redirects and
+per-file source overrides, but permits an absent final leaf so the native open
+can report actual absence. Supported POSIX and Windows drive roots are valid
+parents; UNC/extended-path and general file-path restrictions remain unchanged.
+A missing parent is `read_failed` at `resolve`, without a native absence claim.
+The read neither creates directories nor reads, installs or replaces a cache
+association. Disposing its retained asset therefore
 does not disturb an ordinary cached asset for the same path. Bundle-backed targets
 and `native:` targets are invalid for this policy.
 
@@ -201,8 +205,9 @@ Short input and observable length changes fail without publishing partial bytes.
 This does not provide an atomic snapshot against concurrent same-length writes.
 The private `ByteStorage` owner carries the outcome and diagnostics alongside its
 buffer; raw retention keeps that same owner. Transfers and encoding do not use
-the file metadata. Native cleanup/secondary-close failures have bounded Host
-reporting without replacing the primary result or emitting another save reply.
+the file metadata. Native cleanup and secondary save failures have bounded Host
+reporting with the actual operation (for example, flush or close), preserving the
+primary failure and temporary-removal outcome without another public save reply.
 
 The execution descriptor's appended `asset_message_contract = 1` gates this
 request/result layout before module creation or asset traffic. The Host rejects
@@ -210,8 +215,8 @@ old descriptor sizes before reading the appended field and rejects current-size
 descriptors that omit it or supply another contract. Child descriptors use the
 same gate. The generic 48-byte POD message capacity is unchanged.
 
-`AssetLoadRequest` additionally accepts `native:` followed by an absolute UTF-8
-native filename, such as `native:C:\Pictures\example.tga` or
+Under the default read policy, `AssetLoadRequest` additionally accepts `native:`
+followed by an absolute UTF-8 native filename, such as `native:C:\Pictures\example.tga` or
 `native:/home/user/Pictures/example.tga`. This reserved mount uses the same I/O,
 conditioning, options, results and retained-asset lifetime, without requiring,
 consulting or updating the filesystem image. Each request reads afresh, including
@@ -269,11 +274,13 @@ terminal protocol violations. Rejection leaves the supplied owner and pending
 operation storage intact; final shutdown joins workers before failing pending
 operations and releasing their inputs or bundle reservations.
 
-Permitted empty replies keep their ordinary failure mapping: file and bundle
-file loads report `read_failed`; TGA replies report `conditioning_failed`;
-document and bundle-build replies report `allocation_failed`.
-Wrong present payload types never masquerade as these allocation-related empty
-replies. Bundle preparation still returns a POD status against Host-owned work.
+An exactly authenticated empty `FileLoadResult` owner reports `allocation_failed`
+for every file-load consumer, including default asset and bundle-file loads. This
+is distinct from a present owner reporting a native read failure or empty file,
+whose public status follows the selected read policy. TGA empty replies report
+`conditioning_failed`; document and bundle-build empty replies report
+`allocation_failed`. Wrong present payload types, sources or correlations remain
+protocol errors and never masquerade as allocation-related empty replies. Bundle preparation still returns a POD status against Host-owned work.
 
 Node lookups keep query state local to each call, and every bake owns separate
 analysis and emission scratch, supporting concurrent read-only document access.
@@ -369,7 +376,10 @@ failure location when available, and an available element start only when it dif
 failures omit element information. Processing failures omit policy data; policy
 rejection reports only disallowed features, and invalid options report only unknown
 policy bits. Baking and JSON-writing failures report their own operation failure.
-The file I/O thread reports unsuccessful loads and saves with the affected path.
+The file I/O thread reports unsuccessful loads and saves with the affected path,
+except expected backing-file missing/empty outcomes, which reach the caller for
+classification without a premature generic worker error. Save diagnostics retain
+the primary operation, actual secondary operation and temporary-removal outcome.
 
 A file-save failure still returns any successfully retained asset. A successfully
 baked snapshot also survives failure of subsequent JSON conversion. Failed baking
@@ -382,7 +392,8 @@ version tracking or automatic snapshots of retained mutable assets.
 
 POD messages retain their original 48-byte payload and 64-byte, 16-byte-aligned
 carrier. Asset completions use a tagged union of mutually exclusive resource
-views. Document conditioning requests likewise carry one source: text, a baked
+views or the scalar `file_diagnostic` failure alternative. Document conditioning
+requests likewise carry one source: text, a baked
 view or a live-document pointer. Write options are borrowed from the address-stable
 Host operation until conditioning completes. Union alternatives are constructed
 explicitly before publication; access follows the accompanying discriminator.
@@ -404,6 +415,10 @@ until process exit; see the module lifecycle notes for that fallback.
 
 - `framework/assets/asset_messages.hpp`: public requests, results, retention and
   aggregate memory-attribution hooks.
+- `framework/module/module_execution.hpp`: version-1 asset-message contract
+  admission before module or child creation.
+- `foundation/platform/filesystem/file.*` and `file_diagnostics.hpp`: one-handle
+  bounded reads, scalar outcomes and qualified temporary-file replacement.
 - `host/image/image_messages.hpp`: Host-understood TGA work and storage, supporting
   debug and diagnostic image flows.
 - `rendering/runtime/resource_requests.*`: Rendering-owned texture/shader requests,
@@ -467,3 +482,9 @@ Historical build matrices and completion commits are recorded in
 [completed milestones](../project/completed_milestones.md). Protocol and
 implementation changes should extend the relevant coverage above; old check
 counts and log filenames are evidence for their checkpoints, not current APIs.
+
+Focused `tests/host_file/` runners cover backing-file reads, scalar diagnostics,
+ABI/ownership, controlled faults/logging and isolated native filesystem cases.
+Their archived raw commands and binaries retain their original ReFS/WSL backend
+limits. Rendering's completed [baseline workflow](../modules/rendering_vulkan.md#audit-and-baseline)
+has separate integration coverage; a generic Host file test does not establish it.

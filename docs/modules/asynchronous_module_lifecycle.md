@@ -86,20 +86,20 @@ Global shutdown first closes new-work admission. Existing service operations ret
 their settlement paths. Coordinators and children prepare on their serialized
 callback lanes. Host accounts for child creation, preparation, membership and
 actual retirement before unbinding. A provider with dependent consumers remains
-available through their retirement. [Detailed Host contract](rendering_host_stage1a1_handoff.md)
+available through their retirement.
 
 ## Rendering DLL and thread
 
 `MorphicRendering.vcxproj` is a separate solution project producing
 `MorphicRendering.dll`; the CMake build produces `MorphicRendering.so` on Linux.
 It uses the `rendering` module
-identity at the `rendering` mount on both Windows and Linux, with the existing
-`rendering` thread identity.
+identity at the `rendering` mount on both Windows and Linux, with the `render_prep` and `rendering` worker identities.
 Vulkan is the chosen backend; the module identity does not encode that choice.
-This stage contains no graphics API calls, graphics resources or actual rendering.
+Its current Vulkan audit, fixed graphics and compute paths are described in the
+[Rendering implementation reference](rendering_vulkan.md).
 
 An ordinary ensure request selects the DLL from the inventory. Rendering exports the current
-execution descriptor with a Host standard coordinator and initial serviced child.
+execution descriptor with a coordinator and two required serviced children.
 Its module-owned class publishes readiness through progress and handles requests,
 asynchronous work and batch completions through the common preamble. Thin ABI
 adapters preserve execution-thread identity and affine creation/destruction.

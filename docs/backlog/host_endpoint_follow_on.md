@@ -37,9 +37,9 @@ these facilities for the Platform report and removes report-specific Host workfl
 Host understands contracts, routes, immutable assets and lifetimes rather than
 Platform report semantics.
 
-The [facility contract](../modules/pso_creation_stage1.md#generic-facility-registration-and-publication-contract),
-[messages/ownership/counter policy](../modules/pso_creation_stage1.md#generic-facility-messages-ownership-and-counter-policy)
-and [admission/failure rules](../modules/pso_creation_stage1.md#generic-facility-admission-limits-and-failure-handling)
+The [facility contract](../modules/platform_report.md#agreed-generic-facility-contract),
+[messages/ownership/counter policy](../modules/platform_report.md#agreed-facility-messages-and-ownership)
+and [admission/failure rules](../modules/platform_report.md#agreed-facility-admission-and-failures)
 are delivered. Registration binds the declared module/contract to its exact worker
 endpoint and installation. Readiness gates activation; publication secures current
 and an optional exact routed completion atomically. Withdrawal preserves earlier
@@ -67,7 +67,15 @@ report does not authorise that migration, further implementation or a commit/pus
 
 ## Availability queries and topology observation
 
-**Behaviour agreed; implementation deferred.** Start with system-ID queries, not
+**Scope reconciliation, 7 December 2026:** 1A.1 module-level ensure/acquire,
+role-state snapshots/observers, retained dependency edges and provider retirement
+ordering are implemented in `8b2348b8`; see the
+[current module lifecycle contract](../modules/asynchronous_module_lifecycle.md#module-selection-and-transitions).
+These are not the general per-endpoint topology-revision API proposed below.
+Do not replace the implemented module observer contract with this older broader
+proposal or infer that registered capability establishes readiness.
+
+**Broader endpoint topology proposal; implementation deferred.** Start with system-ID queries, not
 a public registry. Host can answer module availability, exact endpoint availability
 and the current topology revision. A query carries its expected revision: if stale,
 return `stale_revision` and the latest revision without an availability answer.
@@ -84,10 +92,12 @@ during queries, sleeping, replacement and retirement so a coalesced hint cannot
 hide the latest durable revision. See the
 [availability design](../modules/common_endpoint_lifecycle_design.md#availability-queries-and-topology-notifications).
 
-Startup dependencies remain module-owned: install handlers and declare direct
-readiness before waiting asynchronously for peers, continue receiving, and handle
-`unavailable`. No automatic dependency graph, wait-for-peer connection request,
-per-target subscription or identity-exchange protocol is selected.
+Modules declare their own dependencies through the implemented ensure/acquire
+requests. Host retains acquired module edges and orders provider retirement; it does
+not invent dependency requirements. Direct connection setup still requires live
+participating endpoints and does not implicitly load or wait for a missing peer.
+The broader endpoint-topology proposal adds no new automatic dependency or peer-
+identity exchange protocol.
 
 ## Undelivered newly created asset IDs
 

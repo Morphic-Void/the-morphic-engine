@@ -206,7 +206,7 @@ capture supplied by Vulkan and condensation of retained data. The initial report
 has no GPU resource-format feature tables; its repeated RGBA/BGRA values qualify
 native mode catalogues. The user accepted a single RGBA8-filtered enumeration,
 52-byte mode values and direct typed catalogue spans with identical-list sharing in the
-[scope and condensation record](pso_creation_stage1.md#platform-report-scope-and-condensation).
+[current compaction reference](platform_report.md#implemented-compaction-and-deferred-optimisations).
 This refines the earlier index-membership suggestion. Implementation of the revised
 profile/layout is outstanding. The measurements above concern the initial layout
 and cannot predict the revised processing cost. The generic Host service extension
@@ -329,7 +329,7 @@ to any module through owning transfer, is settled. Generic merging is a reasonab
 additional service to design. Host-side report construction is not selected.
 The exact service/handoff contract and the native capture execution resource,
 thread ownership and lifetime remain undecided. See the
-[recorded Host schema service decision](pso_creation_stage1.md#host-schema-services-placement-decision).
+[current Host schema service](../schema/host-schema-processing.md).
 
 ## Review evidence and next decisions
 
@@ -610,8 +610,10 @@ Reviewed the five uncommitted design/handoff files against main HEAD
 `d5b3bccabafbfd05d77f6e6092035d06be8e72c7`, including the implementation order and
 lifecycle checklist in [the report design](platform_report.md), the
 [acceptance plan](platform_report_validation.md), the detailed 2 December
-agreements in [the stage-1 design](pso_creation_stage1.md), and both backlog
-pointers. Production code is unchanged by this handoff. This review edits only
+agreements in the now-retired `pso_creation_stage1.md`, and both backlog pointers.
+The delivered contracts are now documented in the [Platform reference](platform_report.md);
+that current reference is not a replacement identity for the historical review input.
+Production code is unchanged by this handoff. This review edits only
 this record; it authorises no implementation, implementing chat, commit or push.
 
 **Verdict: changes requested before implementation handoff.** Generic Host scope A

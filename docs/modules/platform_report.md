@@ -14,9 +14,7 @@ workflow and native semantics; Host owns generic routing, conditioning and immut
 retention. Input/HID migration remains a separate item in the
 [Host backlog](../backlog/host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
 The [November checkpoint](#historical-november-checkpoint) is retained as historical
-context, not current API guidance. See the
-[pause and resumption record](pso_creation_stage1.md#platform-report-handoff-paused-for-host-communications-review)
-and [scope B evidence](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026).
+context, not current API guidance. See the [scope B evidence](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026).
 
 ## Agreed worker startup and division of work
 
@@ -46,7 +44,6 @@ generic deadlines, capacity bounds and shutdown/quiescence obligations still app
 The routing and ownership split below is implemented through exact worker-endpoint
 registration and generic publication; the module coordinator no longer handles
 report captures.
-See the [detailed agreement](pso_creation_stage1.md#platform-report-worker-startup-and-execution-division).
 
 ## Agreed request routing and ownership
 
@@ -111,10 +108,7 @@ valid; outstanding operations settle through cancellation and quiescence, and la
 publications using retired tokens are rejected. Begin with one current slot per
 facility, explicit reads, no publication subscriptions and no automatic fallback.
 
-The concrete request/result schema and ownership rules are also agreed, including
-the subsequent simpler counter policy. See the
-[facility contract](pso_creation_stage1.md#generic-facility-registration-and-publication-contract)
-and [message/ownership agreement](pso_creation_stage1.md#generic-facility-messages-ownership-and-counter-policy).
+The following sections specify the concrete messages, ownership and counter policy.
 
 ## Agreed facility messages and ownership
 
@@ -186,7 +180,6 @@ failure withdraws the facility and follows normal module-failure policy. Saturat
 alone is nonfatal; accepted-obligation loss/uncertain publication follows existing
 runtime failure policy. Timeout never proves safe retirement.
 
-See the [detailed limits/failure agreement](pso_creation_stage1.md#generic-facility-admission-limits-and-failure-handling).
 ## Agreed declaration setup and authored payload
 
 Implemented; agreed 2 December 2026. The worker prepares declarations once
@@ -214,8 +207,8 @@ no aliases. The self-contained result proceeds through independent validation an
 facility publication. Dispose declarations during shutdown after outstanding schema
 uses settle; published reports/readers remain independent of that asset.
 
-Apply the pre-release version-1/rebuild policy during implementation. See the
-[detailed declaration/payload agreement](pso_creation_stage1.md#platform-declaration-setup-and-authored-payload).
+Apply the pre-release version-1/rebuild policy during implementation.
+
 ## Agreed independent semantic validation
 
 Implemented; agreed 2 December 2026. A separate stage on the report worker
@@ -241,8 +234,7 @@ candidate disposal; cancellation still requires actual access completion.
 
 Semantic validity is the Platform provider's obligation. Host performs generic
 publication checks without report-specific validators or module callbacks. Published
-reports and readers retain no validator-state dependency. See the
-[detailed validation agreement](pso_creation_stage1.md#platform-independent-semantic-validation-placement-and-lifetime).
+reports and readers retain no validator-state dependency.
 
 ## Agreed capture timing policy
 
@@ -253,8 +245,7 @@ Retain generic optional deadlines; when supplied the same origin spans queueing,
 retries, processing and publication. This adds no caller-timeout API and does not
 change runtime shutdown policy. Keep finite retries/counts and generic work limits,
 with elapsed-time measurements/diagnostics. Restriction handling and cooperative
-cancellation/shutdown servicing below are also agreed. See the
-[timing agreement](pso_creation_stage1.md#platform-capture-timing-policy).
+cancellation/shutdown servicing below are also agreed.
 
 ## Agreed restriction and cancellation servicing
 
@@ -279,8 +270,7 @@ join and endpoint retirement prove quiescence; prior readers remain valid. Enter
 native calls/synchronous schema phases can delay cancellation until return/checkpoint.
 Qualify those delays, each phase, output pressure and one Host worker. Smaller owned
 batches address excessive delays; native delays follow existing shutdown policy.
-Elapsed time never authorises freeing live state. See the
-[servicing agreement](pso_creation_stage1.md#platform-restriction-handling-and-cancellation-servicing).
+Elapsed time never authorises freeing live state.
 
 ## Agreed Platform memory policy
 
@@ -344,7 +334,6 @@ delivery/reservation while master refresh continues; the routed operation remain
 until provider completion. Definite non-delivery and uncertain exposure use existing
 safe retirement rules. Withdrawal closes new reads/requests but preserves earlier
 acquisitions. Platform's public helper wraps the generic operations/status decoding.
-See the [consumer/completion agreement](pso_creation_stage1.md#facility-consumer-reads-and-refresh-completion).
 
 ## Agreed report and provider-status metadata
 
@@ -370,13 +359,12 @@ correlated logs. Withdrawal never waits to publish final status after closure.
 
 Descriptors retain the agreed frozen installation/revision/status/byte-view metadata.
 Apply version-1 coordinated layout/consumer/data updates during implementation.
-See the [metadata agreement](pso_creation_stage1.md#platform-report-and-provider-status-metadata).
 
 The initial design pass identified no further choices; coordinator review subsequently
 identified R1/R2 below, both now accepted by the user and resolved on re-review.
 The implementation scopes and lifecycle checklist consolidate the cleared handoff.
 Implementation acceptance remains separate. See the
-[focused design status](pso_creation_stage1.md#remaining-focused-platform-handoff-decisions).
+[lifecycle and ownership checklist](#lifecycle-and-ownership-checklist).
 
 ## Implementation handoff and order, 2 December 2026
 
@@ -605,4 +593,4 @@ baking on conditioning. Worker placement was qualified within the recorded nativ
 coverage; the mandatory five-second deadline was removed by agreement, rather than
 retained as an open acceptance gate. See the
 [current implementation evidence](platform_report_validation.md#scope-b-implementation-evidence-2-december-2026)
-and [staged design](pso_creation_stage1.md).
+and [current Rendering reference](rendering_vulkan.md).

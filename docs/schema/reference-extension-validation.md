@@ -8,14 +8,12 @@ Date:    17 Nov 26
 # Text and span prerequisite implementation record
 
 Implementation and applicable qualification are complete. The focused stage-1
-design coordinator accepted the schema prerequisite on 18 November 2026; see the
-[acceptance record](../modules/pso_creation_stage1.md#schema-prerequisite-implementation-review-and-acceptance).
+design coordinator accepted the schema prerequisite on 18 November 2026.
 This records the original implementation and traversal qualification; the later
 [consolidation record](consolidation-validation.md) holds final qualification and
 the resolved coordinator finding. Acceptance does not accept Platform reports or
 authorise Rendering work.
-See the [approved contract and gates](../modules/pso_creation_stage1.md#agreed-validation-and-acceptance-gates-for-prerequisites)
-and [delivered public contract](text-and-spans.md).
+See the [current schema guide](README.md) and [delivered public contract](text-and-spans.md).
 
 ## Delivered surface
 

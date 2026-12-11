@@ -9,11 +9,11 @@ Date:   12 Sep 2026
 # Remaining engine backlog
 
 Original consolidation, 13 October 2026; Host/endpoint status reconciled
-24 November 2026. This consolidates unresolved scope from the interim
+7 December 2026. This consolidates unresolved scope from the interim
 capture. The parser, image view, concrete asset services and Executive acceptance
 are complete. The asynchronous module/disposal work is committed; the separate
-rendering DLL stub is implemented and accepted. Actual rendering remains
-deferred. The [development filesystem image](../../development/README.md) is
+rendering module completes Stage 1 through audit/baseline, triangle presentation
+and verified compute/readback. The [development filesystem image](../../development/README.md) is
 also complete and accepted, including the first-pass review corrections.
 The [bundle system](../assets/bundle_specification.md) and its architectural
 review corrections are complete through `8d57ef1`.
@@ -33,13 +33,16 @@ The Host communication refactor is complete through `ca8770d` and `84506a7`, wit
 common pump/thread endpoints, requested service threads and explicit direct POD
 connections between arbitrary participating endpoints. The subsequent
 [preamble consolidation](../project/completed_milestones.md#module-execution-preamble-consolidation)
-and scoped fixture follow-up are also complete and reviewed, but uncommitted;
-see their [qualification ledger](../modules/module_preamble_validation.md).
-The [Host and endpoint backlog](host_endpoint_follow_on.md) owns the remaining
-scope: generic provider registration and HID/report migration, availability and
-atomic topology observation, receipt-free orphan asset-result cleanup, long-running
-work placement, further capacity tuning and optional authority/bulk extensions. No next
-Host implementation is selected; these are independent increments.
+and scoped fixture follow-up are complete; see their
+[qualification ledger](../modules/module_preamble_validation.md). Generic facilities,
+Platform report integration and 1A.1 lifecycle/inventory/module observation are
+[accepted and committed](../project/completed_milestones.md#rendering-audit-and-host-prerequisites).
+The [Host and endpoint backlog](host_endpoint_follow_on.md) retains Input/HID migration,
+broader endpoint topology, orphan asset-result cleanup, work placement and optional
+capacity/authority/bulk extensions. The 1A.4 bounded backing-file/read-diagnostic
+prerequisite is [accepted and committed](../assets/asynchronous_asset_services.md#loads-and-conditioning)
+as `d64af496`; that completed Host work is retired from the open backlog. The completed
+RenderPrep baseline integration is described with the graphics work below.
 
 ## Diagnostics and developer tooling
 
@@ -175,14 +178,18 @@ remain potential consumers, to be selected as separate work.
 
 ## Image and graphics work
 
-The [combined shader-system reference](../modules/shader_reflection_design.md) retains
-overall intent and draft proposals. Follow [staged development](shader_system_stages.md):
-clarify, implement and review one small selected increment, then adapt affected earlier
-stages. The first candidate is [Rendering-local PSO creation](../modules/pso_creation_stage1.md),
-with Host file access and no initial Executive data requirement. Its scope is still
-under refinement. The [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
-records draft coverage; the [ownership glossary](../modules/shader_reflection_design.md#ownership-and-lifecycle-glossary)
-defines terms. This inventory selects no implementation.
+The [current Rendering/Vulkan implementation](../modules/rendering_vulkan.md)
+completes Stage 1: audit and persisted-baseline comparison, device/surface setup,
+fixed pipelines, presented triangle and verified compute/readback, with explicit
+qualification limits. The [roadmap](shader_system_stages.md) keeps the remaining
+resource/structure binding, component/catalogue, PSO library, semantic/provider
+and application-integration work distinct. Ritchie's consolidation of existing
+Rendering code is separate from selecting those future features.
+
+The [combined shader-system design](../modules/shader_reflection_design.md)
+retains broader proposals. Its [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
+and [ownership glossary](../modules/shader_reflection_design.md#ownership-and-lifecycle-glossary)
+are design context, not evidence that the general library/provider system exists.
 
 - Expand TGA validation across representative decode/encode, orientation,
   grayscale, 24/32-bit and RLE cases. The existing asynchronous TGA flow is a

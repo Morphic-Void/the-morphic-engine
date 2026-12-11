@@ -243,13 +243,13 @@ shared mode values and generic Host schema composition/baking on conditioning.
 Its worker placement was qualified as recorded above; the mandatory five-second
 deadline was removed by agreement. These are no longer outstanding prerequisite
 items. Rendering has its own separately scoped design/implementation gates.
-[Coordinator review](platform_report_review.md) · [Staged design](pso_creation_stage1.md)
+[Coordinator review](platform_report_review.md) · [Current Rendering reference](rendering_vulkan.md)
 
 **Historical pause, 19 November 2026; superseded by the completed scopes A/B.**
 The user paused the handoff for independent Host communications review/refactoring,
 then resumed and completed the revised integration. The evidence below remains
 checkpoint evidence, separate from the scope B qualification above. See the
-[pause and resumption record](pso_creation_stage1.md#platform-report-handoff-paused-for-host-communications-review).
+[current lifecycle and ownership contract](platform_report.md#lifecycle-and-ownership-checklist).
 
 ## F1 checkpoint verification
 

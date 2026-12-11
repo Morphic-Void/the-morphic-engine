@@ -18,6 +18,29 @@ Permanent behavior and architectural contracts belong in the subsystem
 documents linked from each milestone. Current and future work belongs in
 `future_work_notes.md` and the backlog.
 
+## Rendering audit and Host prerequisites
+
+Stage 1 initial implementation is complete through `5c78a692` (10 December 2026).
+It delivers the generic Host/Platform prerequisites, two Rendering workers,
+Vulkan audit and persisted-baseline comparison, protected device/surface setup,
+fixed graphics/compute pipelines, a presented triangle and deterministic compute
+with independently verified CPU readback. See the [current implementation](../modules/rendering_vulkan.md)
+for source/contracts and [qualification limits](../modules/rendering_vulkan.md#validation-entry-points-and-limits).
+Completion is within those recorded limits; absent validation layers and
+controlled-only native branches have not become qualified by this summary.
+
+| Delivery | Commit checkpoints | Current reference |
+| --- | --- | --- |
+| Host facilities, Platform report, lifecycle and sibling transport | `d46d496b`, `83e40985`, `8b2348b8`, `0855bd28`, `1cef0ed3` | [Platform report](../modules/platform_report.md), [module lifecycle](../modules/asynchronous_module_lifecycle.md), [POD connections](../modules/direct_pod_connections.md) |
+| Rendering workers, bootstrap and live audit | `3233363e`, `2f1774c8`, `3853b242`, `3b29a733` | [Ownership and audit](../modules/rendering_vulkan.md#workers-and-ownership) |
+| Host file support and persisted baseline | `d64af496`, `159dfcf5` | [Asset services](../assets/asynchronous_asset_services.md), [baseline](../modules/rendering_vulkan.md#audit-and-baseline) |
+| Device/surface, pipelines and triangle execution | `114abaea`, `fce96aa3`, `40f715f1` | [Native execution](../modules/rendering_vulkan.md#triangle-session) |
+| Deterministic compute and readback | `5c78a692` | [Compute/readback](../modules/rendering_vulkan.md#compute-and-readback) |
+
+Broader libraries, bindings and providers remain in the [roadmap](../backlog/shader_system_stages.md).
+The implementation process documents are retired; current contracts live in the
+linked references, with historical source and raw validation preserved separately.
+
 ## Execution test organisation
 
 Implemented on 24 November 2026 following the bounded maintenance review. The
@@ -1015,8 +1038,9 @@ Completed on 21 September 2026 in `f91ded3`, after coordinator and user review.
 `MorphicRendering` is a separate solution DLL. Its `render_vulkan_windows`
 identity at that milestone was later consolidated as `render_vulkan`, then
 renamed to the backend-neutral `rendering` during catalogue rationalisation.
-It provisions a module thread which parks until exit; no graphics API is implemented.
-Vulkan is the primary first rendering target; DirectX remains deferred.
+At that checkpoint it provisioned a module thread which parked until exit, with no
+graphics API implementation. The later [worker/bootstrap/live-audit checkpoints](#rendering-audit-and-host-prerequisites)
+supersede that stub. Vulkan is the primary first rendering target; DirectX remains deferred.
 
 The normal Executive chooses and requests rendering, validates acknowledgement
 then readiness and reuses an available matching renderer after Executive

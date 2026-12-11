@@ -2,7 +2,7 @@
 
 ## Host communication refactor: complete
 
-Status reconciled 24 November 2026. The 21 November communication increment
+Status reconciled 7 December 2026. The 21 November communication increment
 closed. Common Host endpoints and lifecycle are committed in
 `ca8770d`; direct POD connections between arbitrary participating pump/thread
 endpoints are committed in `84506a7`. Coordinator review, consumer migration and
@@ -10,14 +10,14 @@ validation are complete. The [milestone record](../project/completed_milestones.
 links the delivered contracts and evidence.
 
 The subsequent [preamble consolidation](../project/completed_milestones.md#module-execution-preamble-consolidation)
-and scoped Input fixture follow-up are complete and reviewed, but uncommitted.
-Their [qualification ledger](../modules/module_preamble_validation.md) separates
-current results from explicit limits. No further Host increment is selected.
-The [Host and endpoint backlog](host_endpoint_follow_on.md)
-captures generic provider registration for HID/reports, revision-qualified
-availability/topology observation, undelivered new asset IDs, long-running work,
-further capacity tuning and optional authority/transport extensions. These remain
-separate scopes; the Platform report handoff and input work keep their existing pauses.
+and scoped Input fixture follow-up are complete. Their
+[qualification ledger](../modules/module_preamble_validation.md) retains checkpoint limits.
+Subsequent generic facilities, Platform report integration and 1A.1 Host/worker
+prerequisites are [accepted and committed](../project/completed_milestones.md#rendering-audit-and-host-prerequisites).
+The [Host and endpoint backlog](host_endpoint_follow_on.md) distinguishes remaining
+Input/HID migration, broader endpoint topology, orphan asset-result cleanup and
+optional capacity/transport work from delivered module lifecycle/observation.
+Input work keeps its existing pause; the Platform report is complete.
 
 ## Earlier scope checkpoints
 
@@ -88,8 +88,9 @@ belongs at that integration milestone, with the current regression support retai
 
 Window modes/shortcuts, rendering presentation, multiple windows/output selection
 and extensions remain separate Platform work. The Foundation/Framework/Host split
-and common endpoints are implemented. Generic provider registration and any broader
-threaded routed-service provider adapter remain [deferred](host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
+and common endpoints are implemented. Generic facility registration and Platform
+report integration are complete; Input/HID migration and broader provider adapters
+remain [separate work](host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
 See the [design status](../modules/platform_host_pumped_design.md).
 
 ## Bundle review and closeout
@@ -149,23 +150,22 @@ selected by this documentation closeout.
 
 ## Other future work
 
-The [combined shader-system reference](../modules/shader_reflection_design.md)
-retains overall intent and draft resolutions. The user's review found missing detail,
-ambiguity and over/under-specification. The [stage plan](shader_system_stages.md)
-now guides focused clarification, implementation and review one increment at a time;
-the [PSO scope proposal](../modules/pso_creation_stage1.md) is the first candidate.
-The [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
-records draft coverage rather than implementation readiness; the
-[ownership glossary](../modules/shader_reflection_design.md#ownership-and-lifecycle-glossary)
-distinguishes storage, decision authority, leases and cleanup custody. An overarching
-coordinator reviews stage designs; each design chat coordinates its implementation
-review once that work is selected. Library assembly, semantic/PSO/provider binding and generic
-Host/Framework support are distinct work areas with explicit dependencies; runtime
-facilities are not automatically prerequisites for assembly. No implementation is
-selected here.
+The [current Rendering/Vulkan implementation](../modules/rendering_vulkan.md)
+completes Stage 1: audit and persisted-baseline comparison, device/surface setup,
+fixed pipelines, presented triangle and verified compute/readback, with explicit
+qualification limits. The [roadmap](shader_system_stages.md) keeps the remaining
+resource/structure binding, component/catalogue, PSO library, semantic/provider
+and application-integration work distinct. Ritchie's consolidation of existing
+Rendering code is separate from selecting those future features.
 
-Vulkan is the primary first rendering API; DirectX and CPU readback are deferred,
-and stream output is not planned. Rendering already performs
+The [combined shader-system design](../modules/shader_reflection_design.md)
+retains broader proposals. Its [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
+and [ownership glossary](../modules/shader_reflection_design.md#ownership-and-lifecycle-glossary)
+are design context, not evidence that the general library/provider system exists.
+
+Vulkan is the primary first rendering API; DirectX and general CPU readback remain
+deferred. The narrow deterministic compute/readback workload is implemented.
+Stream output is not planned. Rendering already performs
 [Basis texture conditioning](../modules/texture_codec.md) and in-process
 [DXC shader compilation](../modules/shader_compilation_design.md) through batch
 runners. Compilation supports six conventional stages, bundle-local includes,

@@ -80,6 +80,9 @@ ordering are unchanged by this source-layout reconfiguration.
 - [Audio implementation and validation](modules/audio_module_validation.md), with
   the completed [tone-service design](modules/audio_module_design.md): on-demand
   tone acceptance and callback/shutdown ownership.
+- [Rendering/Vulkan implementation](modules/rendering_vulkan.md): current workers,
+  audit/baseline, devices and surfaces, fixed pipelines, triangle presentation,
+  compute/readback, source map and qualification limits.
 - [Module batch runners](modules/batch_runners.md): Host-owned execution of
   coarse module work, return channels and requester lifetime rules.
 - [Direct POD connections](modules/direct_pod_connections.md): explicit pump/thread
@@ -132,9 +135,9 @@ ordering are unchanged by this source-layout reconfiguration.
   integration findings, source bundles, renderer-owned reports, publication,
   agreed defaults and configurable limits, the current compile/reflection boundary,
   deferred pipeline work and the decision not to plan stream output.
-- [Shader staged development](backlog/shader_system_stages.md): seven work areas,
-  small Rendering-local initial scope and coordinator/design/implementation review.
-  The first [PSO scope proposal](modules/pso_creation_stage1.md) awaits refinement.
+- [Shader-system roadmap](backlog/shader_system_stages.md): Stage 1 is complete;
+  explicit resource/structure binding, libraries, semantic/provider facilities
+  and application-data integration remain separate future work.
 - [Combined shader-system reference](modules/shader_reflection_design.md): overall
   intent, implemented checkpoints, agreed policies and earlier draft proposals for
   reflection, libraries, semantic/provider binding and generic Host support. Focused

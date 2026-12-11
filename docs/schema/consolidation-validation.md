@@ -9,7 +9,7 @@ Date:    17 Nov 26
 
 Stages 1–6 are implemented and reviewed. Independent coordinator acceptance and
 initial commit clearance were completed on 18 November 2026 after the diagnostic
-follow-up recorded below. See the [coordinator acceptance](../modules/pso_creation_stage1.md#schema-prerequisite-implementation-review-and-acceptance).
+follow-up recorded below.
 The completed implementation plan is retired. This record preserves its delivery
 and review evidence. Current contracts are maintained in the [runtime API](runtime-api.md),
 [text/span contract](text-and-spans.md) and [validation guide](validation.md).

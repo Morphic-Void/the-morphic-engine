@@ -14,7 +14,10 @@ complete in `84506a7`. No implementation item remains open in either increment.
 
 This broader record also retains agreed but unimplemented contracts. The
 [Host and endpoint backlog](../backlog/host_endpoint_follow_on.md) is the single
-entry point for remaining work; no next increment is selected. Current APIs and
+entry point for remaining work. Later accepted generic facilities, module lifecycle/
+dependency observation and same-module pipe support are indexed in the
+[completed prerequisites](../project/completed_milestones.md#rendering-audit-and-host-prerequisites);
+they supersede the corresponding earlier proposals below. Current APIs and
 validation belong to the [Host foundation](host_pump_foundation.md) and
 [direct POD reference](direct_pod_connections.md).
 
@@ -25,7 +28,8 @@ validation belong to the [Host foundation](host_pump_foundation.md) and
 | Revision-qualified availability queries and atomic topology observation | Agreed design; deferred implementation. |
 | Receipt-free cleanup of undelivered newly created asset IDs | Agreed policy; deferred implementation. |
 | Host preamble, private lifecycle rings, fixed ordinary POD pipes and bounded pressure handling | Completed 23 November; see the [qualification ledger](module_preamble_validation.md), including the scoped 24 November follow-up. |
-| Generic provider registration, long-running work, further capacity tuning and richer authority/recovery | Separate backlog/design choices. |
+| Generic provider registration and Platform report integration | Implemented in `d46d496b` / `83e40985`; Input/HID migration remains separate. |
+| Broader long-running work, capacity tuning and richer authority/recovery | Separate backlog/design choices. |
 
 Every module has a pump and can request zero or more service threads. Pumps and
 service threads use the same Host communication contract. Host provides common
@@ -827,7 +831,7 @@ Active-queue capacity and transport failures have separate outcomes. Successfull
 queued means queued, not processed. A notification failure after publication must
 not be reported as if the message had never escaped and were safe to retransmit.
 The implemented result enumeration and failure distinctions are documented in
-the [direct POD reference](direct_pod_connections.md#receiving-and-sending).
+the [direct POD reference](direct_pod_connections.md#data-and-pressure).
 
 Thread recipients wake their thread. Pump recipients become runnable and wake
 Host when needed; publication never invokes a receiving pump inline. Consumer
@@ -960,7 +964,7 @@ release their guards. Admission checking and acquisition must be coordinated,
 not a separate unchecked load followed by an increment. The guard covers queue
 access and subsequent notification signalling. Exact atomic representation,
 memory ordering and counter limits are specified by the implemented
-[admission contract](direct_pod_connections.md#closing-admission-and-lifetime).
+[admission contract](direct_pod_connections.md#closure-and-lifetime).
 
 Revocation applies to the entire bidirectional connection. Host closes admission,
 signals both participants and sends closing notifications with the reason through
@@ -1032,7 +1036,8 @@ settlement can continue under the previously defined sealing rules.
 Remaining work is consolidated in the [Host and endpoint backlog](../backlog/host_endpoint_follow_on.md).
 It separates agreed contracts awaiting implementation from optional future policy:
 
-- Generic provider registration, with separate input/HID and Platform report migrations.
+- Input/HID migration beyond the completed generic facilities and Platform report.
+- Broader endpoint topology beyond implemented module-state observation/dependencies.
 - Revision-qualified availability queries and coalesced atomic topology observation.
 - Receipt-free disposal of undeliverable newly created asset IDs and the explicit
   retain-if-undeliverable exception.
@@ -1055,9 +1060,10 @@ behaviour. Arbitrary non-lifecycle pair prohibitions and their removal also requ
 separate authority/API design; ordinary close and lifecycle revocation are delivered.
 
 A public topology registry, per-target subscriptions, automatic dependency graph and
-identity-exchange protocol are not required for the agreed starting point. The
-Platform report handoff remains paused until separately resumed against the now
-implemented communication interfaces. No backlog item is authorised by this record.
+identity-exchange protocol were not required for the original starting point. Later
+1A.1 implements module-declared retained dependencies and ordered provider retirement;
+it does not infer dependencies automatically. The Platform report subsequently
+resumed and completed in `83e40985`. No backlog item is authorised by this record.
 
 Any selected future contract change must follow AGENTS.md, including removal of
 replaced paths, explicit version checks, final pre-release version-1 contracts,

@@ -33,6 +33,29 @@ retirement under lifecycle pressure. Requester departure cancels that result
 without closing an otherwise valid pair. Success records establishment, not a
 future lifetime guarantee or a global result-before-data observation order.
 
+## POD admission mode
+
+The accepted same-module extension (`1cef0ed3`) adds immutable
+`connections::EPodAdmission` to connect intent, offer and installed descriptor.
+`registered_system` remains the default: direct traffic uses the registered system
+ID checks. Host and self channels retain those checks regardless of direct mode.
+
+`same_module_structural` is explicit opt-in for distinct exact endpoints in the
+same nonzero live module instance. Host authenticates that relationship at setup;
+both endpoints accept the offered mode and check installation against it. The
+facade and outgoing ring admit structurally valid local or system IDs, including
+unregistered IDs, without registry lookup. Payload interpretation remains the
+receiver's protocol responsibility. No registry getter or extra lifetime owner is
+needed. The mode cannot change after construction; a different mode on an existing
+POD pair returns `configuration_mismatch`. Undefined modes, cross-instance structural
+mode and nondefault POD mode on bulk are invalid requests. Replacement requires
+fresh exact endpoints, consent and a new token.
+
+The [Rendering worker integration](rendering_vulkan.md#workers-and-ownership) uses this
+mode for its local protocol, retaining valid correlated terminal results after either
+RequestsClosed marker. A marker closes new application requests; it is not an early
+transport-close or quiescence acknowledgment.
+
 ## Data and pressure
 
 `communication.submit(destination, pod)` supports an exact token or peer address
@@ -75,8 +98,9 @@ and cancellation while output is full remain separate.
 
 [Request-contract tests](../project/runtime_test_coverage.md#connection-requests) cover
 reciprocal consent and result fan-out, correlation reuse, delayed requests and
-replacement endpoint authority. Replacement uses controlled records; full Host
-registry and DLL replacement remain integration work.
+replacement endpoint authority. Those original tests use controlled records; later
+real Host/DLL replacement and child-first settlement have separate fixture coverage
+in `tests/rendering_workers/` and `tests/module_lifecycle/`.
 
 Current test commands and replacement coverage are listed in
 [building and testing](../project/building_and_testing.md); the

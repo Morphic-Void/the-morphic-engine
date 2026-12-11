@@ -8,6 +8,14 @@ Date:   26 Oct 2026
 
 # Shader system design
 
+**Current implementation:** Stage 1 is complete through audit/baseline, fixed
+pipeline creation, triangle presentation and verified compute/readback. See the
+[current Rendering/Vulkan reference](rendering_vulkan.md) for behaviour, source
+entry points and qualification limits. General resource/structure binding,
+component and PSO libraries, semantic/provider facilities and Executive data
+integration remain separate future work in the [roadmap](../backlog/shader_system_stages.md).
+The broader proposals below are not uniformly implemented contracts.
+
 ## Status and boundaries
 
 This combines decisions agreed through 15 November 2026 with a completed
@@ -25,7 +33,8 @@ transform-operation catalogue remains deliberately deferred at the user's reques
 | [DXC compilation](shader_compilation_design.md), individual reflection, renderer-local compile/reflect job/report | Implemented within the checkpoint below |
 | Generic schema composition and version-1 combined persistence | Implemented Foundation mechanisms |
 | Production combined groups, component-library assembly | Unimplemented; completion contracts specified for review |
-| Semantic contracts/mappings, PSO construction, providers and binding preparation | Agreed direction and policies; unimplemented |
+| Fixed Vulkan triangle and compute pipelines/execution | Implemented; see [current Rendering reference](rendering_vulkan.md) |
+| General PSO libraries, semantic contracts/mappings, providers and binding preparation | Agreed direction and policies; unimplemented |
 | [Host-owned opaque bulk distribution](direct_bulk_connections.md) | Implemented fixed-capacity latest-state endpoints under direct-connection quiescence |
 | Generic Host observation leases and schema-aware/independently leased bulk exchange | Agreed direction and policies; unimplemented extensions |
 
@@ -40,19 +49,19 @@ All six conventional stages are supported by the implemented checkpoint. Neither
 reflection nor aggregation proves device support, vertex compatibility, stage
 linkage or PSO validity. Specialization constants and stream output are not planned;
 CPU readback, DirectX and other deferred compilation/pipeline features remain outside
-this scope. The exact version-1 reflection vocabulary below is distinct from the
+this reflection API. The separate [Vulkan compute path](rendering_vulkan.md#compute-and-readback)
+implements deterministic readback.
+The exact version-1 reflection vocabulary below is distinct from the
 new extensible application-semantic grammar.
 
 ### Scope and specification planning
 
 Keep this overall reference available while refining one focused stage at a time.
 The [stage plan](../backlog/shader_system_stages.md) records seven work areas and the
-system-coordinator, stage-design and implementation-review workflow. Stage 1's
-[scope proposal](pso_creation_stage1.md) now covers device/display audit, a presented
-triangle and a verified compute job as separate increments for focused design.
-It introduces Platform display/window cooperation and proposes a narrow explicit
-compute buffer/readback case; general structure binding remains separate. This
-extends the earlier creation-only proposal, not the implemented checkpoint above.
+remaining design boundaries. The [current Rendering/Vulkan reference](rendering_vulkan.md)
+describes the completed audit, presented triangle and verified compute, including
+Platform cooperation and the narrow physical buffer binding. General structure
+binding remains separate.
 Host file access does not require Executive data integration.
 Library assembly, semantic/PSO/provider work and generic Host/Framework support remain
 distinct work areas, not one mandatory prerequisite chain. Runtime provider APIs,
@@ -63,9 +72,11 @@ settled decisions, completion choices and verification boundaries.
 
 ### Ownership and lifecycle glossary
 
-Host already owns opaque bulk-connection backing; observation records and independent
-bulk acquisition leases below are planned extensions. Rendering reports, schema
-objects and vendor wrappers continue owning their local storage.
+Host already owns opaque bulk-connection backing, generic facility snapshots and
+module lifecycle observers. The closure-observation records and independently leased
+bulk protocol below are broader planned extensions, not descriptions of those
+implemented contracts. Rendering reports, schema objects and vendor wrappers
+continue owning their local storage.
 
 | Term | Meaning |
 | --- | --- |
@@ -1642,7 +1653,15 @@ Resources member (binding)
 A buffer-layout interface can also describe a fixed prefix. Runtime extent is
 explicitly unspecified until storage is supplied. The region declares one
 sequence; interface-member count does not stand for its runtime element count.
-Raw byte-address resources retain an explicitly raw interpretation.
+Raw byte-address resources with supported source metadata retain an explicitly
+raw interpretation. In the implemented restricted storage-buffer case with one
+runtime-array member, proven absence of all UserType annotations permits omission
+of `rendering.buffer.interpretation`; absence is not a guessed raw/structured label.
+An INVALID parser enum does not prove absence. Unsupported-present, malformed and
+wrong-target metadata still reject; uniform and fixed-prefix shapes cannot use
+this fallback. Physical offset/stride, access, qualifier and descriptor checks
+remain mandatory. The [native-runtime derivation](rendering_vulkan.md#shader-artifacts-and-prepared-pipelines)
+re-reflects both artifacts and compares physical facts independently.
 
 Distinguish element schema size, sequence byte stride, runtime element count and
 descriptor count. Existing bulk operations use physical type size as record
@@ -2955,8 +2974,9 @@ dependencies and chat-review arrangement. Clarify, implement and review one sele
 increment, then revise affected earlier stages as integration requires. The draft
 does not require delivery of the expanded system in one stage or create an implementing task.
 
-The compile/reflection, generic schema and opaque Host bulk-distribution checkpoints
-are delivered. Component-library assembly, semantic/PSO/provider facilities, generic
+Compile/reflection, generic schema, opaque Host bulk distribution and the fixed
+Vulkan graphics/compute workloads are delivered. Component-library assembly, general
+PSO libraries, semantic/provider facilities, generic
 Host observation and schema-aware/independently leased bulk extensions remain distinct
 unimplemented work areas. Runtime provider registration, observation services and
 bulk extensions are not automatically prerequisites for component-library assembly.
