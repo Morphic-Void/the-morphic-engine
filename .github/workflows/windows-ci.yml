@@ -55,7 +55,10 @@ jobs:
         run: python -B tests/vulkan_audit/test_acquisition.py
 
       - name: Check repository line endings
-        run: ./tools/check_line_endings.ps1
+        run: |
+          python -B -m unittest discover -s tools/tests -p test_line_endings.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tools/check_line_endings.ps1
 
       - name: Check pinned Audio initializer
         run: |

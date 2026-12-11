@@ -31,6 +31,12 @@ foreach ($record in $records) {
     if ($attributes -match '(^|\s)-text($|\s)') {
         continue
     }
+    # text=auto can classify binary data without an explicit -text attribute.
+    # Require both copies to be binary; a text/binary mismatch still needs checking.
+    if (($attributes -match '(^|\s)text=auto($|\s)') -and
+        ($indexEnding -eq '-text') -and ($workingEnding -eq '-text')) {
+        continue
+    }
 
     $expectedEnding = $null
     if ($attributes -match '(^|\s)eol=lf($|\s)') {
