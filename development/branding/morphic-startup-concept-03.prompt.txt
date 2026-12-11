@@ -1,0 +1,23 @@
+Morphic Engine startup texture - concept 03: Fluid
+Created: 11 Dec 2026
+Generation mode: built-in image_gen tool
+Image: morphic-startup-concept-03.png
+Native output: 1672 x 941 pixels, opaque RGB PNG.
+Reference: morphic-startup-concept-01.png (style and layout reference).
+Status: alternative branding concept for review; not integrated into startup rendering.
+The prompt requested 2560 x 1440; the generated source has the native dimensions above.
+
+Generation prompt:
+
+Use case: logo-brand
+Asset type: full-bleed startup splash texture for Morphic Engine, one landscape image, 16:9 composition, ideally 2560 by 1440 pixels.
+Input images: The supplied original Morphic startup texture is a STYLE AND LAYOUT REFERENCE, not an edit target. Create a distinctly different brand emblem, using the reference's level of finish, restrained silver-and-violet palette, generous spacing, and polished typography.
+Brand context: Morphic is a foundation for bespoke game technology that can be shaped around each project's requirements. The identity should express adaptable structure and craft.
+Scene/backdrop: dark charcoal neutral field with subtly tactile depth and gentle lighting falloff, matching the calm quality of the reference.
+Composition: one centered emblem above the wordmark, similar visual size and vertical positions to the reference; all branding comfortably inside the central 60 percent of the frame. Keep the bottom fifth quiet and empty for future runtime status text. The entire canvas is the texture itself.
+Typography: refined, crisp, uppercase geometric sans serif, white-silver, careful optical kerning. Large "MORPHIC", with smaller widely tracked "ENGINE" beneath it.
+Text (verbatim): "MORPHIC" and "ENGINE". Exactly these two words, spelled correctly, no additional text.
+Constraints: One complete startup image, no comparison sheet, no panels, no design annotations, no slogan, copyright, version, loading text, progress bar, watermark, border, device mockup, window chrome, or extra symbol. Opaque background. No familiar existing company logo. Strong legible silhouette that could later be reduced to a flat mark.
+
+Distinct alternative direction: FLUID / CONTINUOUS FORM.
+Create an entirely new sculptural M emblem formed from one continuous smooth, substantial rounded volume, like satin titanium shaped by a flowing force. Two gracefully rising shoulders and a deep central valley make an unmistakable capital M. Its cross-section is softly oval and solid, not a flat band. Shape broad, controlled highlights over seamless contours; subtly taper and vary the volume so it feels designed and poised, never inflated. Brushed silver highlights transition to deep violet in the inward curves and undersides. Restrained organic curvature expresses transformation. Keep the silhouette simple and memorable at small sizes. Clearly different from the original folded sheet: no sharp ribbon edges, folds, creases, tubular knots, infinity sign, liquid droplets or additional orbiting forms. Avoid chrome mirror glare and toy-like balloon typography.

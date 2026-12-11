@@ -1,0 +1,803 @@
+{
+  "approved_on": "2026-12-11",
+  "specifications_checked_on": "2026-12-11",
+  "approved_source": "source/morphic-startup-approved.png",
+  "approved_sha256": "42c590cba4ca65994fde68509f1492bc3e556ce754843e20526a7f1efe03c7a6",
+  "native_source_size": [
+    1672,
+    941
+  ],
+  "exports": [
+    {
+      "file": "logos/emblem-256.png",
+      "width": 256,
+      "height": 126,
+      "bytes": 39493,
+      "transparent": true,
+      "purpose": "Transparent emblem logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "49a287142bfa354370d3628444bbeb96e9e50b3ec767d398e7fa300aead42cf8",
+      "upscaled": false
+    },
+    {
+      "file": "logos/emblem-512.png",
+      "width": 512,
+      "height": 253,
+      "bytes": 147094,
+      "transparent": true,
+      "purpose": "Transparent emblem logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "f95975cca5fe99604239b3cab7777aca69ebb0b0a7ae7fda565e063b1993e5c6",
+      "upscaled": false
+    },
+    {
+      "file": "logos/emblem-1024.png",
+      "width": 1024,
+      "height": 506,
+      "bytes": 469600,
+      "transparent": true,
+      "purpose": "Transparent emblem logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "6522807732b6ddbb44e113eec0c0728c536bbbe2774188e4ff02864dfc4ec566",
+      "upscaled": true
+    },
+    {
+      "file": "logos/wordmark-256.png",
+      "width": 256,
+      "height": 51,
+      "bytes": 14614,
+      "transparent": true,
+      "purpose": "Transparent wordmark logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "da7292fe0c0bfa174bcbd18c416addde79391306e9e22988592bf1406e0a89aa",
+      "upscaled": false
+    },
+    {
+      "file": "logos/wordmark-512.png",
+      "width": 512,
+      "height": 102,
+      "bytes": 39482,
+      "transparent": true,
+      "purpose": "Transparent wordmark logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "a78b1306a7f3d6c390dd44889791d848dc3838a89c217575302298e481d26c01",
+      "upscaled": false
+    },
+    {
+      "file": "logos/wordmark-1024.png",
+      "width": 1024,
+      "height": 204,
+      "bytes": 116064,
+      "transparent": true,
+      "purpose": "Transparent wordmark logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "f282b5100f9134801736025d4f9aa9998cdfde8ae1bdfc45061b835a3d9bf657",
+      "upscaled": true
+    },
+    {
+      "file": "logos/wordmark-2048.png",
+      "width": 2048,
+      "height": 408,
+      "bytes": 318109,
+      "transparent": true,
+      "purpose": "Transparent wordmark logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "0d35d674e42e25e0cdf5e77f66026350017ff7f7baf9a855bf4092780d147a47",
+      "upscaled": true
+    },
+    {
+      "file": "logos/stacked-256.png",
+      "width": 256,
+      "height": 155,
+      "bytes": 39688,
+      "transparent": true,
+      "purpose": "Transparent stacked logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "981209d389f737b9151cd05c619ad75397f1a9c627eac8b1c82148ade4bb2e5e",
+      "upscaled": false
+    },
+    {
+      "file": "logos/stacked-512.png",
+      "width": 512,
+      "height": 311,
+      "bytes": 127533,
+      "transparent": true,
+      "purpose": "Transparent stacked logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "ae43e19d0d8c9c28e7528016b6073abd58cd249d0525491403c5c68815061896",
+      "upscaled": false
+    },
+    {
+      "file": "logos/stacked-1024.png",
+      "width": 1024,
+      "height": 622,
+      "bytes": 430524,
+      "transparent": true,
+      "purpose": "Transparent stacked logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "1019fe66f77b0e5e232421d9c994523841553bd62236e8e38a6dfc6f88361761",
+      "upscaled": true
+    },
+    {
+      "file": "logos/stacked-2048.png",
+      "width": 2048,
+      "height": 1244,
+      "bytes": 1189998,
+      "transparent": true,
+      "purpose": "Transparent stacked logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "da785a2df9099a7ba346312d86788228cb4efa8f6f89aa9318ac00b2e6298861",
+      "upscaled": true
+    },
+    {
+      "file": "logos/horizontal-256.png",
+      "width": 256,
+      "height": 34,
+      "bytes": 13851,
+      "transparent": true,
+      "purpose": "Transparent horizontal logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "b69cdbaaa2b377883e9b08ac6e302853271f151d36fba2c4e573528713779b03",
+      "upscaled": false
+    },
+    {
+      "file": "logos/horizontal-512.png",
+      "width": 512,
+      "height": 69,
+      "bytes": 36772,
+      "transparent": true,
+      "purpose": "Transparent horizontal logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "6c894cf0356da581a06da2e5f4908a2709c1c95434c1e1bca76fab0c4c8b7c18",
+      "upscaled": false
+    },
+    {
+      "file": "logos/horizontal-1024.png",
+      "width": 1024,
+      "height": 138,
+      "bytes": 118618,
+      "transparent": true,
+      "purpose": "Transparent horizontal logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "bb324a1117a6f7f0995e38fc63e250cf5925104e41020cce23ee5861319b9ff4",
+      "upscaled": false
+    },
+    {
+      "file": "logos/horizontal-2048.png",
+      "width": 2048,
+      "height": 276,
+      "bytes": 344165,
+      "transparent": true,
+      "purpose": "Transparent horizontal logo; dark backgrounds recommended for the silver lettering",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "cde24901c830ea245dc60cdde2e6861c9a5c18ff8027ab22a1d1565fc240ff81",
+      "upscaled": true
+    },
+    {
+      "file": "avatars/morphic-16.png",
+      "width": 16,
+      "height": 16,
+      "bytes": 561,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "14fa5d8c9bc51aabfdb4faf0769a7507a9bee10beec13007150ae34be7390309"
+    },
+    {
+      "file": "web/icon-16.png",
+      "width": 16,
+      "height": 16,
+      "bytes": 382,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "3dee05bf70c961508619f742a6f6e990469d980073aeb08f8955ed8b5ac3b698"
+    },
+    {
+      "file": "avatars/morphic-32.png",
+      "width": 32,
+      "height": 32,
+      "bytes": 1588,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "8155f8e37eb574f30cfff637840904c20e8b3ad9c3039169d13a3798d669c3af"
+    },
+    {
+      "file": "web/icon-32.png",
+      "width": 32,
+      "height": 32,
+      "bytes": 1179,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "ed677ce8da9a627943da8c66d1631c0fd4374020052c180e1bdf6ab94ac35027"
+    },
+    {
+      "file": "avatars/morphic-48.png",
+      "width": 48,
+      "height": 48,
+      "bytes": 3078,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "23f00b8446de2850e5257d3f932fdf545cc2f376a0170c6ad63d1cf2e60c0600"
+    },
+    {
+      "file": "web/icon-48.png",
+      "width": 48,
+      "height": 48,
+      "bytes": 2161,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "20a7d7724f98def72b01e6955dad8b45a411301d0d2f3586bab74cce204c24ba"
+    },
+    {
+      "file": "avatars/morphic-64.png",
+      "width": 64,
+      "height": 64,
+      "bytes": 4931,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "64eb46f50d400e55d74726c3b610d66d84a11d78df0cce9ab6a48edef9239e51"
+    },
+    {
+      "file": "web/icon-64.png",
+      "width": 64,
+      "height": 64,
+      "bytes": 3304,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "50d12f97d27c456531d284a6a577dc9dee4ac144b062608b7b9f49f8f526c5bc"
+    },
+    {
+      "file": "avatars/morphic-128.png",
+      "width": 128,
+      "height": 128,
+      "bytes": 15786,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "a40cad1a36f3ac2236f0c666b5313fd82cac6fef8ee2cf1a282399f05f0a2376"
+    },
+    {
+      "file": "web/icon-128.png",
+      "width": 128,
+      "height": 128,
+      "bytes": 9059,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "f10cfe96673ffc6227273268460e4380d277163bb632b85db4d5518799e22a4d"
+    },
+    {
+      "file": "avatars/morphic-180.png",
+      "width": 180,
+      "height": 180,
+      "bytes": 28632,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "f1a05d703604e7c0d97fd802087e723006aedf6db681f298c64f6a375f0591bd"
+    },
+    {
+      "file": "web/icon-180.png",
+      "width": 180,
+      "height": 180,
+      "bytes": 14661,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "dcc956d84832b1e85f9800fc95f5812bb923e8610fe9c51e8a007674d98edcad"
+    },
+    {
+      "file": "avatars/morphic-192.png",
+      "width": 192,
+      "height": 192,
+      "bytes": 32337,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "92cdb4c7e3bd61984f621a10d8106218e6c83462ad26c000715a6a2a29096a7e"
+    },
+    {
+      "file": "web/icon-192.png",
+      "width": 192,
+      "height": 192,
+      "bytes": 16351,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "1dae5808ff394e878d9231ab2414394b15459aa7d2d71cd92aad4afe18d3c2c3"
+    },
+    {
+      "file": "avatars/morphic-256.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 56150,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "45cbca22c893fb35ebc69678fe64668ca5a62f3ba4e5dc2c6098ccb1acda04ee"
+    },
+    {
+      "file": "web/icon-256.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 25803,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "d570adc4a3f9f5f97dee57572268627609b457d351bfc7a4cf41e55a8f10a981"
+    },
+    {
+      "file": "avatars/morphic-512.png",
+      "width": 512,
+      "height": 512,
+      "bytes": 234673,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "fef7b3280386e2788f33c064ac0e3971c8cfa4850cd56b7abde0d57d7e9c78ca"
+    },
+    {
+      "file": "web/icon-512.png",
+      "width": 512,
+      "height": 512,
+      "bytes": 90861,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "441d2505744fded2ac094de2e9f55d3602d003e46c020a22bc42a37d3b1e2e29"
+    },
+    {
+      "file": "avatars/morphic-800.png",
+      "width": 800,
+      "height": 800,
+      "bytes": 587126,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "478f96520e9b0616542a4b774dab72d34a3e8e25a260335c25c4ea78cef13534"
+    },
+    {
+      "file": "web/icon-800.png",
+      "width": 800,
+      "height": 800,
+      "bytes": 212726,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "f8bb38b1ba62a0b95cf428ac7d36edb6a57c604596db49db064887e83da4f175"
+    },
+    {
+      "file": "avatars/morphic-1024.png",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 893291,
+      "transparent": false,
+      "purpose": "Square emblem, safe for circular cropping",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "3ccaf53c4384c484cab60217f041347a614b31b773b72f192b672648ca35e965"
+    },
+    {
+      "file": "web/icon-1024.png",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 321485,
+      "transparent": true,
+      "purpose": "Transparent square emblem icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "3fa3d19c6ba249927c4d13a0625cb4eebf2caa00a0910f661977fbefa9c57c2a"
+    },
+    {
+      "file": "startup/morphic-startup-1280x720.png",
+      "width": 1280,
+      "height": 720,
+      "bytes": 816828,
+      "transparent": false,
+      "purpose": "Approved startup composition",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "734aac2b36254d1b02627150bae809a801ceec91e38fbe7575aecab2a8cc5af9",
+      "upscaled": false
+    },
+    {
+      "file": "startup/morphic-startup-1920x1080.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 1670533,
+      "transparent": false,
+      "purpose": "Approved startup composition",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "4e2390a6cf8c831e51a159b8e7852b59c4a3c572c80ef250747aedc137058e43",
+      "upscaled": true
+    },
+    {
+      "file": "startup/morphic-startup-2560x1440.png",
+      "width": 2560,
+      "height": 1440,
+      "bytes": 2407428,
+      "transparent": false,
+      "purpose": "Approved startup composition",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "aee85bca53aa09ca705c97df6f6e8eb4e9b034a1b58b541a57d46592b456e76f",
+      "upscaled": true
+    },
+    {
+      "file": "startup/morphic-startup-3840x2160.png",
+      "width": 3840,
+      "height": 2160,
+      "bytes": 3711928,
+      "transparent": false,
+      "purpose": "Approved startup composition",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "7fab654d3ac7f9ef942dba7acf03b2eaa6b5f98c3022c7a60053646e1105789b",
+      "upscaled": true
+    },
+    {
+      "file": "steam/header-920x430.png",
+      "width": 920,
+      "height": 430,
+      "bytes": 352161,
+      "transparent": false,
+      "purpose": "Steam product branding",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "cef1e14e18b4a89cae0eefbd7c0039db94f2ffe6b0f4c4b4fdaec6492ec5fa6c",
+      "artwork_bounds": [
+        211,
+        64,
+        708,
+        366
+      ]
+    },
+    {
+      "file": "steam/library-header-920x430.png",
+      "width": 920,
+      "height": 430,
+      "bytes": 352161,
+      "transparent": false,
+      "purpose": "Steam product branding",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "cef1e14e18b4a89cae0eefbd7c0039db94f2ffe6b0f4c4b4fdaec6492ec5fa6c",
+      "artwork_bounds": [
+        211,
+        64,
+        708,
+        366
+      ]
+    },
+    {
+      "file": "steam/main-1232x706.png",
+      "width": 1232,
+      "height": 706,
+      "bytes": 789909,
+      "transparent": false,
+      "purpose": "Steam product branding",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "c9d81785efc751cec0689745da61b734483f0a5ffda164bf9ad7dac3ea3178b9",
+      "artwork_bounds": [
+        209,
+        106,
+        1023,
+        600
+      ]
+    },
+    {
+      "file": "steam/vertical-748x896.png",
+      "width": 748,
+      "height": 896,
+      "bytes": 592425,
+      "transparent": false,
+      "purpose": "Steam product branding",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "16d5595efab1df72d2e4367f6209daf8599c7cad3d4d766fbf97871a4dd95926",
+      "artwork_bounds": [
+        90,
+        275,
+        658,
+        620
+      ]
+    },
+    {
+      "file": "steam/library-capsule-600x900.png",
+      "width": 600,
+      "height": 900,
+      "bytes": 473908,
+      "transparent": false,
+      "purpose": "Steam product branding",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "e640137fda5475428af0e36047c8874b026bf789a339a9ebfcf951b4183a89bb",
+      "artwork_bounds": [
+        72,
+        311,
+        528,
+        588
+      ]
+    },
+    {
+      "file": "steam/small-462x174.png",
+      "width": 462,
+      "height": 174,
+      "bytes": 67767,
+      "transparent": false,
+      "purpose": "Steam small capsule: enlarged wordmark for readability",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "53c66c3a24afe9ed24eb9d8a00f1ecc76c2bca2858181ea7243b62e541f2eec0",
+      "artwork_bounds": [
+        12,
+        43,
+        450,
+        130
+      ]
+    },
+    {
+      "file": "steam/library-hero-3840x1240.png",
+      "width": 3840,
+      "height": 1240,
+      "bytes": 1676070,
+      "transparent": false,
+      "purpose": "Text-free hero background; combine with the separate library logo",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "f1f5ecc6dfa6d2e98ac9d8b6e72f4e356a2ea3e562bb2e333beae0de03f9e4b6"
+    },
+    {
+      "file": "steam/library-logo-1280x720.png",
+      "width": 1280,
+      "height": 720,
+      "bytes": 478569,
+      "transparent": true,
+      "purpose": "Transparent Steam library logo overlay",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "044d3604e39322491d2964c71ef69c2e4bc6706891d9eb156536ac3d31b1f011"
+    },
+    {
+      "file": "steam/app-icon-184x184.jpg",
+      "width": 184,
+      "height": 184,
+      "bytes": 7707,
+      "transparent": false,
+      "purpose": "Steam app icon in required JPEG format",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "3620be5b3ffc21a00b4e8e098f05a71a1a4e00a618250256a5fd9d4f826acd6a"
+    },
+    {
+      "file": "steam/shortcut-icon-512x512.png",
+      "width": 512,
+      "height": 512,
+      "bytes": 90861,
+      "transparent": true,
+      "purpose": "Steam shortcut icon",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "441d2505744fded2ac094de2e9f55d3602d003e46c020a22bc42a37d3b1e2e29"
+    },
+    {
+      "file": "youtube/avatar-800x800.png",
+      "width": 800,
+      "height": 800,
+      "bytes": 587126,
+      "transparent": false,
+      "purpose": "YouTube profile picture; export size chosen for oversampling",
+      "upload_limit_bytes_exclusive": 15000000,
+      "sha256": "478f96520e9b0616542a4b774dab72d34a3e8e25a260335c25c4ea78cef13534"
+    },
+    {
+      "file": "youtube/banner-2560x1440.png",
+      "width": 2560,
+      "height": 1440,
+      "bytes": 2081455,
+      "transparent": false,
+      "purpose": "YouTube channel banner",
+      "upload_limit_bytes_exclusive": 6000000,
+      "sha256": "155447bb9b54c621e34d6e3b8e87ad32b6fc47f0127490e104ded36d1cbf30ed",
+      "artwork_bounds": [
+        640,
+        634,
+        1920,
+        806
+      ],
+      "safe_area": [
+        509,
+        509,
+        2051,
+        931
+      ]
+    },
+    {
+      "file": "youtube/watermark-150x150.png",
+      "width": 150,
+      "height": 150,
+      "bytes": 11279,
+      "transparent": true,
+      "purpose": "YouTube video watermark",
+      "upload_limit_bytes_exclusive": 1000000,
+      "sha256": "3aac0a72c4887013384f7b62db4cee4463da881d7fa3df62a5bec3c7f74d0294"
+    },
+    {
+      "file": "youtube/thumbnail-1280x720.jpg",
+      "width": 1280,
+      "height": 720,
+      "bytes": 143567,
+      "transparent": false,
+      "purpose": "Branding thumbnail base; add video-specific material when publishing",
+      "upload_limit_bytes_exclusive": 50000000,
+      "sha256": "65a5400dc39fd013d904f2b2afa3d5b71a173d8011278c35e75b14c9d5308d48",
+      "artwork_bounds": [
+        225,
+        108,
+        1055,
+        612
+      ],
+      "upscaled": false
+    },
+    {
+      "file": "youtube/thumbnail-3840x2160.jpg",
+      "width": 3840,
+      "height": 2160,
+      "bytes": 1102156,
+      "transparent": false,
+      "purpose": "Branding thumbnail base; add video-specific material when publishing",
+      "upload_limit_bytes_exclusive": 50000000,
+      "sha256": "c1444bad4c6a828e62e17e0782f6ea52c6357ba8a62b63c4e38448ef59e5d6f7",
+      "artwork_bounds": [
+        675,
+        324,
+        3165,
+        1836
+      ],
+      "upscaled": true
+    },
+    {
+      "file": "discord/server-icon-512x512.png",
+      "width": 512,
+      "height": 512,
+      "bytes": 234673,
+      "transparent": false,
+      "purpose": "Discord server icon; square export preset",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "fef7b3280386e2788f33c064ac0e3971c8cfa4850cd56b7abde0d57d7e9c78ca"
+    },
+    {
+      "file": "discord/server-banner-960x540.png",
+      "width": 960,
+      "height": 540,
+      "bytes": 384455,
+      "transparent": false,
+      "purpose": "Discord server background: no text or logo, top 48 pixels remain quiet",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "b4dc526c7a2f3e72eb0bd63b8c4bc48a36af8125166583dbf72281e7b6786bc3"
+    },
+    {
+      "file": "x/avatar-400x400.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 140687,
+      "transparent": false,
+      "purpose": "X profile picture",
+      "upload_limit_bytes_exclusive": 2000000,
+      "sha256": "b4a43a9ebebb8a31a29d218d088c02e583a47d6c08fe5b41c15997052956099b"
+    },
+    {
+      "file": "x/header-1500x500.png",
+      "width": 1500,
+      "height": 500,
+      "bytes": 618125,
+      "transparent": false,
+      "purpose": "X header",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "9b35ac34f978fc026de7b7806bde495c1b933d6fb6cecc32f133746fbf167736",
+      "artwork_bounds": [
+        415,
+        179,
+        1350,
+        305
+      ],
+      "safe_area": [
+        0,
+        60,
+        1500,
+        440
+      ]
+    },
+    {
+      "file": "twitch/avatar-256x256.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 56150,
+      "transparent": false,
+      "purpose": "Twitch profile picture; square export preset",
+      "upload_limit_bytes_exclusive": 10000000,
+      "sha256": "45cbca22c893fb35ebc69678fe64668ca5a62f3ba4e5dc2c6098ccb1acda04ee"
+    },
+    {
+      "file": "twitch/banner-1200x480.png",
+      "width": 1200,
+      "height": 480,
+      "bytes": 487846,
+      "transparent": false,
+      "purpose": "Twitch profile banner, with artwork towards the left",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "ec73be64bfb4965bacfea08d2c4672b15905ccb9f838b4a9d2b14d2400d1fe25",
+      "artwork_bounds": [
+        75,
+        177,
+        975,
+        298
+      ]
+    },
+    {
+      "file": "twitch/offline-1920x1080.jpg",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 296017,
+      "transparent": false,
+      "purpose": "16:9 Twitch offline screen",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "3d58b140b0ff3ea3b96abb6464bec274c5c2d45a4ca2e66fc1f615a6601198b6",
+      "artwork_bounds": [
+        337,
+        162,
+        1582,
+        918
+      ]
+    },
+    {
+      "file": "github/avatar-500x500.png",
+      "width": 500,
+      "height": 500,
+      "bytes": 223378,
+      "transparent": false,
+      "purpose": "GitHub profile picture",
+      "upload_limit_bytes_exclusive": 1000000,
+      "sha256": "458416500e53b07ef3be470c9eb49ca4e0cca9992d9f644e3e9b86a51507b364"
+    },
+    {
+      "file": "github/social-preview-1280x640.jpg",
+      "width": 1280,
+      "height": 640,
+      "bytes": 125300,
+      "transparent": false,
+      "purpose": "GitHub repository social preview",
+      "upload_limit_bytes_exclusive": 1000000,
+      "sha256": "a584832f5fdc37de72046a4c1287a29f0fb578f56593ea6fc7778cb1e0002bb9",
+      "artwork_bounds": [
+        271,
+        96,
+        1009,
+        544
+      ]
+    },
+    {
+      "file": "web/social-card-1200x630.jpg",
+      "width": 1200,
+      "height": 630,
+      "bytes": 118983,
+      "transparent": false,
+      "purpose": "General-purpose 1.91:1 social sharing image; not a universal platform requirement",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "ed1b157788719bcacad25f83006b681e3e031afc3eef32803f38a139b228d3f3",
+      "artwork_bounds": [
+        236,
+        94,
+        964,
+        536
+      ]
+    },
+    {
+      "file": "web/favicon.ico",
+      "purpose": "Multi-resolution Windows/web icon",
+      "sizes": [
+        16,
+        32,
+        48,
+        64,
+        128,
+        256
+      ],
+      "bytes": 43956,
+      "sha256": "e3728b570168c2b8dcd87a371ce62315fa4b9385eb2648407976d0ef1b441ae7"
+    }
+  ]
+}

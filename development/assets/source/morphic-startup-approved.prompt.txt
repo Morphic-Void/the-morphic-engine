@@ -1,0 +1,20 @@
+Morphic Engine startup texture - concept 01
+Created: 08 Dec 2026
+Generation mode: built-in image_gen tool
+Image: morphic-startup-concept-01.png
+Native output: 1672 x 941 pixels, opaque RGB PNG.
+Status: branding concept for review; not integrated into startup rendering.
+The prompt requested 2560 x 1440; the generated source has the native dimensions above.
+The existing initial window defaults to 1280 x 720 logical client units.
+
+Generation prompt:
+
+Use case: logo-brand
+Asset type: actual full-bleed startup splash texture for Morphic Engine, a desktop application, landscape 16:9. Create a single polished image, ideally 2560 by 1440 pixels.
+Primary request: Create an original Morphic Engine brand identity and compose it as a refined startup screen. Morphic is a foundation for bespoke game technology, designed to be shaped around each project's needs. The visual idea is structure capable of transformation.
+Scene/backdrop: a quiet dark neutral field with exceptionally subtle tactile depth and a restrained lighting falloff. Fill the entire canvas; this is the texture itself.
+Subject: one strong, original sculpted M emblem above a carefully typeset wordmark. Form the M from a continuous folded surface with precise edges and a gentle sense of material flexibility. Its silhouette must remain immediately legible and simple enough to reproduce as a flat mark. Make the form confident and distinctive without ornamental complexity.
+Composition/framing: balanced centered emblem and wordmark grouping, generous negative space, strong readability at 1280 by 720. Keep the principal branding inside the central 60 percent of the canvas. Leave the lower fifth calm and empty for a future runtime status overlay.
+Style/medium: sophisticated dimensional graphic design, controlled studio-like light on the emblem, crisp typography, careful kerning. A polished professional software identity with visual restraint.
+Text (verbatim): "MORPHIC" on one line and "ENGINE" on a smaller, widely tracked line directly beneath. Spell MORPHIC exactly M O R P H I C, ENGINE exactly E N G I N E.
+Constraints: Only those two words. No slogan, version number, copyright line, progress bar, loading text, interface chrome, window frame, watermark, mockup scene, border, or additional logos. No stock gaming imagery or visual clutter. Do not use an existing company's logo. Opaque full-frame image, no transparency.

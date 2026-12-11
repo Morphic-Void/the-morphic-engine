@@ -1,0 +1,9 @@
+Generation mode: built-in image_gen tool
+Created: 11 Dec 2026
+Source: morphic-startup-approved.png
+Purpose: matching empty background; approved emblem pixels are extracted from the original, not regenerated.
+
+Use case: precise-object-edit
+Asset type: dark background plate for the approved Morphic branding asset pack.
+Input image: approved Morphic Engine startup branding; edit target.
+Remove the complete folded M emblem and both text lines. Reconstruct just the quiet charcoal background seamlessly in their place, matching the existing very subtle tactile grain, soft cool-neutral illumination at the upper centre, and gentle dark falloff toward the corners. Keep the original background's colour, restraint and texture. The result is a completely empty dark background plate, with absolutely no letters, logo, traces, shapes, lettering ghosts, grids, or checkerboards. Opaque, landscape 16:9, retaining original canvas proportions.

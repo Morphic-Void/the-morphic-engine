@@ -1,0 +1,23 @@
+Morphic Engine startup texture - concept 04: Modular
+Created: 11 Dec 2026
+Generation mode: built-in image_gen tool
+Image: morphic-startup-concept-04.png
+Native output: 1672 x 941 pixels, opaque RGB PNG.
+Reference: morphic-startup-concept-01.png (style and layout reference).
+Status: alternative branding concept for review; not integrated into startup rendering.
+The prompt requested 2560 x 1440; the generated source has the native dimensions above.
+
+Generation prompt:
+
+Use case: logo-brand
+Asset type: full-bleed startup splash texture for Morphic Engine, one landscape image, 16:9 composition, ideally 2560 by 1440 pixels.
+Input images: The supplied original Morphic startup texture is a STYLE AND LAYOUT REFERENCE, not an edit target. Create a distinctly different brand emblem, using the reference's level of finish, restrained silver-and-violet palette, generous spacing, and polished typography.
+Brand context: Morphic is a foundation for bespoke game technology that can be shaped around each project's requirements. The identity should express adaptable structure and craft.
+Scene/backdrop: dark charcoal neutral field with subtly tactile depth and gentle lighting falloff, matching the calm quality of the reference.
+Composition: one centered emblem above the wordmark, similar visual size and vertical positions to the reference; all branding comfortably inside the central 60 percent of the frame. Keep the bottom fifth quiet and empty for future runtime status text. The entire canvas is the texture itself.
+Typography: refined, crisp, uppercase geometric sans serif, white-silver, careful optical kerning. Large "MORPHIC", with smaller widely tracked "ENGINE" beneath it.
+Text (verbatim): "MORPHIC" and "ENGINE". Exactly these two words, spelled correctly, no additional text.
+Constraints: One complete startup image, no comparison sheet, no panels, no design annotations, no slogan, copyright, version, loading text, progress bar, watermark, border, device mockup, window chrome, or extra symbol. Opaque background. No familiar existing company logo. Strong legible silhouette that could later be reduced to a flat mark.
+
+Distinct alternative direction: MODULAR / FACETED ASSEMBLY.
+Create a compact, distinctive geometric insignia built from four precisely fitted solid polygonal modules. The joined arrangement reads as a capital M inside a near-square footprint, with a crisp central valley and narrow dark channels separating its four component facets. The composition should suggest a foundation assembled into a custom form. Use a predominantly frontal silhouette with shallow dimensional bevels and nuanced satin-metal surfaces: silver on the outward facets, violet on the inward facets. Strong simple geometry and controlled negative space are more important than detailed lighting. It must remain a clear useful logo as a tiny flat icon. Make this feel like a carefully proportioned modular symbol, clearly different from the original continuous ribbon and from a single heavy carved letter. Avoid adding a surrounding badge outline, hexagonal frame, cube stack, checkerboard, exploded parts, floating fragments, circuit traces or generic gaming shield.

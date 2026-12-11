@@ -1,0 +1,23 @@
+Morphic Engine startup texture - concept 02: Architectural
+Created: 11 Dec 2026
+Generation mode: built-in image_gen tool
+Image: morphic-startup-concept-02.png
+Native output: 1672 x 941 pixels, opaque RGB PNG.
+Reference: morphic-startup-concept-01.png (style and layout reference).
+Status: alternative branding concept for review; not integrated into startup rendering.
+The prompt requested 2560 x 1440; the generated source has the native dimensions above.
+
+Generation prompt:
+
+Use case: logo-brand
+Asset type: full-bleed startup splash texture for Morphic Engine, one landscape image, 16:9 composition, ideally 2560 by 1440 pixels.
+Input images: The supplied original Morphic startup texture is a STYLE AND LAYOUT REFERENCE, not an edit target. Create a distinctly different brand emblem, using the reference's level of finish, restrained silver-and-violet palette, generous spacing, and polished typography.
+Brand context: Morphic is a foundation for bespoke game technology that can be shaped around each project's requirements. The identity should express adaptable structure and craft.
+Scene/backdrop: dark charcoal neutral field with subtly tactile depth and gentle lighting falloff, matching the calm quality of the reference.
+Composition: one centered emblem above the wordmark, similar visual size and vertical positions to the reference; all branding comfortably inside the central 60 percent of the frame. Keep the bottom fifth quiet and empty for future runtime status text. The entire canvas is the texture itself.
+Typography: refined, crisp, uppercase geometric sans serif, white-silver, careful optical kerning. Large "MORPHIC", with smaller widely tracked "ENGINE" beneath it.
+Text (verbatim): "MORPHIC" and "ENGINE". Exactly these two words, spelled correctly, no additional text.
+Constraints: One complete startup image, no comparison sheet, no panels, no design annotations, no slogan, copyright, version, loading text, progress bar, watermark, border, device mockup, window chrome, or extra symbol. Opaque background. No familiar existing company logo. Strong legible silhouette that could later be reduced to a flat mark.
+
+Distinct alternative direction: ARCHITECTURAL / CARVED STRUCTURE.
+Create a compact, powerful capital M emblem that feels carved from a single block of satin silver metal. The M has substantial thickness, planar faces, precise bevels, two firm vertical piers, and a sharply cut central V-shaped negative space. Use a near-frontal view with subtle visible side depth; make the silhouette calm, balanced and unequivocally an M. Violet lives in the recessed inner faces and the soft reflected light. This is solid architectural geometry with straight clean lines, clearly different from the original flexible folded ribbon. Avoid fabric, curving ribbon, overlapping strips, mountain scenery, extreme camera perspective and decorative sci-fi features. Give the mark enough elegance and negative space to feel like a crafted technology identity rather than a generic heavy metal letter.
