@@ -1,7 +1,7 @@
 # Morphic Engine branding assets
 
 The original silver-and-violet folded M was approved as the final Morphic Engine
-branding on **11 December 2026**. This pack contains 67 exports of that identity.
+branding on **11 December 2026**. This pack contains 75 exports of that identity.
 The earlier alternatives remain in `../branding/` as design history.
 
 Start with the [asset overview](previews/asset-overview.jpg). Upload-ready images
@@ -30,7 +30,7 @@ unpredictable. Preserve aspect ratios and the silver/violet material treatment.
 
 These are raster assets. Exports larger than the native artwork are resampled;
 they do not contain newly resolved detail. There is no vector or 3D master in this
-pack. The startup textures retain the original composition, with less than one
+pack. The widescreen startup textures retain the original composition, with less than one
 source pixel of vertical cropping to normalize the original to exactly 16:9.
 
 The approved source SHA-256 is:
@@ -47,10 +47,35 @@ The approved source SHA-256 is:
 | `avatars/` | Opaque square M icons: 16, 32, 48, 64, 128, 180, 192, 256, 512, 800 and 1024 pixels. |
 | `web/` | Transparent square icons at the same sizes; multi-resolution favicon/Windows ICO containing 16, 32, 48, 64, 128 and 256 pixel images; a general-purpose 1200 x 630 social card. |
 | `startup/` | Original startup composition at 1280 x 720, 1920 x 1080, 2560 x 1440 and 3840 x 2160. |
+| `startup/compact/` | Compact 4:3 splash textures at 160 x 120, 240 x 180, 320 x 240 and 640 x 480, in PNG and uncompressed 24-bit TGA. |
 
 Generic sizes are reusable export presets, not universal requirements for every
 service. Tiny raster icons retain the approved shape; a separately authored
 pixel-hinted icon would be a future design deliverable.
+
+## Compact startup splash
+
+Use [320 x 240](startup/compact/morphic-splash-320x240.png) as the default small
+splash, centred on the screen. The full approved logo is composed for the compact
+4:3 canvas, with comfortable margins. This is a brief identity card; it contains
+no status text or progress indicator.
+
+| Texture size | Suggested use |
+| --- | --- |
+| 320 x 240 | Default fixed-size splash |
+| 240 x 180 | Smaller optional splash |
+| 160 x 120 | Smallest supplied full-logo splash; the ENGINE line is small at this size |
+| 640 x 480 | 2x-density source for the same 320 x 240 logical display size |
+
+Choose a display size independently of the monitor's resolution. If the window
+uses DPI scaling, keep its logical size fixed and use the 640 x 480 texture at
+200% DPI. If fixed physical pixels are preferred, draw the 320 x 240 texture at
+1:1. The texture alone does not implement centring or window sizing.
+
+Each size has a matching `.png` and `.tga` file with identical RGB pixels. The
+TGA exports are raw 24-bit true-colour, within the format subset documented by
+Morphic's TGA decoder. Runtime loading is not exercised by this asset-only task.
+See the [comparison at native pixel sizes](previews/compact-splashes.png).
 
 ## Steam
 
@@ -119,6 +144,12 @@ Use Python with the dependencies in [requirements.txt](requirements.txt):
 python -m pip install -r development/assets/requirements.txt
 python development/assets/prepare_logo.py
 python development/assets/generate_assets.py
+```
+
+To regenerate just the compact splash set from the existing source elements:
+
+```text
+python development/assets/generate_assets.py --compact-only
 ```
 
 The commands write only derived assets, previews and the manifest in this folder;

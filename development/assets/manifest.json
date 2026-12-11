@@ -798,6 +798,174 @@
       ],
       "bytes": 43956,
       "sha256": "e3728b570168c2b8dcd87a371ce62315fa4b9385eb2648407976d0ef1b441ae7"
+    },
+    {
+      "file": "startup/compact/morphic-splash-160x120.png",
+      "width": 160,
+      "height": 120,
+      "bytes": 21808,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "03de10c2c2c9614de76d85c127d0561f85c270860d64e84d52b6d740302626dc",
+      "artwork_bounds": [
+        10,
+        17,
+        150,
+        102
+      ],
+      "density_scale": 1,
+      "intended_display_size": [
+        160,
+        120
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-160x120.tga",
+      "width": 160,
+      "height": 120,
+      "bytes": 57644,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "821fb0f7ecf888ed67334994ecaafc57d4cfd174aecf4e37af0cf3bd10c9e41d",
+      "artwork_bounds": [
+        10,
+        17,
+        150,
+        102
+      ],
+      "density_scale": 1,
+      "intended_display_size": [
+        160,
+        120
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-240x180.png",
+      "width": 240,
+      "height": 180,
+      "bytes": 43327,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "6cc75be279c27fb77997a36689f31bd622d6384b64197b3d81e0d5f7dc492330",
+      "artwork_bounds": [
+        15,
+        26,
+        225,
+        154
+      ],
+      "density_scale": 1,
+      "intended_display_size": [
+        240,
+        180
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-240x180.tga",
+      "width": 240,
+      "height": 180,
+      "bytes": 129644,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "b30213a86739474fe1d74ec39125c1f369065fdedf82e42445909a1271638b3f",
+      "artwork_bounds": [
+        15,
+        26,
+        225,
+        154
+      ],
+      "density_scale": 1,
+      "intended_display_size": [
+        240,
+        180
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-320x240.png",
+      "width": 320,
+      "height": 240,
+      "bytes": 74041,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "93b4fe36472149616549e930fa9d1ad8811c33d8b64819f986516c9182a13220",
+      "artwork_bounds": [
+        20,
+        35,
+        300,
+        205
+      ],
+      "density_scale": 1,
+      "intended_display_size": [
+        320,
+        240
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-320x240.tga",
+      "width": 320,
+      "height": 240,
+      "bytes": 230444,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "b4c5147c82733c1950874b7fc0d65cc7fad29b2d15c743a3679f33b0e4fd425e",
+      "artwork_bounds": [
+        20,
+        35,
+        300,
+        205
+      ],
+      "density_scale": 1,
+      "intended_display_size": [
+        320,
+        240
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-640x480.png",
+      "width": 640,
+      "height": 480,
+      "bytes": 293690,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "ecfee62f9dd53a2db36622aa171f8d083ef9a84f619d3065be9798db27bc74dd",
+      "artwork_bounds": [
+        40,
+        70,
+        600,
+        410
+      ],
+      "density_scale": 2,
+      "intended_display_size": [
+        320,
+        240
+      ]
+    },
+    {
+      "file": "startup/compact/morphic-splash-640x480.tga",
+      "width": 640,
+      "height": 480,
+      "bytes": 921644,
+      "transparent": false,
+      "purpose": "Compact centred startup splash; display at a fixed size independent of screen resolution",
+      "upload_limit_bytes_exclusive": null,
+      "sha256": "7200fc18258265525dc4740ab17632a93a71a713b5107e2c653e70f3c7d5693e",
+      "artwork_bounds": [
+        40,
+        70,
+        600,
+        410
+      ],
+      "density_scale": 2,
+      "intended_display_size": [
+        320,
+        240
+      ]
     }
   ]
 }

@@ -6,6 +6,7 @@ Authors: Ritchie Brannan / OpenAI Codex
 Created: 11 Dec 2026
 """
 
+import argparse
 import hashlib
 import json
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -38,6 +39,8 @@ def save(image: Image.Image, relative: str, purpose: str, limit: int | None = No
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.suffix == ".jpg":
         image.convert("RGB").save(destination, quality=95, subsampling=0, optimize=True)
+    elif destination.suffix == ".tga":
+        image.convert("RGB").save(destination, format="TGA", compression=None)
     else:
         image.save(destination, optimize=True)
     size = destination.stat().st_size
@@ -89,6 +92,36 @@ def font(size: int) -> ImageFont.ImageFont:
         return ImageFont.load_default(size=size)
 
 
+def compact_splashes(plate: Image.Image, stacked: Image.Image) -> None:
+    for width, height in ((160, 120), (240, 180), (320, 240), (640, 480)):
+        margin = width >> 4
+        image, bounds = compose(
+            plate, stacked, width, height,
+            (margin, margin, (width - margin), (height - margin)),
+        )
+        density_shift = 1 if (width == 640) else 0
+        for extension in ("png", "tga"):
+            save(
+                image, f"startup/compact/morphic-splash-{width}x{height}.{extension}",
+                "Compact centred startup splash; display at a fixed size independent of screen resolution",
+                artwork_bounds=bounds, density_scale=(1 << density_shift),
+                intended_display_size=[(width >> density_shift), (height >> density_shift)],
+            )
+
+    board = Image.new("RGB", (832, 340), "#30313b")
+    draw = ImageDraw.Draw(board)
+    for width, height, x, y, label in (
+        (320, 240, 24, 60, "320 x 240 / default"),
+        (240, 180, 368, 90, "240 x 180 / smaller"),
+        (160, 120, 632, 120, "160 x 120 / smallest"),
+    ):
+        draw.text((x, 22), label, font=font(16), fill="#f1eff7")
+        with Image.open(ROOT / f"startup/compact/morphic-splash-{width}x{height}.png") as image:
+            board.paste(image, (x, y))
+    (ROOT / "previews").mkdir(exist_ok=True)
+    board.save(ROOT / "previews/compact-splashes.png", optimize=True)
+
+
 def previews() -> None:
     samples = [
         ("Approved original", "source/morphic-startup-approved.png"),
@@ -128,11 +161,24 @@ def previews() -> None:
     banner.resize((1280, 720), RESAMPLE).save(ROOT / "previews/youtube-safe-area.jpg", quality=92)
 
 
-def main() -> None:
+def main(compact_only: bool = False) -> None:
     source = ROOT / "source/morphic-startup-approved.png"
     if hashlib.sha256(source.read_bytes()).hexdigest() != APPROVED_SHA256:
         raise ValueError("Approved original hash mismatch; review a changed master before exporting.")
     RECORDS.clear()
+    if compact_only:
+        manifest_path = ROOT / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        RECORDS.extend(record for record in manifest["exports"]
+                       if not record["file"].startswith("startup/compact/"))
+        plate = Image.open(ROOT / "source/morphic-background.png").convert("RGB")
+        stacked = Image.open(ROOT / "source/morphic-stacked-transparent.png").convert("RGBA")
+        compact_splashes(plate, stacked)
+        manifest["exports"] = RECORDS
+        manifest_path.write_text((json.dumps(manifest, indent=2) + "\n"), encoding="utf-8", newline="\n")
+        print("Created 8 compact splash exports and a preview; updated the manifest.")
+        return
+
     parts = prepare()
     emblem, wordmark, stacked = (parts[name] for name in ("emblem", "wordmark", "stacked"))
     plate = Image.open(ROOT / "source/morphic-background.png").convert("RGB")
@@ -212,6 +258,7 @@ def main() -> None:
     RECORDS.append({"file": "web/favicon.ico", "purpose": "Multi-resolution Windows/web icon",
                     "sizes": [16, 32, 48, 64, 128, 256], "bytes": icon_path.stat().st_size,
                     "sha256": hashlib.sha256(icon_path.read_bytes()).hexdigest()})
+    compact_splashes(plate, stacked)
     manifest = {"approved_on": "2026-12-11", "specifications_checked_on": "2026-12-11",
                 "approved_source": "source/morphic-startup-approved.png", "approved_sha256": APPROVED_SHA256,
                 "native_source_size": [1672, 941], "exports": RECORDS}
@@ -221,4 +268,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compact-only", action="store_true",
+                        help="Regenerate only the compact splash textures and their preview/manifest entries.")
+    main(compact_only=parser.parse_args().compact_only)
