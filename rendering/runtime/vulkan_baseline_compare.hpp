@@ -77,7 +77,7 @@ public:
     CBaselineComparison(const CBaselineComparison&) = delete;
     CBaselineComparison& operator=(const CBaselineComparison&) = delete;
     // Checked sources remain owned and immutable until clear/take_result.
-    bool begin(const schema::CDataBlockView* const previous, const schema::CDataBlockView& candidate,
+    bool begin(const CBaselineReport* const previous, const CBaselineReport& candidate,
         const schema::SDataOperationLimits limits = {}) noexcept;
     bool advance() noexcept;
     void cancel() noexcept;

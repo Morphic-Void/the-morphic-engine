@@ -46,10 +46,11 @@ inline constexpr platform_report_v1::PlatformSchemaLimits schema_limits(const sc
 }
 
 struct SCollectionName { const char* type; const char* name; };
+inline constexpr char k_mode_type[] = "PlatformDisplayModeValue";
 inline constexpr SCollectionName k_collections[] = {
     { "PlatformAdapter", "adapters" }, { "PlatformDisplaySource", "sources" },
     { "PlatformDisplay", "displays" }, { "PlatformDisplayPath", "paths" },
-    { "PlatformModeCatalogue", "mode_catalogues" }, { "PlatformDisplayModeValue", "mode_values" },
+    { "PlatformModeCatalogue", "mode_catalogues" }, { k_mode_type, "mode_values" },
     { "PlatformNativeIdentity", "native_identities" }, { "PlatformByte", "identity_bytes" },
     { "PlatformQueryResult", "queries" }
 };

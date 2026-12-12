@@ -17,6 +17,7 @@
 #define TYPE_COMPATIBILITY_HPP_INCLUDED
 
 #include "schema/resolved_types.hpp"
+#include "schema/data_block_view.hpp"
 #include "schema/operations/operation_meter.hpp"
 #include "containers/TPodVector.hpp"
 #include "memory/memory_policies.hpp"
@@ -222,6 +223,35 @@ public:
     [[nodiscard]] ETypeMatchResult compare(const CTypesIndex source, const CTypesIndex destination) noexcept
     {
         return m_graph.compare_declaration(source, destination);
+    }
+
+    // Compare each canonical declaration by name as usual. Retain the
+    // selected record's identity during that same admission pass.
+    template<typename T, const char* Name>
+    [[nodiscard]] ETypeMatchResult compare_named(const CTypesIndex source, const CDataBlockView& view,
+        TDataRecordReader<T, Name>& reader) noexcept
+    {
+        SDeclaration declaration;
+        if ((m_graph.m_rule != ETypeMatch::definition) || (view.types() != &m_graph.m_destination) ||
+            !m_graph.m_source.declaration(source, declaration))
+        {
+            return ETypeMatchResult::invalid_input;
+        }
+        const CStringView name = m_graph.m_source.name(declaration.name);
+        const CTypesIndex actual = m_graph.m_destination.find_declaration(name);
+        const ETypeMatchResult result = compare(source, actual);
+        if ((result != ETypeMatchResult::match) || !(name == CStringView{ Name }))
+        {
+            return result;
+        }
+        SType layout;
+        if (!m_graph.m_destination.type(actual, layout) || (layout.category != ECategory::structure) ||
+            layout.contains_references || (layout.size != sizeof(T)) || (layout.alignment != alignof(T)))
+        {
+            return ETypeMatchResult::mismatch;
+        }
+        reader.bind(view, actual);
+        return ETypeMatchResult::match;
     }
 
 private:

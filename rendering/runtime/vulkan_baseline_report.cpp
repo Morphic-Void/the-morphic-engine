@@ -142,7 +142,7 @@ EBaselineValidation CBaselineReport::open(const CByteConstView bytes,
     historical.provider_status.failure = { static_cast<platform::reports::EStage>(value.platform_failure_stage),
         static_cast<platform::reports::EReason>(value.platform_failure_reason),
         static_cast<platform::reports::EErrorDomain>(value.platform_error_domain), value.platform_native_error };
-    if (!validate_audit(m_view, historical, limits, diagnostic))
+    if (!validate_audit(m_view, historical, limits, diagnostic, m_readers))
     {
         return disposition(diagnostic);
     }

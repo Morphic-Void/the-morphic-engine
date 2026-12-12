@@ -604,7 +604,8 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
     return true;
 }
 
-static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataValueView& header) noexcept
+static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataValueView& header,
+    const CAssociationReader& association_reader) noexcept
 {
     struct STable { const char* type; const char* name; std::uint32_t count{}; };
     STable tables[]{
@@ -613,7 +614,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         { "VulkanAuditMemoryHeap", "vulkan_heaps" }, { "VulkanAuditMemoryType", "vulkan_memory_types" },
         { "VulkanAuditFormat", "vulkan_formats" }, { "VulkanAuditLayer", "vulkan_layers" },
         { "VulkanAuditExtension", "vulkan_extensions" }, { "VulkanAuditQuery", "vulkan_queries" },
-        { "VulkanAuditDiagnostic", "vulkan_diagnostics" }, { "VulkanAuditAssociation", "vulkan_associations" }
+        { "VulkanAuditDiagnostic", "vulkan_diagnostics" }, { k_association_type, "vulkan_associations" }
     };
     schema::SDataRangeView devices, layers, extensions, queries, diagnostics, associations;
     if (!range(view, header, "devices", tables[0].type, tables[0].name, devices) || devices.first || (devices.count > 64u) ||
@@ -880,15 +881,14 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
     for (std::uint32_t i = 0u; i < associations.count; ++i)
     {
         schema::CDataValueView row;
-        SAuditAssociation actual, expected;
+        rendering_audit_v1::VulkanAuditAssociation actual{};
+        SAuditAssociation expected;
         expected.device = i + 1u;
         if (association_facts.associations.size()) expected = association_facts.associations[i];
-        std::uint32_t match{};
-        if (!view.element(associations, i, row) || !scalar(view, row, "device", actual.device) ||
-            !scalar(view, row, "platform_adapter", actual.adapter) || !scalar(view, row, "match", match) ||
-            !scalar(view, row, "node_mask", actual.node_mask) || !audit_bytes(view, row, "luid", actual.luid) ||
-            (actual.device != expected.device) || (actual.adapter != expected.adapter) ||
-            (match != static_cast<unsigned>(expected.match)) || (actual.node_mask != expected.node_mask) ||
+        static_assert(sizeof(actual.luid) == sizeof(expected.luid));
+        if (!view.element(associations, i, row) || !association_reader.read(view, row, actual) ||
+            (actual.device != expected.device) || (actual.platform_adapter != expected.adapter) ||
+            (actual.match != static_cast<unsigned>(expected.match)) || (actual.node_mask != expected.node_mask) ||
             std::memcmp(actual.luid, expected.luid, sizeof(actual.luid)))
         {
             return false;
@@ -976,7 +976,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
 }
 
 static bool validate_audit_body(const schema::CDataBlockView& view, const SAuditProvenance& provenance,
-    schema::detail::CDataOperation& operation) noexcept
+    schema::detail::CDataOperation& operation, SAuditReaders& readers) noexcept
 {
     CLiveDocument source;
     schema::CResolvedTypes canonical;
@@ -993,12 +993,8 @@ static bool validate_audit_body(const schema::CDataBlockView& view, const SAudit
     for (std::uint32_t i = 0u; i < canonical.declaration_count(); ++i)
     {
         const schema::CTypesIndex type = canonical.declaration_at(i);
-        schema::SDeclaration declaration;
-        if (!operation.work() || !canonical.declaration(type, declaration))
-        {
-            return false;
-        }
-        const schema::ETypeMatchResult compared = match.compare(type, view.types()->find_declaration(canonical.name(declaration.name)));
+        if (!operation.work()) return false;
+        const schema::ETypeMatchResult compared = match.compare_named(type, view, readers.associations);
         if (compared == schema::ETypeMatchResult::allocation_failed)
         {
             return operation.fail(schema::EDataOperationReason::allocation_failed);
@@ -1076,6 +1072,7 @@ static bool validate_audit_body(const schema::CDataBlockView& view, const SAudit
             }
             return false;
         }
+        readers.modes = section.mode_reader();
         if (view.types()->declaration_count() != (canonical.declaration_count() + platform_types.declaration_count()))
         {
             return false;
@@ -1110,19 +1107,21 @@ static bool validate_audit_body(const schema::CDataBlockView& view, const SAudit
             return false;
         }
     }
-    return audit_facts(view, header);
+    return audit_facts(view, header, readers.associations);
 }
 
 bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance,
-    const schema::SDataOperationLimits limits, schema::SDataOperationDiagnostic& diagnostic) noexcept
+    const schema::SDataOperationLimits limits, schema::SDataOperationDiagnostic& diagnostic, SAuditReaders& readers) noexcept
 {
     schema::detail::CDataOperation operation{ limits, true };
     schema::detail::CDataOperationScope scope{ operation };
     operation.stage(schema::EDataOperationStage::validation);
     const CByteConstView bytes = view.file_bytes();
+    SAuditReaders checked;
     const bool valid = operation.source(bytes.data(), bytes.size()) &&
-        validate_audit_body(view, provenance, operation) && schema::detail::data_healthy();
-    if (!valid)
+        validate_audit_body(view, provenance, operation, checked) && schema::detail::data_healthy();
+    if (valid) readers = checked;
+    else
     {
         (void)operation.fail(schema::EDataOperationReason::invalid_input);
     }
@@ -1133,7 +1132,8 @@ bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& 
 bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance) noexcept
 {
     schema::SDataOperationDiagnostic diagnostic;
-    return validate_audit(view, provenance, {}, diagnostic);
+    SAuditReaders readers;
+    return validate_audit(view, provenance, {}, diagnostic, readers);
 }
 
 CDocumentWriteResult inspect_audit(const schema::CDataBlockView& view) noexcept

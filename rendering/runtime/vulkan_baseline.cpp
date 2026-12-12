@@ -515,7 +515,7 @@ bool CBaseline::progress(bool& continuation) noexcept
                 break;
             }
             m_result.usability = baseline_usability(m_candidate->view());
-            if (!m_comparison.begin((m_adopted->ready() ? &m_adopted->view() : nullptr), m_candidate->view()))
+            if (!m_comparison.begin((m_adopted->ready() ? m_adopted : nullptr), *m_candidate))
             {
                 (void)m_comparison.take_result(m_result.comparison);
                 m_result.outcome = EAuditOutcome::failed;

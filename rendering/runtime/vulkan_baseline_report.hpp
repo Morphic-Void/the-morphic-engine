@@ -47,14 +47,22 @@ class CBaselineReport final
 public:
     EBaselineValidation open(const CByteConstView bytes, schema::SDataOperationDiagnostic& diagnostic,
         const schema::SDataOperationLimits limits = {}) noexcept;
-    void clear() noexcept { m_view.clear(); m_block.clear(); m_provenance = {}; }
+    void clear() noexcept
+    {
+        m_readers = {};
+        m_view.clear();
+        m_block.clear();
+        m_provenance = {};
+    }
     const schema::CDataBlockView& view() const noexcept { return m_view; }
+    const SAuditReaders& readers() const noexcept { return m_readers; }
     const SAuditProvenance& provenance() const noexcept { return m_provenance; }
     CByteConstView bytes() const noexcept { return m_block.file_bytes(); }
     bool ready() const noexcept { return m_provenance.owner != 0u; }
 private:
     schema::CBakedDataBlock m_block;
     schema::CDataBlockView m_view;
+    SAuditReaders m_readers;
     SAuditProvenance m_provenance;
 };
 

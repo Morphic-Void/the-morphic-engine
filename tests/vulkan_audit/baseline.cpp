@@ -13,6 +13,7 @@
 #include "tests/vulkan_audit/baseline_platform.hpp"
 #include "rendering/runtime/vulkan_baseline_compare.hpp"
 #include "schema/schema.hpp"
+#include "schema/types/type_compatibility.hpp"
 #include "data_model/document_translation.hpp"
 #include "data_model/baked_document_format.hpp"
 #include "tests/support/test_allocator.hpp"
@@ -131,7 +132,7 @@ static void compare(tests::TTestContext& test, const CBaselineReport& previous, 
     SBaselineComparison& result, const schema::SDataOperationLimits limits, const unsigned cancel_at)
 {
     CBaselineComparison comparison;
-    const bool begun = comparison.begin(&previous.view(), fresh.view(), limits);
+    const bool begun = comparison.begin(&previous, fresh, limits);
     TEST_EXPECT(test, (begun || comparison.finished()));
     for (unsigned step = 0u; !comparison.finished() && (step < 100000u); ++step)
     {
@@ -150,7 +151,7 @@ void baseline_cpu_cases(tests::TTestContext& test)
 {
     {
         CBaselineComparison comparison;
-        schema::CDataBlockView absent;
+        CBaselineReport absent;
         SBaselineComparison rejected;
         TEST_EXPECT(test, (!comparison.begin(nullptr, absent) && comparison.take_result(rejected)));
         TEST_EXPECT(test, (!rejected.complete && rejected.has_unresolved &&
@@ -1363,7 +1364,7 @@ static void baseline_bounds_comparison(tests::TTestContext& test, const CBaselin
         return;
     }
     CBaselineComparison comparison;
-    TEST_EXPECT(test, comparison.begin(&previous.view(), fresh.view()));
+    TEST_EXPECT(test, comparison.begin(&previous, fresh));
     unsigned steps{};
     while (!comparison.finished() && (steps < 100000u))
     {
@@ -1652,6 +1653,133 @@ static bool mutate_field(const schema::CDataBlockView& view, const char* const t
     return true;
 }
 
+static constexpr char k_device_type[] = "VulkanAuditDevice";
+
+static void declaration_cases(tests::TTestContext& test, const CBaselineReport& report)
+{
+    schema::SDataOperationDiagnostic diagnostic;
+    CBakedDocumentBlock exported;
+    CLiveDocument document;
+    TEST_EXPECT(test, (schema::export_data(report.view(), {}, exported, diagnostic) &&
+        document_translation::promote(exported.document(), document)));
+    const CNodeKey types = document.object_child(document.root(), CStringView{ "types" });
+    const CNodeKey structures = document.object_child(types, CStringView{ "structures" });
+    const CNodeKey association = document.object_child(structures, CStringView{ k_association_type });
+    // Changing the declaration ordinal is harmless. Swapping the first two
+    // u32 members changes the definition even though both values are one.
+    TEST_EXPECT(test, (document.detach(association) && document.insert_child_at(structures, association, 0u).succeeded()));
+    for (const bool swap : { false, true })
+    {
+        if (swap)
+        {
+            const CNodeKey members = document.object_child(association, CStringView{ "members" });
+            const CNodeKey first = document.first_child(members);
+            TEST_EXPECT(test, (document.detach(first) && document.insert_child_at(members, first, 1u).succeeded()));
+        }
+        const schema::SSchemaAssemblyPlan plan{ schema::ESchemaAssembly::existing, schema::ESchemaOutput::runtime_data_block, 1u };
+        const schema::SSchemaProcessSource inputs[3]{ { &document } };
+        schema::SSchemaProcessingDiagnostic error;
+        CBakedDocumentBlock changed;
+        TEST_EXPECT(test, schema::process_schema(plan, inputs, {}, changed, error));
+        CBaselineReport checked;
+        const EBaselineValidation result = checked.open(changed.buffer_bytes().const_view(), diagnostic);
+        TEST_EXPECT(test, (result == (swap ? EBaselineValidation::rejected : EBaselineValidation::valid)));
+        TEST_EXPECT(test, checked.view().is_ready());
+        if (!swap && checked.ready())
+        {
+            const CStringView name{ k_association_type };
+            TEST_EXPECT(test, (checked.view().types()->find_type(name) != report.view().types()->find_type(name)));
+            SBaselineComparison comparison;
+            compare(test, report, checked, comparison);
+            TEST_EXPECT(test, (comparison.complete && !comparison.has_changes));
+        }
+    }
+}
+
+static void record_cases(tests::TTestContext& test, const CByteConstView bytes, const SAuditFacts& facts,
+    const platform::runtime::SReportCandidate& native)
+{
+    using namespace rendering_audit_v1;
+    static_assert(sizeof(VulkanAuditAssociation) == sizeof(VulkanAuditQueueFamilyProperties));
+    schema::SDataOperationDiagnostic diagnostic;
+    CBaselineReport report, other;
+    TEST_EXPECT(test, (report.open(bytes, diagnostic) == EBaselineValidation::valid));
+    TEST_EXPECT(test, (other.open(bytes, diagnostic) == EBaselineValidation::valid));
+    if (!report.ready() || !other.ready())
+    {
+        return;
+    }
+    const schema::CDataBlockView& view = report.view();
+    const auto association = [](const schema::CDataBlockView& source, schema::CDataValueView& value)
+    {
+        return source.value(source.find_collection(CStringView{ k_association_type }, CStringView{ "vulkan_associations" }), 0u, value);
+    };
+    schema::CDataValueView row, foreign, queue, mode;
+    TEST_EXPECT(test, (association(view, row) && association(other.view(), foreign)));
+    TEST_EXPECT(test, view.value(view.find_collection(CStringView{ "VulkanAuditQueueFamilyProperties" },
+        CStringView{ "vulkan_queues" }), 0u, queue));
+    TEST_EXPECT(test, view.value(view.find_collection(CStringView{ "PlatformDisplayModeValue" },
+        CStringView{ "mode_values" }), 1u, mode));
+    const CAssociationReader reader = report.readers().associations;
+    VulkanAuditAssociation value{};
+    platform_report_v1::PlatformDisplayModeValue observed{};
+    {
+        tests::TAllocationFailureFixture requests;
+        requests.reject_all = true;
+        memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+        memory::CMemoryContext context{ allocator };
+        tests::TMemoryContextScope scope{ &context };
+        TEST_EXPECT(test, (reader.read(view, row, value) && report.readers().modes.read(view, mode, observed)));
+        TEST_EXPECT(test, !requests.attempts);
+    }
+    TEST_EXPECT(test, ((value.device == 1u) && (value.platform_adapter == 1u) &&
+        (value.match == static_cast<unsigned>(EAssociation::matched)) && (value.node_mask == 19u) &&
+        !std::memcmp(value.luid, facts.devices[0].identity.deviceLUID, sizeof(value.luid))));
+    TEST_EXPECT(test, !platform::reports::compare_modes(observed, native.modes[1]));
+    value.device = UINT32_MAX;
+    const VulkanAuditAssociation saved = value;
+    const auto rejected = [&](const CAssociationReader& bound, const schema::CDataBlockView& owner,
+        const schema::CDataValueView& input)
+    {
+        TEST_EXPECT(test, !bound.read(owner, input, value));
+        TEST_EXPECT(test, !std::memcmp(&value, &saved, sizeof(value)));
+    };
+    rejected(reader, view, queue);
+    rejected(reader, view, {});
+    rejected(reader, view, foreign);
+    rejected(reader, other.view(), foreign);
+    report.clear();
+    rejected(reader, view, row);
+    TEST_EXPECT(test, (report.open(bytes, diagnostic) == EBaselineValidation::valid));
+    schema::CDataValueView current;
+    TEST_EXPECT(test, association(view, current));
+    rejected(reader, view, current);
+    rejected(report.readers().associations, view, row);
+    TEST_EXPECT(test, report.readers().associations.read(view, current, value));
+
+    // A generated structure with nested references cannot use this operation.
+    schema::CDeclarationCompatibility match{ *other.view().types(), *view.types(), schema::EDeclarationMatch::definition };
+    schema::TDataRecordReader<VulkanAuditDevice, k_device_type> device;
+    TEST_EXPECT(test, (match.compare_named(other.view().types()->find_declaration(CStringView{ k_device_type }),
+        view, device) == schema::ETypeMatchResult::mismatch));
+    declaration_cases(test, report);
+
+    // Alter the last LUID byte alone. Independent recomputation must catch it.
+    schema::CDataValueView luid, last;
+    CByteConstView payload;
+    TEST_EXPECT(test, (view.member(current, CStringView{ "luid" }, luid) && view.element(luid, 7u, last) &&
+        view.bytes(last, payload) && (payload.size() == 1u)));
+    if (payload.size() != 1u) return;
+    CBakedDocumentBlock altered;
+    TEST_EXPECT(test, copy_audit_block(view.file_bytes(), altered, diagnostic));
+    if (!altered.is_ready()) return;
+    const std::size_t offset = static_cast<std::size_t>(payload.data() - view.file_bytes().data());
+    altered.buffer_bytes().data()[offset] ^= 1u;
+    CBaselineReport forged;
+    TEST_EXPECT(test, (forged.open(altered.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::rejected));
+    TEST_EXPECT(test, forged.view().is_ready());
+}
+
 void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
 {
     const SAccess access = controlled_access();
@@ -1660,8 +1788,39 @@ void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
     for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
     platform::runtime::SReportCandidate native;
     TEST_EXPECT(test, baseline_platform(native));
+    if (!group)
+    {
+        SAuditDevice& device = query.facts().devices[0];
+        device.identity.deviceNodeMask = 19u;
+        for (unsigned i = 0u; i < VK_LUID_SIZE; ++i)
+        {
+            const std::uint8_t byte = static_cast<std::uint8_t>(17u + (i * 29u));
+            device.identity.deviceLUID[i] = byte;
+            for (const unsigned offset : { 0u, 8u, 20u }) native.bytes[offset + i].value = byte;
+        }
+    }
     CBakedDocumentBlock original;
     TEST_EXPECT(test, compose_baseline(query.facts(), { 71u, 1u }, original, &native));
+    if (!group)
+    {
+        record_cases(test, original.buffer_bytes().const_view(), query.facts(), native);
+        // Duplicate LUID evidence is ambiguous to the matcher and independently
+        // invalid as a Platform topology. Never select the first matching row.
+        platform_report_v1::PlatformAdapter duplicate = native.adapters[0];
+        duplicate.id = 2u;
+        TEST_EXPECT(test, native.adapters.push_back(duplicate));
+        ++native.header.adapters.count;
+        CBakedDocumentBlock encoded;
+        schema::CBakedDataBlock block;
+        schema::SDataBlockDiagnostic storage;
+        schema::CDataBlockView view;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, (tests::compose_report(native, encoded) && block.adopt_local(std::move(encoded), storage) &&
+            view.bind(block, {}, diagnostic) && associate_platform(query.facts(), view)));
+        TEST_EXPECT(test, ((query.facts().associations.size() == 1u) &&
+            (query.facts().associations[0].match == EAssociation::ambiguous) && !query.facts().associations[0].adapter));
+        TEST_EXPECT(test, (platform::reports::validate_report(block, { { 7u }, 9u }, {}).reason == platform::reports::EReason::invalid_data));
+    }
     const unsigned first = group << 2u;
     for (unsigned scenario = first; scenario < (first + 4u); ++scenario)
     {

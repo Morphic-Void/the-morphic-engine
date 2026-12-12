@@ -91,9 +91,10 @@ static bool separate_definition(const schema::CResolvedTypes& actual, const sche
     return true;
 }
 
-static bool expected_types(const schema::CResolvedTypes& expected, const schema::CResolvedTypes& actual,
-    const bool section) noexcept
+static bool expected_types(const schema::CResolvedTypes& expected, const schema::CDataBlockView& view,
+    const bool section, CModeReader& modes) noexcept
 {
+    const schema::CResolvedTypes& actual = *view.types();
     if (!section && (expected.declaration_count() != actual.declaration_count()))
     {
         return false;
@@ -102,9 +103,7 @@ static bool expected_types(const schema::CResolvedTypes& expected, const schema:
     for (std::uint32_t i = 0u; i < expected.declaration_count(); ++i)
     {
         const schema::CTypesIndex type = expected.declaration_at(i);
-        schema::SDeclaration declaration;
-        if (!expected.declaration(type, declaration) ||
-            (comparison.compare(type, actual.find_declaration(expected.name(declaration.name))) != schema::ETypeMatchResult::match))
+        if (comparison.compare_named(type, view, modes) != schema::ETypeMatchResult::match)
         {
             return false;
         }
@@ -259,6 +258,7 @@ struct SReportTables
 {
     const schema::CDataBlockView& view;
     STable adapters, sources, displays, paths, catalogues, modes, identities, bytes, queries;
+    CModeReader mode_reader;
 
     template<typename T>
     bool lookup(const STable& table, const std::uint32_t id, T& result) const noexcept
@@ -1008,9 +1008,10 @@ bool SReportTables::mode_batch(SModes& cursor) const noexcept
     for (; cursor.ordinal < end; ++cursor.ordinal)
     {
         const std::uint32_t index = static_cast<std::uint32_t>(row.modes.first) + cursor.ordinal;
+        schema::CDataValueView value;
         PlatformDisplayModeValue mode{};
-        if ((index >= modes.count) || !read(view, modes.entry, index, mode) || !catalogue_value(mode, outcome.api) ||
-            (cursor.ordinal && (compare_modes(cursor.previous, mode) >= 0)))
+        if ((index >= modes.count) || !view.value(modes.entry, index, value) || !mode_reader.read(view, value, mode) ||
+            !catalogue_value(mode, outcome.api) || (cursor.ordinal && (compare_modes(cursor.previous, mode) >= 0)))
         {
             return false;
         }
@@ -1128,7 +1129,7 @@ static SFailure begin_traversal(SValidationState& state, const schema::CDataEntr
 {
     constexpr SFailure invalid{ EStage::validation, EReason::invalid_data };
     const schema::CDataBlockView& view = state.view;
-    if (!view.is_ready() || !expected_types(canonical, *view.types(), section) ||
+    if (!view.is_ready() || !expected_types(canonical, view, section, state.tables.mode_reader) ||
         (!section && (view.entry_count(schema::EDataEntryKind::instance) != 1u)))
     {
         return invalid;
@@ -1221,9 +1222,23 @@ SFailure CReportValidation::begin(const schema::CBakedDataBlock& block, const SC
         capture, canonical, false);
 }
 
+SFailure CReportValidation::begin(const schema::CDataBlockView& view, const SCaptureIdentity capture,
+    const schema::CResolvedTypes& canonical) noexcept
+{
+    return begin_borrowed(view, view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }),
+        capture, canonical, false);
+}
+
 SFailure CReportValidation::begin_section(const schema::CDataBlockView& view,
     const schema::CDataEntryHandle header, const SCaptureIdentity capture,
     const schema::CResolvedTypes& canonical) noexcept
+{
+    return begin_borrowed(view, header, capture, canonical, true);
+}
+
+SFailure CReportValidation::begin_borrowed(const schema::CDataBlockView& view,
+    const schema::CDataEntryHandle header, const SCaptureIdentity capture,
+    const schema::CResolvedTypes& canonical, const bool section) noexcept
 {
     if (m_storage.data())
     {
@@ -1234,7 +1249,7 @@ SFailure CReportValidation::begin_section(const schema::CDataBlockView& view,
         return { EStage::validation, EReason::allocation_failed };
     }
     auto& state = *new (m_storage.data()) SValidationState{ &view };
-    return begin_traversal(state, header, capture, canonical, true);
+    return begin_traversal(state, header, capture, canonical, section);
 }
 
 SFailure CReportValidation::advance(bool& complete) noexcept
@@ -1358,6 +1373,13 @@ SFailure CReportValidation::advance(bool& complete) noexcept
         }
     }
     return {};
+}
+
+CModeReader CReportValidation::mode_reader() const noexcept
+{
+    if (!m_storage.data()) return {};
+    const auto& state = *reinterpret_cast<const SValidationState*>(m_storage.data());
+    return (state.phase == SValidationState::EPhase::done) ? state.tables.mode_reader : CModeReader{};
 }
 
 SFailure validate_report(const schema::CBakedDataBlock& block, const SCaptureIdentity capture,

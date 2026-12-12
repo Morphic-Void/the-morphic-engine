@@ -166,6 +166,7 @@ struct SSnapshot
     explicit SSnapshot(memory::CMemoryContext& memory) noexcept : atoms{ memory }, entities{ memory }, records{ memory },
         order{ memory }, scratch{ memory }, query_ids{ memory }, rules{ memory } {}
     const schema::CDataBlockView* view{};
+    const SAuditReaders* readers{};
     rendering_audit_v1::RenderingAuditHeader audit{};
     platform_report_v1::PlatformReportHeader platform{};
     schema::CDataValueView header, platform_header;
@@ -964,7 +965,7 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
             {
                 schema::CDataValueView row;
                 rendering_audit_v1::VulkanAuditAssociation association{};
-                if (!work() || !view.element(associations, i, row) || !read_row(view, row, association))
+                if (!work() || !view.element(associations, i, row) || !snapshot.readers->associations.read(view, row, association))
                 {
                     return fail();
                 }
@@ -1403,7 +1404,7 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
             else
             {
                 rendering_audit_v1::VulkanAuditAssociation association{};
-                if (!read_row(view, row, association))
+                if (!snapshot.readers->associations.read(view, row, association))
                 {
                     return fail();
                 }
@@ -1686,7 +1687,7 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
         {
             schema::CDataValueView mode;
             PlatformDisplayModeValue value{};
-            if (!view.element(modes, subrow++, mode) || !read_row(view, mode, value))
+            if (!view.element(modes, subrow++, mode) || !snapshot.readers->modes.read(view, mode, value))
             {
                 return fail();
             }
@@ -2021,13 +2022,13 @@ void SCompareState::finish(const bool complete) noexcept
     phase = EPhase::done;
 }
 
-bool CBaselineComparison::begin(const schema::CDataBlockView* const previous, const schema::CDataBlockView& candidate,
+bool CBaselineComparison::begin(const CBaselineReport* const previous, const CBaselineReport& candidate,
     const schema::SDataOperationLimits limits) noexcept
 {
     if (m_storage.is_ready()) return false;
     m_result = {};
     m_result.no_baseline = previous == nullptr;
-    if (!candidate.is_ready() || (previous && !previous->is_ready()))
+    if (!candidate.ready() || (previous && !previous->ready()))
     {
         m_result.has_unresolved = true;
         m_result.diagnostic.reason = schema::EDataOperationReason::invalid_input;
@@ -2040,8 +2041,13 @@ bool CBaselineComparison::begin(const schema::CDataBlockView* const previous, co
         return false;
     }
     SCompareState* const state = new (m_storage.data()) SCompareState{ limits, m_result };
-    state->snapshots[0].view = previous;
-    state->snapshots[1].view = &candidate;
+    if (previous)
+    {
+        state->snapshots[0].view = &previous->view();
+        state->snapshots[0].readers = &previous->readers();
+    }
+    state->snapshots[1].view = &candidate.view();
+    state->snapshots[1].readers = &candidate.readers();
     if (!state->operation.valid() || !state->operation.reserve_external(m_storage.capacity()))
     {
         (void)state->fail();

@@ -6,6 +6,10 @@ for coordinator review. The [implementation reference](../modules/rendering_vulk
 describes current behaviour. The analysis below records the original design,
 its costs and the decisions that led to the changes.
 
+The [second review](rendering_schema_consolidation.md) records the accepted
+direction for typed Platform and Vulkan report construction and reading,
+and a separate investigation into combining baked reports.
+
 This review covers Stage 1 through compute and readback at `5c78a692`,
 reviewed at `d458bcb5`. The subsequent checkout at `ec0753b4`
 has the same Rendering sources. The [shader roadmap](shader_system_stages.md)

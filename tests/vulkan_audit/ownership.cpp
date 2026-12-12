@@ -320,10 +320,19 @@ struct SBaselineTestAccess
         baseline.m_comparison.clear();
         schema::SDataOperationLimits limits;
         limits.result_bytes = 1u;
-        return baseline.m_comparison.begin(&baseline.m_adopted->view(), baseline.m_candidate->view(), limits);
+        return baseline.m_comparison.begin(baseline.m_adopted, *baseline.m_candidate, limits);
     }
     static unsigned phase(const CBaseline& baseline) noexcept { return static_cast<unsigned>(baseline.m_phase); }
     static unsigned phase(const CAuditCapture& capture) noexcept { return 100u + static_cast<unsigned>(capture.m_phase); }
+    static bool traversing(const CAuditCapture& capture) noexcept
+    {
+        return (capture.m_phase == CAuditCapture::EPhase::traverse_source) && capture.m_view.is_ready() &&
+            capture.m_source.descriptor && (capture.m_view.file_bytes().data() == capture.m_source.descriptor->bytes.data());
+    }
+    static bool detached(const CAuditCapture& capture) noexcept
+    {
+        return !capture.m_view.is_ready() && !capture.m_block.file_bytes().size() && !capture.m_source.descriptor;
+    }
     static const char* name(const unsigned phase) noexcept
     {
         static constexpr const char* names[]{ "idle", "load", "loading", "validate_load", "dispose_load", "disposing_load",
@@ -1188,6 +1197,7 @@ struct SProbe
             if (release.acquisition == CAssetAcquisitionId{ 101u })
             {
                 TEST_EXPECT(test, !released_source);
+                TEST_EXPECT(test, SBaselineTestAccess::detached(prep.audit()));
                 released_source = true;
                 source = {};
                 snapshot = {};
@@ -1946,6 +1956,23 @@ void baseline_counter_cases(tests::TTestContext& test)
 
 void ownership_cases(tests::TTestContext& test, const unsigned group)
 {
+    if (!group)
+    {
+        SProbe probe{ test };
+        probe.release_busy = 2u;
+        TEST_EXPECT(test, (probe.prep.audit().capture({ 1u }) == EAuditOutcome::success));
+        for (unsigned step = 0u; (step < 400u) && !SBaselineTestAccess::traversing(probe.prep.audit()); ++step)
+        {
+            probe.turn();
+        }
+        probe.turn();
+        TEST_EXPECT(test, (SBaselineTestAccess::traversing(probe.prep.audit()) && !probe.released_source));
+        TEST_EXPECT(test, (probe.prep.audit().cancel(1u) == EAuditOutcome::success));
+        SAuditResult cancelled;
+        TEST_EXPECT(test, (probe.finish(cancelled) && (cancelled.outcome == EAuditOutcome::cancelled) &&
+            cancelled.cleanup_complete && !cancelled.published && probe.released_source && !probe.release_busy &&
+            !probe.source.is_ready() && !probe.schema_requests));
+    }
     const bool ordinary = (group == 0u) || (group == 25u);
     const unsigned first_scenario = (group == 25u) ? 5u : 0u;
     for (unsigned scenario = first_scenario; ordinary && (scenario < (first_scenario + 5u)); ++scenario)
@@ -2243,8 +2270,60 @@ void mode_cases(tests::TTestContext& test)
     }
 }
 
+static void standalone_cases(tests::TTestContext& test, const schema::CResolvedTypes& canonical)
+{
+    using namespace platform::reports;
+    for (const bool malformed : { false, true })
+    {
+        platform::runtime::SReportCandidate native;
+        TEST_EXPECT(test, baseline_platform(native));
+        if (malformed) native.modes[1].scan.native_code = 2u;
+        CBakedDocumentBlock encoded;
+        schema::CBakedDataBlock block;
+        schema::SDataBlockDiagnostic storage;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, (tests::compose_report(native, encoded) && block.adopt_local(std::move(encoded), storage)));
+        const SCaptureIdentity capture{ { native.header.platform_instance }, native.header.capture_id };
+        tests::TAllocationFailureFixture requests;
+        memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+        memory::CMemoryContext context{ allocator };
+        tests::TMemoryContextScope scope{ &context };
+        schema::CDataBlockView view;
+        TEST_EXPECT(test, view.bind(block, {}, diagnostic));
+        const tests::TAllocationFailureFixture binding = requests;
+        CReportValidation validation;
+        const auto validate = [&](const bool borrowed)
+        {
+            requests = {};
+            SFailure failure = borrowed ? validation.begin(view, capture, canonical) : validation.begin(block, capture, {}, canonical);
+            TEST_EXPECT(test, (failure.reason == EReason::none));
+            bool complete{};
+            while (!complete && (failure.reason == EReason::none)) failure = validation.advance(complete);
+            TEST_EXPECT(test, ((complete != malformed) && (failure.reason == (malformed ? EReason::invalid_data : EReason::none))));
+            validation.clear();
+            return requests;
+        };
+        const tests::TAllocationFailureFixture owned = validate(false);
+        const tests::TAllocationFailureFixture borrowed = validate(true);
+        TEST_EXPECT(test, (owned.attempts == (binding.attempts + borrowed.attempts)));
+        TEST_EXPECT(test, (owned.bytes == (binding.bytes + borrowed.bytes)));
+        std::printf("Platform %zu bytes malformed %u allocations/bytes bind %zu/%zu owned %zu/%zu borrowed %zu/%zu\n",
+            view.file_bytes().size(), static_cast<unsigned>(malformed), binding.attempts, binding.bytes,
+            owned.attempts, owned.bytes, borrowed.attempts, borrowed.bytes);
+        requests.reject_all = true;
+        TEST_EXPECT(test, (validation.begin(view, capture, canonical).reason == EReason::allocation_failed));
+        TEST_EXPECT(test, (requests.failed && view.is_ready()));
+    }
+}
+
 void section_cases(tests::TTestContext& test)
 {
+    CLiveDocument declarations;
+    schema::CResolvedTypes canonical;
+    schema::SDiagnostic error;
+    TEST_EXPECT(test, (document_parser::parse(platform::reports::schema_source(), declarations).accepted() &&
+        canonical.resolve(declarations, error)));
+    standalone_cases(test, canonical);
     SProbe probe{ test };
     TEST_EXPECT(test, (probe.prep.audit().capture({ 1u }) == EAuditOutcome::success));
     SAuditResult result;
@@ -2255,6 +2334,9 @@ void section_cases(tests::TTestContext& test)
     schema::CDataBlockView view;
     TEST_EXPECT(test, block.adopt_local(std::move(result.report), storage) && view.bind(block, {}, diagnostic));
     TEST_EXPECT(test, platform_section(view, result.provenance));
+    platform::reports::CReportValidation standalone;
+    TEST_EXPECT(test, (standalone.begin(view, result.provenance.platform, canonical).reason == platform::reports::EReason::invalid_data));
+    standalone.clear();
     TEST_EXPECT(test, (platform::reports::validate_report(block, result.provenance.platform, {}).reason == platform::reports::EReason::invalid_data));
     schema::CDataValueView row, member;
     CByteConstView bytes;

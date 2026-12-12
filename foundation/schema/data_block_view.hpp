@@ -13,6 +13,9 @@
 #include "schema/baked_data_block.hpp"
 #include "schema/data_operation.hpp"
 
+#include <cstring>
+#include <type_traits>
+
 namespace schema
 {
 
@@ -119,12 +122,47 @@ public:
         CByteBuffer& output, SDataOperationDiagnostic& diagnostic) const noexcept;
 
 private:
+    template<typename T, const char* Name> friend class TDataRecordReader;
     [[nodiscard]] bool contains(const CDataEntryHandle handle) const noexcept;
     [[nodiscard]] bool contains(const CDataValueView& value) const noexcept;
     [[nodiscard]] CDataValueView make_value(const CTypesIndex type, const std::uint8_t* const bytes,
         const std::size_t size) const noexcept;
     detail::SDataViewOwner* m_owner{};
     std::uint64_t m_generation{};
+};
+
+// Pair a generated record with its canonical declaration name. The caller
+// supplies the corresponding generated layout and canonical schema. Only a
+// definition match can install the actual type index for this view generation.
+template<typename T, const char* Name>
+class TDataRecordReader
+{
+    static_assert(std::is_trivially_copyable_v<T> && std::is_standard_layout_v<T>);
+
+public:
+    [[nodiscard]] bool read(const CDataBlockView& view, const CDataValueView& value, T& result) const noexcept
+    {
+        CByteConstView bytes;
+        if ((m_owner != &view) || (m_generation != view.m_generation) || (m_type != value.type()) ||
+            !view.bytes(value, bytes) || (bytes.size() != sizeof(T)))
+        {
+            return false;
+        }
+        std::memcpy(&result, bytes.data(), sizeof(T));
+        return true;
+    }
+
+private:
+    friend class CDeclarationCompatibility;
+    void bind(const CDataBlockView& view, const CTypesIndex type) noexcept
+    {
+        m_owner = &view;
+        m_generation = view.m_generation;
+        m_type = type;
+    }
+    const CDataBlockView* m_owner{};
+    std::uint64_t m_generation{};
+    CTypesIndex m_type;
 };
 
 }   // namespace schema

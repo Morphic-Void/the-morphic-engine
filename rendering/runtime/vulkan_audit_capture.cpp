@@ -638,7 +638,11 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
                     m_source_valid = document_parser::parse(platform::reports::schema_source(), m_platform_types_source).accepted() &&
                         m_platform_types.resolve(m_platform_types_source, diagnostic);
                 }
-                if (m_source_valid) m_source_valid = m_validation.begin(m_block, m_result.provenance.platform, {}, m_platform_types).reason == platform::reports::EReason::none;
+                if (m_source_valid)
+                {
+                    m_source_valid = m_validation.begin(m_view, m_result.provenance.platform, m_platform_types).reason ==
+                        platform::reports::EReason::none;
+                }
             }
             MV_LOG(info, "Vulkan audit Platform source capture {} valid {} revision {}", m_result.provenance.capture,
                 static_cast<unsigned>(m_source_valid), m_result.provenance.revision);
