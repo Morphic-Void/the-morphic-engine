@@ -256,7 +256,7 @@ struct SConcurrentPublication
             state.generation = 1u;
             state.depth = value;
             state.reasons = ~value;
-            state.authority.value = (static_cast<std::uint64_t>(value) << 32u) | ~value;
+            state.authority.value = (static_cast<std::uint64_t>(value) << 32u) | state.reasons;
             state.completed_ns = state.active_start_ns = state.invocation = state.authority.value;
             for (auto& count : state.counts) count = value;
             (void)shared.publication.publish(state);
@@ -287,9 +287,11 @@ void concurrent_publication(TTestContext& ctx)
         coherent = coherent && result == modules::ERestrictionRead::success;
         if (!state.depth) continue;
         ++accepted;
-        const auto wide = (static_cast<std::uint64_t>(state.depth) << 32u) | ~state.depth;
-        coherent = coherent && state.generation == 1u && state.reasons == ~state.depth &&
-            state.authority.value == wide && state.completed_ns == wide && state.active_start_ns == wide && state.invocation == wide;
+        const std::uint32_t reasons = ~state.depth;
+        const std::uint64_t wide = (static_cast<std::uint64_t>(state.depth) << 32u) | reasons;
+        coherent = coherent && (state.generation == 1u) && (state.reasons == reasons) &&
+            (state.authority.value == wide) && (state.completed_ns == wide) &&
+            (state.active_start_ns == wide) && (state.invocation == wide);
         for (const auto count : state.counts) coherent = coherent && count == state.depth;
     } while (!shared.done.load() || !accepted);
     TEST_EXPECT(ctx, writer.join_and_close());
