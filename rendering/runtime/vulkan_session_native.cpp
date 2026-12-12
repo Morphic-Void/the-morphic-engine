@@ -208,7 +208,15 @@ bool CSessionNative::begin(const SSessionSetup& setup, SSessionResult& result) n
     {
         return false;
     }
+    const bool reuse = m_resolved && setup.access.same_dispatch(m_setup.access);
+    const SSessionDispatch dispatch = m_api;
     *this = {};
+    if (reuse)
+    {
+        m_api = dispatch;
+        m_resolved = true;
+        m_step = EStep::swapchain;
+    }
     m_setup = setup;
     m_result = &result;
     m_active = true; // Parent gate is raised before the first native creation.
@@ -524,6 +532,7 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
             else if (++m_cursor == SSessionDispatch::k_entries)
             {
                 m_cursor = 0u;
+                m_resolved = true;
                 m_step = EStep::swapchain;
             }
             break;
@@ -779,44 +788,14 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
             info.pClearValues = &clear;
             m_api.begin_pass(m_commands, &info, VK_SUBPASS_CONTENTS_INLINE);
             m_recorded = true;
-            m_step = EStep::viewport;
-            break;
-        }
-        case EStep::viewport:
-        {
             const VkViewport viewport{ 0.0f, 0.0f, static_cast<float>(m_setup.configuration.extent.width),
                 static_cast<float>(m_setup.configuration.extent.height), 0.0f, 1.0f };
             m_api.viewport(m_commands, 0u, 1u, &viewport);
-            m_step = EStep::scissor;
-            break;
-        }
-        case EStep::scissor:
-        {
             const VkRect2D scissor{ { 0, 0 }, m_setup.configuration.extent };
             m_api.scissor(m_commands, 0u, 1u, &scissor);
-            m_step = EStep::bind;
-            break;
-        }
-        case EStep::bind:
-        {
             m_api.bind(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_setup.pipeline);
-            m_step = EStep::draw;
-            break;
-        }
-        case EStep::draw:
-        {
             m_api.draw(m_commands, 3u, 1u, 0u, 0u);
-            m_step = EStep::end_pass;
-            break;
-        }
-        case EStep::end_pass:
-        {
             m_api.end_pass(m_commands);
-            m_step = EStep::barrier;
-            break;
-        }
-        case EStep::barrier:
-        {
             VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

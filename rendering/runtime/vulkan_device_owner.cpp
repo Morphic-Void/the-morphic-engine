@@ -93,20 +93,14 @@ void CDeviceOwner::describe() noexcept
         m_result.configuration = configuration.surface;
         m_result.drawable_pending = configuration.surface.drawable_pending;
     }
-    m_result.cleanup_complete = !m_owner.selection_pending() &&
-        (!(m_provisional_window || m_lost_surface_cleanup) || !m_window.pending());
+    m_result.cleanup_complete = !(m_provisional_window || m_lost_surface_cleanup) || !m_window.pending();
 }
 
 void CDeviceOwner::finish(const EDeviceOutcome outcome) noexcept
 {
-    if ((outcome == EDeviceOutcome::success) && (m_operation == EControl::ensure))
-    {
-        m_session.ensured(m_plan, m_control_epoch);
-        m_compute.ensured(m_plan, m_control_compute_epoch);
-    }
     m_selection.stop_reads();
     m_recheck = {};
-    m_owner.return_selection();
+    m_view = {};
     m_result.failure.outcome = outcome;
     if ((outcome == EDeviceOutcome::surface_lost) && (m_result.failure.native == VK_ERROR_SURFACE_LOST_KHR))
     {
@@ -115,11 +109,14 @@ void CDeviceOwner::finish(const EDeviceOutcome outcome) noexcept
         //  replace it. A stale binding/observation alone never triggers this rule.
         m_lost_surface_cleanup = true;
         m_window.close();
-        m_window_drain = m_device.live() && (m_device.access().enabled.purposes & k_purpose_presentation) &&
-            !m_independent_admission;
     }
     else if (m_provisional_window && (outcome != EDeviceOutcome::success) && (!m_committed || !m_previous)) m_window.close();
     else m_provisional_window = false;
+    if ((outcome == EDeviceOutcome::success) && m_plan.physical && (m_request.purposes & k_purpose_presentation))
+    {
+        m_presentation_facts = std::move(m_surface_facts);
+        m_presentation_device = m_surface_device;
+    }
     describe();
     m_phase = EPhase::result;
 }
@@ -128,10 +125,6 @@ bool CDeviceOwner::begin(const EControl control, const SDeviceRequest& request) 
 {
     m_request = request;
     m_operation = control;
-    if ((control == EControl::ensure) || (control == EControl::transition)) m_session.ensure_started();
-    if ((control == EControl::ensure) || (control == EControl::transition)) m_compute.ensure_started();
-    m_control_epoch = m_session.ensure_admissible() ? m_session.epoch() : 0u;
-    m_control_compute_epoch = execution_gate_pending(k_execution_compute) ? 0u : m_compute.epoch();
     m_previous = m_generation;
     m_result = {};
     m_plan = {};
@@ -164,15 +157,20 @@ bool CDeviceOwner::begin(const EControl control, const SDeviceRequest& request) 
         {
             finish(EDeviceOutcome::instance_transition_required);
         }
-        else m_phase = EPhase::pin;
+        else if ((m_view.link.token.value != m_owner.m_link.token.value) ||
+            (m_view.link.local.value != m_owner.m_link.remote.value) ||
+            (m_view.link.remote.value != m_owner.m_link.local.value) || (m_view.count > 64u))
+        {
+            finish(EDeviceOutcome::stale);
+        }
+        else m_phase = (request.purposes & k_purpose_presentation) ? EPhase::window : EPhase::select;
     }
     return true;
 }
 
 bool CDeviceOwner::device_draining() const noexcept
 {
-    return m_device.live() && (m_window_drain || (m_grant_closing &&
-        (m_grant_reply.instance == m_owner.m_generation) && (m_grant_reply.generation == m_generation)));
+    return m_closed || m_instance_drain || m_committed || (m_device.live() && m_device_lost);
 }
 
 void CDeviceOwner::cancel() noexcept
@@ -189,7 +187,7 @@ void CDeviceOwner::close(const bool admission_closed) noexcept
     m_closed |= admission_closed;
     cancel();
     m_selection.stop_reads();
-    m_owner.return_selection();
+    m_view = {};
     m_window.close(admission_closed);
 }
 
@@ -218,8 +216,6 @@ bool CDeviceOwner::retired() noexcept
     }
     if (!m_session.retired()) return false;
     if (!m_compute.retired()) return false;
-    m_gate_pending = false;
-    m_gate_slot = -1;
     m_result_exposed = m_grant_exposed = false;
     m_grant_slot = m_control_slot = m_busy_slot = -1;
     m_grant = 0u;
@@ -230,7 +226,7 @@ bool CDeviceOwner::retired() noexcept
 bool CDeviceOwner::pending() const noexcept
 {
     return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) ||
-        m_window.pending() || m_pipelines.pending() || m_session.pending() || m_compute.pending() || m_gate_pending ||
+        m_window.pending() || m_pipelines.pending() || m_session.pending() || m_compute.pending() ||
         ((m_closed || m_instance_drain) && m_device.live());
 }
 
@@ -256,8 +252,10 @@ bool CDeviceOwner::retire_device() noexcept
         return false;
     }
     if (!m_device.retire()) return false;
+    m_presentation_facts = {};
+    m_presentation_device = {};
+    m_publication = {};
     m_generation = 0u;
-    m_independent_admission = false;
     return true;
 }
 
@@ -273,7 +271,7 @@ bool CDeviceOwner::copy_surface_facts() noexcept
     {
         return true;
     }
-    const SSelectionView* const view = m_owner.selection();
+    const SSelectionView* const view = &m_view;
     if (!view || !m_plan.local || (m_plan.local > view->count))
     {
         return false;
@@ -361,14 +359,9 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
     {
         return false;
     }
-    if (m_committed || m_closed || m_instance_drain || m_window.closing()) m_session.close();
+    if (device_draining() || m_window.closing()) m_session.close();
     if (!m_session.progress(continuation)) return false;
     if (!m_compute.progress(continuation)) return false;
-    if (m_window.closing() && m_device.live() && (m_device.access().enabled.purposes & k_purpose_presentation) &&
-        !m_independent_admission)
-    {
-        m_window_drain = true;
-    }
     if ((m_operation == EControl::ensure) && !m_committed && (m_phase != EPhase::idle) &&
         (m_phase != EPhase::result) && device_draining())
     {
@@ -388,31 +381,8 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
     }
     switch (m_phase)
     {
-        case EPhase::pin:
-        {
-            const EDeviceOutcome outcome = m_owner.request_selection(m_request.instance, m_request.owner, m_request.capture);
-            if (outcome != EDeviceOutcome::success) finish(outcome);
-            else m_phase = EPhase::pin_wait;
-            continuation = true;
-            break;
-        }
-        case EPhase::pin_wait:
-        {
-            if (m_owner.selection())
-            {
-                m_phase = (m_request.purposes & k_purpose_presentation) ? EPhase::window : EPhase::select;
-                continuation = true;
-            }
-            else if (!m_owner.selection_pending()) finish(m_owner.selection_outcome());
-            break;
-        }
         case EPhase::window:
         {
-            if (!m_owner.selection())
-            {
-                finish(EDeviceOutcome::cancelled);
-                break;
-            }
             if (!m_window.pending())
             {
                 const EDeviceOutcome outcome = m_window.begin();
@@ -445,15 +415,10 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         }
         case EPhase::select:
         {
-            if (!m_owner.selection())
-            {
-                finish(EDeviceOutcome::cancelled);
-                break;
-            }
             if (!m_selection.reading())
             {
                 const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_active)->access();
-                if (!m_selection.begin(access, *m_owner.selection(), m_request, m_window.surface(), m_window.snapshot(), m_window.binding()))
+                if (!m_selection.begin(access, m_view, m_request, m_window.surface(), m_window.snapshot(), m_window.binding()))
                 {
                     finish(EDeviceOutcome::invalid_request);
                     break;
@@ -475,7 +440,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
                     m_result.failure.operation = "retained surface preflight facts";
                 }
                 m_selection.stop_reads();
-                m_owner.return_selection();
+                m_view = {};
                 if (m_result.failure.outcome != EDeviceOutcome::success) finish(m_result.failure.outcome);
                 else if (m_request.purposes & k_purpose_presentation)
                 {
@@ -504,16 +469,10 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         }
         case EPhase::preflight:
         {
-            if (m_owner.selection_pending()) break;
             if ((m_operation == EControl::ensure) && m_device.live())
             {
                 const bool sufficient = (m_device.plan().physical == m_plan.physical) &&
                     enabled_device_satisfies(m_device.access().enabled, m_plan.enabled);
-                if (sufficient)
-                {
-                    m_independent_admission |= !(m_request.purposes & k_purpose_presentation) ||
-                        (m_request.purposes & k_purpose_compute);
-                }
                 finish(sufficient ? EDeviceOutcome::success : EDeviceOutcome::device_transition_required);
             }
             else if (m_next_generation == UINT64_MAX) finish(EDeviceOutcome::exhausted);
@@ -581,9 +540,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             else
             {
                 m_generation = m_device.access().generation;
-                m_window_drain = false;
-                m_independent_admission = !(m_request.purposes & k_purpose_presentation) ||
-                    (m_request.purposes & k_purpose_compute);
+                m_device_lost = false;
                 finish(EDeviceOutcome::success);
             }
             continuation = true;
@@ -603,15 +560,14 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             break;
         }
     }
-    if ((m_closed || m_instance_drain || m_window_drain) && (m_grant_slot < 0) && !m_pipelines.unresolved_children() &&
+    if ((m_closed || m_instance_drain || m_device_lost) && (m_grant_slot < 0) && !m_pipelines.unresolved_children() &&
         !m_session.native_pending() && !m_compute.native_pending() && m_device.live() &&
         ((m_phase == EPhase::idle) || (m_phase == EPhase::result)))
     {
         if (!retire_device()) return false;
         continuation = true;
     }
-    const bool surface_independent = !m_device.live() || m_independent_admission;
-    if (m_window.closing() && surface_independent && !m_session.native_pending() && m_window.surface())
+    if (m_window.closing() && !m_session.native_pending() && m_window.surface())
     {
         if (!m_window.retire_surface()) return false;
         continuation = true;
@@ -632,7 +588,7 @@ bool CDeviceOwner::grant(const std::int32_t slot, const SDeviceMessage& request)
     m_grant_reply = request;
     m_grant_reply.kind = EDeviceMessage::grant;
     EDeviceOutcome outcome = EDeviceOutcome::success;
-    if (m_closed || m_committed || m_instance_drain || m_window_drain) outcome = EDeviceOutcome::cancelled;
+    if (device_draining()) outcome = EDeviceOutcome::cancelled;
     else if (m_pipelines.unresolved_children()) outcome = EDeviceOutcome::busy;
     else if (!m_generation || (request.generation != m_generation) || (request.instance != m_device.access().instance)) outcome = EDeviceOutcome::stale;
     else if (m_next_grant == UINT64_MAX) outcome = EDeviceOutcome::exhausted;
@@ -640,7 +596,9 @@ bool CDeviceOwner::grant(const std::int32_t slot, const SDeviceMessage& request)
     {
         m_grant = ++m_next_grant;
         m_grant_reply.grant = m_grant;
-        m_grant_reply.descriptor = &m_device.access();
+        m_publication = m_device.access();
+        m_publication.children = &m_children;
+        m_grant_reply.descriptor = &m_publication;
         m_grant_reply.descriptor_size = sizeof(SDeviceAccess);
     }
     m_grant_reply.outcome = static_cast<std::uint32_t>(outcome);
@@ -721,7 +679,7 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
         return grant(slot, message);
     }
     if ((message.kind != EDeviceMessage::control) || (slot <= m_last_control_slot) || message.grant ||
-        !message.descriptor || (message.descriptor_size != sizeof(SDeviceRequest)))
+        !message.descriptor || (message.descriptor_size != sizeof(SDeviceControl)))
     {
         return false;
     }
@@ -739,7 +697,8 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
         m_busy_reply.generation = m_generation;
         return true;
     }
-    const auto* const request = static_cast<const SDeviceRequest*>(message.descriptor);
+    const auto* const setup = static_cast<const SDeviceControl*>(message.descriptor);
+    const SDeviceRequest* const request = &setup->request;
     m_control_slot = slot;
     if ((request->size != sizeof(SDeviceRequest)) || (request->version != 1u))
     {
@@ -751,15 +710,12 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
     {
         return false;
     }
+    m_view = setup->selection;
     return begin(message.control, *request);
 }
 
 bool CDeviceOwner::service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept
 {
-    if (!service_execution_gate(communication, token))
-    {
-        return false;
-    }
     if (!m_session.service(communication, token)) return false;
     if (!m_compute.service(communication, token))
     {
@@ -836,7 +792,7 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
             return false;
         }
     }
-    if (m_grant_exposed && (m_closed || m_committed || m_instance_drain || m_window_drain) && !m_grant_closing)
+    if (m_grant_exposed && device_draining() && !m_grant_closing)
     {
         SDeviceMessage message = m_grant_reply;
         message.kind = EDeviceMessage::closing;
@@ -856,7 +812,7 @@ std::uint64_t CDeviceOwner::next_wake() const noexcept
 
 bool CDeviceOwner::reserve_workload(const EPipelineKind kind) noexcept
 {
-    if (m_workload_reserved || m_closed || m_lost || m_instance_drain || device_draining())
+    if (m_workload_reserved || m_lost || device_draining())
     {
         return false;
     }
@@ -868,55 +824,6 @@ bool CDeviceOwner::reserve_workload(const EPipelineKind kind) noexcept
 void CDeviceOwner::release_workload(const EPipelineKind kind) noexcept
 {
     if (m_workload_reserved && (m_workload_kind == kind)) m_workload_reserved = false;
-}
-
-bool CDeviceOwner::execution_gate(const threading::CErasedPodMsg& pod) noexcept
-{
-    SExecutionGate gate;
-    const std::int32_t slot = pod.query_async_slot();
-    if (m_lost || (slot < 0) || !pod.copy_payload_to(gate) || !gate.valid() ||
-        (gate.kind != EExecutionGate::close))
-    {
-        return false;
-    }
-    if (((slot == m_gate_slot) && m_gate_pending && !std::memcmp(&gate, &m_gate, sizeof(gate))) ||
-        ((slot == m_last_gate_slot) && !std::memcmp(&gate, &m_last_gate, sizeof(gate))))
-    {
-        return true;
-    }
-    if (m_gate_pending || (slot <= m_last_gate_slot) || (gate.effect_epoch <= m_barrier_serial) ||
-        !m_device.live() || (gate.instance != m_device.access().instance) ||
-        (gate.device != m_generation))
-    {
-        return false;
-    }
-    m_gate = gate;
-    m_gate_slot = slot;
-    m_gate_pending = true;
-    m_barrier_serial = gate.effect_epoch;
-    if (gate.scope & k_execution_graphics) m_session.inhibit(gate.effect_epoch, gate.reason);
-    if (gate.scope & k_execution_compute) m_compute.inhibit(gate.effect_epoch, gate.reason);
-    return true;
-}
-
-bool CDeviceOwner::service_execution_gate(const modules::CCommunication& communication,
-    const connections::SToken token) noexcept
-{
-    if (!m_gate_pending || m_lost)
-    {
-        return true;
-    }
-    SExecutionGate reply = m_gate;
-    reply.kind = EExecutionGate::closed;
-    const modules::ESubmission sent = communication.submit(
-        { modules::SDestination::EKind::connection, {}, token }, threading::make_pod_message(m_gate_slot, reply));
-    if (modules::accepted(sent))
-    {
-        m_gate_pending = false;
-        m_last_gate = m_gate;
-        m_last_gate_slot = m_gate_slot;
-    }
-    return (sent == modules::ESubmission::accepted) || (sent == modules::ESubmission::busy);
 }
 
 }   //  namespace rendering::vulkan

@@ -6,259 +6,99 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    08 Dec 26
 //
-//  Reciprocal selection pins use the existing exact-link native retirement barrier.
+//  Typed device selection shares discovery with audit without producing a report.
 
 #include "framework/system/system_ids.hpp"
 #include <local_type_ids.hpp>
 #include "runtime/vulkan_peer.hpp"
-#include "framework/threading/messages/message_helpers.hpp"
 
 namespace rendering::vulkan
 {
 
-EDeviceOutcome COwnerPeer::request_selection(const std::uint64_t instance, const std::uint64_t owner,
-    const std::uint64_t capture) noexcept
-{
-    if (m_closed || !m_link.token.value)
-    {
-        return EDeviceOutcome::cancelled;
-    }
-    if (selection_pending() || m_committed)
-    {
-        return EDeviceOutcome::busy;
-    }
-    if (!instance || (instance != m_generation) || !m_active || (static_cast<bool>(owner) != static_cast<bool>(capture)))
-    {
-        return EDeviceOutcome::stale;
-    }
-    if (m_next_selection_slot > INT32_MAX)
-    {
-        return EDeviceOutcome::exhausted;
-    }
-    m_selection_slot = static_cast<std::int32_t>(m_next_selection_slot++);
-    m_selection_request = {};
-    m_selection_request.instance = instance;
-    m_selection_request.owner = owner;
-    m_selection_request.capture = capture;
-    m_selection_close = m_selection_closing = false;
-    m_selection_outcome = EDeviceOutcome::success;
-    //  This state protects our parent instance before the request can expose a map.
-    m_selection_phase = ESelectionPhase::send;
-    return EDeviceOutcome::success;
-}
-
-void COwnerPeer::return_selection() noexcept
-{
-    m_selection_close = true;
-    m_selection_view = nullptr;
-    if (m_selection_phase == ESelectionPhase::send) m_selection_phase = ESelectionPhase::idle;
-    if (m_selection_phase == ESelectionPhase::held) m_selection_phase = ESelectionPhase::returning;
-}
-
 bool COwnerPeer::local_quiescent(const SWorkerLink& link) const noexcept
 {
-    //  Never wait for our exposed instance backing to retire before reporting
-    //  completion of local reads of the peer's selection backing.
-    return m_lost && m_link.matches(link) && !m_selection_view && !m_devices.reading();
+    return m_lost && m_link.matches(link) && !m_devices.reading();
 }
 
-bool COwnerPeer::receive_selection(const threading::CErasedPodMsg& pod, const bool) noexcept
+void CDevicePrep::release_snapshot() noexcept
 {
-    SSelectionMessage message;
-    const std::int32_t slot = pod.query_async_slot();
-    if (m_lost || (slot < 0) || !pod.copy_payload_to(message) || !message.valid_layout() ||
-        (message.outcome > static_cast<std::uint32_t>(EDeviceOutcome::exhausted)))
-    {
-        return false;
-    }
-    if ((message.kind == ESelectionMessage::closing) && m_selection_late_closing &&
-        (slot == m_selection_returned_slot) && (message.instance == m_selection_returned.instance) &&
-        (message.owner == m_selection_returned.owner) && (message.capture == m_selection_returned.capture) &&
-        !message.view && !message.view_size && !message.outcome)
-    {
-        m_selection_late_closing = false;
-        return true;
-    }
-    if ((slot != m_selection_slot) || (message.instance != m_selection_request.instance))
-    {
-        return false;
-    }
-    if (message.kind == ESelectionMessage::closing)
-    {
-        if (m_selection_closing || ((m_selection_phase != ESelectionPhase::held) &&
-            (m_selection_phase != ESelectionPhase::returning)) || (message.owner != m_selection_request.owner) ||
-            (message.capture != m_selection_request.capture) || message.view || message.view_size || message.outcome)
-        {
-            return false;
-        }
-        m_selection_closing = true;
-        return_selection();
-        return true;
-    }
-    if ((message.kind != ESelectionMessage::grant) || (m_selection_phase != ESelectionPhase::waiting) ||
-        (m_selection_request.owner && (message.owner != m_selection_request.owner)) ||
-        (m_selection_request.capture && (message.capture != m_selection_request.capture)))
-    {
-        return false;
-    }
-    m_selection_outcome = static_cast<EDeviceOutcome>(message.outcome);
-    if (m_selection_outcome != EDeviceOutcome::success)
-    {
-        if (message.view || message.view_size)
-        {
-            return false;
-        }
-        m_selection_phase = ESelectionPhase::idle;
-        return true;
-    }
-    if (!message.owner || !message.capture || !message.view || (message.view_size != sizeof(SSelectionView)))
-    {
-        return false;
-    }
-    m_selection_request.owner = message.owner;
-    m_selection_request.capture = message.capture;
-    m_selection_phase = ESelectionPhase::held;
-    //  A late grant is returned without touching its descriptor after closure.
-    if (m_closed || m_selection_close)
-    {
-        return_selection();
-        return true;
-    }
-    const SSelectionView& view = *message.view;
-    if ((view.size != sizeof(SSelectionView)) || (view.version != 1u) || view.reserved ||
-        (view.link.token.value != m_link.token.value) || (view.link.local.value != m_link.remote.value) ||
-        (view.link.remote.value != m_link.local.value) || (view.instance != message.instance) ||
-        (view.owner != message.owner) || (view.capture != message.capture) || !view.facts ||
-        (view.count > 64u) || (view.count && !view.devices))
-    {
-        return false;
-    }
-    m_selection_view = &view;
-    return true;
+    if (!m_snapshot) return;
+    const bool released = m_prep.m_audit.return_selection(m_prep.m_link, m_setup.request.capture, m_setup.request.instance);
+    MV_ASSERT(released);
+    m_snapshot = false;
 }
 
-bool COwnerPeer::service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept
+bool CDevicePrep::discover(void* const self, const SAccess& access) noexcept
 {
-    if ((m_selection_phase != ESelectionPhase::send) && (m_selection_phase != ESelectionPhase::returning))
+    CDevicePrep& prep = *static_cast<CDevicePrep*>(self);
+    if (prep.m_control_phase == EControlPhase::discovering)
     {
-        return true;
+        return prep.m_discovery.advance(access);
     }
-    const bool returning = m_selection_phase == ESelectionPhase::returning;
-    SSelectionMessage message = m_selection_request;
-    message.kind = returning ? ESelectionMessage::returned : ESelectionMessage::request;
-    const modules::ESubmission sent = communication.submit({ modules::SDestination::EKind::connection, {}, token },
-        threading::make_pod_message(m_selection_slot, message));
-    if (modules::accepted(sent))
-    {
-        m_selection_phase = returning ? ESelectionPhase::idle : ESelectionPhase::waiting;
-        if (returning)
-        {
-            m_selection_returned = message;
-            m_selection_returned_slot = m_selection_slot;
-            m_selection_late_closing = !m_selection_closing;
-            MV_LOG(info, "Vulkan selection published return token {} slot {} instance {} owner {} capture {}", token.value,
-                m_selection_slot, message.instance, message.owner, message.capture);
-        }
-    }
-    return (sent == modules::ESubmission::accepted) || (sent == modules::ESubmission::busy);
+    SAuditLimits limits;
+    limits.attempts = prep.m_setup.request.limits.attempts;
+    limits.devices = prep.m_setup.request.limits.devices;
+    limits.queues = prep.m_setup.request.limits.queues;
+    limits.calls = prep.m_setup.request.limits.calls;
+    prep.m_discovery = {};
+    return prep.m_discovery.begin(access, limits);
 }
 
-bool CPrepPeer::settle_selection() noexcept
+void CDevicePrep::discover_step() noexcept
 {
-    if (m_selection_reply.view && !m_audit.return_selection(m_link, m_selection_reply.capture, m_selection_reply.instance))
+    if (!m_prep.m_view || m_prep.m_close_access || (m_setup.request.instance != m_prep.m_generation))
     {
-        return false;
+        finish(EDeviceOutcome::stale);
+        return;
     }
-    if (m_selection_reply.view)
+    if (m_control_phase == EControlPhase::discover) m_selection = {};
+    const bool success = m_prep.query(&discover, this);
+    if (m_cancelled || m_closed || m_prep.m_close_access)
     {
-        MV_LOG(info, "Vulkan selection settled token {} slot {} instance {} owner {} capture {} exposed {}", m_link.token.value,
-            m_selection_slot, m_selection_reply.instance, m_selection_reply.owner, m_selection_reply.capture, m_selection_exposed);
+        finish(EDeviceOutcome::cancelled);
+        return;
     }
-    m_selection_reply = {};
-    m_selection_slot = -1;
-    m_selection_exposed = m_selection_output = m_selection_closing = false;
-    return true;
-}
-
-bool CPrepPeer::receive_selection(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept
-{
-    SSelectionMessage message;
-    const std::int32_t slot = pod.query_async_slot();
-    if (m_lost || (slot < 0) || !pod.copy_payload_to(message) || !message.valid_layout() ||
-        message.view || message.view_size || message.outcome)
+    if (success && !m_discovery.finished())
     {
-        return false;
+        m_control_phase = EControlPhase::discovering;
+        return;
     }
-    if (message.kind == ESelectionMessage::returned)
+    const SAuditFacts& facts = m_discovery.facts();
+    if (!success || !facts.complete)
     {
-        if (!m_selection_exposed || (slot != m_selection_slot) || (message.instance != m_selection_reply.instance) ||
-            (message.owner != m_selection_reply.owner) || (message.capture != m_selection_reply.capture))
+        finish(EDeviceOutcome::query_failed);
+        for (std::size_t i = 0u; i < facts.queries.size(); ++i)
         {
-            return false;
-        }
-        return settle_selection();
-    }
-    if (peer_closed || (message.kind != ESelectionMessage::request) || (slot <= m_last_selection_slot) ||
-        (m_selection_slot >= 0) || !message.instance || (static_cast<bool>(message.owner) != static_cast<bool>(message.capture)))
-    {
-        return false;
-    }
-    m_last_selection_slot = m_selection_slot = slot;
-    m_selection_reply = message;
-    m_selection_reply.kind = ESelectionMessage::grant;
-    const SSelectionView* view{};
-    EDeviceOutcome outcome = m_closed ? EDeviceOutcome::cancelled : EDeviceOutcome::stale;
-    if (!m_closed && !m_close_access && m_view && (m_generation == message.instance))
-    {
-        outcome = m_audit.pin_selection(m_link, message.instance, message.owner, message.capture, view);
-    }
-    m_selection_reply.outcome = static_cast<std::uint32_t>(outcome);
-    if (view)
-    {
-        m_selection_reply.owner = view->owner;
-        m_selection_reply.capture = view->capture;
-        m_selection_reply.view = view;
-        m_selection_reply.view_size = sizeof(SSelectionView);
-    }
-    m_selection_output = true;
-    m_selection_closing = false;
-    return true;
-}
-
-bool CPrepPeer::service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept
-{
-    const modules::SDestination destination{ modules::SDestination::EKind::connection, {}, token };
-    if (m_selection_output)
-    {
-        const modules::ESubmission sent = communication.submit(destination, threading::make_pod_message(m_selection_slot, m_selection_reply));
-        if (sent == modules::ESubmission::busy) return true;
-        if (modules::accepted(sent))
-        {
-            m_selection_output = false;
-            m_selection_exposed = m_selection_reply.view != nullptr;
-            if (m_selection_exposed)
+            const SAuditQuery& query = facts.queries[i];
+            if ((query.status != EQueryStatus::failed) && (query.status != EQueryStatus::limited))
             {
-                MV_LOG(info, "Vulkan selection published grant token {} slot {} instance {} owner {} capture {}", token.value,
-                    m_selection_slot, m_selection_reply.instance, m_selection_reply.owner, m_selection_reply.capture);
+                continue;
             }
-            if (!m_selection_exposed) m_selection_slot = -1;
+            if (query.status == EQueryStatus::limited) m_result.failure.outcome = EDeviceOutcome::limit;
+            m_result.failure.native = query.result;
+            m_result.failure.has_native = query.has_result;
+            m_result.failure.requested = query.requested;
+            m_result.failure.allowed = query.allowed;
+            m_result.failure.operation = "Vulkan device discovery";
+            break;
         }
-        if (sent != modules::ESubmission::accepted)
-        {
-            return false;
-        }
+        return;
     }
-    if (m_selection_exposed && (m_closed || m_close_access) && !m_selection_closing)
+    // Use one sequence for explicit audit selectors and typed discovery identities.
+    if (m_prep.m_audit.m_next_capture == UINT64_MAX)
     {
-        SSelectionMessage message = m_selection_reply;
-        message.kind = ESelectionMessage::closing;
-        message.view = nullptr;
-        message.view_size = 0u;
-        const modules::ESubmission sent = communication.submit(destination, threading::make_pod_message(m_selection_slot, message));
-        m_selection_closing = modules::accepted(sent);
-        return (sent == modules::ESubmission::accepted) || (sent == modules::ESubmission::busy);
+        finish(EDeviceOutcome::exhausted);
+        return;
     }
-    return true;
+    m_physical = m_discovery.take_devices();
+    m_selection.link = m_prep.m_link;
+    m_selection.instance = m_setup.request.instance;
+    m_selection.owner = m_prep.m_audit.m_owner;
+    m_selection.capture = ++m_prep.m_audit.m_next_capture;
+    m_selection.facts = &facts;
+    m_selection.devices = m_physical.data();
+    m_selection.count = static_cast<std::uint32_t>(m_physical.size());
+    m_setup.selection = m_selection;
+    m_control_phase = EControlPhase::send;
 }
-
 }   //  namespace rendering::vulkan

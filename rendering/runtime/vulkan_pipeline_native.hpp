@@ -49,12 +49,20 @@ struct SPipelineNativeResult
     std::uint32_t calls{};
     bool has_result{};
 };
-struct SPipelineHandles
+struct SPipelineObjects
 {
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
     VkRenderPass render_pass{};
     VkDescriptorSetLayout descriptor_set_layout{};
+    PFN_vkDestroyRenderPass destroy_pass{};
+    PFN_vkDestroyPipelineLayout destroy_layout{};
+    PFN_vkDestroyDescriptorSetLayout destroy_set_layout{};
+    PFN_vkDestroyPipeline destroy_pipeline{};
+    void destroy(const VkDevice device) noexcept;
+};
+struct SPipelineHandles : SPipelineObjects
+{
     VkShaderModule modules[2]{};
     [[nodiscard]] bool empty() const noexcept
     {
@@ -62,9 +70,7 @@ struct SPipelineHandles
     }
 };
 
-// Stable owner-held storage through the actual batch terminal. The owner opens
-// the device child scope before prepare/dispatch; this object never publishes.
-// Destruction is explicit on RenderPrep, after callback and consumer quiescence.
+// Stable Prep storage until batch completion. Only the finished objects transfer.
 class CPipelineNativeJob final
 {
 public:
@@ -85,14 +91,10 @@ private:
     PFN_vkCreateShaderModule m_create_module{};
     PFN_vkDestroyShaderModule m_destroy_module{};
     PFN_vkCreateRenderPass m_create_pass{};
-    PFN_vkDestroyRenderPass m_destroy_pass{};
     PFN_vkCreatePipelineLayout m_create_layout{};
-    PFN_vkDestroyPipelineLayout m_destroy_layout{};
     PFN_vkCreateGraphicsPipelines m_create_pipeline{};
     PFN_vkCreateComputePipelines m_create_compute_pipeline{};
     PFN_vkCreateDescriptorSetLayout m_create_set_layout{};
-    PFN_vkDestroyDescriptorSetLayout m_destroy_set_layout{};
-    PFN_vkDestroyPipeline m_destroy_pipeline{};
     EPipelineKind m_kind{};
     bool m_prepared{}, m_started{};
 };

@@ -9,15 +9,12 @@ import struct
 
 def qualify(record, ordered, runtime, args):
     patterns = {
-        "opened": r"Vulkan pipeline consumed child kind 1 instance (\d+) device (\d+) grant (\d+) status 0",
+        "opened": r"Vulkan device consumed grant token \d+ instance (\d+) device (\d+) grant (\d+)",
         "modules": r"Vulkan pipeline modules released resource (\d+) native 1 calls 5",
-        "accepted": r"Vulkan pipeline replied resource kind 3 instance (\d+) device (\d+) resource (\d+)",
-        "terminal": r"Vulkan pipeline terminal correlation 1 resource (\d+) epoch 1 outcome 0 created (?:true|1) accepted (?:true|1) native 1 calls 5",
-        "closed": r"Vulkan pipeline consumed resource kind 6 instance (\d+) device (\d+) resource (\d+)",
-        "returned": r"Vulkan pipeline consumed resource kind 7 instance (\d+) device (\d+) resource (\d+)",
+        "accepted": r"Vulkan pipeline replied resource kind 1 instance (\d+) device (\d+) resource (\d+)",
+        "terminal": r"Vulkan pipeline terminal correlation 1 resource (\d+) outcome 0 created (?:true|1) accepted (?:true|1) native 1 calls 5",
         "destroyed": r"Vulkan pipeline destroyed resource (\d+) instance (\d+) device (\d+)",
-        "retired": r"Vulkan pipeline published resource kind 8 instance (\d+) device (\d+) resource (\d+) epoch 1",
-        "cleaned": r"Vulkan pipeline consumed child kind 10 instance (\d+) device (\d+) grant (\d+) status 0",
+        "retired": r"Vulkan pipeline consumed resource kind 4 instance (\d+) device (\d+) resource (\d+)",
         "settled": r"Vulkan pipeline fixture settled instance (\d+) device (\d+)",
     }
     events = {name: re.search(pattern, ordered) for name, pattern in patterns.items()}
@@ -27,20 +24,18 @@ def qualify(record, ordered, runtime, args):
         e = events
         instance, device, grant = e["opened"].groups()
         resource = e["terminal"][1]
-        checks["identities"] = (e["cleaned"].groups() == (instance, device, grant)
-            and all(e[name].groups() == (instance, device, resource) for name in ("accepted", "closed", "returned", "retired"))
+        checks["identities"] = (all(e[name].groups() == (instance, device, resource) for name in ("accepted", "retired"))
             and e["destroyed"].groups() == (resource, instance, device)
             and e["modules"][1] == resource and e["settled"].groups() == (instance, device))
         # Writes can be consumed before the publishing peer emits its log.
         checks["ordering"] = (e["opened"].start() < e["modules"].start() < e["terminal"].start()
-            < e["closed"].start() < e["returned"].start() < e["destroyed"].start() < e["retired"].start()
-            < e["cleaned"].start() < e["settled"].start())
+            < e["destroyed"].start() < e["retired"].start() < e["settled"].start())
         parent_return = re.search(rf"Vulkan device published return token \d+ instance {instance} device {device} grant {grant}", ordered)
-        checks["child_before_parent_return"] = bool(parent_return and e["cleaned"].start() < parent_return.start())
+        checks["child_before_parent_return"] = bool(parent_return and e["retired"].start() < parent_return.start())
     batches = re.findall(r"Vulkan pipeline batch resource (\d+) phase (\d+) stage (\d+) submission (\d+)", ordered)
     completions = re.findall(r"Vulkan pipeline completion resource (\d+) phase (\d+) stage (\d+) outcome (\d+)", ordered)
     checks["three_sequential_jobs"] = (len(batches) == len(completions) == 3
-        and [(b[1], b[2]) for b in batches] == [("7", "0"), ("7", "1"), ("8", "2")]
+        and [(b[1], b[2]) for b in batches] == [("6", "0"), ("6", "1"), ("7", "2")]
         and all(b[3] in ("0", "1") for b in batches) and all(c[3] == "0" for c in completions))
     record["pipeline_batches"] = batches
     record["pipeline_artifacts"] = []

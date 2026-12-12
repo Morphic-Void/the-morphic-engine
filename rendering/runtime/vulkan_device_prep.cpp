@@ -22,8 +22,7 @@ EDeviceOutcome CDevicePrep::control(const EControl operation, const SDeviceReque
     {
         return EDeviceOutcome::cancelled;
     }
-    if ((m_control_phase != EControlPhase::idle) || m_prep.m_audit.pending() || m_prep.m_baseline.pending() ||
-        (m_prep.m_control_phase != CPrepPeer::EControlPhase::idle))
+    if ((m_control_phase != EControlPhase::idle) || (m_prep.m_control_phase != CPrepPeer::EControlPhase::idle))
     {
         return EDeviceOutcome::busy;
     }
@@ -36,26 +35,54 @@ EDeviceOutcome CDevicePrep::control(const EControl operation, const SDeviceReque
         return EDeviceOutcome::exhausted;
     }
     m_control_slot = static_cast<std::int32_t>(m_next_slot++);
-    m_request = request;
     m_result = {};
     m_control = {};
     m_control.kind = EDeviceMessage::control;
     m_control.control = operation;
     m_control.instance = request.instance;
     m_control.generation = request.device;
-    m_control.descriptor = &m_request;
-    m_control.descriptor_size = sizeof(SDeviceRequest);
+    m_setup = {};
+    m_setup.request = request;
+    m_control.descriptor = &m_setup;
+    m_control.descriptor_size = sizeof(m_setup);
     m_cancelled = m_cancel_sent = m_result_consumed = false;
     const bool setup = (operation == EControl::ensure) || (operation == EControl::transition);
-    m_control_phase = (setup && (request.selection != EDeviceSelection::current)) ?
-        EControlPhase::instance_access : EControlPhase::send;
+    m_control_phase = setup ? EControlPhase::instance_access : EControlPhase::send;
+    if (setup && !request.valid())
+    {
+        finish(EDeviceOutcome::invalid_request);
+        return EDeviceOutcome::success;
+    }
+    if (setup && (request.selection == EDeviceSelection::current))
+    {
+        if ((request.instance == m_selection.instance) && (request.owner == m_selection.owner) &&
+            (request.capture == m_selection.capture) && m_prep.m_view && !m_prep.m_close_access)
+        {
+            m_setup.selection = m_selection;
+        }
+        else
+        {
+            const SSelectionView* view{};
+            const EDeviceOutcome outcome = m_prep.m_audit.pin_selection(m_prep.m_link, request.instance,
+                request.owner, request.capture, view);
+            if (outcome != EDeviceOutcome::success)
+            {
+                finish(outcome);
+                return EDeviceOutcome::success;
+            }
+            m_snapshot = true;
+            m_setup.selection = *view;
+        }
+        m_control_phase = EControlPhase::send;
+    }
     return EDeviceOutcome::success;
 }
 
 void CDevicePrep::finish(const EDeviceOutcome outcome) noexcept
 {
+    release_snapshot();
     m_result = {};
-    m_result.instance = m_request.instance;
+    m_result.instance = m_setup.request.instance;
     m_result.generation = m_generation;
     m_result.operation = m_control.control;
     m_result.failure.outcome = outcome;
@@ -70,8 +97,7 @@ bool CDevicePrep::cancel() noexcept
         return false;
     }
     m_cancelled = true;
-    if (m_control_phase == EControlPhase::auditing) (void)m_prep.m_audit.cancel(m_audit_correlation);
-    else if (m_control_phase != EControlPhase::waiting) finish(EDeviceOutcome::cancelled);
+    if (m_control_phase != EControlPhase::waiting) finish(EDeviceOutcome::cancelled);
     return true;
 }
 
@@ -179,15 +205,10 @@ bool CDevicePrep::progress(bool& continuation) noexcept
     {
         case EControlPhase::instance_access:
         {
-            if (!m_request.valid())
-            {
-                finish(EDeviceOutcome::invalid_request);
-                break;
-            }
-            if (m_prep.m_view && !m_prep.m_close_access && (m_prep.m_generation == m_request.instance)) m_control_phase = EControlPhase::audit;
+            if (m_prep.m_view && !m_prep.m_close_access && (m_prep.m_generation == m_setup.request.instance)) m_control_phase = EControlPhase::discover;
             else
             {
-                const EOutcome access = m_prep.request_access(m_request.instance);
+                const EOutcome access = m_prep.request_access(m_setup.request.instance);
                 if (access != EOutcome::success) finish((access == EOutcome::busy) ? EDeviceOutcome::busy : EDeviceOutcome::stale);
                 else m_control_phase = EControlPhase::acquiring;
             }
@@ -196,66 +217,16 @@ bool CDevicePrep::progress(bool& continuation) noexcept
         }
         case EControlPhase::acquiring:
         {
-            if (m_prep.m_view && !m_prep.m_close_access) m_control_phase = EControlPhase::audit;
+            if (m_prep.m_view && !m_prep.m_close_access) m_control_phase = EControlPhase::discover;
             else if (m_prep.m_access_phase == CPrepPeer::EAccessPhase::idle) finish(EDeviceOutcome::stale);
             else break;
             continuation = true;
             break;
         }
-        case EControlPhase::audit:
+        case EControlPhase::discover:
+        case EControlPhase::discovering:
         {
-            if (!m_prep.m_view || m_prep.m_close_access)
-            {
-                finish(EDeviceOutcome::stale);
-                break;
-            }
-            if (m_prep.m_audit.m_request.correlation == UINT64_MAX)
-            {
-                finish(EDeviceOutcome::exhausted);
-                break;
-            }
-            SAuditRequest request;
-            request.correlation = m_prep.m_audit.m_request.correlation + 1u;
-            request.config = m_prep.m_view->config;
-            request.display = EDisplayMode::none;
-            request.limits.attempts = m_request.limits.attempts;
-            request.limits.devices = m_request.limits.devices;
-            request.limits.queues = m_request.limits.queues;
-            request.limits.calls = m_request.limits.calls;
-            const EAuditOutcome outcome = m_prep.m_audit.capture(request);
-            if (outcome != EAuditOutcome::success) finish((outcome == EAuditOutcome::busy) ? EDeviceOutcome::busy : EDeviceOutcome::query_failed);
-            else
-            {
-                m_audit_correlation = request.correlation;
-                m_control_phase = EControlPhase::auditing;
-            }
-            continuation = true;
-            break;
-        }
-        case EControlPhase::auditing:
-        {
-            SAuditResult result;
-            if (!m_prep.m_audit.take_result(result)) break;
-            if (m_prep.compute().pending())
-            {
-                MV_LOG_IMMEDIATE(info, "Vulkan compute prerequisite audit correlation {} outcome {} published {} cleanup {}",
-                    result.correlation, static_cast<unsigned>(result.outcome), result.published, result.cleanup_complete);
-            }
-            if (result.correlation != m_audit_correlation)
-            {
-                return false;
-            }
-            if (m_cancelled || m_closed) finish(EDeviceOutcome::cancelled);
-            else if ((result.outcome != EAuditOutcome::success) || !result.published || !result.cleanup_complete)
-            {
-                finish((result.native_failure.status == EQueryStatus::limited) ? EDeviceOutcome::limit : EDeviceOutcome::query_failed);
-                m_result.failure.native = result.native_failure.result;
-                m_result.failure.has_native = result.native_failure.has_result;
-                m_result.failure.requested = result.native_failure.requested;
-                m_result.failure.allowed = result.native_failure.allowed;
-                m_result.failure.operation = "fresh Vulkan audit";
-            }
-            else m_control_phase = EControlPhase::send;
+            discover_step();
             continuation = true;
             break;
         }
@@ -267,11 +238,6 @@ bool CDevicePrep::progress(bool& continuation) noexcept
         {
             break;
         }
-    }
-    if (m_closed && (m_prep.m_test == CPrepPeer::ETest::idle))
-    {
-        SDeviceResult discarded;
-        (void)take_result(discarded);
     }
     return true;
 }
@@ -316,6 +282,17 @@ bool CDevicePrep::receive(const threading::CErasedPodMsg& pod) noexcept
         {
             return false;
         }
+        if (m_setup.selection.capture)
+        {
+            MV_LOG(info, "Vulkan selection used token {} slot {} instance {} owner {} capture {}",
+                m_prep.m_link.token.value, slot, m_setup.request.instance, m_setup.selection.owner, m_setup.selection.capture);
+        }
+        if (result->old_retired || !result->generation) m_selected = {};
+        if ((result->failure.outcome == EDeviceOutcome::success) && m_setup.selection.capture)
+        {
+            m_selected = result->selected;
+        }
+        release_snapshot();
         m_result = *result;
         m_control_phase = EControlPhase::result;
         return true;
@@ -368,7 +345,7 @@ bool CDevicePrep::receive(const threading::CErasedPodMsg& pod) noexcept
     }
     const auto* const view = static_cast<const SDeviceAccess*>(message.descriptor);
     if ((view->size != sizeof(SDeviceAccess)) || (view->version != 1u) || view->reserved || (view->instance != m_instance) ||
-        (view->generation != m_generation) || !view->device || !view->resolve || !enabled_device_valid(view->enabled))
+        (view->generation != m_generation) || !view->children || !view->device || !view->resolve || !enabled_device_valid(view->enabled))
     {
         return false;
     }

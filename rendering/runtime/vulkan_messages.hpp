@@ -51,35 +51,6 @@ struct SMessage
     }
 };
 
-enum class ESelectionMessage : std::uint8_t { request, grant, closing, returned };
-struct SSelectionView;
-//  The exact async slot is a non-reused acquisition identity on this link.
-//  Failure replies carry no descriptor; successful views remain pinned until return.
-struct alignas(8) SSelectionMessage
-{
-    std::uint16_t size{ sizeof(SSelectionMessage) }, version{ 1u };
-    ESelectionMessage kind{};
-    std::uint8_t reserved[3]{};
-    std::uint32_t outcome{}, view_size{};
-    std::uint64_t instance{}, owner{}, capture{};
-    const SSelectionView* view{};
-#if UINTPTR_MAX == UINT32_MAX
-    std::uint32_t pointer_padding{};
-#endif
-
-    bool valid_layout() const noexcept
-    {
-        return (size == sizeof(SSelectionMessage)) && (version == 1u) && (kind <= ESelectionMessage::returned) &&
-            !reserved[0] && !reserved[1] && !reserved[2]
-#if UINTPTR_MAX == UINT32_MAX
-            && !pointer_padding
-#endif
-            ;
-    }
-};
-static_assert(sizeof(SSelectionMessage) == 48u);
-static_assert(std::is_trivially_copyable_v<SSelectionMessage>);
-
 enum class EDeviceMessage : std::uint8_t { control, result, result_returned, cancel, access, grant, closing, returned };
 struct alignas(8) SDeviceMessage
 {
@@ -112,11 +83,11 @@ enum class EPipelineOutcome : std::uint32_t
 {
     success, busy, invalid_request, unsupported, stale, closing, compilation_failed, reflection_failed,
     physical_mismatch, limit, allocation_failed, missing_entry, native_failed, cancelled,
-    rejected, superseded, batch_rejected, batch_discarded, exhausted, cleanup_pending, not_pending
+    rejected, batch_rejected, batch_discarded, exhausted, cleanup_pending, not_pending
 };
 enum class EPipelineMessage : std::uint8_t
 {
-    child_open, child_opened, offer, accepted, rejected, withdraw, closed, returned, retired, child_clean, child_cleaned
+    offer, accepted, rejected, withdraw, retired
 };
 struct SPipelineDescriptor;
 struct alignas(8) SPipelineMessage
@@ -173,25 +144,6 @@ struct alignas(8) SSessionMessage
     [[nodiscard]] bool valid() const noexcept;
 };
 
-enum class EExecutionGate : std::uint8_t { close, closed };
-enum class EExecutionReason : std::uint8_t { uncertainty, affected_change };
-inline constexpr std::uint32_t k_execution_graphics = 1u, k_execution_compute = 2u;
-struct alignas(8) SExecutionGate
-{
-    std::uint16_t size{ sizeof(SExecutionGate) }, version{ 1u };
-    EExecutionGate kind{};
-    EExecutionReason reason{};
-    std::uint16_t reserved{};
-    std::uint32_t scope{ k_execution_graphics }, scope_reserved{};
-    std::uint64_t instance{}, device{}, effect_epoch{}, tail_reserved{};
-    [[nodiscard]] bool valid() const noexcept
-    {
-        return (size == sizeof(SExecutionGate)) && (version == 1u) && (kind <= EExecutionGate::closed) &&
-            (reason <= EExecutionReason::affected_change) && !reserved && scope &&
-            !(scope & ~(k_execution_graphics | k_execution_compute)) && !scope_reserved &&
-            instance && device && effect_epoch && !tail_reserved;
-    }
-};
 enum class EComputeMessage : std::uint8_t { start, cancel, result, result_returned };
 enum class EComputeOutcome : std::uint32_t
 {
@@ -218,27 +170,7 @@ struct alignas(8) SComputeMessage
 #if UINTPTR_MAX == UINT32_MAX
     std::uint32_t pointer_padding{};
 #endif
-    [[nodiscard]] bool valid() const noexcept
-    {
-        if ((size != sizeof(SComputeMessage)) || (version != 1u) || (kind > EComputeMessage::result_returned) ||
-            flags || reserved || !instance || !device || !operation ||
-            (outcome > static_cast<std::uint32_t>(EComputeOutcome::not_pending)))
-        {
-            return false;
-        }
-#if UINTPTR_MAX == UINT32_MAX
-        if (pointer_padding) return false;
-#endif
-        if (kind == EComputeMessage::start)
-        {
-            return !outcome && descriptor && (descriptor_size == 112u);
-        }
-        if (kind == EComputeMessage::result)
-        {
-            return descriptor && (descriptor_size == 128u);
-        }
-        return !outcome && !descriptor && !descriptor_size;
-    }
+    [[nodiscard]] bool valid() const noexcept;
 };
 static_assert(sizeof(SComputeMessage) == 48u);
 static_assert(alignof(SComputeMessage) == 8u);
@@ -274,19 +206,5 @@ static_assert(offsetof(SSessionMessage, descriptor) == 40u);
 static_assert(offsetof(SSessionMessage, pointer_padding) == 44u);
 #endif
 static_assert(std::is_trivially_copyable_v<SSessionMessage>);
-static_assert(sizeof(SExecutionGate) == 48u);
-static_assert(alignof(SExecutionGate) == 8u);
-static_assert(offsetof(SExecutionGate, size) == 0u);
-static_assert(offsetof(SExecutionGate, version) == 2u);
-static_assert(offsetof(SExecutionGate, kind) == 4u);
-static_assert(offsetof(SExecutionGate, reason) == 5u);
-static_assert(offsetof(SExecutionGate, reserved) == 6u);
-static_assert(offsetof(SExecutionGate, scope) == 8u);
-static_assert(offsetof(SExecutionGate, scope_reserved) == 12u);
-static_assert(offsetof(SExecutionGate, instance) == 16u);
-static_assert(offsetof(SExecutionGate, device) == 24u);
-static_assert(offsetof(SExecutionGate, effect_epoch) == 32u);
-static_assert(offsetof(SExecutionGate, tail_reserved) == 40u);
-static_assert(std::is_trivially_copyable_v<SExecutionGate>);
 
 }   //  namespace rendering::vulkan

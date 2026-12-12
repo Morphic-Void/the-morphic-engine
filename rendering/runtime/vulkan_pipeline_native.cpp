@@ -57,13 +57,13 @@ bool CPipelineNativeJob::prepare(const SDeviceAccess& access, const SPipelineRec
     m_create_module = reinterpret_cast<PFN_vkCreateShaderModule>(access.resolve(access.device, "vkCreateShaderModule"));
     m_destroy_module = reinterpret_cast<PFN_vkDestroyShaderModule>(access.resolve(access.device, "vkDestroyShaderModule"));
     m_create_pass = reinterpret_cast<PFN_vkCreateRenderPass>(access.resolve(access.device, "vkCreateRenderPass"));
-    m_destroy_pass = reinterpret_cast<PFN_vkDestroyRenderPass>(access.resolve(access.device, "vkDestroyRenderPass"));
+    handles.destroy_pass = reinterpret_cast<PFN_vkDestroyRenderPass>(access.resolve(access.device, "vkDestroyRenderPass"));
     m_create_layout = reinterpret_cast<PFN_vkCreatePipelineLayout>(access.resolve(access.device, "vkCreatePipelineLayout"));
-    m_destroy_layout = reinterpret_cast<PFN_vkDestroyPipelineLayout>(access.resolve(access.device, "vkDestroyPipelineLayout"));
+    handles.destroy_layout = reinterpret_cast<PFN_vkDestroyPipelineLayout>(access.resolve(access.device, "vkDestroyPipelineLayout"));
     m_create_pipeline = reinterpret_cast<PFN_vkCreateGraphicsPipelines>(access.resolve(access.device, "vkCreateGraphicsPipelines"));
-    m_destroy_pipeline = reinterpret_cast<PFN_vkDestroyPipeline>(access.resolve(access.device, "vkDestroyPipeline"));
-    if (!m_create_module || !m_destroy_module || !m_create_pass || !m_destroy_pass || !m_create_layout ||
-        !m_destroy_layout || !m_create_pipeline || !m_destroy_pipeline)
+    handles.destroy_pipeline = reinterpret_cast<PFN_vkDestroyPipeline>(access.resolve(access.device, "vkDestroyPipeline"));
+    if (!m_create_module || !m_destroy_module || !m_create_pass || !handles.destroy_pass || !m_create_layout ||
+        !handles.destroy_layout || !m_create_pipeline || !handles.destroy_pipeline)
     {
         result.outcome = EPipelineNative::missing_entry;
         return false;
@@ -90,13 +90,13 @@ bool CPipelineNativeJob::prepare_compute(const SDeviceAccess& access, const CByt
     m_create_module = reinterpret_cast<PFN_vkCreateShaderModule>(access.resolve(access.device, "vkCreateShaderModule"));
     m_destroy_module = reinterpret_cast<PFN_vkDestroyShaderModule>(access.resolve(access.device, "vkDestroyShaderModule"));
     m_create_set_layout = reinterpret_cast<PFN_vkCreateDescriptorSetLayout>(access.resolve(access.device, "vkCreateDescriptorSetLayout"));
-    m_destroy_set_layout = reinterpret_cast<PFN_vkDestroyDescriptorSetLayout>(access.resolve(access.device, "vkDestroyDescriptorSetLayout"));
+    handles.destroy_set_layout = reinterpret_cast<PFN_vkDestroyDescriptorSetLayout>(access.resolve(access.device, "vkDestroyDescriptorSetLayout"));
     m_create_layout = reinterpret_cast<PFN_vkCreatePipelineLayout>(access.resolve(access.device, "vkCreatePipelineLayout"));
-    m_destroy_layout = reinterpret_cast<PFN_vkDestroyPipelineLayout>(access.resolve(access.device, "vkDestroyPipelineLayout"));
+    handles.destroy_layout = reinterpret_cast<PFN_vkDestroyPipelineLayout>(access.resolve(access.device, "vkDestroyPipelineLayout"));
     m_create_compute_pipeline = reinterpret_cast<PFN_vkCreateComputePipelines>(access.resolve(access.device, "vkCreateComputePipelines"));
-    m_destroy_pipeline = reinterpret_cast<PFN_vkDestroyPipeline>(access.resolve(access.device, "vkDestroyPipeline"));
-    if (!m_create_module || !m_destroy_module || !m_create_set_layout || !m_destroy_set_layout ||
-        !m_create_layout || !m_destroy_layout || !m_create_compute_pipeline || !m_destroy_pipeline)
+    handles.destroy_pipeline = reinterpret_cast<PFN_vkDestroyPipeline>(access.resolve(access.device, "vkDestroyPipeline"));
+    if (!m_create_module || !m_destroy_module || !m_create_set_layout || !handles.destroy_set_layout ||
+        !m_create_layout || !handles.destroy_layout || !m_create_compute_pipeline || !handles.destroy_pipeline)
     {
         result.outcome = EPipelineNative::missing_entry;
         return false;
@@ -293,16 +293,18 @@ void CPipelineNativeJob::destroy_modules() noexcept
     }
 }
 
+void SPipelineObjects::destroy(const VkDevice device) noexcept
+{
+    if (pipeline) destroy_pipeline(device, pipeline, nullptr);
+    if (layout) destroy_layout(device, layout, nullptr);
+    if (descriptor_set_layout) destroy_set_layout(device, descriptor_set_layout, nullptr);
+    if (render_pass) destroy_pass(device, render_pass, nullptr);
+    *this = {};
+}
+
 void CPipelineNativeJob::destroy() noexcept
 {
-    if (handles.pipeline) m_destroy_pipeline(m_access.device, handles.pipeline, nullptr);
-    handles.pipeline = VK_NULL_HANDLE;
-    if (handles.layout) m_destroy_layout(m_access.device, handles.layout, nullptr);
-    handles.layout = VK_NULL_HANDLE;
-    if (handles.descriptor_set_layout) m_destroy_set_layout(m_access.device, handles.descriptor_set_layout, nullptr);
-    handles.descriptor_set_layout = VK_NULL_HANDLE;
-    if (handles.render_pass) m_destroy_pass(m_access.device, handles.render_pass, nullptr);
-    handles.render_pass = VK_NULL_HANDLE;
+    handles.destroy(m_access.device);
     destroy_modules();
 }
 

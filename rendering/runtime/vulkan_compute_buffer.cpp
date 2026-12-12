@@ -30,6 +30,7 @@ bool CComputeBuffer::begin(const SDeviceAccess& access, const VkPhysicalDeviceMe
     {
         return false;
     }
+    m_resolved = m_resolved && access.same_dispatch(m_access);
     m_access = access;
     m_memory_facts = memory;
     m_report = &report;
@@ -42,7 +43,7 @@ bool CComputeBuffer::begin(const SDeviceAccess& access, const VkPhysicalDeviceMe
     m_dedicated = {};
     m_bound = false;
     m_progress_time = m_diagnostic_time = 0u;
-    m_step = EStep::resolve;
+    m_step = m_resolved ? EStep::create : EStep::resolve;
     return true;
 }
 
@@ -177,7 +178,11 @@ bool CComputeBuffer::advance(const std::uint64_t deadline, bool& continuation) n
                 }
             }
             ++m_resolve;
-            if (m_resolve == std::extent_v<decltype(names)>) m_step = EStep::create;
+            if (m_resolve == std::extent_v<decltype(names)>)
+            {
+                m_resolved = true;
+                m_step = EStep::create;
+            }
             break;
         }
         case EStep::create:

@@ -43,6 +43,9 @@ public:
     //  Acquires no asset reference; the caller preserves the borrowed range.
     [[nodiscard]] bool attach_asset(const CAssetId asset, const CByteConstView bytes, SDataBlockDiagnostic& diagnostic) noexcept;
 
+    // Caller holds the immutable range through clear(), including all dependent reads.
+    [[nodiscard]] bool attach_borrowed(const CByteConstView bytes, SDataBlockDiagnostic& diagnostic) noexcept;
+
     //  Schema-independent assembly. Empty destination; failure preserves inputs.
     [[nodiscard]] bool assemble(const CLiveDocument& description, const SDataBlockPayloads& payloads, SDataBlockDiagnostic& diagnostic) noexcept;
     [[nodiscard]] bool assemble(const CBakedDocument& description, const SDataBlockPayloads& payloads, SDataBlockDiagnostic& diagnostic) noexcept;

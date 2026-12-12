@@ -88,7 +88,7 @@ def qualify(record, ordered, runtime, args):
                   no_native_failure="Vulkan session native failure" not in ordered,
                   pipeline_pinned_until_terminal=False)
     if terminal:
-        returned = re.search(rf"Vulkan pipeline consumed resource kind 7 instance {terminal[1]} device {terminal[2]} resource {terminal[4]}", ordered)
+        returned = re.search(rf"Vulkan pipeline consumed resource kind 4 instance {terminal[1]} device {terminal[2]} resource {terminal[4]}", ordered)
         checks["pipeline_pinned_until_terminal"] = bool(returned and terminal.start() < returned.start())
     checks.update(qualify_validation(record, runtime))
     result = runtime / "session-result.bin"

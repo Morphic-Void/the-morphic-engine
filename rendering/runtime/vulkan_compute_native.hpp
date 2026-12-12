@@ -41,8 +41,7 @@ private:
     enum class EStep : std::uint8_t
     {
         resolve, descriptor_pool, descriptor_allocate, descriptor_write, command_pool,
-        command_allocate, fence_create, command_begin, host_barrier, bind_pipeline,
-        bind_descriptor, dispatch, host_read_barrier, command_end, submit, poll,
+        command_allocate, fence_create, command_begin, record, command_end, submit, poll,
         destroy_commands, destroy_descriptors, destroy_fence, done
     };
     [[nodiscard]] bool resolve_one() noexcept;
@@ -75,6 +74,7 @@ private:
     VkFence m_fence{};
     EStep m_step{};
     std::uint32_t m_resolve{};
+    bool m_resolved{};
     std::uint64_t m_poll_deadline{ UINT64_MAX }, m_progress_time{}, m_diagnostic_time{};
     bool m_active{}, m_pending_fence{}, m_cancelled{}, m_retained{}, m_lost{}, m_close_admission{};
 };

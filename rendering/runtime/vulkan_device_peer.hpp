@@ -20,6 +20,13 @@ namespace rendering::vulkan
 
 class COwnerPeer;
 class CPrepPeer;
+// Discovery backing is immutable until the matching control result or link retirement.
+struct SDeviceControl
+{
+    SDeviceRequest request;
+    SSelectionView selection;
+};
+static_assert(std::is_trivially_copyable_v<SDeviceControl>);
 
 class CDeviceOwner final
 {
@@ -31,12 +38,6 @@ public:
     CComputeOwner& compute() noexcept { return m_compute; }
     bool reserve_workload(const EPipelineKind kind) noexcept;
     void release_workload(const EPipelineKind kind) noexcept;
-    bool execution_gate(const threading::CErasedPodMsg& message) noexcept;
-    bool service_execution_gate(const modules::CCommunication& communication, const connections::SToken token) noexcept;
-    bool execution_gate_pending(const std::uint32_t scope) const noexcept
-    {
-        return m_gate_pending && ((m_gate.scope & scope) != 0u);
-    }
     std::uint64_t next_wake() const noexcept;
     bool receive(const threading::CErasedPodMsg& message, const bool peer_closed) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token, CPlatformDependency& dependency) noexcept;
@@ -55,7 +56,7 @@ private:
     friend class CSessionOwner;
     friend class CComputeOwner;
     friend struct SDevicePeerTestAccess;
-    enum class EPhase { idle, pin, pin_wait, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
+    enum class EPhase { idle, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
     void finish(const EDeviceOutcome outcome) noexcept;
     void describe() noexcept;
     bool begin(const EControl control, const SDeviceRequest& request) noexcept;
@@ -74,7 +75,12 @@ private:
     CPlatformDependency* m_dependency{};
     CWindowSession m_window;
     CDevice m_device;
+    SDeviceAccess m_publication;
+    std::atomic<bool> m_children{};
+    SAuditFacts m_presentation_facts;
+    SAuditDevice m_presentation_device;
     CDeviceSelection m_selection;
+    SSelectionView m_view;
     CSurfaceQuery m_recheck;
     SAuditFacts m_surface_facts;
     SAuditDevice m_surface_device;
@@ -85,12 +91,6 @@ private:
     EPhase m_phase{};
     EControl m_operation{};
     std::uint64_t m_generation{}, m_next_generation{}, m_next_grant{}, m_grant{}, m_previous{};
-    std::uint64_t m_control_epoch{};
-    std::uint64_t m_control_compute_epoch{};
-    SExecutionGate m_gate, m_last_gate;
-    std::int32_t m_gate_slot{ -1 }, m_last_gate_slot{ -1 };
-    std::uint64_t m_barrier_serial{ 1u };
-    bool m_gate_pending{};
     EPipelineKind m_workload_kind{};
     bool m_workload_reserved{};
     std::int32_t m_control_slot{ -1 }, m_last_control_slot{ -1 }, m_late_cancel_slot{ -1 },
@@ -99,8 +99,8 @@ private:
     SDeviceMessage m_busy_reply;
     std::int32_t m_busy_slot{ -1 }, m_late_busy_cancel_slot{ -1 };
     bool m_result_exposed{}, m_grant_output{}, m_grant_exposed{}, m_grant_closing{}, m_cancelled{}, m_committed{},
-        m_closed{}, m_lost{}, m_instance_drain{}, m_provisional_window{}, m_cancel_seen{}, m_window_drain{}, m_busy_cancel_seen{},
-        m_lost_surface_cleanup{}, m_independent_admission{};
+        m_closed{}, m_lost{}, m_instance_drain{}, m_provisional_window{}, m_cancel_seen{}, m_device_lost{}, m_busy_cancel_seen{},
+        m_lost_surface_cleanup{};
 };
 
 class CDevicePrep final
@@ -124,15 +124,22 @@ public:
     bool reading() const noexcept { return m_in_call || m_view; }
 private:
     friend class CPipelinePrep;
-    friend class CSessionPrep; // Authenticates its single prerequisite control slot.
     friend class CComputePrep;
     friend class CPrepPeer; // Explicit native qualification inspects its own local access phase.
     friend struct SDevicePeerTestAccess;
-    enum class EControlPhase { idle, instance_access, acquiring, audit, auditing, send, waiting, result, local_result };
+    enum class EControlPhase { idle, instance_access, acquiring, discover, discovering, send, waiting, result, local_result };
     enum class EAccessPhase { idle, send, waiting, held, returning };
     void finish(const EDeviceOutcome outcome) noexcept;
+    static bool discover(void* const self, const SAccess& access) noexcept;
+    void discover_step() noexcept;
+    void release_snapshot() noexcept;
     CPrepPeer& m_prep;
-    SDeviceRequest m_request;
+    CAuditQuery m_discovery;
+    TPodVector<VkPhysicalDevice> m_physical;
+    SSelectionView m_selection;
+    SDeviceResult::SIdentity m_selected;
+    SDeviceControl m_setup;
+    bool m_snapshot{};
     SDeviceResult m_result;
     SDeviceMessage m_control;
     const SDeviceAccess* m_view{};
@@ -140,8 +147,7 @@ private:
     EAccessPhase m_access_phase{};
     std::int64_t m_next_slot{};
     std::int32_t m_control_slot{ -1 }, m_access_slot{ -1 }, m_returned_slot{ -1 };
-    std::uint64_t m_instance{}, m_generation{}, m_grant{}, m_returned_instance{}, m_returned_generation{}, m_returned_grant{},
-        m_audit_correlation{};
+    std::uint64_t m_instance{}, m_generation{}, m_grant{}, m_returned_instance{}, m_returned_generation{}, m_returned_grant{};
     bool m_cancelled{}, m_cancel_sent{}, m_result_consumed{}, m_in_call{}, m_returning{}, m_closing{},
         m_late_closing{}, m_closed{}, m_lost{}, m_child_hold{};
 };

@@ -386,7 +386,6 @@ static void run(tests::TTestContext& tests, const ECase scenario)
     {
         SReportSession session;
         session.clock = { &replay, &SReplay::clock };
-        session.slice_end_ns = UINT64_MAX;
         auto& limits = session.candidate.header.native_limits;
         limits = k_native_limits;
         if (scenario == ECase::mode_cap) limits.modes_per_scope = 1u;

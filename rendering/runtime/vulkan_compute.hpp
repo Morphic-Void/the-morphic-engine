@@ -20,7 +20,7 @@ namespace rendering::vulkan
 struct alignas(8) SComputeStart
 {
     std::uint32_t size{ sizeof(SComputeStart) }, version{ 1u };
-    std::uint64_t resource{}, buffer_grant{}, device_grant{}, epoch{}, owner{}, capture{};
+    std::uint64_t resource{}, buffer_grant{}, device_grant{}, owner{}, capture{};
     std::uint32_t local{}, reserved{};
     VkBuffer buffer{};
     std::uint64_t bytes{ 1024u }, descriptor_offset{}, descriptor_range{ 1024u };
@@ -28,7 +28,7 @@ struct alignas(8) SComputeStart
     [[nodiscard]] bool valid() const noexcept
     {
         return (size == sizeof(SComputeStart)) && (version == 1u) && resource && buffer_grant &&
-            device_grant && epoch && owner && capture && local && !reserved && buffer &&
+            device_grant && owner && capture && local && !reserved && buffer &&
             (bytes == 1024u) && !descriptor_offset && (descriptor_range == 1024u) &&
             (groups_x == 4u) && (groups_y == 1u) && (groups_z == 1u) && !tail_reserved;
     }
@@ -37,7 +37,7 @@ struct alignas(8) SComputeStart
 struct alignas(8) SComputeExecutionResult
 {
     std::uint32_t size{ sizeof(SComputeExecutionResult) }, version{ 1u };
-    std::uint64_t instance{}, device{}, operation{}, resource{}, buffer_grant{}, epoch{};
+    std::uint64_t instance{}, device{}, operation{}, resource{}, buffer_grant{};
     EComputeOutcome outcome{ EComputeOutcome::not_pending };
     EComputeCall first_call{};
     VkResult first_native{ VK_SUCCESS };
@@ -77,10 +77,10 @@ struct alignas(8) SComputeExecutionResult
         }
         if (outcome == EComputeOutcome::busy)
         {
-            return !resource && !epoch && (family == UINT32_MAX) && !submissions && !completions &&
+            return !resource && (family == UINT32_MAX) && !submissions && !completions &&
                 buffer_use_quiescent && execution_cleanup_complete && no_failure;
         }
-        if (!resource || !epoch)
+        if (!resource)
         {
             return false;
         }
@@ -120,20 +120,20 @@ struct alignas(8) SComputeExecutionResult
     }
 };
 
-static_assert(sizeof(SComputeStart) == 112u);
+static_assert(sizeof(SComputeStart) == 104u);
 static_assert(alignof(SComputeStart) == 8u);
 static_assert(offsetof(SComputeStart, resource) == 8u);
-static_assert(offsetof(SComputeStart, buffer) == 64u);
-static_assert(offsetof(SComputeStart, bytes) == 72u);
-static_assert(offsetof(SComputeStart, groups_x) == 96u);
-static_assert(sizeof(SComputeExecutionResult) == 128u);
+static_assert(offsetof(SComputeStart, buffer) == 56u);
+static_assert(offsetof(SComputeStart, bytes) == 64u);
+static_assert(offsetof(SComputeStart, groups_x) == 88u);
+static_assert(sizeof(SComputeExecutionResult) == 120u);
 static_assert(alignof(SComputeExecutionResult) == 8u);
 static_assert(offsetof(SComputeExecutionResult, instance) == 8u);
-static_assert(offsetof(SComputeExecutionResult, outcome) == 56u);
-static_assert(offsetof(SComputeExecutionResult, family) == 80u);
-static_assert(offsetof(SComputeExecutionResult, submissions) == 88u);
-static_assert(offsetof(SComputeExecutionResult, buffer_use_quiescent) == 104u);
-static_assert(offsetof(SComputeExecutionResult, tail_reserved) == 112u);
+static_assert(offsetof(SComputeExecutionResult, outcome) == 48u);
+static_assert(offsetof(SComputeExecutionResult, family) == 72u);
+static_assert(offsetof(SComputeExecutionResult, submissions) == 80u);
+static_assert(offsetof(SComputeExecutionResult, buffer_use_quiescent) == 96u);
+static_assert(offsetof(SComputeExecutionResult, tail_reserved) == 104u);
 static_assert(std::is_trivially_copyable_v<SComputeStart>);
 static_assert(std::is_trivially_copyable_v<SComputeExecutionResult>);
 

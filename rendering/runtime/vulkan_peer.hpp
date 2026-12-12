@@ -49,12 +49,6 @@ public:
     SMessage context_status() const noexcept;
     const SObservations* last_probe() const noexcept;
     void cancel() noexcept;
-    EDeviceOutcome request_selection(const std::uint64_t instance, const std::uint64_t owner,
-        const std::uint64_t capture) noexcept;
-    const SSelectionView* selection() const noexcept { return m_selection_view; }
-    EDeviceOutcome selection_outcome() const noexcept { return m_selection_outcome; }
-    bool selection_pending() const noexcept { return m_selection_phase != ESelectionPhase::idle; }
-    void return_selection() noexcept;
     bool host(const threading::CErasedPodMsg& message, bool& handled) noexcept { return m_devices.host(message, handled); }
     CPipelineConsumer& pipelines() noexcept { return m_devices.pipelines(); }
     std::uint64_t next_wake() const noexcept { return m_devices.next_wake(); }
@@ -73,17 +67,6 @@ private:
     bool discard_candidate() noexcept;
     void finish(const EOutcome outcome) noexcept;
     bool accept_access(const std::int32_t slot, const std::uint64_t generation) noexcept;
-    bool receive_selection(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
-    bool service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept;
-    enum class ESelectionPhase { idle, send, waiting, held, returning };
-    ESelectionPhase m_selection_phase{};
-    SSelectionMessage m_selection_request;
-    const SSelectionView* m_selection_view{};
-    EDeviceOutcome m_selection_outcome{ EDeviceOutcome::success };
-    std::int64_t m_next_selection_slot{};
-    std::int32_t m_selection_slot{ -1 }, m_selection_returned_slot{ -1 };
-    SSelectionMessage m_selection_returned;
-    bool m_selection_close{}, m_selection_closing{}, m_selection_late_closing{};
     const SLoader& m_loader;
     SWorkerLink m_link;
     void* m_active{};
@@ -171,16 +154,9 @@ private:
     CSessionPrep m_session;
     CComputePrep m_compute{ *this };
     std::uint64_t m_invocation_deadline{ UINT64_MAX };
-    bool receive_selection(const threading::CErasedPodMsg& pod, const bool peer_closed) noexcept;
-    bool service_selection(const modules::CCommunication& communication, const connections::SToken token) noexcept;
-    bool settle_selection() noexcept;
-    SSelectionMessage m_selection_reply;
-    std::int32_t m_selection_slot{ -1 }, m_last_selection_slot{ -1 };
-    bool m_selection_output{}, m_selection_exposed{}, m_selection_closing{};
     enum class EControlPhase { idle, send, waiting, result };
     enum class EAccessPhase { idle, send, waiting, held, returning };
     bool advance_test(bool& continuation) noexcept;
-    bool service_effects(bool& continuation) noexcept;
     const modules::CCommunication m_communication;
     CAuditCapture m_audit;
     CBaseline m_baseline;

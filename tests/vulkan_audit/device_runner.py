@@ -99,12 +99,8 @@ def qualify(record, text, scenario, selection="automatic"):
         query = re.search(rf"Vulkan device protected dispatch instance {device[0]} device {device[1]} resolved (?:true|1) purposes (\d+)", text)
         checks["protected_call_" + "_".join(key)] = bool(device in creation and device in destruction and returned and query
             and creation[device].start() < consumed.start() < query.start() < returned.start() < destruction[device].start())
-    selections = []
-    for operation in ("published grant", "published return", "settled"):
-        events = list(re.finditer(rf"Vulkan selection {operation} token (\d+) slot (\d+) instance (\d+) owner (\d+) capture (\d+)", text))
-        selections.append({m.groups(): m for m in events})
-        checks["selection_" + operation.replace(" ", "_")] = len(events) == len(selections[-1]) == selected_count
-    checks["exact_selection_balance"] = all(group.keys() == selections[0].keys() for group in selections)
+    pins = list(re.finditer(r"Vulkan selection used token (\d+) slot (\d+) instance (\d+) owner (\d+) capture (\d+)", text))
+    checks["typed_selection"] = len(pins) == len({m.groups() for m in pins}) == selected_count
     diagnostics = list(re.finditer(r"Vulkan diagnostics total \d+ errors (\d+) dropped (\d+) truncated (\d+)", text))
     checks["destruction_diagnostics"] = bool(diagnostics and instance_destroyed and diagnostics[-1].start() > instance_destroyed.start()
         and all(m.groups() == ("0", "0", "0") for m in diagnostics))
@@ -114,7 +110,6 @@ def qualify(record, text, scenario, selection="automatic"):
     if reuse:
         requested = re.search(r"Vulkan device fixture reuse request purposes (\d+) instance (\d+) device (\d+) grant (\d+)", text)
         retained = re.search(r"Vulkan device fixture reuse unchanged (?:true|1) instance (\d+) device (\d+) grant (\d+) requested (\d+)", text)
-        pins = list(selections[0].values())
         checks["capability_reuse_immutable_access"] = bool(requested and retained and len(outcomes) == 3
             and int(requested[1]) == target == int(retained[4]) and requested.groups()[1:] == retained.groups()[:3]
             and requested.groups()[1:] in {key[1:] for key in grant_sets[0]}
@@ -126,7 +121,6 @@ def qualify(record, text, scenario, selection="automatic"):
             pins[0][4] == pins[1][4] and int(pins[1][5]) > int(pins[0][5]))
     if selection != "automatic" and not reuse:
         explicit = re.search(r"Vulkan device fixture explicit selection (\d+) instance (\d+) device (\d+) owner (\d+) capture (\d+) local (\d+)", text)
-        pins = list(selections[0].values())
         checks["explicit_selection_reuse"] = bool(explicit and len(outcomes) == selected_count + 1 and len(pins) == selected_count
             and explicit[1] == ("2" if selection == "current" else "1") and outcomes[-2][3] == explicit[3] == outcomes[-2][4]
             and outcomes[-2][5] == "0" and explicit.start() < outcomes[-2].start())

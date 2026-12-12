@@ -621,7 +621,7 @@ static void execution_case(tests::TTestContext& test, const EComputeCall fault,
     setup.descriptor_set_layout = handle<VkDescriptorSetLayout>(45u);
     setup.buffer = handle<VkBuffer>(31u);
     SComputeExecutionResult report;
-    report.instance = report.device = report.operation = report.resource = report.buffer_grant = report.epoch = 1u;
+    report.instance = report.device = report.operation = report.resource = report.buffer_grant = 1u;
     CComputeNative native;
     TEST_EXPECT(test, native.begin(setup, report));
     if (cancel) native.cancel();
@@ -706,7 +706,7 @@ static void timing_case(tests::TTestContext& test) noexcept
     setup.buffer = handle<VkBuffer>(31u);
     SComputeExecutionResult report;
     report.instance = report.device = report.operation = report.resource =
-        report.buffer_grant = report.epoch = 1u;
+        report.buffer_grant = 1u;
     CComputeNative native;
     TEST_EXPECT(test, native.begin(setup, report));
     std::uint64_t now{};
@@ -728,7 +728,9 @@ static void timing_case(tests::TTestContext& test) noexcept
         TEST_EXPECT(test, native.advance(now, UINT64_MAX, continuation));
         const std::uint32_t after = state.resolves + state.creates + state.writes +
             state.barriers + state.dispatches + state.submits + state.statuses + state.destroys;
-        TEST_EXPECT(test, (after >= before) && ((after - before) <= 1u));
+        // The two barriers and dispatch form one recording step. Submission stays separate.
+        TEST_EXPECT(test, (after >= before) && (((after - before) <= 1u) ||
+            (((after - before) == 3u) && (state.barriers == 2u) && !state.submits)));
     }
     TEST_EXPECT(test, (state.submits == 1u) && (report.submissions == 1u) &&
         !report.completions && native.pending());
@@ -916,6 +918,11 @@ PFN_vkGetDeviceProcAddr peer_native(tests::TTestContext& test,
 std::uint32_t peer_submits() noexcept { return peer_execution.submits; }
 std::uint32_t peer_dispatches() noexcept { return peer_execution.dispatches; }
 void peer_hold(const bool hold) noexcept { peer_execution.hold = hold; }
+void peer_partial_map() noexcept
+{
+    peer_memory.failure = EComputePrepCall::memory_map;
+    peer_memory.partial = true;
+}
 void peer_noncoherent() noexcept { peer_memory.coherent = false; }
 void peer_mismatch(const std::uint32_t word) noexcept { peer_mismatch_word = word; }
 void peer_graphics_calls(const bool graphics_calls) noexcept { peer_driver.graphics_calls = graphics_calls; }

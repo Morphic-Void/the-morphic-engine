@@ -150,16 +150,6 @@ EBaselineValidation CBaselineReport::open(const CByteConstView bytes,
     return EBaselineValidation::valid;
 }
 
-bool CBaselineReport::release(CBakedDocumentBlock& output) noexcept
-{
-    if (!m_provenance.owner || output.is_ready())
-    {
-        return false;
-    }
-    m_view.clear();
-    return m_block.release_local(output);
-}
-
 SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopState& value,
     const platform_report_v1::PlatformQueryApi api) noexcept
 {

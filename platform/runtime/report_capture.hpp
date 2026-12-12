@@ -61,11 +61,11 @@ private:
     {
         return submit(m_communication.submit({}, ::threading::make_pod_message(slot, value)));
     }
-    void service(const std::uint64_t budget_ns) noexcept;
-    void advance(const std::uint64_t budget_ns) noexcept;
+    void service() noexcept;
+    void advance() noexcept;
     void begin_capture() noexcept;
     [[nodiscard]] std::uint64_t diagnostic_time() const noexcept;
-    void native_step(const std::uint64_t budget_ns) noexcept;
+    void native_step() noexcept;
     void prepare_schema(const bool declarations) noexcept;
     void set_status(const bool admission) noexcept;
     void publish() noexcept;

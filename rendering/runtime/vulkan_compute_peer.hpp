@@ -39,11 +39,6 @@ public:
     bool pending() const noexcept;
     bool native_pending() const noexcept { return m_native.pending() || m_pin || m_reserved; }
     std::uint64_t next_wake() const noexcept;
-    void ensured(const SDevicePlan& plan, const std::uint64_t epoch) noexcept;
-    void ensure_started() noexcept { m_ensure_epoch = 0u; }
-    void inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept;
-    void unexposed_epoch(const std::uint64_t epoch) noexcept;
-    std::uint64_t epoch() const noexcept { return m_epoch; }
 private:
     enum class EPhase : std::uint8_t { idle, native, result, retained };
     void finish(const EComputeOutcome outcome) noexcept;
@@ -53,12 +48,11 @@ private:
     SComputeStart m_start;
     SComputeExecutionResult m_result, m_busy_result;
     SComputeMessage m_tuple, m_busy_tuple, m_last_tuple, m_last_busy_tuple;
-    SDevicePlan m_ensure;
     EPhase m_phase{};
     std::int32_t m_slot{ -1 }, m_busy_slot{ -1 }, m_last_slot{ -1 }, m_returned_slot{ -1 },
         m_returned_busy_slot{ -1 };
-    std::uint64_t m_last_operation{}, m_epoch{ 1u }, m_ensure_epoch{}, m_boundary_capture{};
-    bool m_pin{}, m_reserved{}, m_exposed{}, m_busy_exposed{}, m_closed{}, m_lost{}, m_inhibited{};
+    std::uint64_t m_last_operation{};
+    bool m_pin{}, m_reserved{}, m_exposed{}, m_busy_exposed{}, m_lost{};
 };
 
 class CComputePrep final
@@ -76,32 +70,26 @@ public:
     void lost() noexcept;
     void retired() noexcept;
     bool pending() const noexcept;
+    bool holds_device() const noexcept { return (m_phase != EPhase::idle) && (m_phase != EPhase::result); }
     bool reading() const noexcept { return !m_lost && (m_phase == EPhase::waiting); }
-    void inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept;
-    std::uint64_t epoch() const noexcept { return m_epoch; }
 private:
-    enum class EPhase : std::uint8_t { idle, ensuring, facts, buffer, send, waiting, cleanup, result, retained };
+    enum class EPhase : std::uint8_t { idle, buffer, send, waiting, cleanup, result, retained };
     void finish(const EComputeOutcome outcome) noexcept;
-    bool facts() noexcept;
     CPrepPeer& m_prep;
     CComputeBuffer m_buffer;
     SComputeStart m_start;
     SComputeMessage m_tuple;
     SComputeMessage m_last_result;
     SComputeReport m_report;
-    SDeviceRequest m_request;
-    SDeviceResult m_device_result;
-    SDeviceAccess m_access;
-    const SPipelineDescriptor* m_pipeline{};
     VkPhysicalDeviceMemoryProperties m_memory{};
     std::uint64_t m_memory_atom{};
     EPhase m_phase{};
     std::int64_t m_next_slot{};
-    std::int32_t m_slot{ -1 }, m_ensure_slot{ -1 };
+    std::int32_t m_slot{ -1 };
     std::int32_t m_last_result_slot{ -1 };
-    std::uint64_t m_next_operation{}, m_epoch{ 1u }, m_resource{};
-    bool m_pin{}, m_exposed{}, m_buffer_started{}, m_cancelled{}, m_cancel_sent{}, m_return_pending{}, m_consumed{},
-        m_closed{}, m_lost{}, m_inhibited{};
+    std::uint64_t m_next_operation{}, m_resource{};
+    bool m_exposed{}, m_buffer_started{}, m_cancelled{}, m_cancel_sent{}, m_return_pending{}, m_consumed{},
+        m_closed{}, m_lost{};
 };
 
 }   // namespace rendering::vulkan

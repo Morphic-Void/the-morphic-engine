@@ -67,7 +67,7 @@ def qualify(record, ordered, runtime, args):
     else:
         checks["pipeline_artifacts"] = True
     record["compute_artifacts"] = artifacts
-    checks["full_scope_clean"] = bool(re.search(r"Vulkan pipeline consumed child kind 10 .* status 0", ordered)
+    checks["full_scope_clean"] = bool(re.search(r"Vulkan pipeline consumed resource kind 4 ", ordered)
         and re.search(r"Vulkan pipeline destroyed resource", ordered)
         and re.search(r"Vulkan destroyed device instance", ordered)
         and re.search(r"Vulkan destroyed instance owner", ordered))

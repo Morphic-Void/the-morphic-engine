@@ -135,6 +135,9 @@ ordering are unchanged by this source-layout reconfiguration.
   integration findings, source bundles, renderer-owned reports, publication,
   agreed defaults and configurable limits, the current compile/reflection boundary,
   deferred pipeline work and the decision not to plan stream output.
+- [Rendering consolidation](backlog/rendering_consolidation.md) records the five
+  accepted Stage 1 changes covering device lifetime, selection and reporting,
+  resource ownership, scheduling and report representation.
 - [Shader-system roadmap](backlog/shader_system_stages.md): Stage 1 is complete;
   explicit resource/structure binding, libraries, semantic/provider facilities
   and application-data integration remain separate future work.

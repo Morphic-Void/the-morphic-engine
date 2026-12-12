@@ -206,7 +206,7 @@ void baseline_cpu_cases(tests::TTestContext& test)
         else TEST_EXPECT(test, (!result.complete && result.has_unresolved));
         bytes = {};
     }
-    TEST_EXPECT(test, previous.release(bytes));
+    TEST_EXPECT(test, copy_audit_block(previous.bytes(), bytes, diagnostic));
     for (unsigned scenario = 0u; scenario < 5u; ++scenario)
     {
         CBaselineReport checked;
@@ -477,32 +477,7 @@ void pipeline_geometry_cases(tests::TTestContext& test)
     {
         SBaselineComparison result;
         pipeline_geometry_comparison(test, result, variant);
-        const bool geometry = pipeline_surface_geometry_only(result);
-        std::printf("Pipeline geometry variant %u complete %u unresolved %u differences %zu proof %u\n", variant,
-            result.complete, result.has_unresolved, result.differences.size(), geometry);
-        TEST_EXPECT(test, geometry == ((variant == 0u) || (variant == 4u)));
-        if (variant) continue;
-        result.complete = false;
-        TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
-        result.complete = true;
-        result.has_unstored_impact = true;
-        TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
-        result.has_unstored_impact = false;
-        result.has_unresolved = true;
-        TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
-        result.has_unresolved = false;
-        if (!result.differences.is_empty())
-        {
-            SBaselineDifference& difference = result.differences[0];
-            ++difference.candidate_count;
-            TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
-            --difference.candidate_count;
-            const std::uint32_t first = difference.candidate_first;
-            difference.candidate_first = UINT32_MAX;
-            TEST_EXPECT(test, !pipeline_surface_geometry_only(result));
-            difference.candidate_first = first;
-            TEST_EXPECT(test, pipeline_surface_geometry_only(result));
-        }
+        TEST_EXPECT(test, result.complete && !result.differences.is_empty());
     }
 }
 

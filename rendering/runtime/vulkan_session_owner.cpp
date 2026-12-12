@@ -73,54 +73,6 @@ void COwnerPeer::invocation_budget(const std::uint64_t duration) noexcept
     m_invocation_deadline = (duration > (UINT64_MAX - now)) ? UINT64_MAX : (now + duration);
 }
 
-void CSessionOwner::ensured(const SDevicePlan& plan, const std::uint64_t epoch) noexcept
-{
-    m_ensure_epoch = 0u;
-    if (m_pin || (epoch != m_epoch) || m_owner.execution_gate_pending(k_execution_graphics) ||
-        !(plan.enabled.purposes & k_purpose_presentation) ||
-        (m_gate_closed && (plan.capture == m_boundary_capture)))
-    {
-        return;
-    }
-    const SAuditFacts& facts = m_owner.m_surface_facts;
-    if (!m_facts.queues.resize(facts.queues.size()) || !m_facts.formats.resize(facts.formats.size()))
-    {
-        return;
-    }
-    for (std::size_t i = 0u; i < facts.queues.size(); ++i) m_facts.queues[i] = facts.queues[i];
-    for (std::size_t i = 0u; i < facts.formats.size(); ++i) m_facts.formats[i] = facts.formats[i];
-    m_fact_device = m_owner.m_surface_device;
-    m_ensure = plan;
-    m_ensure_epoch = epoch;
-}
-
-void CSessionOwner::unexposed_epoch(const std::uint64_t epoch) noexcept
-{
-    if (!pending() && !m_lost && !m_owner.m_closed && !m_owner.m_instance_drain &&
-        !m_owner.device_draining() && (epoch > m_epoch))
-    {
-        // The accepted offer proves no older exposure remains. Synchronizing
-        // the scalar epoch grants no admission and invalidates earlier ensures.
-        m_epoch = epoch;
-        m_ensure_epoch = 0u;
-    }
-}
-
-bool CSessionOwner::ensure_admissible() const noexcept
-{
-    return !m_owner.execution_gate_pending(k_execution_graphics);
-}
-
-void CSessionOwner::inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept
-{
-    if (epoch <= m_epoch) return;
-    m_epoch = epoch;
-    m_boundary_capture = m_ensure.capture;
-    m_ensure_epoch = 0u;
-    m_gate_closed = true;
-    close((reason == EExecutionReason::uncertainty) ? ESessionOutcome::inhibited : ESessionOutcome::invalidated);
-}
-
 void CSessionOwner::finish(const ESessionOutcome outcome) noexcept
 {
     if (m_result.outcome == ESessionOutcome::success) m_result.outcome = outcome;
@@ -143,6 +95,7 @@ void CSessionOwner::finish(const ESessionOutcome outcome) noexcept
                 m_tuple.instance, m_tuple.device, m_tuple.session, m_request.resource);
             return;
         }
+        m_bundle = nullptr;
         m_pin = false;
     }
     if (m_reserved)
@@ -192,54 +145,42 @@ bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& r
 {
     m_request = request;
     m_result.resource = request.resource;
-    m_result.effect_epoch = request.effect_epoch;
     m_result.binding = request.binding;
-    if (m_owner.m_closed || m_owner.m_instance_drain || m_owner.device_draining())
+    if (m_owner.device_draining())
     {
         finish(ESessionOutcome::closing);
         return true;
     }
     if ((request.version != 1u) || (request.size != sizeof(request)) || request.reserved || !request.resource ||
-        !request.owner || !request.capture || !request.local || !request.effect_epoch)
+        !request.owner || !request.capture || !request.local)
     {
         finish(ESessionOutcome::invalid_request);
         return true;
     }
-    if (!m_owner.m_device.live() || (message.device != m_owner.m_generation) ||
-        (message.instance != m_owner.m_device.access().instance) || (request.effect_epoch != m_epoch) ||
-        m_owner.execution_gate_pending(k_execution_graphics) || (m_ensure_epoch != m_epoch) ||
-        (m_ensure.owner != request.owner) ||
-        (m_ensure.capture != request.capture) || (m_ensure.local != request.local) ||
-        (m_ensure.physical != m_owner.m_device.plan().physical) || !same_binding(request.binding, m_ensure.binding) ||
-        !enabled_device_satisfies(m_owner.m_device.access().enabled, m_ensure.enabled))
-    {
-        finish(ESessionOutcome::stale);
-        return true;
-    }
-    const SPipelineDescriptor* const descriptor = m_owner.pipelines().acquire(request.resource);
-    if (!descriptor)
+    m_bundle = m_owner.pipelines().acquire(request.resource);
+    if (!m_bundle)
     {
         finish(ESessionOutcome::needs_prepare);
         return true;
     }
     m_pin = true;
-    m_bundle = *descriptor;
-    if ((m_bundle.device != message.device) || (m_bundle.instance != message.instance) || !m_bundle.recipe.valid() ||
-        !m_bundle.pipeline || !m_bundle.render_pass ||
-        (std::memcmp(m_bundle.selected.uuid, m_ensure.identity.deviceUUID, VK_UUID_SIZE) != 0))
+    if (!same_binding(request.binding, m_bundle->surface) ||
+        (m_bundle->device != message.device) || (m_bundle->instance != message.instance) ||
+        (m_bundle->selected.owner != request.owner) || (m_bundle->selected.capture != request.capture) ||
+        (m_bundle->selected.local != request.local))
     {
         finish(ESessionOutcome::needs_prepare);
         return true;
     }
     const SEnabledDeviceProfile& actual = m_owner.m_device.access().enabled;
-    if (!actual.swapchain_maintenance || (actual.maintenance == EMaintenance::none) ||
-        !m_owner.m_device.queue(m_ensure.enabled.queues.graphics) || !m_owner.m_device.queue(m_ensure.enabled.queues.present))
+    if (!m_owner.m_presentation_device.queue_count || !actual.swapchain_maintenance || (actual.maintenance == EMaintenance::none) ||
+        !m_owner.m_device.queue(m_bundle->queues.graphics))
     {
         finish(ESessionOutcome::needs_setup);
         return true;
     }
-    m_result.graphics_family = m_ensure.enabled.queues.graphics;
-    m_result.present_family = m_ensure.enabled.queues.present;
+    m_result.graphics_family = m_bundle->queues.graphics;
+    m_result.present_family = m_bundle->queues.present;
     m_result.maintenance = actual.maintenance;
     if (!m_owner.reserve_workload(EPipelineKind::graphics_triangle))
     {
@@ -247,9 +188,6 @@ bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& r
         return true;
     }
     m_reserved = true;
-    // This evidence admits this session once. A later start needs another ensure.
-    m_ensure_epoch = 0u;
-    m_gate_closed = false;
     m_phase = EPhase::observe;
     return true;
 }
@@ -409,21 +347,23 @@ bool CSessionOwner::query(bool& continuation) noexcept
             m_binding = binding;
             const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_owner.m_active)->access();
             m_query = {};
-            if (!m_query.begin(access, m_ensure.physical, m_owner.m_window.surface(), m_fact_device.queue_count,
+            if (!m_query.begin(access, m_owner.m_device.plan().physical, m_owner.m_window.surface(), m_owner.m_presentation_device.queue_count,
                 {}, 0u, binding)) finish(ESessionOutcome::needs_setup);
         }
         continuation = true;
         return true;
     }
     const SSurfaceEvidence& evidence = m_query.evidence();
-    const std::uint32_t present = m_ensure.enabled.queues.present;
+    SDeviceQueues queues;
     SSurfaceConfiguration configuration;
-    if ((present >= evidence.support.size()) || !evidence.support[present] ||
-        (choose_surface_configuration(m_facts, m_fact_device, evidence, current, configuration) != EDeviceOutcome::success))
+    if ((choose_device_queues(m_owner.m_presentation_facts, m_owner.m_presentation_device,
+            (k_purpose_graphics | k_purpose_presentation), &evidence, queues) != EDeviceOutcome::success) ||
+        !m_owner.m_device.queue(queues.graphics) || !m_owner.m_device.queue(queues.present) ||
+        (choose_surface_configuration(m_owner.m_presentation_facts, m_owner.m_presentation_device, evidence, current, configuration) != EDeviceOutcome::success))
     {
         finish(ESessionOutcome::needs_setup);
     }
-    else if (configuration.format.format != m_bundle.recipe.colour) finish(ESessionOutcome::needs_prepare);
+    else if (configuration.format.format != m_bundle->recipe.colour) finish(ESessionOutcome::needs_prepare);
     else if (configuration.images > 16u) finish(ESessionOutcome::limit);
     else if (m_refresh)
     {
@@ -431,7 +371,9 @@ bool CSessionOwner::query(bool& continuation) noexcept
         m_phase = EPhase::native;
         m_snapshot = current;
         m_binding = binding;
-        if (!configuration.drawable_pending && !same_configuration(configuration, m_configuration))
+        // The native session binds both queue handles and the swapchain sharing mode.
+        if ((queues.graphics != m_result.graphics_family) || (queues.present != m_result.present_family) ||
+            (!configuration.drawable_pending && !same_configuration(configuration, m_configuration)))
         {
             m_rebuilding = true;
             m_native.close();
@@ -442,7 +384,8 @@ bool CSessionOwner::query(bool& continuation) noexcept
         m_phase = EPhase::observe;
         return true;
     }
-    else if (m_paused_outdated && m_have_rebuilt && same_configuration(configuration, m_last_rebuilt))
+    else if (m_paused_outdated && m_have_rebuilt && (queues.graphics == m_result.graphics_family) &&
+        (queues.present == m_result.present_family) && same_configuration(configuration, m_last_rebuilt))
     {
         m_wait_revision = binding.revision;
         MV_LOG(info, "Vulkan session paused out of date session {} revision {}", m_tuple.session, m_wait_revision);
@@ -462,12 +405,14 @@ bool CSessionOwner::query(bool& continuation) noexcept
         SSessionSetup setup;
         setup.access = m_owner.m_device.access();
         setup.surface = m_owner.m_window.surface();
-        setup.queues = m_ensure.enabled.queues;
+        setup.queues = queues;
+        m_result.graphics_family = queues.graphics;
+        m_result.present_family = queues.present;
         setup.graphics = m_owner.m_device.queue(setup.queues.graphics);
         setup.present = m_owner.m_device.queue(setup.queues.present);
         setup.configuration = m_configuration;
-        setup.pipeline = m_bundle.pipeline;
-        setup.render_pass = m_bundle.render_pass;
+        setup.pipeline = m_bundle->objects.pipeline;
+        setup.render_pass = m_bundle->objects.render_pass;
         m_result.format = m_configuration.format.format;
         m_result.colour_space = m_configuration.format.colorSpace;
         m_result.extent = m_configuration.extent;
@@ -508,7 +453,7 @@ void CSessionOwner::native_failure() noexcept
 {
     if (m_result.outcome == ESessionOutcome::device_lost)
     {
-        m_owner.m_window_drain = true;
+        m_owner.m_device_lost = true;
         m_owner.m_pipelines.drain();
     }
     if (m_result.outcome == ESessionOutcome::surface_lost) m_owner.m_window.close();
@@ -535,7 +480,7 @@ bool CSessionOwner::progress(bool& continuation) noexcept
         continuation = true;
         return true;
     }
-    if (m_owner.m_window.closing() || m_owner.device_draining() || m_owner.m_closed || m_owner.m_instance_drain)
+    if (m_owner.m_window.closing() || m_owner.device_draining())
     {
         close();
     }
@@ -559,7 +504,7 @@ bool CSessionOwner::progress(bool& continuation) noexcept
     }
     m_poll_deadline = UINT64_MAX;
     if (m_phase == EPhase::query) return query(continuation);
-    bool admission = !m_closed && !m_gate_closed && !m_lost;
+    bool admission = !m_closed && !m_lost;
     platform::windows::SWindowSnapshot snapshot;
     SSurfaceBinding binding;
     if (admission)
@@ -612,7 +557,7 @@ bool CSessionOwner::progress(bool& continuation) noexcept
         m_binding = binding;
         const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_owner.m_active)->access();
         m_query = {};
-        if (!m_query.begin(access, m_ensure.physical, m_owner.m_window.surface(), m_fact_device.queue_count,
+        if (!m_query.begin(access, m_owner.m_device.plan().physical, m_owner.m_window.surface(), m_owner.m_presentation_device.queue_count,
             {}, 0u, binding)) finish(ESessionOutcome::needs_setup);
         else m_phase = EPhase::query;
         continuation = true;

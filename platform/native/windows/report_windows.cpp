@@ -755,10 +755,15 @@ bool CWindowsQueries::record(const SCoreObservation& o) noexcept
     return r.paths.push_back(path);
 }
 
+// Match the authoring batch. Each turn yields after a native operation or
+// a small batch of local work. Clock readings measure calls and whole turns.
+static constexpr std::uint32_t k_report_batch = 8u;
+
 EReportStep CWindowsQueries::translate() noexcept
 {
     const UINT32 k = w.snapshot;
     const auto* const paths = reinterpret_cast<const DISPLAYCONFIG_PATH_INFO*>(w.ccd_paths[k].data());
+    std::uint32_t count{};
     while (w.index < w.paths[k])
     {
         const DISPLAYCONFIG_PATH_INFO& p = paths[w.index++];
@@ -780,12 +785,7 @@ EReportStep CWindowsQueries::translate() noexcept
                 return failure(s, EReason::allocation_failed);
             }
         }
-        std::uint64_t now{};
-        if (s.clock.read(now).code != platform::threading::EWaitError::none)
-        {
-            return failure(s, EReason::clock_failed);
-        }
-        if (now >= s.slice_end_ns) return EReportStep::more;
+        if (++count == k_report_batch) return EReportStep::more;
     }
     w.ccd_paths[k].deallocate();
     w.ccd_modes[k].deallocate();
@@ -1452,6 +1452,7 @@ EReportStep CWindowsQueries::modes() noexcept
         return EReportStep::more;
     }
     const auto* const native = reinterpret_cast<const DXGI_MODE_DESC1*>(w.mode_buffer.data());
+    std::uint32_t count{};
     while (w.mode_index < w.mode_count)
     {
         const DXGI_MODE_DESC1& mode = native[w.mode_index++];
@@ -1477,12 +1478,7 @@ EReportStep CWindowsQueries::modes() noexcept
         {
             return failure(s, EReason::allocation_failed);
         }
-        std::uint64_t now{};
-        if (s.clock.read(now).code != platform::threading::EWaitError::none)
-        {
-            return failure(s, EReason::clock_failed);
-        }
-        if (now >= s.slice_end_ns) return EReportStep::more;
+        if (++count == k_report_batch) return EReportStep::more;
     }
     list.modes = { 1, static_cast<std::int32_t>(w.mode_first), w.mode_count };
     finish_output(false);
@@ -1504,13 +1500,14 @@ static schema::SSpanReference root_span(const std::size_t count, const bool abse
 //  Heap construction and extraction both resume between bounded logarithmic steps.
 //  Each vector is sorted in place, with no second native inventory allocation.
 template<typename T, typename Compare>
-static bool sort_slice(TPodVector<T>& rows, SHeapCursor& cursor, const Compare compare, SReportSession& session) noexcept
+static bool sort_slice(TPodVector<T>& rows, SHeapCursor& cursor, const Compare compare) noexcept
 {
     if (!cursor.started)
     {
         cursor.started = true;
         cursor.remaining = rows.size();
     }
+    std::uint32_t count{};
     while ((cursor.built < rows.size()) || (cursor.remaining > 1u))
     {
         if (cursor.built < rows.size())
@@ -1523,13 +1520,7 @@ static bool sort_slice(TPodVector<T>& rows, SHeapCursor& cursor, const Compare c
             std::pop_heap(rows.data(), (rows.data() + cursor.remaining), compare);
             --cursor.remaining;
         }
-        std::uint64_t now{};
-        if (session.clock.read(now).code != platform::threading::EWaitError::none)
-        {
-            (void)failure(session, EReason::clock_failed);
-            return false;
-        }
-        if (now >= session.slice_end_ns) return false;
+        if (++count == k_report_batch) return false;
     }
     return true;
 }
@@ -1548,10 +1539,11 @@ EReportStep CWindowsQueries::finalise() noexcept
         }
         return a.identity.id < b.identity.id;
     };
-    if (!sort_slice(w.evidence, w.order, order, s))
+    if (!sort_slice(w.evidence, w.order, order))
     {
         return EReportStep::more;
     }
+    std::uint32_t count{};
     while (w.index < w.evidence.size())
     {
         SIdentityObservation& evidence = w.evidence[w.index++];
@@ -1592,12 +1584,7 @@ EReportStep CWindowsQueries::finalise() noexcept
         {
             return failure(s, EReason::allocation_failed);
         }
-        std::uint64_t now{};
-        if (s.clock.read(now).code != platform::threading::EWaitError::none)
-        {
-            return failure(s, EReason::clock_failed);
-        }
-        if (now >= s.slice_end_ns) return EReportStep::more;
+        if (++count == k_report_batch) return EReportStep::more;
     }
     PlatformReportHeader& header = r.header;
     const bool absent = header.discovery != PlatformDiscovery::captured;
@@ -1665,7 +1652,7 @@ EReportStep CWindowsQueries::step() noexcept
                 {
                     return std::memcmp(&a, &b, sizeof(a)) < 0;
                 };
-                if (sort_slice(w.core[w.sort_group], w.order, order, s))
+                if (sort_slice(w.core[w.sort_group], w.order, order))
                 {
                     ++w.sort_group;
                     w.order = {};
@@ -1674,6 +1661,7 @@ EReportStep CWindowsQueries::step() noexcept
             }
             //  Elide duplicate possible pairings of the same inactive available target.
             //  Indices into the native mode arrays have already been resolved independently.
+            std::uint32_t count{};
             for (;;)
             {
                 for (std::uint32_t k = 0u; k < 2u; ++k)
@@ -1686,6 +1674,7 @@ EReportStep CWindowsQueries::step() noexcept
                             break;
                         }
                         ++w.compared[k];
+                        if (++count == k_report_batch) return EReportStep::more;
                     }
                 }
                 const bool left = w.compared[0] < w.core[0].size(), right = w.compared[1] < w.core[1].size();
@@ -1698,15 +1687,7 @@ EReportStep CWindowsQueries::step() noexcept
                 {
                     return EReportStep::topology_changed;
                 }
-                std::uint64_t now{};
-                if (s.clock.read(now).code != platform::threading::EWaitError::none)
-                {
-                    return failure(s, EReason::clock_failed);
-                }
-                if (now >= s.slice_end_ns)
-                {
-                    return EReportStep::more;
-                }
+                if (++count == k_report_batch) return EReportStep::more;
             }
             w.index = 0u;
             w.phase = EQueryPhase::labels;

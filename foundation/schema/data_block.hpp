@@ -19,7 +19,7 @@
 namespace schema
 {
 
-enum class EEntityBacking : std::uint8_t { none = 0u, local, asset };
+enum class EEntityBacking : std::uint8_t { none = 0u, local, asset, borrowed };
 
 enum class EDataBlockStage : std::uint8_t
 {

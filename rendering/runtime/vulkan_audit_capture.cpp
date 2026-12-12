@@ -17,29 +17,10 @@
 #include "framework/threading/messages/message_helpers.hpp"
 #include "data_model/document_parser.hpp"
 #include "data_model/document_translation.hpp"
-#include "schema/blocks/data_block_format.hpp"
+#include "runtime/vulkan_baseline_report.hpp"
 
 namespace rendering::vulkan
 {
-
-static bool own_block(const CByteConstView bytes, schema::CBakedDataBlock& block) noexcept
-{
-    const schema::SDataOperationLimits limits;
-    if (!bytes.data() || !bytes.size() || (bytes.size() > limits.inspected_source_bytes) ||
-        (bytes.size() > limits.owned_bytes) || (bytes.size() > limits.result_bytes))
-    {
-        return false;
-    }
-    CByteBuffer copied;
-    CBakedDocumentBlock encoded;
-    schema::SDataBlockDiagnostic diagnostic;
-    if (!copied.reallocate(bytes.size(), bytes.size(), schema::detail::k_data_block_alignment))
-    {
-        return false;
-    }
-    std::memcpy(copied.data(), bytes.data(), bytes.size());
-    return encoded.adopt_buffer(std::move(copied)) && block.adopt_local(std::move(encoded), diagnostic);
-}
 
 EAuditOutcome CAuditCapture::capture(const SAuditRequest& request) noexcept
 {
@@ -124,12 +105,8 @@ bool CAuditCapture::read_current(CBakedDocumentBlock& report, SAuditProvenance& 
     {
         return false;
     }
-    schema::CBakedDataBlock block, independent;
-    schema::SDataBlockDiagnostic storage;
     schema::SDataOperationDiagnostic diagnostic;
-    schema::CDataBlockView view;
-    if (!own_block(m_current.buffer_bytes(), block) || !view.bind(block, {}, diagnostic) ||
-        !schema::repack_data(view, {}, independent, diagnostic) || !independent.release_local(report))
+    if (!copy_audit_block(m_current.buffer_bytes(), report, diagnostic))
     {
         return false;
     }
@@ -143,7 +120,7 @@ bool CAuditCapture::inspect_current(CDocumentWriteResult& result) const noexcept
     schema::CDataBlockView view;
     schema::SDataBlockDiagnostic storage;
     schema::SDataOperationDiagnostic diagnostic;
-    if (!m_current.is_ready() || !own_block(m_current.buffer_bytes(), block) || !view.bind(block, {}, diagnostic))
+    if (!m_current.is_ready() || !block.attach_borrowed(m_current.buffer_bytes(), storage) || !view.bind(block, {}, diagnostic))
     {
         return false;
     }
@@ -443,13 +420,9 @@ bool CAuditCapture::publish() noexcept
     {
         return true;
     }
-    schema::CBakedDataBlock block, copied;
-    schema::CDataBlockView view;
-    schema::SDataBlockDiagnostic storage;
     schema::SDataOperationDiagnostic diagnostic;
     CBakedDocumentBlock current;
-    if (!own_block(m_result.report.buffer_bytes().const_view(), block) || !view.bind(block, {}, diagnostic) ||
-        !schema::repack_data(view, {}, copied, diagnostic) || !copied.release_local(current))
+    if (!copy_audit_block(m_result.report.buffer_bytes().const_view(), current, diagnostic))
     {
         return false;
     }
@@ -636,13 +609,15 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
         {
             platform::reports::SProviderStatus status;
             schema::SDiagnostic diagnostic;
+            schema::SDataBlockDiagnostic storage;
             schema::SDataOperationDiagnostic binding;
             schema::CDataValueView row;
             CByteConstView bytes;
             platform_report_v1::PlatformReportHeader header{};
             const auto* const descriptor = m_source.descriptor;
             m_source_valid = platform::reports::snapshot(m_source, m_provider, status) && descriptor &&
-                own_block(descriptor->bytes, m_block) && m_view.bind(m_block, {}, binding) &&
+                (descriptor->bytes.size() <= schema::SDataOperationLimits{}.result_bytes) &&
+                m_block.attach_borrowed(descriptor->bytes, storage) && m_view.bind(m_block, {}, binding) &&
                 m_view.value(m_view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }), 0u, row) &&
                 m_view.bytes(row, bytes) && (bytes.size() == sizeof(header));
             if (m_source_valid)
@@ -768,12 +743,11 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
             const auto* const descriptor = m_output.descriptor;
             schema::SDataBlockDiagnostic storage;
             schema::SDataOperationDiagnostic diagnostic;
-            schema::CBakedDataBlock copied;
             const bool envelope = !m_cancelled && descriptor && (descriptor->size == sizeof(*descriptor)) && (descriptor->version == 1u) &&
                 (descriptor->kind == schema::ESchemaOutput::runtime_data_block) && !descriptor->reserved &&
                 m_block.attach_asset(m_output.asset, descriptor->bytes, storage) && m_view.bind(m_block, {}, diagnostic);
             const bool semantic = envelope && validate_audit(m_view, m_result.provenance);
-            m_output_valid = semantic && schema::repack_data(m_view, {}, copied, diagnostic) && copied.release_local(m_result.report);
+            m_output_valid = semantic && copy_audit_block(descriptor->bytes, m_result.report, diagnostic);
             MV_LOG(info, "Vulkan audit output capture {} checked {} semantic {} copied {}", m_result.provenance.capture,
                 static_cast<unsigned>(envelope), static_cast<unsigned>(semantic), static_cast<unsigned>(m_output_valid));
             m_phase = EPhase::release_output;

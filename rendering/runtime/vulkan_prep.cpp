@@ -180,7 +180,6 @@ void CPrepPeer::lost(const SWorkerLink& link) noexcept
     m_pipelines.lost();
     m_devices.lost();
     close();
-    if (!m_selection_exposed) (void)settle_selection();
 }
 
 bool CPrepPeer::local_quiescent(const SWorkerLink& link) const noexcept
@@ -195,7 +194,6 @@ bool CPrepPeer::retired(const SWorkerLink& link) noexcept
     m_compute.retired();
     if (!m_devices.retired()) return false;
     m_session.retired();
-    if (!settle_selection()) return false;
     m_access_phase = EAccessPhase::idle;
     if (m_control_phase == EControlPhase::waiting)
     {
@@ -212,7 +210,7 @@ bool CPrepPeer::retired(const SWorkerLink& link) noexcept
 bool CPrepPeer::pending() const noexcept
 {
     return (m_control_phase != EControlPhase::idle) || (m_access_phase != EAccessPhase::idle) ||
-        (m_test != ETest::idle) || m_reject_client.value || (m_selection_slot >= 0) || m_devices.pending() ||
+        (m_test != ETest::idle) || m_reject_client.value || m_devices.pending() ||
         m_audit.pending() || m_baseline.pending() || m_pipelines.pending() || m_session.pending() || m_compute.pending();
 }
 
@@ -226,10 +224,6 @@ bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_clo
     {
         return m_compute.receive(pod);
     }
-    if (pod.is_payload_a<SExecutionGate>())
-    {
-        return m_session.gate_reply(pod);
-    }
     if (pod.is_payload_a<SPipelineMessage>())
     {
         return m_pipelines.receive(pod);
@@ -237,10 +231,6 @@ bool CPrepPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_clo
     if (pod.is_payload_a<SDeviceMessage>())
     {
         return m_devices.receive(pod);
-    }
-    if (pod.is_payload_a<SSelectionMessage>())
-    {
-        return receive_selection(pod, peer_closed);
     }
     SMessage msg;
     const std::int32_t slot = pod.query_async_slot();
@@ -315,10 +305,6 @@ bool CPrepPeer::service(const modules::CCommunication& communication, const conn
         return false;
     }
     if (!m_pipelines.service(communication, token))
-    {
-        return false;
-    }
-    if (!service_selection(communication, token))
     {
         return false;
     }
@@ -1054,8 +1040,8 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
         {
             SPipelineResult result;
             if (!m_pipelines.take_result(result)) break;
-            MV_LOG(info, "Vulkan pipeline terminal correlation {} resource {} epoch {} outcome {} created {} accepted {} native {} calls {}",
-                result.correlation, result.resource, result.epoch, static_cast<unsigned>(result.outcome), result.created,
+            MV_LOG(info, "Vulkan pipeline terminal correlation {} resource {} outcome {} created {} accepted {} native {} calls {}",
+                result.correlation, result.resource, static_cast<unsigned>(result.outcome), result.created,
                 result.accepted, static_cast<unsigned>(result.native.outcome), result.native.calls);
             if (m_compute_test && (result.outcome != EPipelineOutcome::success))
             {
@@ -1517,28 +1503,6 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
     return true;
 }
 
-bool CPrepPeer::service_effects(bool& continuation) noexcept
-{
-    std::uint64_t effect_correlation{};
-    if (const SBaselineComparison* const effect = m_baseline.pending_effect(effect_correlation))
-    {
-        bool complete{};
-        const bool success = m_pipelines.effects(effect_correlation, *effect, complete);
-        if (complete || !success)
-        {
-            const std::uint64_t epoch = m_pipelines.effect_epoch();
-            const EBaselineEffect outcome = !success ? EBaselineEffect::failed :
-                (epoch ? EBaselineEffect::admission_closed : EBaselineEffect::not_needed);
-            if (!m_baseline.acknowledge_effect({ effect_correlation, epoch, outcome }))
-            {
-                return false;
-            }
-            continuation = true;
-        }
-    }
-    return true;
-}
-
 bool CPrepPeer::service_local(bool& continuation) noexcept
 {
     if (!m_closed && ((m_test == ETest::auditing_current) || (m_test == ETest::auditing_refresh) ||
@@ -1572,7 +1536,6 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
         MV_LOG(info, "Vulkan baseline delayed save terminal consumed after close correlation {}", m_baseline.m_correlation);
     }
     if ((!m_hold_baseline || m_closed) && !m_baseline.progress(continuation)) return false;
-    if (!service_effects(continuation)) return false;
     if (m_reject_client.value)
     {
         modules::ESubmission sent;
@@ -1611,6 +1574,9 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
     }
     if (m_closed)
     {
+        // Pipeline preparation has first claim on its cancelled ensure result.
+        SDeviceResult device;
+        (void)m_devices.take_result(device);
         SBaselineResult baseline;
         (void)m_baseline.take_result(baseline);
         SAuditResult discarded;

@@ -176,12 +176,16 @@ empty domain requires a supplied zero-length binary. A missing runtime binary is
 an error, not a request to reconstruct values. The generic baked-document header
 and encoding remain unchanged.
 
-`CBakedDataBlock` owns local storage or borrows an asset range. It retains no
-types binding. `adopt_local`, `attach_asset`, `release_local`, `clear`,
+`CBakedDataBlock` owns local storage or borrows a byte range. It retains no
+types binding. `adopt_local`, `attach_asset`, `attach_borrowed`, `release_local`, `clear`,
 `loaded_ready`, `backing`, section/availability queries, `document`, the
 two payload views and `file_bytes` expose storage independently of typed use.
 It is immovable; release/adopt transfers local ownership without relocating bytes.
-Asset attachment acquires no asset reference. Callers manage asset/backing lifetime.
+Neither attachment acquires an asset reference. Use `attach_asset` with a
+valid asset identity or `attach_borrowed` for a validated range held by another
+owner, such as a facility acquisition. Keep those bytes stable until all views
+and the attached block have been cleared. Only local storage can be released
+as an owned block.
 
 `assemble(description, SDataBlockPayloads, diagnostic)` copies supplied binary
 ranges and refreshes metadata into a new block. It accepts live or baked input,

@@ -86,9 +86,10 @@ would need its own consumption/update-boundary contract; that work is not select
 by this closeout. The [observation cleanup review](../modules/input_host_integration.md#deferred-observation-cleanup)
 belongs at that integration milestone, with the current regression support retained.
 
-Window modes/shortcuts, rendering presentation, multiple windows/output selection
-and extensions remain separate Platform work. The Foundation/Framework/Host split
-and common endpoints are implemented. Generic facility registration and Platform
+Stage 1 presents a triangle in a single window. Window modes and shortcuts,
+multiple windows, output selection and further Platform extensions remain
+separate work. The Foundation/Framework/Host split and common endpoints
+are implemented. Generic facility registration and Platform
 report integration are complete; Input/HID migration and broader provider adapters
 remain [separate work](host_endpoint_follow_on.md#generic-provider-registration-for-input-and-reports).
 See the [design status](../modules/platform_host_pumped_design.md).
@@ -148,15 +149,21 @@ the completed buffer correction. General object-child indexing and persistent
 live cursors are separate data-model work. No next schema implementation is
 selected by this documentation closeout.
 
-## Other future work
+## Rendering consolidation
 
 The [current Rendering/Vulkan implementation](../modules/rendering_vulkan.md)
 completes Stage 1: audit and persisted-baseline comparison, device/surface setup,
 fixed pipelines, presented triangle and verified compute/readback, with explicit
-qualification limits. The [roadmap](shader_system_stages.md) keeps the remaining
-resource/structure binding, component/catalogue, PSO library, semantic/provider
-and application-integration work distinct. Ritchie's consolidation of existing
-Rendering code is separate from selecting those future features.
+qualification limits. The five [accepted consolidation changes](rendering_consolidation.md)
+apply to the existing workloads. They retain the two workers and move device
+changes to coordinated reconfiguration. Baseline adoption leaves operational
+resources in place.
+
+## Other future work
+
+The [shader roadmap](shader_system_stages.md) keeps resource/structure binding,
+component/catalogue, PSO library, semantic/provider and application-integration
+work distinct from Stage 1 consolidation.
 
 The [combined shader-system design](../modules/shader_reflection_design.md)
 retains broader proposals. Its [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)

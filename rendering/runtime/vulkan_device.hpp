@@ -13,6 +13,7 @@
 #include "runtime/vulkan_audit_selection.hpp"
 #include "runtime/worker_link.hpp"
 #include "framework/platform/window.hpp"
+#include <atomic>
 
 namespace rendering::vulkan
 {
@@ -110,6 +111,15 @@ struct SDeviceAccess
     std::uint32_t reserved{};
     VkDevice device{};
     PFN_vkGetDeviceProcAddr resolve{};
+    // Prep sets this before dispatch. Peer retirement alone cannot prove
+    // that children were destroyed after a lost connection.
+    std::atomic<bool>* children{};
+    [[nodiscard]] bool same_dispatch(const SDeviceAccess& other) const noexcept
+    {
+        return generation && (generation == other.generation) && (instance == other.instance) &&
+            (device == other.device) && (resolve == other.resolve) &&
+            (enabled.maintenance == other.enabled.maintenance);
+    }
 };
 struct SDeviceFailure
 {
@@ -272,7 +282,7 @@ static_assert(sizeof(SDeviceFailure) == 40u);
 static_assert(sizeof(SDeviceResult::SCandidate) == 48u);
 static_assert(sizeof(SDeviceResult) == 3352u);
 static_assert(std::is_trivially_copyable_v<SDeviceResult>);
-static_assert(sizeof(SDeviceAccess) == ((sizeof(void*) == 8u) ? 88u : 80u));
+static_assert(sizeof(SDeviceAccess) == ((sizeof(void*) == 8u) ? 96u : 88u));
 static_assert(sizeof(SSelectionView) == ((sizeof(void*) == 8u) ? 80u : 72u));
 
 }   //  namespace rendering::vulkan

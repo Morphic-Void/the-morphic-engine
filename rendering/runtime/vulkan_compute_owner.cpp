@@ -18,53 +18,31 @@
 namespace rendering::vulkan
 {
 
+    bool SComputeMessage::valid() const noexcept
+    {
+        if ((size != sizeof(SComputeMessage)) || (version != 1u) || (kind > EComputeMessage::result_returned) ||
+            flags || reserved || !instance || !device || !operation ||
+            (outcome > static_cast<std::uint32_t>(EComputeOutcome::not_pending)))
+        {
+            return false;
+        }
+#if UINTPTR_MAX == UINT32_MAX
+        if (pointer_padding) return false;
+#endif
+        if (kind == EComputeMessage::start)
+        {
+            return !outcome && descriptor && (descriptor_size == sizeof(SComputeStart));
+        }
+        if (kind == EComputeMessage::result)
+        {
+            return descriptor && (descriptor_size == sizeof(SComputeExecutionResult));
+        }
+        return !outcome && !descriptor && !descriptor_size;
+    }
+
 static bool same_compute(const SComputeMessage& a, const SComputeMessage& b) noexcept
 {
     return (a.instance == b.instance) && (a.device == b.device) && (a.operation == b.operation);
-}
-
-void CComputeOwner::ensured(const SDevicePlan& plan, const std::uint64_t epoch) noexcept
-{
-    m_ensure_epoch = 0u;
-    if (!epoch || (epoch != m_epoch) || m_lost || m_owner.m_closed ||
-        m_owner.m_instance_drain || m_owner.device_draining() ||
-        (plan.enabled.queues.compute == k_no_queue) ||
-        (plan.capture == m_boundary_capture))
-    {
-        return;
-    }
-    m_ensure = plan;
-    m_ensure_epoch = epoch;
-    m_inhibited = false;
-    m_closed = false;
-}
-
-void CComputeOwner::inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept
-{
-    if (epoch <= m_epoch) return;
-    m_epoch = epoch;
-    m_boundary_capture = m_ensure.capture;
-    m_ensure_epoch = 0u;
-    m_inhibited = true;
-    if ((m_phase == EPhase::native) && !m_result.submissions)
-    {
-        m_native.cancel();
-        if ((m_result.outcome == EComputeOutcome::success) || (m_result.outcome == EComputeOutcome::cancelled))
-        {
-            m_result.outcome = (reason == EExecutionReason::affected_change) ?
-                EComputeOutcome::invalidated : EComputeOutcome::inhibited;
-        }
-    }
-}
-
-void CComputeOwner::unexposed_epoch(const std::uint64_t epoch) noexcept
-{
-    if (!pending() && (epoch > m_epoch) && !m_lost && !m_closed)
-    {
-        m_epoch = epoch;
-        m_ensure_epoch = 0u;
-        m_inhibited = true;
-    }
 }
 
 void CComputeOwner::busy(const SComputeMessage& message, const std::int32_t slot) noexcept
@@ -201,39 +179,34 @@ bool CComputeOwner::receive(const threading::CErasedPodMsg& pod, const bool peer
     m_result.operation = message.operation;
     m_result.resource = m_start.resource;
     m_result.buffer_grant = m_start.buffer_grant;
-    m_result.epoch = m_start.epoch;
     m_result.outcome = EComputeOutcome::success;
-    if (m_closed || m_owner.m_closed || m_owner.m_instance_drain || m_owner.device_draining())
+    if (m_owner.device_draining())
     {
         finish(EComputeOutcome::closing);
         return true;
     }
-    if (m_inhibited || (m_ensure_epoch != m_epoch) || (m_start.epoch != m_epoch) ||
-        (m_start.owner != m_ensure.owner) || (m_start.capture != m_ensure.capture) ||
-        (m_start.local != m_ensure.local) || (m_start.device_grant != m_owner.m_grant) ||
-        !m_owner.m_grant_exposed ||
-        !enabled_device_satisfies(m_owner.m_device.access().enabled, m_ensure.enabled) ||
-        (m_ensure.physical != m_owner.m_device.plan().physical))
+    if ((m_start.device_grant != m_owner.m_grant) || !m_owner.m_grant_exposed)
     {
         finish(EComputeOutcome::stale);
         return true;
     }
-    const SPipelineDescriptor* const pipeline = m_owner.pipelines().acquire(m_start.resource);
+    const SInstalledPipeline* const pipeline = m_owner.pipelines().acquire(m_start.resource);
     if (!pipeline)
     {
         finish(EComputeOutcome::needs_prepare);
         return true;
     }
     m_pin = true;
-    if ((pipeline->kind != EPipelineKind::compute_u32) || !pipeline->pipeline || !pipeline->layout ||
-        !pipeline->descriptor_set_layout || (pipeline->device_grant != m_start.device_grant) ||
+    if ((pipeline->kind != EPipelineKind::compute_u32) || !pipeline->objects.pipeline || !pipeline->objects.layout ||
+        !pipeline->objects.descriptor_set_layout || (pipeline->device_grant != m_start.device_grant) ||
         (pipeline->device != message.device) || (pipeline->instance != message.instance) ||
-        (std::memcmp(pipeline->selected.uuid, m_ensure.identity.deviceUUID, VK_UUID_SIZE) != 0))
+        (pipeline->selected.owner != m_start.owner) || (pipeline->selected.capture != m_start.capture) ||
+        (pipeline->selected.local != m_start.local))
     {
         finish(EComputeOutcome::needs_prepare);
         return true;
     }
-    const std::uint32_t family = m_ensure.enabled.queues.compute;
+    const std::uint32_t family = pipeline->queues.compute;
     const VkQueue queue = m_owner.m_device.queue(family);
     if ((family == k_no_queue) || !queue)
     {
@@ -250,12 +223,10 @@ bool CComputeOwner::receive(const threading::CErasedPodMsg& pod, const bool peer
     setup.access = m_owner.m_device.access();
     setup.queue = queue;
     setup.family = family;
-    setup.pipeline = pipeline->pipeline;
-    setup.layout = pipeline->layout;
-    setup.descriptor_set_layout = pipeline->descriptor_set_layout;
+    setup.pipeline = pipeline->objects.pipeline;
+    setup.layout = pipeline->objects.layout;
+    setup.descriptor_set_layout = pipeline->objects.descriptor_set_layout;
     setup.buffer = m_start.buffer;
-    m_ensure_epoch = 0u;
-    m_inhibited = false;
     if (!m_native.begin(setup, m_result))
     {
         finish(EComputeOutcome::needs_setup);
@@ -335,7 +306,6 @@ void CComputeOwner::cancel() noexcept
 
 void CComputeOwner::close() noexcept
 {
-    m_closed = true;
     cancel();
 }
 

@@ -21,7 +21,7 @@ using Instance = modules::TExecutionInstance<CInstance>;
 
 COwnerPeer::~COwnerPeer() noexcept
 {
-    MV_ASSERT(!m_active && !m_candidate && !m_exposed && !selection_pending());
+    MV_ASSERT(!m_active && !m_candidate && !m_exposed);
 }
 
 SMessage COwnerPeer::context_status() const noexcept
@@ -127,7 +127,6 @@ void COwnerPeer::close() noexcept
 {
     m_closed = true;
     m_devices.close(true);
-    return_selection();
     cancel();
 }
 
@@ -157,14 +156,13 @@ bool COwnerPeer::retired(const SWorkerLink& link) noexcept
     m_exposed = m_grant_output = false;
     m_grant_reply = {};
     m_grant = 0u;
-    m_selection_phase = ESelectionPhase::idle;
     m_link = {};
     return true;
 }
 
 bool COwnerPeer::pending() const noexcept
 {
-    return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) || selection_pending() ||
+    return (m_phase != EPhase::idle) || (m_grant_slot >= 0) || (m_busy_slot >= 0) ||
         m_devices.pending() || (m_closed && m_active);
 }
 
@@ -201,8 +199,6 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
         case EPhase::drain:
         {
             if (!m_devices.drain_instance()) break;
-            return_selection();
-            if (selection_pending()) break;
             if (m_grant_slot >= 0) break;
             if (!reclaim(m_active)) return false;
             m_generation = 0u;
@@ -252,7 +248,7 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
             break;
         }
     }
-    if (m_closed && !m_devices.retains_instance() && !selection_pending() && (m_grant_slot < 0) && m_active &&
+    if (m_closed && !m_devices.retains_instance() && (m_grant_slot < 0) && m_active &&
         ((m_phase == EPhase::idle) || (m_phase == EPhase::result)))
     {
         if (!reclaim(m_active)) return false;
@@ -292,10 +288,6 @@ bool COwnerPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_cl
     {
         return m_devices.compute().receive(pod, peer_closed);
     }
-    if (pod.is_payload_a<SExecutionGate>())
-    {
-        return m_devices.execution_gate(pod);
-    }
     if (pod.is_payload_a<SPipelineMessage>())
     {
         return m_devices.pipelines().receive(pod);
@@ -303,10 +295,6 @@ bool COwnerPeer::receive(const threading::CErasedPodMsg& pod, const bool peer_cl
     if (pod.is_payload_a<SDeviceMessage>())
     {
         return m_devices.receive(pod, peer_closed);
-    }
-    if (pod.is_payload_a<SSelectionMessage>())
-    {
-        return receive_selection(pod, peer_closed);
     }
     SMessage msg;
     const std::int32_t slot = pod.query_async_slot();
@@ -374,10 +362,6 @@ bool COwnerPeer::service(const modules::CCommunication& communication, const con
     CPlatformDependency& dependency) noexcept
 {
     if (!m_devices.service(communication, token, dependency))
-    {
-        return false;
-    }
-    if (!service_selection(communication, token))
     {
         return false;
     }

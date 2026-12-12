@@ -52,6 +52,19 @@ bool CBakedDataBlock::attach_asset(const CAssetId asset, const CByteConstView by
     diagnostic = {};
     if (loaded_ready()) return build_failure(diagnostic, EDataBlockStage::preconditions, EDataBlockReason::destination_not_empty);
     if (!asset.is_valid()) return build_failure(diagnostic, EDataBlockStage::preconditions, EDataBlockReason::invalid_input);
+    if (!attach_borrowed(bytes, diagnostic)) return false;
+    m_asset = asset;
+    m_backing = EEntityBacking::asset;
+    return true;
+}
+
+bool CBakedDataBlock::attach_borrowed(const CByteConstView bytes, SDataBlockDiagnostic& diagnostic) noexcept
+{
+    diagnostic = {};
+    if (loaded_ready())
+    {
+        return build_failure(diagnostic, EDataBlockStage::preconditions, EDataBlockReason::destination_not_empty);
+    }
     detail::SDataBlockView view;
     if (!detail::validate_data_block(bytes.data(), bytes.size(), view, diagnostic)) return false;
     m_document = view.document;
@@ -60,8 +73,7 @@ bool CBakedDataBlock::attach_asset(const CAssetId asset, const CByteConstView by
     m_has_instances = view.has_instances;
     m_has_bulk_data = view.has_bulk_data;
     m_bytes = bytes;
-    m_asset = asset;
-    m_backing = EEntityBacking::asset;
+    m_backing = EEntityBacking::borrowed;
     return true;
 }
 

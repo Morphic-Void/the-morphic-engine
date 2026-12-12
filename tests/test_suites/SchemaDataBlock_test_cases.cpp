@@ -511,6 +511,17 @@ static void test_block_ownership(TTestContext& ctx, TSchema& schema)
         diagnostic.block.reason == EDataBlockReason::invalid_input && block.backing() == EEntityBacking::none);
     TEST_EXPECT(ctx, !block.attach_asset(id, {}, diagnostic) && assets.resolve(id) != nullptr &&
         schema.reference_count() == 0u);
+    {
+        schema::CBakedDataBlock view;
+        schema::SDataBlockDiagnostic error;
+        TEST_EXPECT(ctx, !view.attach_borrowed({}, error));
+        TEST_EXPECT(ctx, view.attach_borrowed(borrowed, error));
+        TEST_EXPECT(ctx, view.loaded_ready() && (view.backing() == EEntityBacking::borrowed) &&
+            !view.asset_id() && (view.file_bytes().data() == borrowed.data()));
+        TEST_EXPECT(ctx, !view.attach_borrowed(borrowed, error) && !view.release_local(extracted));
+        view.clear();
+        TEST_EXPECT(ctx, !view.loaded_ready() && (assets.resolve(id) != nullptr));
+    }
     TEST_EXPECT(ctx, block.attach_asset(id, borrowed, diagnostic));
     TEST_EXPECT(ctx, block.backing() == EEntityBacking::asset && block.asset_id() == id && block.loaded_ready() &&
         block.file_bytes().data() == other && schema.reference_count() == 0u);

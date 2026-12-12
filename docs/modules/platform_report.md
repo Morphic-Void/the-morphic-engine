@@ -255,10 +255,13 @@ own authenticated context, submit Host services asynchronously and park while
 waiting. Do not force Host maintenance or enter restriction for ordinary capture.
 Remove the old restriction-based discovery gate.
 
-Respect the supplied serviced invocation budget, yielding between native calls
-and bounded construction/validation batches. Keep lifecycle/cancellation/completion
-intake active; use existing wake/parking on reply or capacity waits. Synchronous
-helpers remain where they fit the cadence; longer owned loops become incremental.
+Service a native operation or a bounded batch before yielding to the dispatcher.
+Windows translation, mode rows, identity construction and comparison use
+batches of eight, as does each resumable heap pass. This keeps the larger
+supported inventories interruptible. Clock readings measure native calls and
+worker turns. There is no separate half-millisecond slice or per-row clock
+test. The dispatcher supplies the service cadence. Keep lifecycle, cancellation
+and completion intake active and park on reply or capacity waits.
 Cancellation is sticky: start no further capture/publication work and clean up.
 For pending schema admission, send cancellation after `Accepted` and receive the
 terminal result; safely retire a late success. Requester departure does not abandon

@@ -116,16 +116,6 @@ public:
                 return false;
             }
         }
-        if (m_children)
-        {
-            const host::CDirectOperation admission{ peer.admission };
-            SPipelineMessage opened;
-            if (!admission || !peer.incoming->read(pod) || !pod.copy_payload_to(opened) || !opened.valid() ||
-                (opened.kind != EPipelineMessage::child_opened) || opened.status || (opened.identity != 1u))
-            {
-                return false;
-            }
-        }
         borrowed.store(true, std::memory_order_release);
         while (!release.load(std::memory_order_acquire)) std::this_thread::yield();
         // Native thread finishes its final dispatch and returns without publishing a grant return or acknowledgement.
@@ -210,7 +200,9 @@ private:
         m_selection.facts = &m_query.facts();
         m_selection.devices = m_physical.data();
         m_selection.count = static_cast<std::uint32_t>(m_physical.size());
-        SDeviceRequest request;
+        SDeviceControl setup;
+        setup.selection = m_selection;
+        SDeviceRequest& request = setup.request;
         request.instance = request.capture = request.local = 1u;
         request.owner = m_selection.owner;
         request.selection = EDeviceSelection::current;
@@ -218,8 +210,8 @@ private:
         SDeviceMessage control;
         control.kind = EDeviceMessage::control;
         control.instance = 1u;
-        control.descriptor = &request;
-        control.descriptor_size = sizeof(request);
+        control.descriptor = &setup;
+        control.descriptor_size = sizeof(setup);
         if (!m_owner.receive(threading::make_pod_message(1, control), false))
         {
             return false;
@@ -245,7 +237,7 @@ private:
                 return false;
             }
         }
-        if (!m_result || m_pin || !m_responses.empty())
+        if (!m_result || !m_responses.empty())
         {
             return false;
         }
@@ -271,11 +263,9 @@ private:
             return audit_tests::terminal_session_setup(m_owner, *m_test, m_child_access);
         }
         if (!m_children) return true;
-        SPipelineMessage child;
-        child.kind = EPipelineMessage::child_open;
-        child.instance = child.device = child.identity = 1u;
-        if (!m_owner.receive(threading::make_pod_message(3, child), false) ||
-            !m_owner.service(wire, m_link.token, false, m_platform) || !m_owner.pipelines().unresolved_children() ||
+        if (!m_child_access.children) return false;
+        m_child_access.children->store(true, std::memory_order_release);
+        if (!m_owner.pipelines().unresolved_children() ||
             !pipeline_tests::runtime_inputs(*m_test, m_runtime))
         {
             return false;
@@ -293,7 +283,6 @@ private:
     bool prepare_response(const threading::CErasedPodMsg& pod) noexcept
     {
         SMessage instance;
-        SSelectionMessage selection;
         SDeviceMessage device;
         if (pod.copy_payload_to(instance))
         {
@@ -303,27 +292,6 @@ private:
             }
             m_instance_grant = pod;
             m_access = instance.view;
-            return true;
-        }
-        if (pod.copy_payload_to(selection))
-        {
-            if (!selection.valid_layout() || (selection.instance != m_selection.instance) ||
-                (selection.owner != m_selection.owner) || (selection.capture != m_selection.capture)) return false;
-            if (selection.kind == ESelectionMessage::returned)
-            {
-                if (!m_pin) return false;
-                m_pin = false;
-                return true;
-            }
-            if (m_pin || (selection.kind != ESelectionMessage::request))
-            {
-                return false;
-            }
-            m_pin = true;
-            selection.kind = ESelectionMessage::grant;
-            selection.view = &m_selection;
-            selection.view_size = sizeof(m_selection);
-            m_responses.push_back(threading::make_pod_message(pod.query_async_slot(), selection));
             return true;
         }
         if (!pod.copy_payload_to(device) || !device.valid_layout() || (device.kind != EDeviceMessage::result) ||
@@ -376,7 +344,7 @@ private:
     SDeviceAccess m_child_access;
     CPipelineNativeJob m_native;
     shader::CShaderCompileReport m_runtime[2];
-    bool m_preparing{}, m_pin{}, m_result{};
+    bool m_preparing{}, m_result{};
     const SAccess* m_access{};
     threading::CErasedPodMsg m_instance_grant;
     CAuditQuery m_query;

@@ -18,7 +18,7 @@ namespace rendering::vulkan
 struct SSessionStart
 {
     std::uint32_t size{ sizeof(SSessionStart) }, version{ 1u };
-    std::uint64_t resource{}, frame_budget{}, effect_epoch{ 1u };
+    std::uint64_t resource{}, frame_budget{};
     SSurfaceBinding binding;
     std::uint64_t owner{}, capture{};
     std::uint32_t local{}, reserved{};
@@ -38,7 +38,7 @@ struct SSessionFailure
 struct SSessionResult
 {
     std::uint32_t size{ sizeof(SSessionResult) }, version{ 1u };
-    std::uint64_t instance{}, device{}, session{}, resource{}, effect_epoch{};
+    std::uint64_t instance{}, device{}, session{}, resource{};
     SSurfaceBinding binding;
     ESessionOutcome outcome{};
     SSessionFailure first_failure, cleanup_failure;
@@ -55,8 +55,8 @@ struct SSessionStatus
     bool pending{}, closing{}, result_ready{};
     SSessionResult last_copied;
 };
-static_assert(sizeof(SSessionStart) == 88u);
-static_assert(sizeof(SSessionResult) == 192u);
+static_assert(sizeof(SSessionStart) == 80u);
+static_assert(sizeof(SSessionResult) == 184u);
 static_assert(std::is_trivially_copyable_v<SSessionStart>);
 static_assert(std::is_trivially_copyable_v<SSessionResult>);
 
@@ -131,7 +131,7 @@ private:
     {
         resolve, swapchain, image_count, image_fill, pool, allocate, acquire_semaphore, graphics_fence,
         view, framebuffer, render_semaphore, present_fence, ready, reset_commands, begin_commands,
-        begin_pass, viewport, scissor, bind, draw, end_pass, barrier, end_commands, reset_graphics,
+        begin_pass, end_commands, reset_graphics,
         submit, reset_present, present, drain, destroy_commands, destroy_framebuffer, destroy_view,
         destroy_render_semaphore, destroy_present_fence, destroy_acquire_semaphore, destroy_graphics_fence,
         destroy_swapchain, done
@@ -155,6 +155,7 @@ private:
     bool drain(const std::uint64_t now, bool& immediate) noexcept;
     SSessionSetup m_setup;
     SSessionDispatch m_api;
+    bool m_resolved{};
     SSessionResult* m_result{}; // Local stable owner storage, never remote backing.
     SImage m_images[16];
     VkImage m_image_handles[16]{};
@@ -183,12 +184,6 @@ public:
     bool pending() const noexcept;
     bool native_pending() const noexcept { return m_native.pending() || m_pin; }
     bool uses(const std::uint64_t resource) const noexcept { return m_pin && (m_request.resource == resource); }
-    std::uint64_t epoch() const noexcept { return m_epoch; }
-    void ensured(const SDevicePlan& plan, const std::uint64_t epoch) noexcept;
-    void ensure_started() noexcept { m_ensure_epoch = 0u; }
-    bool ensure_admissible() const noexcept;
-    void inhibit(const std::uint64_t epoch, const EExecutionReason reason) noexcept;
-    void unexposed_epoch(const std::uint64_t epoch) noexcept;
     std::uint64_t next_wake() const noexcept;
 private:
     friend struct SSessionTestAccess;
@@ -200,23 +195,20 @@ private:
     CDeviceOwner& m_owner;
     CSessionNative m_native;
     CSurfaceQuery m_query;
-    SPipelineDescriptor m_bundle;
+    const SInstalledPipeline* m_bundle{};
     SSessionStart m_request;
     SSessionResult m_result, m_busy_result;
     SSessionMessage m_tuple, m_busy_tuple, m_last_tuple, m_last_busy_tuple;
-    SDevicePlan m_ensure;
-    SAuditFacts m_facts;
-    SAuditDevice m_fact_device;
     platform::windows::SWindowSnapshot m_snapshot;
     SSurfaceBinding m_binding;
     SSurfaceConfiguration m_configuration, m_last_rebuilt;
     EPhase m_phase{};
     std::int32_t m_slot{ -1 }, m_last_slot{ -1 }, m_returned_slot{ -1 }, m_busy_slot{ -1 },
         m_returned_busy_slot{ -1 };
-    std::uint64_t m_last_session{}, m_epoch{ 1u }, m_ensure_epoch{}, m_boundary_capture{}, m_poll_deadline{ UINT64_MAX };
+    std::uint64_t m_last_session{}, m_poll_deadline{ UINT64_MAX };
     std::uint32_t m_query_attempts{};
     std::uint64_t m_wait_revision{}, m_next_generation{};
-    bool m_pin{}, m_reserved{}, m_closed{}, m_lost{}, m_exposed{}, m_busy_exposed{}, m_gate_closed{},
+    bool m_pin{}, m_reserved{}, m_closed{}, m_lost{}, m_exposed{}, m_busy_exposed{},
         m_have_rebuilt{}, m_rebuilding{}, m_paused_outdated{}, m_refresh{};
 };
 
@@ -230,42 +222,25 @@ public:
     SSessionStatus status() const noexcept;
     bool progress(bool& continuation) noexcept;
     bool receive(const threading::CErasedPodMsg& message) noexcept;
-    bool gate_reply(const threading::CErasedPodMsg& message) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token) noexcept;
-    bool inhibit(const std::uint64_t serial, const std::uint32_t scope, const EExecutionReason reason,
-        const std::uint64_t instance, const std::uint64_t device) noexcept;
-    bool effects_complete(const std::uint64_t epoch) const noexcept;
     bool operation_pending() const noexcept { return (m_phase != EPhase::idle) || m_return_pending; }
-    bool compute_gate_pending() const noexcept
-    {
-        return (m_gate_pending && ((m_gate.scope & k_execution_compute) != 0u)) ||
-            (m_latest_pending && ((m_latest.scope & k_execution_compute) != 0u));
-    }
-    bool graphics_gate_pending() const noexcept
-    {
-        return (m_gate_pending && ((m_gate.scope & k_execution_graphics) != 0u)) ||
-            (m_latest_pending && ((m_latest.scope & k_execution_graphics) != 0u));
-    }
-    std::uint64_t compute_epoch() const noexcept { return m_compute_epoch; }
     void close() noexcept;
     void lost() noexcept;
     void retired() noexcept;
     bool pending() const noexcept;
 private:
     friend struct SSessionTestAccess;
-    enum class EPhase { idle, ensuring, send, waiting, result };
+    enum class EPhase { idle, send, waiting, result };
     void local_result(const ESessionOutcome outcome) noexcept;
     CPrepPeer& m_prep;
     SSessionStart m_request;
     SSessionMessage m_tuple;
     SSessionResult m_result, m_last_copied;
-    SExecutionGate m_gate, m_latest;
     EPhase m_phase{};
     std::int64_t m_next_slot{};
-    std::int32_t m_slot{ -1 }, m_gate_slot{ -1 }, m_ensure_slot{ -1 };
-    std::uint64_t m_next_session{}, m_epoch{ 1u }, m_compute_epoch{ 1u }, m_acknowledged{ 1u };
-    bool m_closed{}, m_lost{}, m_stop{}, m_cancel{}, m_stop_sent{}, m_consumed{}, m_return_pending{},
-        m_gate_pending{}, m_gate_published{}, m_latest_pending{};
+    std::int32_t m_slot{ -1 };
+    std::uint64_t m_next_session{};
+    bool m_closed{}, m_lost{}, m_stop{}, m_cancel{}, m_stop_sent{}, m_consumed{}, m_return_pending{};
 };
 
 }   // namespace rendering::vulkan

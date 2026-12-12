@@ -1,10 +1,9 @@
 # Rendering and Vulkan implementation
 
-This describes the initial implementation through Stage 1C.1, committed as
-`5c78a692` on 10 December 2026. It is a reference for the code being consolidated,
-not a requirement to preserve its present class structure. Update it when that
-code changes. The [shader-system roadmap](../backlog/shader_system_stages.md)
-separates completed work from the broader system still to be designed.
+This describes Stage 1 through compute/readback and the
+[accepted consolidation](../backlog/rendering_consolidation.md) of those
+workloads. The [shader-system roadmap](../backlog/shader_system_stages.md)
+covers the broader system still to be designed.
 
 ## Implemented scope
 
@@ -17,7 +16,7 @@ startup does not create a Vulkan device or execute either workload.
 | Area | Current behaviour |
 | --- | --- |
 | Discovery | First-use loader/instance setup; bounded Vulkan queries combined with an independently acquired Platform report in an owned schema result. |
-| Baseline | Load, validate, compare, explicitly adopt and save the combined audit. Known effects settle admission before adoption. |
+| Baseline | Load, validate, compare, explicitly adopt and save the combined audit. Adoption changes only the reference for future comparisons. |
 | Device and window | Explicit selection/ensure/retirement, protected native access, coherent Platform window/surface observations and serviced loss/close. |
 | Prepared pipelines | Fixed vertex/fragment triangle or compute-u32 recipe; two total records shared by both kinds. |
 | Graphics | Swapchain, command submission, graphics and presentation completion, finite-budget or explicitly stopped triangle session. |
@@ -33,8 +32,8 @@ inputs and completion receiver until actual completion.
 
 | Owner | Duties |
 | --- | --- |
-| RenderPrep | Shader/resource requests, compilation and reflection, audit/baseline workflow, pipeline preparation and native pipeline children under a protected device grant; compute buffer allocation, mapping, host cache maintenance, readback and cleanup. |
-| Rendering | Vulkan instance/device/surface and private queues; prepared-resource admission and use pins; graphics and compute command/descriptor/fence duties and actual native completion proofs. |
+| RenderPrep | Shader/resource requests, compilation and reflection, typed discovery, reports and baseline, private pipeline candidates, compute allocation, host cache maintenance and readback. |
+| Rendering | Instance, device, surface, queues, installed pipelines, command and descriptor state, graphics and compute submission, GPU and presentation completion. |
 | Platform | Native window and display facts, provider/window identities, coherent observation and native backing lifetime. |
 | Host | Generic module/child lifecycle, exact endpoints and transports, assets/files/schema services and independent acquisition/backing retirement. |
 
@@ -80,25 +79,19 @@ Platform observations retain their own provenance; audit-local indices do not
 establish live display/window associations. The combined schema owns its result
 after source acquisitions are returned.
 
-Current-report reads do not imply refresh. Refresh is explicit, and a failed
-refresh preserves a valid prior publication. Baseline loading and comparison use
-independent owned observations. Host supplies generic fresh file reads, schema
-processing and saving; Rendering decides compatibility and adoption.
+Current-report reads do not imply refresh. A failed refresh preserves the
+previous publication. While the Platform acquisition is held, a borrowed
+schema block validates and traverses its bytes directly. Clear the view before
+release. Publication, caller-owned outputs and Host saves that outlive their
+source still need independent storage. Those copies preserve the validated
+baked bytes. Inspection borrows the stored block.
 
-Comparison distinguishes known changes from unavailable or uncertain facts.
-Known impacts still apply when other comparison information is incomplete or
-unstored. Pure uncertainty inhibits new use without declaring an otherwise valid
-accepted native bundle intrinsically invalid. Adoption waits for the affected
-admission acknowledgements, not for GPU destruction. Cancellation, revision
-exhaustion or save failure cannot roll back an already applied closure. Adopted
-in-memory state and successfully saved disk state are separate facts.
-
-A surface-only comparison preserves a presentation bundle only when complete,
-retained typed evidence proves all relevant changes are recipe-independent
-geometry/revision. The bounded classifier checks structure, key, kind, knownness
-and unchanged non-geometry siblings. It never infers a live display association.
-Other known surface changes conservatively withdraw presentation records; they do
-not invalidate independent headless records solely because a window changed.
+Baseline load and candidate validation use two stable report slots. Compare
+against the adopted slot and swap roles on adoption. This keeps each bound
+view with its backing. A cancelled, unusable or incomplete comparison can
+leave the previous baseline in place. Known differences and uncertainty remain
+observable. Neither comparison nor adoption changes operational eligibility.
+Apply consequential device changes separately by coordinated transition.
 
 ## Device and surface authority
 
@@ -108,7 +101,11 @@ the swapchain extension and the selected complete KHR/EXT maintenance branch and
 feature; the instance profile supplies the matching surface dependencies. This
 minimal enablement is separate from the compiler's richer descriptive metadata.
 
-Fresh selection determines the requested roles on the selected physical device.
+Setup and explicit reselection use typed Vulkan discovery. Prep supplies the
+selection and physical-device map with the control request and protects its
+backing until the result or exact link retirement. A current selector can also
+name a pinned audit publication. Automatic pipeline preparation reuses matching
+typed facts. No report construction or Host schema processing is required.
 Reuse checks the effective API, actually enabled native features/extensions and
 membership of every required family in the immutable set of created queues.
 Each created family has queue index zero. A physically advertised capability is
@@ -121,12 +118,12 @@ compatible use. Current request-role mapping remains private. Reuse preserves
 device/generation/grant identities and descriptor bytes; genuine insufficiency
 requires explicit transition rather than silently recreating the device.
 
-A successful explicit compute or headless-graphics admission records independent
-use for that generation's cleanup policy. Presentation-implied graphics does not.
-This fact can retain a healthy device after ordinary window/surface close; it
-cannot override global/instance drain, committed retirement, exact-link loss or
-an already-started closing sequence. Failed, cancelled and status requests do not
-create that fact.
+A healthy device survives ordinary window closure and surface retirement,
+including a device created solely for presentation. Window recreation requires
+fresh surface evidence. Device loss, committed replacement, instance teardown
+and shutdown close affected work. Rendering drains execution and presentation,
+waits for Prep to finish jobs and release the context, then retires the device.
+Replacement publishes a new generation only after retirement.
 
 Presentation installation/start requires a coherent successful read of the
 currently ready window session and matching provider/window/surface/observation
@@ -176,41 +173,36 @@ new candidate completes. Failure does not destroy an otherwise valid prior
 record. A slot is reusable only after its own publication, use and retirement
 obligations settle.
 
-The device child scope opens before inline or queued native creation. Native
-children must be destroyed before affirmative child-clean and device-access
-return. A refused scope resumes the retained grant return, including busy return.
-Lost cleanup proof retains the parent/backing and fails; joining a CPU job is not
-a substitute. RenderPrep's single reserved-zero batch receiver remains bound to
-its construction-time pipeline handler and outlives late publishers.
+The device access grant publishes a stable context for Prep and its jobs.
+It can span multiple candidates, withdrawals and operations. Rendering alone
+uses the queues. Prep marks child obligations before it can dispatch work.
+That indicator protects the parent if the link is lost. Clearing it requires
+actual cleanup, including the last compute buffer. An explicit return can wait
+for a held call or job. The batch receiver outlives late publishers.
+During shutdown, a pipeline awaiting device setup consumes the terminal
+outcome before Prep discards unclaimed device results.
 
-## Admission, effects and lifetime
+Prep owns a candidate through creation and any rejection. Rendering copies
+the finished descriptor and takes responsibility for destruction when it
+publishes acceptance, including a failed wake after publication. A busy reply
+leaves custody unchanged. Replacement closes the old installed bundle only
+on successful acceptance. Rendering destroys the bundle after the last local
+reader releases it and sends a single retirement notice. Prep can then reuse
+the slot. Lost completion or cleanup evidence retains affected backing.
 
-Graphics and compute have scoped execution epochs on the exact peer/device
-scope. One immutable published gate and a bounded later pending gate carry the
-newest applicable serial/reason. Coalescing unions scope and advances every
-included local epoch. A pure graphics-only effect leaves compute authority alone
-when no earlier compute scope is included.
+## Workload admission and lifetime
 
-Prep latches admission closure first. Rendering closes new start/frame admission
-on its serial lane and acknowledges that closure before dependent baseline
-adoption. An older acknowledgement cannot settle a later gate. A newer proven
-no-exposure epoch can catch up after complete retirement, but does not reopen
-admission on an offer. Reopening needs explicit fresh eligibility/ensure/start at
-the current epoch; stale captures, results, links and generations remain invalid.
+One device-owned reservation excludes concurrent sessions and compute,
+including paused graphics and compute before submission. Starts use an
+installed recipe and its device generation. They do not initiate discovery or
+capture. An incompatible request requires explicit setup or preparation.
+Graphics checks the live binding, configuration and presentation support on
+created queue families. A changed format can require a new recipe. Window or
+surface loss still closes affected presentation.
 
-Lifetime pins and admission are separate. An ordinary withdrawal blocks new use;
-an already accepted compute use retains its pin through completion. An
-invalidation gate cancels forbidden queued/recorded/unsubmitted work. Already
-submitted obligations still need their actual completion/retirement proof.
-Cleanup-only work needed to settle an acquired image or submitted operation is
-permitted after workload admission closes.
-
-One device-owned workload reservation excludes concurrent graphics sessions and
-compute operations, including paused graphics and compute before submission.
-Independent pins cover native commands/GPU work, buffers, pipeline children and
-copied/remote result backing. A closed acknowledgement proves neither GPU
-completion nor native destruction.
-
+Dispatch tables are resolved lazily per workload and reused on the same
+device generation and profile. Short recording commands run together.
+Cancellation, submission, external waits and retirement remain distinct steps.
 ## Triangle session
 
 The fixed recipe uses a procedural triangle, vertex/fragment stages with a
@@ -232,8 +224,10 @@ and the accepted pipeline.
 Minimization pauses new workload admission. Graphics and every pending per-image
 presentation proof continue to be serviced during pause, observation retry and
 surface query. Refresh drains an already acquired image before waiting for new
-surface facts. Acquisition, failed submission, present enqueue and device-loss
-paths retain distinct duties; no timeout is a completion proof.
+surface facts. A change of graphics or presentation family also drains and
+rebuilds the native session, even at the same pixel extent. Acquisition, failed
+submission, present enqueue and device loss each have distinct cleanup duties.
+A timeout cannot prove completion.
 
 Pending native work uses finite remaining-delay wakes, normally a one-millisecond
 poll interval. A five-second lack of actual progress is diagnostic only. Bounded
@@ -264,9 +258,10 @@ Prep then invalidates as required, copies and verifies all values, unmaps,
 destroys the buffer and frees memory before releasing its remaining native pin.
 Thus execution handback alone cannot authorize device/instance destruction.
 
-Cancellation preserves the prerequisite ensure's exact terminal consumer and
-busy return until settled; it never consumes a foreign slot. Cancellation before
-submission produces no successful readback. Safely completed submitted work can
+The Prep operation phase protects the allocation until cleanup, independently
+of pipeline retirement. Reading a retained failure report leaves the buffer
+and its device protected, including failures before publication. Cancellation before submission produces no successful
+readback. Safely completed submitted work can
 still be copied/verified while the outcome remains cancelled, with mismatch facts
 reported separately. Late cancellation during local cleanup is reflected in the
 terminal outcome. Native failure and cleanup failure retain their own diagnostics.
@@ -289,11 +284,11 @@ for current message layouts, constants and checked versions.
 | --- | --- |
 | Coordinator and worker lanes | [rendering_coordinator.cpp](../../rendering/runtime/rendering_coordinator.cpp), [render_prep.cpp](../../rendering/runtime/render_prep.cpp), [rendering_execution.cpp](../../rendering/runtime/rendering_execution.cpp) |
 | Peer protocol and explicit fixture | [vulkan_peer.hpp](../../rendering/runtime/vulkan_peer.hpp), [vulkan_messages.hpp](../../rendering/runtime/vulkan_messages.hpp), [vulkan_prep.cpp](../../rendering/runtime/vulkan_prep.cpp), [vulkan_owner.cpp](../../rendering/runtime/vulkan_owner.cpp) |
-| Instance, audit and selection | [vulkan_instance.cpp](../../rendering/runtime/vulkan_instance.cpp), [vulkan_audit_capture.cpp](../../rendering/runtime/vulkan_audit_capture.cpp), [vulkan_audit_selection.hpp](../../rendering/runtime/vulkan_audit_selection.hpp) |
+| Instance, audit and selection | [vulkan_instance.cpp](../../rendering/runtime/vulkan_instance.cpp), [vulkan_audit_capture.cpp](../../rendering/runtime/vulkan_audit_capture.cpp), [vulkan_selection_peer.cpp](../../rendering/runtime/vulkan_selection_peer.cpp), [vulkan_audit_selection.hpp](../../rendering/runtime/vulkan_audit_selection.hpp) |
 | Baseline and comparison | [vulkan_baseline.cpp](../../rendering/runtime/vulkan_baseline.cpp), [vulkan_baseline_compare.cpp](../../rendering/runtime/vulkan_baseline_compare.cpp) |
 | Device, window and grants | [vulkan_device.cpp](../../rendering/runtime/vulkan_device.cpp), [vulkan_device_owner.cpp](../../rendering/runtime/vulkan_device_owner.cpp), [vulkan_device_prep.cpp](../../rendering/runtime/vulkan_device_prep.cpp), [vulkan_window.cpp](../../rendering/runtime/vulkan_window.cpp) |
 | Artifacts and native pipelines | [vulkan_pipeline_artifact.cpp](../../rendering/runtime/vulkan_pipeline_artifact.cpp), [vulkan_pipeline_native.cpp](../../rendering/runtime/vulkan_pipeline_native.cpp), [vulkan_pipeline_peer.hpp](../../rendering/runtime/vulkan_pipeline_peer.hpp), [shader_reflection.cpp](../../rendering/runtime/shader_reflection.cpp) |
-| Prepared records and effects | [vulkan_pipeline_prep.cpp](../../rendering/runtime/vulkan_pipeline_prep.cpp), [vulkan_pipeline_consumer.cpp](../../rendering/runtime/vulkan_pipeline_consumer.cpp) |
+| Pipeline custody and retirement | [vulkan_pipeline_prep.cpp](../../rendering/runtime/vulkan_pipeline_prep.cpp), [vulkan_pipeline_consumer.cpp](../../rendering/runtime/vulkan_pipeline_consumer.cpp) |
 | Graphics session | [vulkan_session.hpp](../../rendering/runtime/vulkan_session.hpp), [vulkan_session_owner.cpp](../../rendering/runtime/vulkan_session_owner.cpp), [vulkan_session_prep.cpp](../../rendering/runtime/vulkan_session_prep.cpp), [vulkan_session_native.cpp](../../rendering/runtime/vulkan_session_native.cpp) |
 | Compute and host readback | [vulkan_compute.hpp](../../rendering/runtime/vulkan_compute.hpp), [vulkan_compute_owner.cpp](../../rendering/runtime/vulkan_compute_owner.cpp), [vulkan_compute_prep.cpp](../../rendering/runtime/vulkan_compute_prep.cpp), [vulkan_compute_native.cpp](../../rendering/runtime/vulkan_compute_native.cpp), [vulkan_compute_buffer.cpp](../../rendering/runtime/vulkan_compute_buffer.cpp) |
 
@@ -314,6 +309,37 @@ public application workflow. The native compute runner checks two fresh
 operations on a retained pipeline, every owned value, cleanup and actual joins.
 The session runner separately checks accepted presents, both completion duties
 and cleanup. A screenshot proves observed output only, not every present or scanout.
+
+### Consolidation evidence on 12 December 2026
+
+The x64 Release controlled cases exercised baseline changes during active
+work, explicit transitions, close and surface loss, replacement and rejection,
+late batch completion, cancellation, failed wakes and deliberate retention
+after unproved completion. An explicit transition with a held present exposed a
+race in the reported closure reason. Moving replacement handling to the acceptance
+point restored `closing` in `session-window-37` on both x64 and Win32 Release.
+The one-Host-worker Platform runs covered refresh,
+cancellation, shutdown and preparation under output pressure.
+
+For a 790-mode refresh with 66 native calls and an 83,712-byte report, the
+longest Platform turn was 1.277 ms before the scheduling change and 1.266 ms
+afterwards. Native capture took 5.408 and 5.210 ms respectively. The later
+schema round trip took 89.668 ms. A separate live refresh recorded 2,803
+window replies with a maximum sampled response of 1.262 ms. These are single
+observations. They neither isolate the cost of copying nor bound native calls.
+
+On Windows x64 Release, native audit, explicit device transition, pipeline
+creation and two verified compute readbacks passed with diagnostics off.
+With required validation the triangle reached 600 accepted presents and both
+completion counts reached 600. Both compute operations verified all 256 words.
+The layer reported no errors in either workload. **Both required-validation
+runs failed overall** because the loader reported an unreadable Epic Online
+Services overlay manifest. No layer or machine registration was changed.
+One swapchain creation step exceeded its supplied budget by about 168 ms, illustrating
+the limit of cooperative checkpoints. No new visual capture or Linux
+qualification is claimed.
+
+### Earlier qualification
 
 Initial implementation qualification has these practical limits:
 

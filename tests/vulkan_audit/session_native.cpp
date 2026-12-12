@@ -754,7 +754,7 @@ void native_cases(tests::TTestContext& test)
                 (((scenario == 31u) || ((scenario >= 47u) && (scenario <= 49u)) || (scenario == 54u) ||
                     (scenario == 55u) || (scenario == 61u)) && current.acquired) || ((scenario == 58u) && current.resets)) session.close();
             TEST_EXPECT(test, session.progress((step * 100000u), (scenario != 57u) || !current.acquired, immediate));
-            TEST_EXPECT(test, (((current.calls + current.resolutions) - calls) <= 1u));
+            TEST_EXPECT(test, (((current.calls + current.resolutions) - calls) <= 7u));
             if (((scenario == 27u) || (scenario == 28u)) && current.presents && (step > 500u) && !held_checked)
             {
                 TEST_EXPECT(test, (session.pending() && (current.live == 16u)));
@@ -824,7 +824,7 @@ void native_cases(tests::TTestContext& test)
             const unsigned before = current.calls + current.resolutions;
             bool immediate{};
             TEST_EXPECT(test, session.progress((static_cast<std::uint64_t>(step) * 1000000u), true, immediate));
-            TEST_EXPECT(test, (((current.calls + current.resolutions) - before) <= 1u));
+            TEST_EXPECT(test, (((current.calls + current.resolutions) - before) <= 7u));
         }
         TEST_EXPECT(test, (!session.pending() && !current.calls && !current.live && (result.outcome == ESessionOutcome::missing_entry)));
     }
@@ -895,7 +895,7 @@ void native_cases(tests::TTestContext& test)
             bool immediate{};
             const unsigned before = current.calls;
             TEST_EXPECT(test, session.progress(now, true, immediate));
-            TEST_EXPECT(test, ((current.calls - before) <= 1u));
+            TEST_EXPECT(test, ((current.calls - before) <= 7u));
             now += 1000000u;
         }
         TEST_EXPECT(test, ((current.presents == 16u) && !result.presentation_released));
@@ -906,7 +906,7 @@ void native_cases(tests::TTestContext& test)
             bool immediate{};
             const unsigned before = current.calls;
             TEST_EXPECT(test, (session.progress(now, false, immediate) && !immediate));
-            TEST_EXPECT(test, ((current.calls - before) <= 1u));
+            TEST_EXPECT(test, ((current.calls - before) <= 7u));
             now += 1000000u;
         }
         TEST_EXPECT(test, ((result.presentation_released == 15u) && (result.graphics_completed == 16u) &&

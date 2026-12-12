@@ -23,11 +23,12 @@ bool CComputeNative::begin(const SComputeSetup& setup, SComputeExecutionResult& 
     {
         return false;
     }
+    m_resolved = m_resolved && setup.access.same_dispatch(m_setup.access);
     m_setup = setup;
     m_result = &result;
     m_result->outcome = EComputeOutcome::success;
     m_result->family = setup.family;
-    m_step = EStep::resolve;
+    m_step = m_resolved ? EStep::descriptor_pool : EStep::resolve;
     m_resolve = 0u;
     m_poll_deadline = UINT64_MAX;
     m_progress_time = m_diagnostic_time = 0u;
@@ -213,7 +214,11 @@ bool CComputeNative::resolve_one() noexcept
         }
     }
     ++m_resolve;
-    if (m_resolve == (sizeof(names) / sizeof(names[0]))) m_step = EStep::descriptor_pool;
+    if (m_resolve == std::extent_v<decltype(names)>)
+    {
+        m_resolved = true;
+        m_step = EStep::descriptor_pool;
+    }
     return true;
 }
 
@@ -330,49 +335,32 @@ bool CComputeNative::advance(const std::uint64_t now, const std::uint64_t deadli
             called = true;
             value = m_begin_commands(m_command, &info);
             if (value != VK_SUCCESS) failure(EComputeCall::command_begin, value, EComputeOutcome::native_failed);
-            m_step = (value == VK_SUCCESS) ? EStep::host_barrier : EStep::destroy_commands;
+            m_step = (value == VK_SUCCESS) ? EStep::record : EStep::destroy_commands;
             break;
         }
-        case EStep::host_barrier:
-        case EStep::host_read_barrier:
+        case EStep::record:
         {
-            const bool read = m_step == EStep::host_read_barrier;
             VkBufferMemoryBarrier barrier{};
             barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-            barrier.srcAccessMask = read ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_HOST_WRITE_BIT;
-            barrier.dstAccessMask = read ? VK_ACCESS_HOST_READ_BIT : VK_ACCESS_SHADER_WRITE_BIT;
+            barrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.buffer = m_setup.buffer;
             barrier.offset = 0u;
             barrier.size = 1024u;
             called = true;
-            m_barrier(m_command, read ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_HOST_BIT,
-                read ? VK_PIPELINE_STAGE_HOST_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            m_barrier(m_command, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0u, 0u, nullptr, 1u, &barrier, 0u, nullptr);
-            m_step = read ? EStep::command_end : EStep::bind_pipeline;
-            break;
-        }
-        case EStep::bind_pipeline:
-        {
-            called = true;
             m_bind_pipeline(m_command, VK_PIPELINE_BIND_POINT_COMPUTE, m_setup.pipeline);
-            m_step = EStep::bind_descriptor;
-            break;
-        }
-        case EStep::bind_descriptor:
-        {
-            called = true;
             m_bind_descriptor(m_command, VK_PIPELINE_BIND_POINT_COMPUTE, m_setup.layout,
                 0u, 1u, &m_descriptor, 0u, nullptr);
-            m_step = EStep::dispatch;
-            break;
-        }
-        case EStep::dispatch:
-        {
-            called = true;
             m_dispatch(m_command, 4u, 1u, 1u);
-            m_step = EStep::host_read_barrier;
+            barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            m_barrier(m_command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                0u, 0u, nullptr, 1u, &barrier, 0u, nullptr);
+            m_step = EStep::command_end;
             break;
         }
         case EStep::command_end:

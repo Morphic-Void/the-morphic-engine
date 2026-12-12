@@ -57,9 +57,10 @@ RenderPrep baseline integration is described with the graphics work below.
   MPMC communication and the allocation-at-creation discipline documented in
   [the debug substrate](../debug/debug_service_substrate.md). Thread identity
   and provisioning must support worst-case reporting demand.
-- Add in-engine overlays and rendered diagnostic UI when rendering exists;
-  consider a main-executable popup path for early/fatal reporting without the
-  platform module. Existing debug payloads, severity and output infrastructure
+- Add in-engine overlays and rendered diagnostic UI when a suitable application
+  rendering path exists. Consider a main-executable popup for early/fatal
+  reporting without the platform module. Existing debug payloads, severity
+  and output infrastructure
   are a starting point, not work to recreate.
 - Add named test/test-group selection, a complete-suite default, listing,
   clear invalid-selection diagnostics and aggregate failure exit status.
@@ -128,9 +129,10 @@ not an unfinished transport mechanism. Its first integration is the milestone fo
 the [deferred observation cleanup review](../modules/input_host_integration.md#deferred-observation-cleanup);
 retain current acceptance coverage until then.
 
-Window modes/shortcuts, multiple windows/output selection, dialogs, rendering
-surfaces and extensions remain separate work. Multiple simultaneously live windows
-for rendering across multiple monitors are a confirmed future requirement; see the
+Stage 1 supports a single presentation surface. Window modes and shortcuts,
+multiple windows, output selection, dialogs and further surface support remain
+separate work. Multiple simultaneously live windows for rendering across
+multiple monitors are a confirmed future requirement. See the
 [follow-up context](../project/future_work_notes.md#multiple-windows-across-monitors).
 A broader threaded routed-service provider adapter is not selected. Native thread
 primitives remain below these modules; Host now provisions module-requested threads
@@ -183,8 +185,10 @@ completes Stage 1: audit and persisted-baseline comparison, device/surface setup
 fixed pipelines, presented triangle and verified compute/readback, with explicit
 qualification limits. The [roadmap](shader_system_stages.md) keeps the remaining
 resource/structure binding, component/catalogue, PSO library, semantic/provider
-and application-integration work distinct. Ritchie's consolidation of existing
-Rendering code is separate from selecting those future features.
+and application-integration work distinct. The
+[accepted Rendering consolidation](rendering_consolidation.md) covers the
+existing workloads. It retains the two workers and a stable Vulkan context,
+with operational changes applied through coordinated reconfiguration.
 
 The [combined shader-system design](../modules/shader_reflection_design.md)
 retains broader proposals. Its [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)
@@ -212,9 +216,9 @@ are design context, not evidence that the general library/provider system exists
   Host observation/bulk support are distinct design areas, not automatic assembly
   prerequisites. Opaque Host bulk distribution is implemented; schema-aware and
   independent-acquisition extensions plus observation services remain future work.
-  Runtime rendering must accept offline and on-demand conditioned data. CPU readback
-  is deferred; stream output is not planned, with compute preferred for future GPU
-  data generation.
+  Runtime rendering must accept offline and on-demand conditioned data. General
+  CPU readback remains deferred beyond the fixed compute workload. Stream output
+  is not planned, with compute preferred for future GPU data generation.
 - Persist compiled PSOs as [library files](../modules/shader_reflection_design.md#compiled-pso-library-persistence)
   with compilation-environment metadata, including hardware and driver identity.
   Validate against the loading system and regenerate incompatible/unusable libraries;
@@ -229,9 +233,9 @@ are design context, not evidence that the general library/provider system exists
 - Keep image conversion, compression/decompression and graphics asset
   conditioning separable from pipeline conditioning, for runtime and offline use.
 - Build a swappable renderer/RHI with Vulkan as the primary first implementation.
-  DirectX and other APIs are deferred. A renderer may request an RHI thread;
-  the Host owns and provisions it. The rendering DLL currently provides lifecycle
-  handling and batch-driven texture conditioning; GPU rendering remains future work.
+  DirectX and other APIs are deferred. Host provisions module-requested threads.
+  Stage 1 uses RenderPrep and Rendering for the fixed Vulkan workloads. Any
+  additional RHI thread belongs to the future renderer design.
 
 ## Maths and geometry
 

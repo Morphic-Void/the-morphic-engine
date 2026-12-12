@@ -284,17 +284,10 @@ std::uint64_t CReportCapture::diagnostic_time() const noexcept
     return (m_config.clock.read(now).code == EWaitError::none) ? now : 0u;
 }
 
-void CReportCapture::native_step(const std::uint64_t budget_ns) noexcept
+void CReportCapture::native_step() noexcept
 {
     using namespace platform_report_v1;
-    std::uint64_t now{};
-    if (m_config.clock.read(now).code != EWaitError::none)
-    {
-        fail_capture({ EStage::capture, EReason::clock_failed });
-        return;
-    }
     auto& session = *m_session;
-    session.slice_end_ns = now + std::min({ budget_ns, UINT64_C(500000), (UINT64_MAX - now) });
     const native::EReportStep step = m_config.adapter.step(session);
     m_longest_call = std::max(m_longest_call, session.maximum_call_ns);
     m_calls = session.native_calls;
@@ -380,7 +373,7 @@ void CReportCapture::publish() noexcept
     }
 }
 
-void CReportCapture::advance(const std::uint64_t budget_ns) noexcept
+void CReportCapture::advance() noexcept
 {
     switch (m_phase)
     {
@@ -459,7 +452,7 @@ void CReportCapture::advance(const std::uint64_t budget_ns) noexcept
         }
         case EPhase::discover:
         {
-            native_step(budget_ns);
+            native_step();
             break;
         }
         case EPhase::compact:
@@ -913,7 +906,7 @@ bool CReportCapture::runnable() const noexcept
     }
 }
 
-void CReportCapture::service(const std::uint64_t budget_ns) noexcept
+void CReportCapture::service() noexcept
 {
     m_busy = false;
     if (m_stopping && m_registration.value && !m_withdrawn && !m_withdrawing)
@@ -943,7 +936,7 @@ void CReportCapture::service(const std::uint64_t budget_ns) noexcept
             return;
         }
     }
-    advance(budget_ns);
+    advance();
 }
 
 modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& invocation,
@@ -983,7 +976,7 @@ modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& inv
     else if ((invocation.event == EExecutionEvent::start) || (invocation.event == EExecutionEvent::service_async))
     {
         const std::uint64_t start = m_admitted ? diagnostic_time() : 0u;
-        service(invocation.time_budget_ns);
+        service();
         if (start) m_longest_turn = std::max(m_longest_turn, elapsed(start, diagnostic_time()));
     }
     if (m_fatal && !m_stopping) stop();

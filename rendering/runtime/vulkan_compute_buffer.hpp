@@ -79,6 +79,7 @@ private:
     VkMemoryDedicatedRequirements m_dedicated{};
     EStep m_step{};
     std::uint32_t m_resolve{};
+    bool m_resolved{};
     std::uint64_t m_progress_time{}, m_diagnostic_time{};
     bool m_bound{};
 };

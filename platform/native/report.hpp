@@ -33,7 +33,7 @@ struct SReportSession
     reports::SFailure failure;
     platform::threading::SAwakeClock clock;
     std::uint32_t native_calls{}, raw_modes{};
-    std::uint64_t maximum_call_ns{}, slice_end_ns{};
+    std::uint64_t maximum_call_ns{};
 };
 
 struct SReportAdapter

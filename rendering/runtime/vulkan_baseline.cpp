@@ -122,29 +122,6 @@ void CBaseline::close() noexcept
 
 bool CBaseline::pending() const noexcept { return m_phase != EPhase::idle; }
 
-const SBaselineComparison* CBaseline::pending_effect(std::uint64_t& correlation) const noexcept
-{
-    correlation = 0u;
-    if (m_phase != EPhase::effects) return nullptr;
-    correlation = m_correlation;
-    return &m_result.comparison;
-}
-
-bool CBaseline::acknowledge_effect(const SBaselineEffectResult effect) noexcept
-{
-    if ((m_phase != EPhase::effects) || (effect.correlation != m_correlation) ||
-        (effect.outcome == EBaselineEffect::pending) ||
-        ((effect.outcome == EBaselineEffect::admission_closed) && !effect.epoch))
-    {
-        return false;
-    }
-    m_result.effect = effect;
-    if (effect.outcome == EBaselineEffect::failed) m_result.outcome = EAuditOutcome::failed;
-    m_phase = (!m_cancelled && (effect.outcome != EBaselineEffect::failed) && m_result.comparison.complete &&
-        m_result.usability.usable) ? EPhase::adopt : EPhase::finish;
-    return true;
-}
-
 bool CBaseline::disk_known() const noexcept
 {
     return (m_load == EBaselineLoad::valid) || (m_load == EBaselineLoad::missing) || (m_load == EBaselineLoad::rejected);
@@ -157,7 +134,7 @@ SBaselineStatus CBaseline::status() const noexcept
     value.saved_revision = m_saved_revision;
     value.provenance = m_provenance;
     value.saved_provenance = m_saved_provenance;
-    value.ready = m_adopted.is_ready();
+    value.ready = m_adopted->ready();
     value.usable = m_usable;
     value.saved_equivalent = m_saved_equivalent;
     value.busy = pending();
@@ -169,24 +146,18 @@ SBaselineStatus CBaseline::status() const noexcept
 bool CBaseline::read(CBakedDocumentBlock& copy, SBaselineStatus& value) const noexcept
 {
     value = status();
-    if (!m_adopted.is_ready() || copy.is_ready())
+    if (!m_adopted->ready() || copy.is_ready())
     {
         return false;
     }
     schema::SDataOperationDiagnostic diagnostic;
-    return copy_audit_block(m_adopted.buffer_bytes(), copy, diagnostic);
+    return copy_audit_block(m_adopted->bytes(), copy, diagnostic);
 }
 
 bool CBaseline::inspect(CDocumentWriteResult& result) const noexcept
 {
-    if (!m_adopted.is_ready()) return false;
-    CBaselineReport checked;
-    schema::SDataOperationDiagnostic diagnostic;
-    if (checked.open(m_adopted.buffer_bytes(), diagnostic) != EBaselineValidation::valid)
-    {
-        return false;
-    }
-    result = inspect_audit(checked.view());
+    if (!m_adopted->ready()) return false;
+    result = inspect_audit(m_adopted->view());
     return result.report.succeeded();
 }
 
@@ -232,7 +203,7 @@ bool CBaseline::prepare_save() noexcept
     m_envelope = threading::make_owner_message<BakedAssetTransfer>(m_slot);
     BakedAssetTransfer* const request = m_envelope.owner().payload<BakedAssetTransfer>();
     if (!request || !request->storage.file.set(path()) ||
-        !copy_audit_block(m_adopted.buffer_bytes().const_view(), request->storage.value, m_result.validation))
+        !copy_audit_block(m_adopted->bytes(), request->storage.value, m_result.validation))
     {
         return false;
     }
@@ -380,13 +351,10 @@ bool CBaseline::host(const threading::CErasedPodMsg& message) noexcept
 void CBaseline::finish() noexcept
 {
     m_comparison.clear();
-    m_previous.clear();
-    m_candidate.clear();
-    m_loaded.clear();
+    m_candidate->clear();
     m_loaded_bytes = {};
     m_envelope = {};
-    m_result.cleanup_complete = !m_asset && !m_capture.pending() &&
-        (m_result.effect.outcome != EBaselineEffect::pending) && (m_result.effect.outcome != EBaselineEffect::failed);
+    m_result.cleanup_complete = !m_asset && !m_capture.pending();
     if (m_cancelled) m_result.outcome = EAuditOutcome::cancelled;
     m_last.last_correlation = m_correlation;
     m_last.last_outcome = m_result.outcome;
@@ -415,7 +383,7 @@ bool CBaseline::progress(bool& continuation) noexcept
             case EPhase::load: case EPhase::after_load: case EPhase::capture:
             case EPhase::validate_candidate: case EPhase::adopt: case EPhase::save:
             {
-                if (!m_adopted.is_ready() && (m_load == EBaselineLoad::valid)) m_load = EBaselineLoad::unresolved;
+                if (!m_adopted->ready() && (m_load == EBaselineLoad::valid)) m_load = EBaselineLoad::unresolved;
                 if (m_phase == EPhase::save) m_result.save = EBaselineSave::cancelled;
                 m_phase = EPhase::finish;
                 break;
@@ -457,7 +425,7 @@ bool CBaseline::progress(bool& continuation) noexcept
         }
         case EPhase::validate_load:
         {
-            const EBaselineValidation valid = m_loaded.open(m_loaded_bytes, m_result.validation);
+            const EBaselineValidation valid = m_candidate->open(m_loaded_bytes, m_result.validation);
             m_load = (valid == EBaselineValidation::valid) ? EBaselineLoad::valid :
                 ((valid == EBaselineValidation::rejected) ? EBaselineLoad::rejected : EBaselineLoad::unresolved);
             if (valid == EBaselineValidation::rejected)
@@ -488,10 +456,10 @@ bool CBaseline::progress(bool& continuation) noexcept
         }
         case EPhase::after_load:
         {
-            if ((m_load == EBaselineLoad::valid) && m_loaded.provenance().owner)
+            if ((m_load == EBaselineLoad::valid) && m_candidate->provenance().owner)
             {
-                m_saved_provenance = m_loaded.provenance();
-                if (!m_adopted.is_ready())
+                m_saved_provenance = m_candidate->provenance();
+                if (!m_adopted->ready())
                 {
                     if (m_revision == UINT64_MAX)
                     {
@@ -499,18 +467,15 @@ bool CBaseline::progress(bool& continuation) noexcept
                         m_phase = EPhase::finish;
                         break;
                     }
-                    m_usable = baseline_usability(m_loaded.view()).usable;
-                    m_provenance = m_loaded.provenance();
-                    if (!m_loaded.release(m_adopted))
-                    {
-                        return false;
-                    }
+                    m_usable = baseline_usability(m_candidate->view()).usable;
+                    m_provenance = m_candidate->provenance();
+                    std::swap(m_adopted, m_candidate);
                     m_saved_revision = ++m_revision;
                     m_saved_equivalent = true;
                 }
                 // A successful late retry establishes disk status, never rolls
                 // an independently adopted CPU observation back to older bytes.
-                m_loaded.clear();
+                m_candidate->clear();
             }
             m_phase = m_retry ? EPhase::save : EPhase::capture;
             break;
@@ -542,20 +507,19 @@ bool CBaseline::progress(bool& continuation) noexcept
         }
         case EPhase::validate_candidate:
         {
-            if ((m_candidate.open(m_result.capture.report.buffer_bytes().const_view(), m_result.validation) != EBaselineValidation::valid) ||
-                (m_adopted.is_ready() && (m_previous.open(m_adopted.buffer_bytes().const_view(), m_result.validation) != EBaselineValidation::valid)))
+            if (m_candidate->open(m_result.capture.report.buffer_bytes().const_view(),
+                m_result.validation) != EBaselineValidation::valid)
             {
                 m_result.outcome = EAuditOutcome::failed;
                 m_phase = EPhase::finish;
                 break;
             }
-            m_result.usability = baseline_usability(m_candidate.view());
-            if (!m_comparison.begin((m_adopted.is_ready() ? &m_previous.view() : nullptr), m_candidate.view()))
+            m_result.usability = baseline_usability(m_candidate->view());
+            if (!m_comparison.begin((m_adopted->ready() ? &m_adopted->view() : nullptr), m_candidate->view()))
             {
                 (void)m_comparison.take_result(m_result.comparison);
                 m_result.outcome = EAuditOutcome::failed;
-                m_result.effect = { m_correlation, 0u, EBaselineEffect::pending };
-                m_phase = EPhase::effects;
+                m_phase = EPhase::finish;
                 break;
             }
             m_phase = EPhase::compare;
@@ -568,8 +532,8 @@ bool CBaseline::progress(bool& continuation) noexcept
             {
                 break;
             }
-            m_result.effect = { m_correlation, 0u, EBaselineEffect::pending };
-            m_phase = EPhase::effects;
+            m_phase = (!m_cancelled && m_result.comparison.complete && m_result.usability.usable) ?
+                EPhase::adopt : EPhase::finish;
             if (!m_result.comparison.complete) m_result.outcome = EAuditOutcome::failed;
             break;
         }
@@ -581,15 +545,13 @@ bool CBaseline::progress(bool& continuation) noexcept
                 m_phase = EPhase::finish;
                 break;
             }
-            const bool equivalent = m_adopted.is_ready() && m_saved_equivalent &&
+            const bool equivalent = m_adopted->ready() && m_saved_equivalent &&
                 !m_result.comparison.has_changes && !m_result.comparison.has_unresolved;
-            m_save_required |= !m_adopted.is_ready() || (m_load == EBaselineLoad::missing) ||
+            m_save_required |= !m_adopted->ready() || (m_load == EBaselineLoad::missing) ||
                 (m_load == EBaselineLoad::rejected) || m_result.comparison.has_changes || m_save_failed;
-            CBakedDocumentBlock adopted;
-            const SAuditProvenance provenance = m_candidate.provenance();
-            if (!m_candidate.release(adopted)) return false;
-            m_adopted = std::move(adopted);
-            m_provenance = provenance;
+            m_comparison.clear();
+            std::swap(m_adopted, m_candidate);
+            m_provenance = m_adopted->provenance();
             m_result.adoption_revision = ++m_revision;
             m_result.adopted = m_usable = true;
             m_saved_equivalent = equivalent;
@@ -632,12 +594,6 @@ bool CBaseline::progress(bool& continuation) noexcept
         {
             finish();
             break;
-        }
-        case EPhase::effects:
-        {
-            // CPrepPeer services exact resource closures before releasing this
-            // borrowed comparison view. Cancellation does not bypass the wait.
-            return true;
         }
         default:
         {

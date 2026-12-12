@@ -17,10 +17,11 @@ and surface setup, fixed graphics/compute pipelines, presented triangle and
 verified compute output. The [current implementation reference](../modules/rendering_vulkan.md)
 describes ownership, behaviour, source entry points and qualification limits.
 
-This roadmap preserves future work; it is not a dispatch ledger. Ritchie's
-consolidation of the existing Rendering code may change its structure significantly.
-The current implementation reference should follow those changes rather than
-constrain them to the initial arrangement. No next implementation is selected here.
+The [accepted Rendering consolidation](rendering_consolidation.md) applies to
+the existing Stage 1 workloads. It retains RenderPrep and Rendering, stabilises
+the device during operation and separates baseline adoption from changes to
+running work.
+The roadmap below remains separate future work.
 
 ## Remaining work areas
 

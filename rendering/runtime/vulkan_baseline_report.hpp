@@ -50,7 +50,8 @@ public:
     void clear() noexcept { m_view.clear(); m_block.clear(); m_provenance = {}; }
     const schema::CDataBlockView& view() const noexcept { return m_view; }
     const SAuditProvenance& provenance() const noexcept { return m_provenance; }
-    bool release(CBakedDocumentBlock& output) noexcept;
+    CByteConstView bytes() const noexcept { return m_block.file_bytes(); }
+    bool ready() const noexcept { return m_provenance.owner != 0u; }
 private:
     schema::CBakedDataBlock m_block;
     schema::CDataBlockView m_view;
