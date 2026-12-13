@@ -31,9 +31,10 @@ struct SLimits
     std::size_t group_bytes{ 256u * 1024u * 1024u };
 };
 
-//  Call on rendering before dispatch. Loads the pinned library beside the
-//  executable and keeps it resident across rendering-module replacement.
+//  RenderPrep startup only, before dispatch. The result stays fixed until
+//  restart. Successful loads remain resident across Rendering replacement.
 [[nodiscard]] bool initialise_compiler() noexcept;
+[[nodiscard]] bool compiler_available() noexcept;
 [[nodiscard]] shader::EStatus validate_request(const shader::CCompileRequest& request, const SLimits& limits) noexcept;
 void compile(const shader::CCompileRequest& request, const std::uint32_t member, const bundle::CBundleView& sources,
     const SLimits& limits, shader::CShaderCompileReport& report) noexcept;

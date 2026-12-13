@@ -5,7 +5,7 @@
 import ctypes
 import re
 
-CONTROLLED = ("device", "device-peer-control", "device-peer-reuse", "device-peer-failure", "device-peer-selection-loss",
+CONTROLLED = ("device", "pipeline-peer-no-compiler", "device-peer-control", "device-peer-reuse", "device-peer-failure", "device-peer-selection-loss",
               "device-peer-busy-cancel", "device-peer-busy-late-cancel",
               "device-peer-result-loss", "device-peer-grant-loss", "device-peer-wake-loss", "device-peer-held-loss",
               "device-peer-return-busy", "device-peer-cancel-before", "device-peer-cancel-after", "device-peer-cancel-created",

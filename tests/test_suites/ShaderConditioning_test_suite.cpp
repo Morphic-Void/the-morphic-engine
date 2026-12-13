@@ -642,7 +642,7 @@ int run_shader_conditioning_tests()
     using namespace shader_conditioning_tests;
     tests::TTestContext ctx;
     SInputs input;
-    const bool ready = input.initialise();
+    const bool ready = rendering::shader_compiler::initialise_compiler() && input.initialise();
     TEST_EXPECT(ctx, ready);
     if (ready)
     {

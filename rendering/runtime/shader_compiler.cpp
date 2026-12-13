@@ -10,6 +10,7 @@
 
 #include "runtime/shader_compiler.hpp"
 #include "debug/macros.hpp"
+#include "platform/module/binding.hpp"
 #include "external/SuiteUTF/include/utf_toolkit.h"
 #include <charconv>
 
@@ -19,7 +20,6 @@
 #include <oleauto.h>
 #include <combaseapi.h>
 #else
-#include <dlfcn.h>
 #include <unistd.h>
 #endif
 #include <dxcapi.h>
@@ -394,6 +394,11 @@ EStatus validate_request(const CCompileRequest& request, const SLimits& limits) 
     return EStatus::success;
 }
 
+bool compiler_available() noexcept
+{
+    return s_factory != nullptr;
+}
+
 bool initialise_compiler() noexcept
 {
     if (s_factory != nullptr)
@@ -405,28 +410,18 @@ bool initialise_compiler() noexcept
     const DWORD length = GetModuleFileNameW(nullptr, executable, 32768u);
     if ((length == 0u) || (length >= 32768u))
     {
+        const DWORD code = GetLastError();
+        MV_LOG_RICH(info, "DXC executable path unavailable: Win32 error %lu", code);
         return false;
     }
     std::size_t directory = length;
     while ((directory != 0u) && (executable[directory - 1u] != L'\\') && (executable[directory - 1u] != L'/')) --directory;
     static const wchar_t library_name[]{ L"dxcompiler.dll" };
-    if ((directory == 0u) || (directory + (sizeof(library_name) / sizeof(wchar_t)) > 32768u)) return false;
+    if ((directory == 0u) || ((directory + (sizeof(library_name) / sizeof(wchar_t))) > 32768u))
+    {
+        return false;
+    }
     std::memcpy(executable + directory, library_name, sizeof(library_name));
-    HMODULE library =
-        LoadLibraryExW(executable, nullptr, (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS));
-    if (library == nullptr)
-    {
-        return false;
-    }
-    const auto factory = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(library, "DxcCreateInstance"));
-    HMODULE pinned = nullptr;
-    const bool ready =
-        ((factory != nullptr) && (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, executable, (&pinned)) != 0));
-    FreeLibrary(library);
-    if (!ready)
-    {
-        return false;
-    }
 #else
     char executable[4096]{};
     const auto length = readlink("/proc/self/exe", executable, (sizeof(executable) - 1u));
@@ -437,22 +432,19 @@ bool initialise_compiler() noexcept
     std::size_t directory = static_cast<std::size_t>(length);
     while ((directory != 0u) && (executable[directory - 1u] != '/')) --directory;
     static const char library_name[]{ "libdxcompiler.so" };
-    if ((directory == 0u) || (directory + sizeof(library_name) > sizeof(executable))) return false;
+    if ((directory == 0u) || ((directory + sizeof(library_name)) > sizeof(executable)))
+    {
+        return false;
+    }
     std::memcpy(executable + directory, library_name, sizeof(library_name));
-    void* const library = dlopen(executable, ((RTLD_NOW | RTLD_LOCAL) | RTLD_NODELETE));
-    if (library == nullptr)
-    {
-        return false;
-    }
-    const auto factory = reinterpret_cast<DxcCreateInstanceProc>(dlsym(library, "DxcCreateInstance"));
-    dlclose(library);
-    if (factory == nullptr)
-    {
-        return false;
-    }
 #endif
-    s_factory = factory;
-    return true;
+    platform::module::SNativeError error;
+    s_factory = platform::module::load_resident_function<DxcCreateInstanceProc>(executable, "DxcCreateInstance", error);
+    if (!s_factory)
+    {
+        MV_LOG_RICH(info, "DXC DxcCreateInstance unavailable: native code %u %s", error.code, error.text);
+    }
+    return compiler_available();
 }
 
 class CIncludes final : public IDxcIncludeHandler

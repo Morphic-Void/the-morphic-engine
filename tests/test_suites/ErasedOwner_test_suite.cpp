@@ -422,7 +422,15 @@ void test_executive_context_and_module_unload_gate(TTestContext& ctx)
         test_environment::binary_path(test_environment::module_filename("MorphicExecutive").c_str());
     const platform::path::NativePath module_path =
         platform::path::makeNativePath(module_filename.c_str());
+    //  A rejected bind still owns the image until the worker rolls it back.
+    //  Use the wrong role to reject before installing module-local state.
     modules::CBoundModule module;
+    TEST_EXPECT(ctx, !module.bind(module_path, module_ids::rendering,
+        modules::implementation_identity(module_ids::rendering, "rendering.main"), host_identity));
+    TEST_EXPECT(ctx, module.is_bound() && !module.is_ready());
+    TEST_EXPECT(ctx, !module.install(test_environment::system_registry_view(), module_ids::executive,
+        executive_context, system_context::sequence_counter, debug_service.operator->()));
+    TEST_EXPECT(ctx, module.unbind() && !module.is_bound());
     const bool bound = module_path.is_ready() && module.bind(
         module_path, module_ids::executive, modules::implementation_identity(module_ids::executive, "executive.main"), host_identity);
     TEST_EXPECT(ctx, bound);

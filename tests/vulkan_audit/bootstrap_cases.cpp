@@ -229,17 +229,17 @@ static EOutcome open(SLibrary& library) noexcept
     {
         return EOutcome::unavailable_runtime;
     }
-    library.handle = &state;
+    library.handle = reinterpret_cast<platform::module::NativeHandle>(&state);
     if (invalid_loader_path) std::memset(library.resolved, 'P', sizeof(library.resolved));
     library.resolve = (std::strcmp(state.missing, "vkGetInstanceProcAddr") == 0) ? nullptr : &resolve;
     library.emergency_destroy = (std::strcmp(state.missing, "loader destroy trampoline") == 0) ? nullptr : &destroy;
     return EOutcome::success;
 }
 
-static bool unload(void* const handle) noexcept
+static bool unload(const platform::module::NativeHandle handle) noexcept
 {
     ++state.unloads;
-    return handle == &state;
+    return handle == reinterpret_cast<platform::module::NativeHandle>(&state);
 }
 
 SLoader loader(const bool windows) noexcept { return { &open, &unload, windows }; }
@@ -418,6 +418,23 @@ void bootstrap_cases(tests::TTestContext& test)
     COwnerPeer headless{ linux_backend };
     TEST_EXPECT(test, control(test, headless, EControl::ensure, presentation).outcome == EOutcome::unsupported_backend);
     TEST_EXPECT(test, !state.scope_error && !state.live && ((state.opens - 2u) == state.unloads));
+
+    //  Failure to release the loader reference must leave the owner able to
+    //  settle it without destroying the instance a second time.
+    SLoader controlled = loader();
+    controlled.unload = [](const platform::module::NativeHandle) noexcept { return false; };
+    CInstance partial{ controlled, {} };
+    bool ready{};
+    for (unsigned step = 0u; !ready && (step < 20u); ++step)
+    {
+        TEST_EXPECT(test, partial.probe(ready) == EOutcome::success);
+    }
+    TEST_EXPECT(test, ready && (partial.create() == EOutcome::success));
+    const unsigned destroys = state.destroys;
+    const unsigned unloads = state.unloads;
+    TEST_EXPECT(test, !partial.retire() && !state.live && (state.destroys == (destroys + 1u)));
+    controlled.unload = &unload;
+    TEST_EXPECT(test, partial.retire() && (state.unloads == (unloads + 1u)) && (state.destroys == (destroys + 1u)));
 }
 
 void native_text_preflight(tests::TTestContext& test, COwnerPeer& owner, CPrepPeer& prep)

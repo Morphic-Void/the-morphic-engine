@@ -36,98 +36,89 @@ static void copy_wide(char (&out)[N], const wchar_t* const source, const DWORD c
     out[bytes] = '\0';
 }
 
-static void format_error(SLibrary& library, const DWORD code) noexcept
+#endif
+
+static EOutcome load_failure(const platform::module::SNativeError& error) noexcept
 {
-    wchar_t detail[512]{};
-    const DWORD count = FormatMessageW((FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS), nullptr, code, 0u,
-        detail, 512u, nullptr);
-    copy_wide(library.error, detail, count);
-    MV_LOG_RICH(info, "Vulkan Windows loader error %lu %s", code, library.error);
+#if MV_PLATFORM_WINDOWS
+    MV_LOG_RICH(info, "Vulkan Windows loader error %u %s", error.code, error.text);
+    // ERROR_MOD_NOT_FOUND can also name a dependency of an installed loader.
+    wchar_t system_path[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(system_path, MAX_PATH);
+    constexpr wchar_t suffix[] = L"\\vulkan-1.dll";
+    if ((error.code == ERROR_MOD_NOT_FOUND) && length && ((length + (sizeof(suffix) / sizeof(wchar_t))) <= MAX_PATH))
+    {
+        std::memcpy(system_path + length, suffix, sizeof(suffix));
+        if ((GetFileAttributesW(system_path) == INVALID_FILE_ATTRIBUTES) && (GetLastError() == ERROR_FILE_NOT_FOUND))
+        {
+            return EOutcome::unavailable_runtime;
+        }
+    }
+#else
+    // Recognise only the unambiguous glibc missing-SONAME report.
+    if (std::strcmp(error.text, "libvulkan.so.1: cannot open shared object file: No such file or directory") == 0)
+    {
+        return EOutcome::unavailable_runtime;
+    }
+#endif
+    return EOutcome::native_load_error;
 }
 
 static EOutcome open_native(SLibrary& library) noexcept
 {
+    platform::module::SNativeError error;
+#if MV_PLATFORM_WINDOWS
     std::memcpy(library.requested, "vulkan-1.dll", sizeof("vulkan-1.dll"));
-    const HMODULE handle = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!handle)
+    library.handle = platform::module::load_system(L"vulkan-1.dll", error);
+#else
+    std::memcpy(library.requested, "libvulkan.so.1", sizeof("libvulkan.so.1"));
+    library.handle = platform::module::load_system(library.requested, error);
+#endif
+    if (!library.handle)
     {
-        const DWORD code = GetLastError();
-        format_error(library, code);
-        // ERROR_MOD_NOT_FOUND can also name a dependency of an installed loader.
-        wchar_t system_path[MAX_PATH]{};
-        const UINT length = GetSystemDirectoryW(system_path, MAX_PATH);
-        constexpr wchar_t suffix[] = L"\\vulkan-1.dll";
-        if ((code == ERROR_MOD_NOT_FOUND) && length && ((length + (sizeof(suffix) / sizeof(wchar_t))) <= MAX_PATH))
-        {
-            std::memcpy(system_path + length, suffix, sizeof(suffix));
-            if ((GetFileAttributesW(system_path) == INVALID_FILE_ATTRIBUTES) && (GetLastError() == ERROR_FILE_NOT_FOUND))
-            {
-                return EOutcome::unavailable_runtime;
-            }
-        }
-        return EOutcome::native_load_error;
+        static_assert(sizeof(library.error) == sizeof(error.text));
+        std::memcpy(library.error, error.text, sizeof(library.error));
+        return load_failure(error);
     }
-    library.handle = handle;
+
+    library.resolve = platform::module::find_function<PFN_vkGetInstanceProcAddr>(library.handle, "vkGetInstanceProcAddr", error);
+    if (library.resolve)
+    {
+        library.emergency_destroy = platform::module::find_function<PFN_vkDestroyInstance>(library.handle, "vkDestroyInstance", error);
+    }
+    if (!library.resolve || !library.emergency_destroy)
+    {
+        std::memcpy(library.error, error.text, sizeof(library.error));
+        MV_LOG_RICH(info, "Vulkan loader export missing: native code %u %s", error.code, error.text);
+    }
+#if MV_PLATFORM_WINDOWS
     wchar_t path[1024]{};
-    const DWORD length = GetModuleFileNameW(handle, path, 1024u);
+    const DWORD length = GetModuleFileNameW(reinterpret_cast<HMODULE>(library.handle), path, 1024u);
     if (length && (length < 1024u))
     {
         copy_wide(library.resolved, path, length);
     }
-    library.resolve = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(handle, "vkGetInstanceProcAddr"));
-    library.emergency_destroy = reinterpret_cast<PFN_vkDestroyInstance>(GetProcAddress(handle, "vkDestroyInstance"));
-    return EOutcome::success;
-}
-
-static bool unload_native(void* const handle) noexcept
-{
-    return FreeLibrary(static_cast<HMODULE>(handle)) != 0;
-}
-
 #else
-
-template<std::size_t N>
-static void copy_native(char (&buffer)[N], const char* const text) noexcept
-{
-    if (!text) return;
-    std::size_t i = 0u;
-    while (((i + 1u) < N) && text[i])
-    {
-        buffer[i] = text[i];
-        ++i;
-    }
-    buffer[i] = '\0';
-}
-
-static EOutcome open_native(SLibrary& library) noexcept
-{
-    std::memcpy(library.requested, "libvulkan.so.1", sizeof("libvulkan.so.1"));
-    library.handle = dlopen(library.requested, RTLD_NOW | RTLD_LOCAL);
-    if (!library.handle)
-    {
-        copy_native(library.error, dlerror());
-        // Recognise the unambiguous glibc missing-SONAME report. Other loaders,
-        // locales and missing transitive dependencies retain their native error.
-        if (std::strcmp(library.error, "libvulkan.so.1: cannot open shared object file: No such file or directory") == 0)
-        {
-            return EOutcome::unavailable_runtime;
-        }
-        return EOutcome::native_load_error;
-    }
-    void* const symbol = dlsym(library.handle, "vkGetInstanceProcAddr");
     Dl_info info{};
-    if (symbol && dladdr(symbol, &info)) copy_native(library.resolved, info.dli_fname);
-    library.resolve = reinterpret_cast<PFN_vkGetInstanceProcAddr>(symbol);
-    library.emergency_destroy = reinterpret_cast<PFN_vkDestroyInstance>(dlsym(library.handle, "vkDestroyInstance"));
+    if (library.resolve && dladdr(reinterpret_cast<void*>(library.resolve), &info) && info.dli_fname)
+    {
+        std::size_t length{};
+        while (((length + 1u) < sizeof(library.resolved)) && info.dli_fname[length]) ++length;
+        std::memcpy(library.resolved, info.dli_fname, length);
+        library.resolved[length] = '\0';
+    }
+#endif
+    // CInstance classifies missing exports and retires even a partial binding.
     return EOutcome::success;
 }
 
-static bool unload_native(void* const handle) noexcept
+static bool unload_native(platform::module::NativeHandle handle) noexcept
 {
-    return dlclose(handle) == 0;
+    platform::module::SNativeError error;
+    if (platform::module::unload(handle, error)) return true;
+    MV_LOG_RICH(error, "Vulkan loader unload failed: native code %u %s", error.code, error.text);
+    return false;
 }
-
-#endif
 
 const SLoader& native_loader() noexcept
 {

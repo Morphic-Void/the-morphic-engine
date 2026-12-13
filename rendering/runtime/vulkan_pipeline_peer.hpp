@@ -157,7 +157,7 @@ private:
     void collect(const threading::EBatchCompletion completion) noexcept;
     void finish(const EPipelineOutcome outcome) noexcept;
     bool facts() noexcept;
-    bool reserve_stage() noexcept;
+    EPipelineOutcome reserve_stage() noexcept;
     bool cleanup() noexcept;
     CPrepPeer& m_prep;
     threading::CBatchClient* const m_batch;

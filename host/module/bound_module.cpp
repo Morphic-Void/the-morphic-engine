@@ -18,23 +18,33 @@ namespace modules
 
 CBoundModule::~CBoundModule() noexcept
 {
-    if (!unbind())
+    if (!m_release_failed && !unbind())
     {
-        void* const retained_module = m_native_module.release_without_unload();
         MV_CRITICAL_EVENT("CBoundModule retained a native module after safe unload failed");
-        (void)retained_module;
     }
 }
 
 EBindingResult CBoundModule::populate_core_functions(const std::uint32_t functional_major, SCoreFunctions& functions) const noexcept
 {
     functions = {};
-    if (m_bootstrap.populate_core_functions == nullptr)
+    if (m_release_failed || (m_bootstrap.populate_core_functions == nullptr))
     {
         return EBindingResult::invalid_argument;
     }
 
     return m_bootstrap.populate_core_functions(functional_major, &functions);
+}
+
+template<typename T>
+static T required_export(const platform::module::NativeHandle handle, const char* const name) noexcept
+{
+    platform::module::SNativeError error;
+    const T function = platform::module::find_function<T>(handle, name, error);
+    if (!function)
+    {
+        MV_LOG_RICH(info, "Required module export %s unavailable: native code %u %s", name, error.code, error.text);
+    }
+    return function;
 }
 
 bool CBoundModule::bind(
@@ -43,21 +53,22 @@ bool CBoundModule::bind(
     const SImplementationIdentity& expected,
     const SAdvertisedIdentity& peer_identity) noexcept
 {
-    if (m_native_module.is_bound() ||
+    if (is_bound() || m_release_failed ||
         !module_ids::ops::is_valid_id(expected_advertised_module_id) ||
         !is_valid_advertised_identity(peer_identity))
     {
         return false;
     }
 
-    std::uint32_t native_error{};
-    if (!m_native_module.bind(path, &native_error))
+    platform::module::SNativeError error;
+    m_native_module = platform::module::load(path, error);
+    if (!m_native_module)
     {
-        MV_LOG_RICH(info, "Module native load failed: implementation %s, native code %u", expected.name, native_error);
+        MV_LOG_RICH(info, "Module native load failed: implementation %s, native code %u %s", expected.name, error.code, error.text);
         return false;
     }
 
-    const FModuleIdentity query = reinterpret_cast<FModuleIdentity>(m_native_module.find_function(k_implementation_symbol_name));
+    const FModuleIdentity query = required_export<FModuleIdentity>(m_native_module, k_implementation_symbol_name);
     SImplementationIdentity advertised{};
     advertised.size = advertised.version = 0u;
     if (!query || (query(1u, sizeof(advertised), &advertised) != EBindingResult::success) ||
@@ -70,12 +81,10 @@ bool CBoundModule::bind(
         MV_LOG_RICH(error, "Module descriptor rejected: expected %s role %llu, advertised %.*s role %llu, size %u version %u",
             expected.name, static_cast<unsigned long long>(expected.role.raw_value()), static_cast<int>(sizeof(advertised.name)),
             advertised.name, static_cast<unsigned long long>(advertised.role.raw_value()), advertised.size, advertised.version);
-        (void)unbind();
         return false;
     }
 
-    const platform::module::FModuleFunction symbol = m_native_module.find_function(k_bootstrap_symbol_name);
-    const FBootstrap bootstrap = reinterpret_cast<FBootstrap>(symbol);
+    const FBootstrap bootstrap = required_export<FBootstrap>(m_native_module, k_bootstrap_symbol_name);
     SBootstrapFunctions bootstrap_functions;
     if ((bootstrap == nullptr) ||
         (bootstrap(&bootstrap_functions) != EBindingResult::success) ||
@@ -83,7 +92,6 @@ bool CBoundModule::bind(
         (bootstrap_functions.install_peer_identity == nullptr) ||
         (bootstrap_functions.populate_core_functions == nullptr))
     {
-        (void)unbind();
         return false;
     }
 
@@ -94,7 +102,6 @@ bool CBoundModule::bind(
         !functional_ranges_overlap(peer_identity, module_identity) ||
         (bootstrap_functions.install_peer_identity(&peer_identity) != EBindingResult::success))
     {
-        (void)unbind();
         return false;
     }
 
@@ -104,7 +111,6 @@ bool CBoundModule::bind(
     if ((populate_core_functions(m_negotiated_functional_major, core_functions) != EBindingResult::success) ||
         !core_functions.is_complete())
     {
-        (void)unbind();
         return false;
     }
 
@@ -121,7 +127,7 @@ bool CBoundModule::install(
     std::atomic<std::uint64_t>* const sequence_counter,
     debug_system::CDebugServiceState* const debug_service) noexcept
 {
-    if (!m_native_module.is_bound() || m_installed ||
+    if (!is_bound() || !m_core.is_complete() || m_installed || m_release_failed ||
         !module_ids::ops::is_valid_id(ambient_module_id) ||
         (module_memory_context == nullptr) ||
         (sequence_counter == nullptr) ||
@@ -165,7 +171,7 @@ EBindingResult CBoundModule::query_execution(SExecutionV1& execution) const noex
     {
         return EBindingResult::invalid_argument;
     }
-    const FQueryExecution query = reinterpret_cast<FQueryExecution>(m_native_module.find_function(k_execution_symbol_name));
+    const FQueryExecution query = required_export<FQueryExecution>(m_native_module, k_execution_symbol_name);
     if (!query) return EBindingResult::unsupported_function;
     SExecutionV1 candidate;
     candidate.size = candidate.version = candidate.invocation_size = candidate.progress_size = candidate.intent_size = 0u;
@@ -187,7 +193,9 @@ EBindingResult CBoundModule::query_service_provider(SServiceProviderV1& provider
 {
     provider = {};
     if (!m_installed) return EBindingResult::invalid_argument;
-    const auto query = reinterpret_cast<FQueryServiceProvider>(m_native_module.find_function(k_service_provider_symbol_name));
+    platform::module::SNativeError error;
+    const FQueryServiceProvider query = platform::module::find_function<FQueryServiceProvider>(
+        m_native_module, k_service_provider_symbol_name, error);
     if (query == nullptr) return EBindingResult::unsupported_function;
     SServiceProviderV1 candidate;
     const EBindingResult result = query(sizeof(candidate), &candidate);
@@ -220,13 +228,18 @@ bool CBoundModule::prepare_batch_thread(const thread_ids::id_type thread_id, mem
 
 bool CBoundModule::unbind() noexcept
 {
+    if (m_release_failed) return false;
     if ((m_module_memory_context != nullptr) && !m_module_memory_context->is_attribution_empty())
     {
         return false;
     }
 
-    if (!m_native_module.unbind())
+    platform::module::SNativeError error;
+    if (!platform::module::unload(m_native_module, error))
     {
+        m_release_failed = true;
+        m_installed = false;
+        MV_LOG_RICH(error, "Module native unload failed: native code %u %s", error.code, error.text);
         return false;
     }
 
@@ -242,7 +255,7 @@ bool CBoundModule::unbind() noexcept
 
 void CBoundModule::retain_until_process_exit() noexcept
 {
-    (void)m_native_module.release_without_unload();
+    m_native_module = nullptr;
     m_installed = false;
     m_module_memory_context = nullptr;
     m_core = {};

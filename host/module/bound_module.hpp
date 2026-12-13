@@ -31,6 +31,8 @@ public:
     CBoundModule& operator=(CBoundModule&&) = delete;
     ~CBoundModule() noexcept;
 
+    //  Once a native reference is acquired, the worker must check unbind()
+    //  on any failure through installation and descriptor validation.
     [[nodiscard]] bool bind(
         const platform::path::NativePath& path,
         const module_ids::id_type expected_advertised_module_id,
@@ -57,7 +59,7 @@ public:
     [[nodiscard]] const SAdvertisedIdentity& advertised_module_identity() const noexcept { return m_advertised_module_identity; }
     [[nodiscard]] std::uint32_t negotiated_functional_major() const noexcept { return m_negotiated_functional_major; }
     [[nodiscard]] bool is_ready() const noexcept { return m_installed; }
-    [[nodiscard]] bool is_bound() const noexcept { return m_native_module.is_bound(); }
+    [[nodiscard]] bool is_bound() const noexcept { return m_native_module != nullptr; }
 
     [[nodiscard]] bool prepare_batch_thread(const thread_ids::id_type thread_id, memory::CMemoryContext* const memory_context) noexcept;
 
@@ -65,7 +67,8 @@ private:
     friend struct SBoundModuleTestAccess;
     [[nodiscard]] bool prepare_thread(const thread_ids::id_type thread_id, void* const thread_resources) noexcept;
 
-    platform::module::CPlatformModule m_native_module;
+    platform::module::NativeHandle m_native_module{};
+    bool m_release_failed{};
     SBootstrapFunctions m_bootstrap;
     SCoreFunctions m_core;
     SAdvertisedIdentity m_advertised_peer_identity;

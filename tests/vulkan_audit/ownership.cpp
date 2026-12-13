@@ -4302,6 +4302,7 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
 void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
 {
     SProbe probe{ test };
+    const bool missing_compiler = std::strcmp(scenario, "pipeline-peer-no-compiler") == 0;
     const bool terminals = std::strcmp(scenario, "pipeline-peer-terminals") == 0;
     const bool compute_batch_replacement = std::strcmp(scenario, "pipeline-peer-compute-batch-replacement") == 0;
     const bool compute_offer_replacement = std::strcmp(scenario, "pipeline-peer-compute-offer-replacement") == 0;
@@ -4333,7 +4334,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     const bool known = (std::strcmp(scenario, "pipeline-peer") == 0) || terminals || replacement_case ||
         (ineligible && (scenario[25] >= '1') && (scenario[25] <= '4')) || child_cancel || coexist || reject_case ||
         wake_case || baseline_case || workers || queued || pressure || capability_reuse || access_cancel ||
-        close_local || close_inflight;
+        close_local || close_inflight || missing_compiler;
     TEST_EXPECT(test, known);
     if (!known) return;
     probe.batch_shared.runner_count = queued ? 1u : 0u;
@@ -4548,6 +4549,18 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::busy);
     SPipelineResult first;
     TEST_EXPECT(test, finish(first));
+    if (missing_compiler)
+    {
+        TEST_EXPECT(test, (first.outcome == EPipelineOutcome::compilation_failed) &&
+            (first.original[0].compilation.status == shader::EStatus::compiler_unavailable));
+        TEST_EXPECT(test, first.cleanup_complete && !first.created && !first.accepted && !pipeline_tests::native_calls());
+        TEST_EXPECT(test, !probe.batch.outstanding());
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
     if (ineligible)
     {
         TEST_EXPECT(test, (first.outcome != EPipelineOutcome::success) && !first.created && !first.accepted && first.cleanup_complete);

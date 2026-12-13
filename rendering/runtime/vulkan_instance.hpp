@@ -11,6 +11,7 @@
 #pragma once
 
 #include "containers/TPodVector.hpp"
+#include "platform/module/binding.hpp"
 #include "runtime/vulkan_messages.hpp"
 #include <atomic>
 
@@ -22,7 +23,7 @@ namespace rendering::vulkan
 
 struct SLibrary
 {
-    void* handle{};
+    platform::module::NativeHandle handle{};
     PFN_vkGetInstanceProcAddr resolve{};
     // The loader's exported core trampoline provides emergency cleanup if a broken
     // implementation omits the instance-scoped destroy dispatch after creation.
@@ -32,7 +33,7 @@ struct SLibrary
 struct SLoader
 {
     EOutcome (*open)(SLibrary&) noexcept;
-    bool (*unload)(void* const) noexcept;
+    bool (*unload)(const platform::module::NativeHandle) noexcept;
     bool windows_wsi{};
 };
 const SLoader& native_loader() noexcept;

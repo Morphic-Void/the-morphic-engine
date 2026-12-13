@@ -83,10 +83,14 @@ explicit status returns, with no per-file exception allowance. Request validatio
 is allocation-free. UTF conversion rejects malformed encodings and embedded NULs;
 argument pointers are materialised after their backing storage stops growing.
 Include callbacks retain allocation failures even if DXC tries another candidate.
-The DXC adapter explicitly loads the compiler beside the executable, pins it on
-Windows or uses Linux `RTLD_NODELETE`, and balances
-load references so renderer replacement does not accumulate references. DXC
-objects are created and destroyed on each executing callback's thread.
+[RenderPrep startup](../../rendering/runtime/render_prep.cpp) establishes DXC
+factory availability before dispatch. A failed load leaves RenderPrep available
+for other work. Shader requests report an unavailable compiler and pipeline
+preparation reports compilation failure with the same cause. Only a restart
+retries acquisition. The adapter uses [Foundation](../../foundation/platform/module/binding.cpp)
+to load the compiler beside the executable, pin it on Windows or use Linux
+`RTLD_NODELETE`, and balance each temporary load reference across Rendering
+replacement. Each executing callback creates and releases its own DXC objects.
 
 The package pin is DXC `v1.9.2609`, source revision `01b62ad47db7dee3dd33f90e7339cf9e860b3f93`.
 Acquisition checks the upstream archive SHA-256; jobs check the compiler's

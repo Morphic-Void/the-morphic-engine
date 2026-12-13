@@ -149,6 +149,10 @@ void fixture_cases(tests::TTestContext& test)
 
 bool runtime_inputs(tests::TTestContext& test, shader::CShaderCompileReport (&runtime)[2])
 {
+    if (!rendering::shader_compiler::initialise_compiler())
+    {
+        return false;
+    }
     CBakedDocumentBlock backing;
     bundle::CBundleView sources;
     shader::CCompileRequest request;
@@ -1097,6 +1101,13 @@ void artifact_cases(tests::TTestContext& test)
     shader::CCompileRequest request;
     TEST_EXPECT(test, inputs(backing, sources, request));
     if (!backing.is_ready()) return;
+    //  A fresh process has a deployed compiler but no startup decision yet.
+    //  Conditioning must never load it on behalf of an individual job.
+    rendering::shader_conditioning::CCompileReflectJob uninitialised;
+    TEST_EXPECT(test, uninitialised.prepare(request, 0u, sources, CStringView{ "stage1b2-triangle" }) ==
+        rendering::shader_conditioning::EPreparation::compiler_unavailable);
+    TEST_EXPECT(test, !uninitialised.run() && !rendering::shader_compiler::compiler_available());
+    TEST_EXPECT(test, rendering::shader_compiler::initialise_compiler());
     for (std::uint32_t i = 0u; i < 2u; ++i)
     {
         rendering::shader_conditioning::CCompileReflectJob job;

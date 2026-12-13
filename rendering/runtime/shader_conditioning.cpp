@@ -33,6 +33,10 @@ EPreparation CCompileReflectJob::prepare(const shader::CCompileRequest& request,
     {
         return m_preparation = EPreparation::invalid_input;
     }
+    if (!shader_compiler::compiler_available())
+    {
+        return m_preparation = EPreparation::compiler_unavailable;
+    }
     if (!m_identity.set(identity.string(), identity.length()))
     {
         return m_preparation = EPreparation::allocation_failed;
@@ -41,11 +45,6 @@ EPreparation CCompileReflectJob::prepare(const shader::CCompileRequest& request,
     {
         m_identity.deallocate();
         return m_preparation = EPreparation::allocation_failed;
-    }
-    if (!shader_compiler::initialise_compiler())
-    {
-        m_identity.deallocate();
-        return m_preparation = EPreparation::compiler_unavailable;
     }
     m_request = &request;
     m_member = member;

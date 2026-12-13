@@ -563,8 +563,14 @@ def main():
             device = args.suite == "device-controlled"
             platform = device and case.startswith(("platform-", "input-"))
             options = ["--" + case] if platform else ["--vulkan-audit" if (audit or device) else "--vulkan-bootstrap", case]
-            record = run([args.binary.resolve(), *options,
-                          f"--output-directory={output}", "--log-tag=vulkan-bootstrap"], ROOT, log, controlled_environment, watchdog)
+            options.extend([f"--output-directory={output}", "--log-tag=vulkan-bootstrap"])
+            if case == "pipeline-peer-no-compiler":
+                # Keep the normal working directory but omit the executable-adjacent DXC deployment.
+                with tempfile.TemporaryDirectory(dir=output) as directory:
+                    isolated = shutil.copy2(args.binary.resolve(), directory)
+                    record = run([isolated, *options], ROOT, log, controlled_environment, watchdog)
+            else:
+                record = run([args.binary.resolve(), *options], ROOT, log, controlled_environment, watchdog)
             title = {"platform-window": "PlatformWindow", "platform-device-window": "PlatformDeviceWindow",
                      "platform-device-window-loss": "PlatformDeviceWindow", "platform-availability-input": "PlatformAvailabilityInput",
                      "input-availability-admission": "InputAvailabilityAdmission"}.get(case,

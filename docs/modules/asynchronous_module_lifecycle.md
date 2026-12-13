@@ -21,6 +21,15 @@ checks and unloading execute on the Host I/O worker. All Host background workers
 use the same handlers. With one configured worker, it shares I/O and conditioning;
 with more than one, the first handles I/O and the rest handle conditioning.
 
+[Foundation](../../foundation/platform/module/binding.hpp) supplies native
+load, lookup and release operations. Each [Host binding](../../host/module/bound_module.hpp)
+owns its module reference directly. A rejected descriptor can leave that reference
+held even though the binding is not ready. The [worker](../../host/runtime/workers/host_worker_thread.cpp)
+performs one checked rollback covering binding, installation and both descriptor
+queries. It reports the original failure before cleanup. Failed native release
+keeps the reference in an unusable binding for terminal retention. Normal retirement
+still requires quiescent execution and empty memory attribution.
+
 ## Current identity catalogue
 
 The module catalogue contains `executable`, `executive`, `conditioning_general`,

@@ -58,142 +58,135 @@ bool make_module_filename(const char* const stem, CSimpleString& destination) no
     return true;
 }
 
-CPlatformModule::~CPlatformModule() noexcept
-{
-    (void)unbind();
-}
-
-CPlatformModule::CPlatformModule(CPlatformModule&& other) noexcept : m_native_handle(other.m_native_handle)
-{
-    other.m_native_handle = nullptr;
-}
-
-CPlatformModule& CPlatformModule::operator=(CPlatformModule&& other) noexcept
-{
-    if (this != &other)
-    {
-        (void)unbind();
-
-        m_native_handle = other.m_native_handle;
-        other.m_native_handle = nullptr;
-    }
-    return *this;
-}
-
-bool CPlatformModule::bind(const platform::path::NativePath& path, std::uint32_t* const native_error) noexcept
-{
-    bool success = false;
-    if (native_error) *native_error = 0u;
-
-    if ((m_native_handle == nullptr) && !path.is_empty())
-    {
 #if MV_PLATFORM_WINDOWS
-        HMODULE handle = LoadLibraryW(path.data());
-
-        if (handle != nullptr)
-        {
-            m_native_handle = reinterpret_cast<void*>(handle);
-            success = true;
-        }
-        else if (native_error)
-        {
-            *native_error = GetLastError();
-        }
-#else
-        void* handle = dlopen(path.data(), RTLD_NOW | RTLD_LOCAL);
-
-        if (handle != nullptr)
-        {
-            m_native_handle = handle;
-            success = true;
-        }
-#endif
-    }
-
-    return success;
-}
-
-bool CPlatformModule::unbind() noexcept
+static void capture_error(SNativeError& error, const DWORD code) noexcept
 {
-    bool success = true;
-
-    if (m_native_handle != nullptr)
-    {
-#if MV_PLATFORM_WINDOWS
-        HMODULE handle = reinterpret_cast<HMODULE>(m_native_handle);
-        success = (FreeLibrary(handle) != 0);
+    error.code = code;
+    wchar_t message[512]{};
+    const DWORD length = FormatMessageW((FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS),
+        nullptr, code, 0u, message, 512u, nullptr);
+    if (!length) return;
+    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, message, static_cast<int>(length),
+        error.text, static_cast<int>(sizeof(error.text) - 1u), nullptr, nullptr);
+    error.text[bytes] = '\0';
+}
 #else
-        success = (dlclose(m_native_handle) == 0);
+static void capture_error(SNativeError& error, const char* const message) noexcept
+{
+    if (!message) return;
+    std::size_t length{};
+    while (((length + 1u) < sizeof(error.text)) && message[length]) ++length;
+    std::memcpy(error.text, message, length);
+    error.text[length] = '\0';
+}
 #endif
 
-        if (success)
-        {
-            m_native_handle = nullptr;
-        }
-    }
-
-    return success;
-}
-
-void* CPlatformModule::release_without_unload() noexcept
+static NativeHandle open_native(const native_char* const path, const int flags, SNativeError& error) noexcept
 {
-    void* const native_handle = m_native_handle;
-    m_native_handle = nullptr;
-    return native_handle;
-}
-
-bool CPlatformModule::is_bound() const noexcept
-{
-    return m_native_handle != nullptr;
-}
-
-void* CPlatformModule::find_symbol(const char* const symbol_name) const noexcept
-{
-    void* symbol = nullptr;
-
-    if ((m_native_handle != nullptr) && (symbol_name != nullptr) && (symbol_name[0] != 0))
+    error = {};
+    if (!path || !*path)
     {
-#if MV_PLATFORM_WINDOWS
-        HMODULE handle = reinterpret_cast<HMODULE>(m_native_handle);
-        FARPROC proc = GetProcAddress(handle, symbol_name);
-
-        if (proc != nullptr)
-        {
-            symbol = reinterpret_cast<void*>(proc);
-        }
-#else
-        symbol = dlsym(m_native_handle, symbol_name);
-#endif
+        return nullptr;
     }
-
-    return symbol;
+#if MV_PLATFORM_WINDOWS
+    const HMODULE handle = LoadLibraryExW(path, nullptr, static_cast<DWORD>(flags));
+    if (!handle) capture_error(error, GetLastError());
+#else
+    void* const handle = dlopen(path, flags);
+    if (!handle) capture_error(error, dlerror());
+#endif
+    return reinterpret_cast<NativeHandle>(handle);
 }
 
-FModuleFunction CPlatformModule::find_function(const char* const symbol_name) const noexcept
+NativeHandle load(const platform::path::NativePath& path, SNativeError& error) noexcept
 {
-    FModuleFunction symbol = nullptr;
+#if MV_PLATFORM_WINDOWS
+    constexpr int flags = 0;
+#else
+    constexpr int flags = RTLD_NOW | RTLD_LOCAL;
+#endif
+    return open_native((path.is_empty() ? nullptr : path.data()), flags, error);
+}
 
-    if ((m_native_handle != nullptr) && (symbol_name != nullptr) && (symbol_name[0] != 0))
+NativeHandle load_system(const native_char* const name, SNativeError& error) noexcept
+{
+#if MV_PLATFORM_WINDOWS
+    constexpr int flags = LOAD_LIBRARY_SEARCH_SYSTEM32;
+#else
+    constexpr int flags = RTLD_NOW | RTLD_LOCAL;
+#endif
+    return open_native(name, flags, error);
+}
+
+bool unload(NativeHandle& handle, SNativeError& error) noexcept
+{
+    error = {};
+    if (!handle) return true;
+#if MV_PLATFORM_WINDOWS
+    if (!FreeLibrary(reinterpret_cast<HMODULE>(handle)))
     {
-#if MV_PLATFORM_WINDOWS
-        HMODULE handle = reinterpret_cast<HMODULE>(m_native_handle);
-        const FARPROC proc = GetProcAddress(handle, symbol_name);
-
-        if (proc != nullptr)
-        {
-            symbol = reinterpret_cast<FModuleFunction>(proc);
-        }
-#else
-        symbol = reinterpret_cast<FModuleFunction>(dlsym(m_native_handle, symbol_name));
-#endif
+        capture_error(error, GetLastError());
+        return false;
     }
-
-    return symbol;
+#else
+    if (dlclose(handle) != 0)
+    {
+        capture_error(error, dlerror());
+        return false;
+    }
+#endif
+    handle = nullptr;
+    return true;
 }
 
-void* CPlatformModule::native_handle() const noexcept
+detail::FProcedure detail::lookup(const NativeHandle handle, const char* const name, SNativeError& error) noexcept
 {
-    return m_native_handle;
+    error = {};
+    if (!handle || !name || !*name)
+    {
+        return nullptr;
+    }
+#if MV_PLATFORM_WINDOWS
+    const FARPROC address = GetProcAddress(reinterpret_cast<HMODULE>(handle), name);
+    if (!address) capture_error(error, GetLastError());
+#else
+    (void)dlerror();
+    void* const address = dlsym(handle, name);
+    const char* const message = dlerror();
+    if (message)
+    {
+        capture_error(error, message);
+        return nullptr;
+    }
+#endif
+    return reinterpret_cast<FProcedure>(address);
+}
+
+detail::FProcedure detail::resident(const native_char* const path, const char* const name, SNativeError& error) noexcept
+{
+#if MV_PLATFORM_WINDOWS
+    constexpr int flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+#else
+    constexpr int flags = RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE;
+#endif
+    NativeHandle handle = open_native(path, flags, error);
+    if (!handle) return nullptr;
+    FProcedure function = lookup(handle, name, error);
+#if MV_PLATFORM_WINDOWS
+    HMODULE pinned{};
+    if (function && !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, path, &pinned))
+    {
+        capture_error(error, GetLastError());
+        function = nullptr;
+    }
+#endif
+    SNativeError release_error;
+    if (!unload(handle, release_error))
+    {
+        if (function) error = release_error;
+        return nullptr;
+    }
+    return function;
 }
 
 }   //  namespace platform::module

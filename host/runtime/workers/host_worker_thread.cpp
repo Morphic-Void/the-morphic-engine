@@ -369,10 +369,14 @@ static modules::EModuleStatus perform_module_work(SModuleWork& work) noexcept
     {
         MV_LOG_RICH(info, "Module binding or installation failed: implementation %s, physical file %s, status %u",
             work.selection->identity.name, work.physical_file.cstring(), static_cast<unsigned>(status));
-        //  Failed installation must also release its native handle on this worker.
-        //  Failure to unload keeps the record bound; the Host must not overwrite it.
-        if (!work.binding->unbind())
+        //  One rollback covers native acquisition through both descriptor queries.
+        //  Never publish callbacks from a rejected image, including on close failure.
+        work.execution = {};
+        work.service_provider = {};
+        if (work.binding->is_bound() && !work.binding->unbind())
         {
+            MV_LOG_RICH(error, "Module rollback failed: implementation %s, original status %u",
+                work.selection->identity.name, static_cast<unsigned>(status));
             return modules::EModuleStatus::unload_failed;
         }
         return status;

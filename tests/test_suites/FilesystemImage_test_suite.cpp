@@ -10,6 +10,7 @@
 //  Filesystem image discovery, bindings, refresh and cache-association tests.
 
 #include "host/config/module_extension.hpp"
+#include "framework/module/module_binding.hpp"
 #include "framework/system/system_ids.hpp"
 #include <cstring>
 #include <filesystem>
@@ -66,6 +67,29 @@ static CNodeKey root(const CLiveDocument& doc, const char* const name)
 static CNodeKey entry(const CLiveDocument& doc, const char* const root_name, const char* const name)
 {
     return member(doc, member(doc, root(doc, root_name), "content"), name);
+}
+
+static void test_native_module(tests::TTestContext& ctx)
+{
+    using namespace platform::module;
+    SNativeError error;
+    const std::string missing = test_environment::binary_path("NoSuchMorphicLibrary.invalid");
+    NativeHandle handle = load(platform::path::makeNativePath(missing.c_str()), error);
+    TEST_EXPECT(ctx, !handle && (error.code || error.text[0]));
+    TEST_EXPECT(ctx, unload(handle, error));
+
+    const std::string file = test_environment::binary_path(test_environment::module_filename("MorphicExecutive").c_str());
+    handle = load(platform::path::makeNativePath(file.c_str()), error);
+    TEST_EXPECT(ctx, handle && !error.code && !error.text[0]);
+    if (!handle) return;
+    TEST_EXPECT(ctx, !find_function<modules::FModuleIdentity>(handle, "morphic_missing_export", error));
+    TEST_EXPECT(ctx, error.code || error.text[0]);
+    const SNativeError saved = error;
+    TEST_EXPECT(ctx, find_function<modules::FModuleIdentity>(handle, modules::k_implementation_symbol_name, error));
+    TEST_EXPECT(ctx, !error.code && !error.text[0]);
+    TEST_EXPECT(ctx, unload(handle, error) && !handle);
+    TEST_EXPECT(ctx, saved.code || saved.text[0]);
+    TEST_EXPECT(ctx, unload(handle, error));
 }
 
 static void test_module_names(tests::TTestContext& ctx)
@@ -846,6 +870,7 @@ static void test_bake_capture(tests::TTestContext& ctx)
 int run_filesystem_image_tests()
 {
     tests::TTestContext ctx;
+    filesystem_image_tests::test_native_module(ctx);
     filesystem_image_tests::test_module_names(ctx);
     filesystem_image_tests::test_manifest_extension(ctx);
     filesystem_image_tests::test_development_image(ctx);

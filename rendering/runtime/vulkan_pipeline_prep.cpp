@@ -338,7 +338,7 @@ bool CPipelinePrep::facts() noexcept
     return true;
 }
 
-bool CPipelinePrep::reserve_stage() noexcept
+EPipelineOutcome CPipelinePrep::reserve_stage() noexcept
 {
     if (!m_compile.entries.count())
     {
@@ -346,7 +346,7 @@ bool CPipelinePrep::reserve_stage() noexcept
         const std::uint32_t count = compute ? 1u : 2u;
         if (!m_compile.entries.initialise(count))
         {
-            return false;
+            return EPipelineOutcome::allocation_failed;
         }
         for (std::uint32_t i = 0u; i < count; ++i)
         {
@@ -354,7 +354,7 @@ bool CPipelinePrep::reserve_stage() noexcept
             if (!entry.source_path.set(compute ? "compute_u32.hlsl" : "triangle.hlsl") ||
                 !entry.entry_point.set(compute ? "compute_u32" : (i ? "triangle_ps" : "triangle_vs")))
             {
-                return false;
+                return EPipelineOutcome::allocation_failed;
             }
             entry.stage = compute ? shader::EStage::compute : (i ? shader::EStage::pixel : shader::EStage::vertex);
             entry.options.optimisation = shader::EOptimisation::level_3;
@@ -364,7 +364,7 @@ bool CPipelinePrep::reserve_stage() noexcept
     }
     if (!m_job_storage.resize(sizeof(SStage), alignof(SStage)))
     {
-        return false;
+        return EPipelineOutcome::allocation_failed;
     }
     m_job = ::new (static_cast<void*>(m_job_storage.data())) SStage;
     shader_compiler::SLimits compile;
@@ -375,7 +375,34 @@ bool CPipelinePrep::reserve_stage() noexcept
     const shader_conditioning::EPreparation prepared = m_job->compile.prepare(m_compile, m_stage, m_bundle,
         CStringView{ (m_records[m_active].descriptor.kind == EPipelineKind::compute_u32) ?
             "stage1c1-compute" : "stage1b2-triangle" }, compile, reflection);
-    return (prepared == shader_conditioning::EPreparation::ready) && m_job->reflect.prepare();
+    using shader_conditioning::EPreparation;
+    switch (prepared)
+    {
+        case EPreparation::ready:
+        {
+            return m_job->reflect.prepare() ? EPipelineOutcome::success : EPipelineOutcome::allocation_failed;
+        }
+        case EPreparation::compiler_unavailable:
+        {
+            shader::CShaderCompileReport& report = m_result.original[m_stage].compilation;
+            report.member = m_stage;
+            report.stage = m_compile.entries[m_stage].stage;
+            report.status = shader::EStatus::compiler_unavailable;
+            return EPipelineOutcome::compilation_failed;
+        }
+        case EPreparation::limit_exceeded:
+        {
+            return EPipelineOutcome::limit;
+        }
+        case EPreparation::allocation_failed:
+        {
+            return EPipelineOutcome::allocation_failed;
+        }
+        default:
+        {
+            return EPipelineOutcome::invalid_request;
+        }
+    }
 }
 
 bool CPipelinePrep::submit(const threading::FBatchWork function, void* const object) noexcept
@@ -587,7 +614,8 @@ bool CPipelinePrep::progress(bool& continuation) noexcept
         }
         case EPhase::stages:
         {
-            if (!reserve_stage()) finish(EPipelineOutcome::allocation_failed);
+            const EPipelineOutcome prepared = reserve_stage();
+            if (prepared != EPipelineOutcome::success) finish(prepared);
             else if (!submit(&SStage::execute, m_job))
             {
                 return false;
