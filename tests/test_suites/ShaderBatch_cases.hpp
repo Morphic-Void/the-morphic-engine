@@ -18,8 +18,10 @@
 #include "assets/internal/bundle_builder_io.hpp"
 #include "rendering/shader/shader_requests.hpp"
 #include "rendering/runtime/shader_compiler.hpp"
+#include "rendering/runtime/shader_requests.hpp"
 #include "tests/support/document_helpers.hpp"
 #include "tests/support/test_allocator.hpp"
+#include "tests/support/test_scopes.hpp"
 #include "tests/support/resource_service_fixture.hpp"
 #include "platform/filesystem/file.hpp"
 #include <filesystem>
@@ -31,6 +33,110 @@ namespace shader_batch_tests
 
 using shader::EStage;
 using shader::EStatus;
+
+template<typename T>
+static void exact_members(tests::TTestContext& ctx, const std::uint32_t maximum)
+{
+    tests::TAllocationFailureFixture allocations;
+    memory::CMemoryAllocator allocator{ &allocations, tests::allocate_with_failure, tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    tests::TMemoryContextScope scope{ &context };
+    for (const std::uint32_t count : { 1u, 2u, maximum })
+    {
+        allocations = {};
+        allocations.fail_on = 0u;
+        shader::TMembers<T> members;
+        TEST_EXPECT(ctx, members.initialise(0u));
+        TEST_EXPECT_EQ(ctx, allocations.attempts, 0u);
+        TEST_EXPECT(ctx, !members.initialise(count));
+        TEST_EXPECT(ctx, allocations.failed);
+        TEST_EXPECT_EQ(ctx, members.count(), 0u);
+        TEST_EXPECT(ctx, context.is_attribution_empty());
+
+        allocations = {};
+        TEST_EXPECT(ctx, members.initialise(count));
+        TEST_EXPECT_EQ(ctx, members.count(), count);
+        if (members.count() != count) return;
+        T* const first = &members[0u];
+        TEST_EXPECT_EQ(ctx, (reinterpret_cast<std::uintptr_t>(first) & (alignof(T) - 1u)), 0u);
+        TEST_EXPECT(ctx, !members.initialise(0u));
+        TEST_EXPECT(ctx, !members.initialise(count + 1u));
+        shader::TMembers<T> moved{ std::move(members) };
+        TEST_EXPECT_EQ(ctx, members.count(), 0u);
+        members = std::move(moved);
+        TEST_EXPECT_EQ(ctx, moved.count(), 0u);
+        const shader::TMembers<T>& view = members;
+        TEST_EXPECT_EQ(ctx, view.count(), count);
+        if (view.count() != count) return;
+        TEST_EXPECT_EQ(ctx, &view[0u], first);
+        TEST_EXPECT_EQ(ctx, &view[count - 1u], (first + (count - 1u)));
+        TEST_EXPECT_EQ(ctx, allocations.attempts, 1u);
+        TEST_EXPECT_EQ(ctx, allocations.bytes, (sizeof(T) * count));
+        TEST_EXPECT_EQ(ctx, view.memory_attribution().allocation_size, allocations.bytes);
+        TEST_EXPECT(ctx, moved.initialise(1u));
+    }
+    TEST_EXPECT(ctx, context.is_attribution_empty());
+}
+
+static void fixed_members(tests::TTestContext& ctx)
+{
+    using namespace shader;
+    const rendering::shader_compiler::SLimits limits;
+    exact_members<CSimpleString>(ctx, limits.include_roots);
+    exact_members<SDefinition>(ctx, limits.definitions);
+    exact_members<SEntry>(ctx, limits.entries);
+    exact_members<CShaderCompileReport>(ctx, limits.entries);
+
+    memory::CMemoryAllocator allocator{ nullptr, tests::allocate_test_memory, tests::deallocate_test_memory };
+    memory::CMemoryContext source{ allocator }, target{ allocator };
+    {
+        tests::TMemoryContextScope scope{ &source };
+        CCompileRequest request;
+        CCompileGroup group;
+        TEST_EXPECT(ctx, request.entries.initialise(2u));
+        TEST_EXPECT(ctx, group.reports.initialise(2u));
+        if ((request.entries.count() != 2u) || (group.reports.count() != 2u))
+        {
+            return;
+        }
+        SEntry& entry = request.entries[1u];
+        TEST_EXPECT(ctx, entry.source_path.set("main.hlsl"));
+        TEST_EXPECT(ctx, entry.definitions.initialise(1u));
+        if (entry.definitions.count() != 1u) return;
+        TEST_EXPECT(ctx, entry.definitions[0u].name.set("VALUE"));
+        CShaderCompileReport& report = group.reports[1u];
+        report.member = 1u;
+        TEST_EXPECT(ctx, report.diagnostics.set("warning"));
+        TEST_EXPECT(ctx, report.shader.requirements.set("Shader"));
+        TEST_EXPECT(ctx, report.shader.bytes.resize(16u, 16u));
+        const std::uint64_t bytes = source.get_live_allocated_bytes();
+        TEST_EXPECT(ctx, memory::reattribute(request, &target));
+        TEST_EXPECT(ctx, memory::reattribute(group, &target));
+        TEST_EXPECT(ctx, source.is_attribution_empty());
+        TEST_EXPECT_EQ(ctx, target.get_live_allocated_bytes(), bytes);
+        TEST_EXPECT(ctx, entry.definitions[0u].value.set("3"));
+        TEST_EXPECT(ctx, report.provenance.set("test"));
+        const CCompileGroup moved{ std::move(group) };
+        TEST_EXPECT_EQ(ctx, &moved.reports[1u], &report);
+        TEST_EXPECT_EQ(ctx, moved.reports[1u].member, 1u);
+        TEST_EXPECT_EQ(ctx, moved.memory_attribution().source, &target);
+        TEST_EXPECT_EQ(ctx, request.memory_attribution().source, &target);
+        TEST_EXPECT(ctx, source.is_attribution_empty());
+    }
+    {
+        tests::TMemoryContextScope backing{ &source };
+        TMembers<SEntry> entries;
+        tests::TMemoryContextScope nested{ &target };
+        TEST_EXPECT(ctx, entries.initialise(1u));
+        if (entries.count() != 1u) return;
+        TEST_EXPECT(ctx, entries[0u].entry_point.set("cs"));
+        TEST_EXPECT_EQ(ctx, entries[0u].memory_attribution().source, &target);
+        TEST_EXPECT_EQ(ctx, entries.memory_attribution().source_state, memory::EMemorySourceState::mixed);
+        TEST_EXPECT(ctx, !memory::reattribute(entries, &target));
+    }
+    TEST_EXPECT(ctx, source.is_attribution_empty());
+    TEST_EXPECT(ctx, target.is_attribution_empty());
+}
 
 static const char* const k_shader = R"(
 #ifdef USE_INCLUDE_ROOT
@@ -611,6 +717,44 @@ static void compiler_scratch(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, report.diagnostics.length() != 0u);
 }
 
+static void group_limits(tests::TTestContext& ctx, const ShaderCompileWork& work,
+    rendering::shader_compiler::SLimits policy, const shader::CShaderCompileReport& compiled)
+{
+    //  The group owns the report array, then takes on the compiler's retained allocations.
+    constexpr std::size_t base = sizeof(shader::CCompileGroup) + sizeof(shader::CShaderCompileReport);
+    const std::size_t total = base + static_cast<std::size_t>(compiled.memory_attribution().allocation_size);
+    threading::SBatchShared shared;
+    threading::CThreadControlState control;
+    threading::CWaitPredicate wake;
+    threading::CBatchClient batch{ shared, control, wake, module_ids::executable, &shared };
+    for (const std::size_t budget : { (base - 1u), base, (total - 1u), total })
+    {
+        policy.group_bytes = budget;
+        ShaderCompileResult result;
+        rendering::CShaderRequests requests{ batch, &result,
+            [](void* const client, const std::int32_t, ShaderCompileResult&& response) noexcept {
+                *static_cast<ShaderCompileResult*>(client) = std::move(response);
+            }, policy };
+        TEST_EXPECT(ctx, requests.initialise());
+        TEST_EXPECT(ctx, requests.submit(work, 0));
+        TEST_EXPECT(ctx, !requests.pending());
+        if (budget < base)
+        {
+            TEST_EXPECT_EQ(ctx, result.status, EStatus::limit_exceeded);
+            TEST_EXPECT_EQ(ctx, result.group.reports.count(), 0u);
+            continue;
+        }
+        TEST_EXPECT_EQ(ctx, result.status, EStatus::success);
+        TEST_EXPECT_EQ(ctx, result.group.reports.count(), 1u);
+        if (result.group.reports.count() != 1u) return;
+        const shader::CShaderCompileReport& report = result.group.reports[0u];
+        TEST_EXPECT_EQ(ctx, report.status, ((budget == total) ? EStatus::success : EStatus::limit_exceeded));
+        TEST_EXPECT_EQ(ctx, report.shader.view().is_ready(), (budget == total));
+        TEST_EXPECT_EQ(ctx, (sizeof(shader::CCompileGroup) + result.group.memory_attribution().allocation_size),
+            ((budget == total) ? total : base));
+    }
+}
+
 static void limits(tests::TTestContext& ctx)
 {
     using namespace shader;
@@ -656,8 +800,11 @@ static void limits(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, report.status == EStatus::success);
     TEST_EXPECT(ctx, report.diagnostics_truncated && (report.diagnostics.length() <= 20u));
     TEST_EXPECT(ctx, report.shader.view().is_ready());
-    policy.request_bytes = 1u;
-    TEST_EXPECT(ctx, validate_request(request, policy) == EStatus::limit_exceeded);
+    policy.request_bytes = sizeof(CCompileRequest) + sizeof(SEntry) + sizeof("warning.hlsl") + sizeof("main");
+    TEST_EXPECT_EQ(ctx, validate_request(request, policy), EStatus::success);
+    group_limits(ctx, { &request, sources }, policy, report);
+    --policy.request_bytes;
+    TEST_EXPECT_EQ(ctx, validate_request(request, policy), EStatus::limit_exceeded);
     entry.stage = EStage::compute;
     for (const char* const path : { "counter.hlsl", "push.hlsl", "wave.hlsl" })
     {

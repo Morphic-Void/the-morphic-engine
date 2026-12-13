@@ -589,12 +589,12 @@ static void discard_routes(tests::TTestContext& ctx, const SInputs& input)
 
 static void saturation(tests::TTestContext& ctx, const SInputs& input)
 {
-    shader::TMembers<CCompileReflectJob> jobs;
-    constexpr auto count = threading::k_batch_channel_capacity;
-    TEST_EXPECT(ctx, jobs.initialise(count + 1u));
-    if (jobs.count() != count + 1u)
+    constexpr std::uint32_t count = threading::k_batch_channel_capacity;
+    TInstance<CCompileReflectJob> jobs[count + 1u];
+    for (TInstance<CCompileReflectJob>& job : jobs)
     {
-        return;
+        TEST_EXPECT(ctx, job.emplace());
+        if (!job) return;
     }
     SBatchFixture fixture;
     TEST_EXPECT(ctx, fixture.initialise(1u));
@@ -604,18 +604,19 @@ static void saturation(tests::TTestContext& ctx, const SInputs& input)
     }
     for (std::uint32_t i = 0u; i <= count; ++i)
     {
-        const bool ready = prepare(jobs[i], input, 5u, "saturation");
+        CCompileReflectJob& job = *jobs[i];
+        const bool ready = prepare(job, input, 5u, "saturation");
         TEST_EXPECT(ctx, ready);
         if (!ready)
         {
             return;
         }
-        const auto submitted = fixture.routes[0u]->submit(&CCompileReflectJob::execute, &jobs[i], i);
+        const auto submitted = fixture.routes[0u]->submit(&CCompileReflectJob::execute, &job, i);
         TEST_EXPECT(ctx, submitted.status == ((i == count) ? threading::EBatchSubmission::completed_inline : threading::EBatchSubmission::queued));
     }
     //  submit returned with a full result despite every worker item being held
     //  in the queue. No callback gate depends on this requester's next action.
-    check_report(ctx, jobs[count].report, 5u, "saturation");
+    check_report(ctx, jobs[count]->report, 5u, "saturation");
     TEST_EXPECT(ctx, fixture.routes[0u]->outstanding() == count);
     fixture.control[0u].request_exit();
     for (std::uint32_t i = 0u; i < count; ++i)
@@ -630,7 +631,7 @@ static void saturation(tests::TTestContext& ctx, const SInputs& input)
         threading::SBatchResponse response;
         TEST_EXPECT(ctx, fixture.routes[0u]->receive(response));
         TEST_EXPECT(ctx, response.correlation == i);
-        untouched(ctx, jobs[i]);
+        untouched(ctx, *jobs[i]);
     }
     TEST_EXPECT(ctx, fixture.routes[0u]->outstanding() == 0u);
 }

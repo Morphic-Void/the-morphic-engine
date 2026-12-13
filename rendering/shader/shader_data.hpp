@@ -14,7 +14,7 @@
 #define RENDERING_SHADER_DATA_HPP_INCLUDED
 
 #include "containers/StringBuffers.hpp"
-#include "containers/TUnorderedCollection.hpp"
+#include "containers/TVector.hpp"
 
 namespace shader
 {
@@ -85,8 +85,8 @@ struct SOptions
     bool warnings_as_errors{ false };
 };
 
-//  Fixed ordered members over existing stable collection storage. No erasure
-//  or insertion after initialisation; index is the request/result identity.
+//  Allocate once before constructing any members. No growth or erasure
+//  after initialisation, so borrowed addresses and member indices stay stable.
 template<typename T>
 class TMembers
 {
@@ -94,8 +94,8 @@ public:
     TMembers() noexcept = default;
     TMembers(const TMembers&) = delete;
     TMembers& operator=(const TMembers&) = delete;
-    TMembers(TMembers&& source) noexcept;
-    TMembers& operator=(TMembers&& source) noexcept;
+    TMembers(TMembers&&) noexcept = default;
+    TMembers& operator=(TMembers&&) noexcept = default;
     [[nodiscard]] bool initialise(const std::uint32_t count) noexcept;
     [[nodiscard]] std::uint32_t count() const noexcept;
     [[nodiscard]] T& operator[](const std::uint32_t index) noexcept;
@@ -105,8 +105,7 @@ public:
         memory::CMemoryContext* const source, memory::CMemoryContext* const target) noexcept;
 
 private:
-    TUnorderedCollection<T> m_items;
-    std::uint32_t m_count{ 0u };
+    TVector<T> m_items;
 };
 
 struct SDefinition
@@ -239,61 +238,40 @@ struct CCompileGroup
 //==============================================================================
 
 template<typename T>
-inline TMembers<T>::TMembers(TMembers&& source) noexcept : m_items{ std::move(source.m_items) }, m_count{ std::exchange(source.m_count, 0u) }
-{
-}
-
-template<typename T>
-inline TMembers<T>& TMembers<T>::operator=(TMembers&& source) noexcept
-{
-    if (this != &source)
-    {
-        m_items = std::move(source.m_items);
-        m_count = std::exchange(source.m_count, 0u);
-    }
-    return *this;
-}
-
-template<typename T>
 inline bool TMembers<T>::initialise(const std::uint32_t count) noexcept
 {
-    if ((m_count != 0u) || !m_items.initialise(count))
+    if (!m_items.is_empty()) return false;
+    if (count == 0u) return true;
+    if (!m_items.allocate(count)) return false;
+    if (!m_items.resize(count))
     {
+        m_items.deallocate();
         return false;
-    }
-    for (std::uint32_t index = 0u; index < count; ++index)
-    {
-        if (m_items.emplace() != static_cast<std::int32_t>(index))
-        {
-            m_items.deallocate();
-            m_count = 0u;
-            return false;
-        }
-        ++m_count;
     }
     return true;
 }
 
 template<typename T>
-inline std::uint32_t TMembers<T>::count() const noexcept { return m_count; }
+inline std::uint32_t TMembers<T>::count() const noexcept { return static_cast<std::uint32_t>(m_items.size()); }
 
 template<typename T>
 inline T& TMembers<T>::operator[](const std::uint32_t index) noexcept
 {
-    return *m_items.get_object(static_cast<std::int32_t>(index));
+    return m_items[index];
 }
 
 template<typename T>
 inline const T& TMembers<T>::operator[](const std::uint32_t index) const noexcept
 {
-    return *m_items.get_object(static_cast<std::int32_t>(index));
+    return m_items[index];
 }
 
 template<typename T>
 inline memory::SMemoryAttribution TMembers<T>::memory_attribution() const noexcept
 {
-    auto result = m_items.memory_attribution();
-    for (std::uint32_t index = 0u; index < m_count; ++index)
+    memory::SMemoryAttribution result = m_items.memory_attribution();
+    const std::uint32_t size = count();
+    for (std::uint32_t index = 0u; index < size; ++index)
     {
         result = memory::combine_memory_attribution(result, (*this)[index].memory_attribution());
     }
@@ -305,7 +283,8 @@ inline void TMembers<T>::unsafe_replace_memory_context_without_accounting(
     memory::CMemoryContext* const source, memory::CMemoryContext* const target) noexcept
 {
     m_items.unsafe_replace_memory_context_without_accounting(source, target);
-    for (std::uint32_t index = 0u; index < m_count; ++index)
+    const std::uint32_t size = count();
+    for (std::uint32_t index = 0u; index < size; ++index)
     {
         (*this)[index].unsafe_replace_memory_context_without_accounting(source, target);
     }

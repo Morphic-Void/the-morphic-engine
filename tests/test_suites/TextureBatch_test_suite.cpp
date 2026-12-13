@@ -311,6 +311,7 @@ static void test_saturated_requests(tests::TTestContext& ctx, SFixture& fixture)
 int run_texture_batch_tests()
 {
     tests::TTestContext ctx;
+    shader_batch_tests::fixed_members(ctx);
     texture_batch_tests::SFixture fixture;
     const bool ready = fixture.initialise();
     TEST_EXPECT(ctx, ready);

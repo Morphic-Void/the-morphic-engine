@@ -16,6 +16,7 @@
 #include "runtime/shader_compiler.hpp"
 #include "shader/shader_requests.hpp"
 #include "containers/TInstance.hpp"
+#include "containers/TUnorderedCollection.hpp"
 #include "framework/threading/CBatchWork.hpp"
 
 namespace rendering
