@@ -14,10 +14,51 @@ replaced export and merge (A) in `002348a4` with independent snapshot compositio
 for all combined reports. Rendering uses the existing Host service and
 composes synchronously in a dedicated RenderPrep phase.
 
-**Current scope, 13 December 2026.** Coordinator review of the
-[fifth set](#fifth-set--bind-collections-and-share-reference-writing) is
-complete. The next decision is whether shared typed authoring or further
-typed reads would remove enough remaining duplication to justify another set.
+**Concluded by agreement with Ritchie, 13 December 2026.** The
+[fifth set](#fifth-set--bind-collections-and-share-reference-writing) landed
+in `eacdaff2`. The [sixth set](#sixth-set--evaluate-typed-authoring)
+established where typed authoring earns its cost. The
+[seventh set](#seventh-set--share-platform-value-construction-and-protect-vulkan-mappings)
+completed the production changes and passed coordinator review. The wider
+Rendering programme owns the independent review.
+
+## Handoff for independent Rendering review
+
+Review the changes after `32ed2636` through the commit introducing this
+handoff. The production sequence is below. Sets 2, 3 and 6 were controlled
+evaluations. The original briefs and early findings below are historical.
+
+| Change | Where to concentrate the review |
+| --- | --- |
+| `dc3ba04e`, separate Host test fix | The low-word complement is explicitly 32 bits. Host runtime behaviour is unchanged. |
+| `0db93391`, set 1 | [Strict Platform validation](../../framework/platform/report_validation.cpp) borrows an already bound view. [Typed reads](../../foundation/schema/data_block_view.hpp) require the admitted definition, actual type, owner and view generation for mode and association records. |
+| `002348a4`, set 4 | [Capture](../../rendering/runtime/vulkan_audit_capture.cpp) releases the Platform grant after an aligned snapshot. Host bakes only Vulkan. [Multi-source repacking](../../foundation/schema/blocks/data_copy.cpp) preserves all roots and relocates references. Check [payload placement](../../foundation/schema/blocks/data_candidate.cpp) when sources revisit a type. |
+| `eacdaff2`, set 5 | [Platform bindings](../../framework/platform/report_collections.def) prevent same-size vector swaps. [Logical reference writing](../../foundation/schema/values/reference_value.hpp) retains absent, empty and targeted values. [Vulkan admission](../../rendering/runtime/vulkan_audit_report.cpp) verifies ranges once and checks ownership and exact coverage. |
+| Set 7, this commit | [Complete-value construction](../../foundation/schema/document/data_reconstruction.cpp) serves bulk import and [Platform authoring](../../platform/runtime/report_candidate.cpp). Vulkan keeps positional writing with explicit enum mappings. Independent tests check field meanings and failure paths. |
+
+**Publication and failure boundaries.** Validate the exact Platform grant
+and compute associations while protected. Platform preparation failure can
+yield a Vulkan-only report with failed Platform status. The incomplete
+Vulkan contribution stays private. Composition, final admission or publication
+failure preserves the prior current report. Check independent caller and
+current storage, stale replies, cancellation and cleanup through quiescence.
+Operational device selection remains independent. The Host request, schemas,
+stored layouts and work allowances are unchanged. Repacking may preserve
+internal padding that the old path cleared. Compare logical observations.
+
+**Evidence and tradeoffs.** In the [snapshot evaluation](#third-set--evaluate-snapshot-ownership-and-scheduling),
+tracked x64 construction peak fell from 4.97 to 1.48 MB at 790 modes.
+The [production schedules](#fourth-set--implement-snapshot-composition)
+showed shorter gaps between RenderPrep turns at 790 modes and longer gaps
+at two modes. Ritchie accepted that cost for infrequent reports. Synchronous
+composition can delay Prep work and cancellation. Concurrent frame timing
+and worst-case latency remain unmeasured. Native checks cover one Windows
+machine and driver. See [production qualification](#production-qualification)
+for the final tests, matched exports, work thresholds and timing limits.
+
+The evidence directories listed under each set are local and ignored by Git.
+The maintained regression cases and the results recorded here accompany the
+source. No additional implementation is commissioned by this handoff.
 
 ## Accepted decisions
 
@@ -530,6 +571,206 @@ Review what disappeared and what a field or collection change now requires.
 Reconsider typed record writing and selected further ingestion only after
 that review. General declaration import, direct binary construction and
 scheduling changes remain outside this set.
+
+## Sixth set — evaluate typed authoring
+
+**Evaluation reviewed and direction accepted by Ritchie, 13 December 2026.**
+Test-only prototypes on `eacdaff2` compared the existing writers with a
+shared traversal based on [bulk reconstruction](../../foundation/schema/document/data_reconstruction.cpp).
+Platform exercised the generated header and all nine row types. Vulkan
+exercised Bounds, Association and Query, including a typed Bounds read.
+The named alternative changed those same three Vulkan records. The 26-field
+device and 47-field header were assessed without migrating them.
+
+### Results and decisions
+
+Controlled Release medians in milliseconds for a 790-mode, one-device
+fixture. Each architecture ran 12 measured rounds with rotating order after
+warm-up. Platform authoring covers the header, all batches and transfer.
+Vulkan intervals include declaration preparation, authoring and baking.
+
+| Operation | x64 | Win32 |
+| --- | ---: | ---: |
+| Platform current authoring | 14.52 | 16.32 |
+| Platform shared authoring | 13.09 | 15.86 |
+| Vulkan current through bake | 29.49 | 32.34 |
+| Vulkan named through bake | 29.60 | 32.52 |
+| Vulkan typed with `prepare_output` through bake | 33.75 | 37.12 |
+| Vulkan typed with a second parse through bake | 33.81 | 37.58 |
+
+**Share the Platform traversal.** Platform already retains resolved
+declarations. Sharing scalar, enum, structure, array and bit-field handling
+removes a second implementation of those rules. Authoring used 125 allocations
+on each target at 790 modes, with unchanged tracked bytes and peaks. The
+prototype also changed integer metadata and how fresh children were appended.
+The timings do not isolate those effects. Baking dominated construction and
+the measurements establish no service latency improvement.
+
+**Keep Vulkan's positional writer.** A resolved live source must remain
+stationary and unedited. Both typed routes paid for independent declarations
+and a mutable output tree. Preparing that output with `prepare_output` added
+43 layout keys to inspection and increased the combined report from 150,512
+to 153,328 bytes. A second parse preserved the output but raised document
+allocation requests from 116 to 259. Named construction avoided that setup.
+At eight devices and 106 queries it raised the minimum passing Vulkan bake
+allowance from 895,212 to 1,112,051 credits on x64 and from 895,062 to
+1,111,901 on Win32. These are fixture-specific admission thresholds. Keep
+the existing work limits and preserve headroom for larger reports.
+
+**Retain existing readers.** The typed Bounds read reduced the representative
+minimum passing admission allowance by 390 credits with no clear elapsed
+benefit. It still needed seven reverse assignments and extra binding logic.
+The existing typed Association and Platform mode readers remain useful.
+
+### Qualification and limits
+
+Each architecture passed 115,536 assertions in 61 processes. Final builds
+reported zero warnings and errors and two existing policy suppressions.
+Of 248 inspection files including controls, 198 matched the corresponding
+control byte for byte. The remaining 50 differed only by the 43 additional
+layout keys above. Baseline decisions, comparison work and fingerprints
+matched across variants and architectures after retiring the sources.
+The tests also covered allocation failures, declaration reordering, invalid
+values and shared, absent and empty references.
+
+These controlled CPU trials did not qualify native refresh, service latency,
+Debug behaviour or cancellation timing. Local evidence under
+`build/schema-authoring-set6/` includes `review.md`, `commands.txt`,
+`stages.csv`, `paired.csv`, `limits.csv`, `exports.csv` and per-case logs.
+
+## Seventh set — share Platform value construction and protect Vulkan mappings
+
+**Coordinator review complete, 13 December 2026.** No blocking findings.
+The [shared traversal](../../foundation/schema/document/data_reconstruction.cpp)
+handles Platform's generated header and nine collections and Foundation's
+bulk import. Positional output is independent of the reference decoder.
+Platform resolves local references synchronously and retains its eight-row
+batches. Bulk import retains its own diagnostics and per-record fidelity
+checks. The [Vulkan writer](../../rendering/runtime/vulkan_audit_report.cpp)
+maps the three Query enums explicitly and uses the same status mapping for
+the header. Unsupported values now fail authoring. The valid zero path
+remains `none`. Schema definitions, generated layouts, stored formats, work
+allowances, Host ownership and operational selection are unchanged.
+
+### Production qualification
+
+The coordinator checked the implementation diff against the handoff, the
+archived binaries and run records, all 56 before-and-after export pairs
+across the two targets, stage measurements and 54 minimum passing work
+thresholds. Logical exports matched byte for byte. Baseline decisions,
+comparison work and fingerprints matched after source release. The changed
+790-mode case produced 1,579 differences and the 1,025-mode case produced
+2,049. Tracked allocation counts, cumulative bytes, stage-end live bytes
+and peaks matched for all measured stages and sizes.
+
+Controlled Release medians in milliseconds for 790 modes, one device and
+12 measured trials after warm-up. Before and after ran separately. These
+measurements do not establish a change in service latency.
+
+| Stage | x64 before | x64 after | Win32 before | Win32 after |
+| --- | ---: | ---: | ---: | ---: |
+| Platform authoring | 14.894 | 14.293 | 16.617 | 15.979 |
+| Platform bake | 100.563 | 98.142 | 104.292 | 104.467 |
+| Vulkan authoring including parse | 4.594 | 4.522 | 4.700 | 4.693 |
+| Vulkan bake | 25.051 | 24.760 | 27.330 | 27.175 |
+| Combined validation | 9.361 | 9.272 | 9.759 | 9.893 |
+
+- x64 Release, Win32 Release and Win32 Debug solution builds passed with
+  zero warnings or errors. A fresh x64 schema fixture build cleared the
+  incremental linker's LNK4020 warnings. Both generated layouts matched
+  the maintained files on both architectures.
+- The 58 focused Release processes per architecture passed 149,095 x64 and
+  149,094 Win32 assertions. The difference comes from the number of failing
+  probes checked in the shared schema work-budget search.
+- The full Win32 Debug two-report schedule passed in 19.17 seconds. An
+  additional combined query and authoring test exceeded 30 seconds. The
+  runner now exercises both cases separately. After the test-only split,
+  both passed on all three targets, taking 20.13 and 12.77 seconds respectively
+  on Win32 Debug under the unchanged 30-second watchdog.
+- Native current and refresh capture passed on both Release targets with
+  790 modes, advancing Platform capture and revision from 1 to 2 with
+  balanced acquisitions. This covers one Windows machine and driver.
+
+Commands, logs, exports and measurements are local to
+`build/schema-authoring-set7/`. See `review.md`, `commands.txt`, `stages.csv`,
+`limits.csv`, `exports.csv`, `comparisons.csv` and the `split/` results.
+
+### Remaining opportunities
+
+Ritchie and the coordinator agreed to stop here. Known-field masks still encode
+domain-specific interpretation and the evidence for further typed reads
+does not justify additional bindings. Revisit those choices when a new
+field or consumer demonstrates a concrete need. Direct binary construction
+would reopen ownership and processing contracts. Declaration ingestion is
+a separate tooling question. No further work set has been authorised.
+
+### Original implementation brief
+
+**Approved by Ritchie, 13 December 2026.** One production implementation
+pass from `eacdaff2`, followed by coordinator review and corrections.
+Keep the following three parts independently reviewable.
+
+### 1. Share complete-value construction
+
+Factor the complete-value traversal used by Foundation bulk reconstruction.
+Replace [Platform's private traversal](../../platform/runtime/report_candidate.cpp)
+for the header and all nine collections. Keep the operation internal and
+bounded. Preserve the generated record and canonical declaration pairing,
+including the [typed collection bindings](../../framework/platform/report_collections.def).
+Size and alignment alone cannot establish identity. Retain the existing
+declaration lifetime, positional output and eight-row batch boundary.
+
+Keep output shape independent of whether a reference callback is present.
+Platform owns capture-local ID and sentinel interpretation and the choice of
+span target. Foundation owns literal construction and the baker assigns
+destination IDs. Keep any callback synchronous and make ownership of fresh,
+disjoint child nodes explicit. Avoid per-row resolution or new staging copies.
+
+Separate traversal failures from bulk-specific diagnostic translation.
+Preserve the importer's named compounds, positional singleton exception,
+range and depth limits, per-record reconstruction checks and diagnostics.
+Keep raw bulk reference restrictions, selection, export and metering intact.
+
+### 2. Make Vulkan enum mapping explicit
+
+In [audit authoring](../../rendering/runtime/vulkan_audit_report.cpp), replace
+unchecked numeric indexing for Query kind, status and path and the header's
+Platform status. Map supported operational enumerators explicitly to their
+schema labels. Reject unsupported values during authoring. Preserve the valid
+zero path `none`. Keep the positional writer, native mappings and operational
+selection independent of report schema preparation.
+
+### 3. Maintain independent regression coverage
+
+The evaluation exchanged two valid observed limits and the report still
+passed semantic admission. Bake seven distinct Bounds values and check each
+by its schema name independently of the writer's ordering. The trial used
+2 attempts, 43 devices, 157 queues, 211 layers, 911 extensions, 32,767
+aggregate extensions and 7,999 calls. Check Association LUID byte order,
+Query labels, signed results, wide counts, diagnostic text and the difference
+between an omitted result and an observed zero. Cover invalid enum values
+at every replaced lookup, including the header.
+
+Exercise shared construction with nested and fixed-array values, bit fields,
+enum errors, reference states, invalid extents, depth and allocation failures.
+Verify bulk import and independent report admission and comparison after
+source release. Keep expected values independent of production mappings.
+
+### Validation and stopping point
+
+Compare current and revised production paths on x64 and Win32 Release,
+including representative authoring and bake costs, allocation behaviour,
+logical exports and baseline outcomes. Check combined capture, failure and
+prior publication, native current and refresh where available, and the full
+Win32 Debug two-report schedule under its existing watchdog. Record commands,
+warnings, evidence and qualification gaps. Update the affected implementation
+references to match the final code.
+
+Preserve schemas, generated layouts, stored formats, Host contracts, snapshot
+ownership, scheduling, cancellation and work allowances. A public writer API,
+declaration cache, generated writer, direct binary construction and declaration
+ingestion remain outside scope. After review, Ritchie and the coordinator will
+decide whether further gains justify continuing. No further set is assumed.
 
 ## Findings at the start of the review
 

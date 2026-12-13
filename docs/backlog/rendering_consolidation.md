@@ -11,7 +11,13 @@ reading changes and the decision to combine baked reports on RenderPrep
 using an independent Platform snapshot. The fourth work set replaced the
 export and merge path described below in `002348a4`. The
 [fifth work set](rendering_schema_consolidation.md#fifth-set--bind-collections-and-share-reference-writing)
-addresses repeated collection mappings, reference writing and Vulkan validation.
+consolidated collection mappings, reference writing and Vulkan validation
+in `eacdaff2`. The [typed authoring evaluation](rendering_schema_consolidation.md#sixth-set--evaluate-typed-authoring)
+led to a [seventh work set](rendering_schema_consolidation.md#seventh-set--share-platform-value-construction-and-protect-vulkan-mappings)
+for Platform value construction and Vulkan mapping safeguards. Ritchie closed
+the report schema consolidation on 13 December 2026. The
+[handoff for independent Rendering review](rendering_schema_consolidation.md#handoff-for-independent-rendering-review)
+summarises the production changes, validation and accepted tradeoffs.
 
 This review covers Stage 1 through compute and readback at `5c78a692`,
 reviewed at `d458bcb5`. The subsequent checkout at `ec0753b4`

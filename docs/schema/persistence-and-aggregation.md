@@ -42,6 +42,15 @@ pins, empty selections and sparse array holes. Bulk import reconstructs complete
 records. Both remove storage metadata and require faithful literal representation.
 Runtime promotion and bake instead preserve raw bytes and masks without decoding.
 
+[Complete value construction](../../foundation/schema/document/data_reconstruction.cpp)
+walks resolved members, fixed arrays by stride and declared bit fields, ignoring
+padding. Bulk import names compound members and keeps anonymous one-member
+compounds positional. It checks each reconstructed record against the original
+storage and retains its raw reference restrictions. The internal generated-record
+entry point selects positional compounds throughout. Only that entry point
+accepts a synchronous reference decoder. Selection and metered export retain
+their own traversal and fidelity checks.
+
 Compose explicitly from selected section queries, then merge further documents
 as required, validate at the chosen boundary, and materialise or bake. Composition
 can contain no types or data, including no sections at all. Ready sources undergo

@@ -11,6 +11,7 @@
 
 #include "tests/vulkan_audit/controlled.hpp"
 #include "tests/support/test_scopes.hpp"
+#include "tests/support/test_allocator.hpp"
 #include "tests/environment/test_environment.hpp"
 #include "rendering/runtime/vulkan_audit_report.hpp"
 #include "rendering/runtime/vulkan_audit_selection.hpp"
@@ -453,6 +454,209 @@ static bool compose(const SAuditFacts& facts, const SAuditProvenance& provenance
     return result;
 }
 
+static CBakedValueIndex audit_header(const CBakedDocument& doc)
+{
+    const CBakedValueIndex instances = doc.object_child(doc.root(), CStringView{ "instances" });
+    const CBakedValueIndex group = doc.object_child(instances, CStringView{ "RenderingAuditHeader" });
+    return doc.object_child(doc.object_child(group, CStringView{ "rendering_audit" }), CStringView{ "declaration" });
+}
+
+static CBakedValueIndex audit_queries(const CBakedDocument& doc)
+{
+    const CBakedValueIndex data = doc.object_child(doc.root(), CStringView{ "data" });
+    const CBakedValueIndex group = doc.object_child(data, CStringView{ "VulkanAuditQuery" });
+    return doc.object_child(doc.object_child(group, CStringView{ "vulkan_queries" }), CStringView{ "data" });
+}
+
+static void check_observations(tests::TTestContext& test, const schema::CDataBlockView& view, const bool failed)
+{
+    CBakedDocumentBlock exported;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, schema::export_data(view, {}, exported, diagnostic));
+    if (!exported.is_ready()) return;
+    const CBakedDocument doc = exported.document();
+    const CBakedValueIndex bounds = doc.object_child(audit_header(doc), CStringView{ "bounds" });
+    const auto number = [&](const CBakedValueIndex row, const char* const name, const std::uint64_t expected)
+    {
+        std::uint64_t value{};
+        TEST_EXPECT(test, (doc.unsigned_integer_value(doc.object_child(row, CStringView{ name }), value) && (value == expected)));
+    };
+    number(bounds, "layers", 211u);
+    number(bounds, "queues", 157u);
+    number(bounds, "devices", 43u);
+    number(bounds, "attempts", 2u);
+    number(bounds, "calls", 7999u);
+    number(bounds, "extensions", 911u);
+    number(bounds, "aggregate_extensions", 32767u);
+
+    const CBakedValueIndex queries = audit_queries(doc);
+    const CBakedValueIndex bootstrap = doc.array_at(queries, 0u);
+    const CBakedValueIndex devices = doc.array_at(queries, 1u);
+    bool observed{};
+    std::int64_t result{};
+    TEST_EXPECT(test, (doc.boolean_value(doc.object_child(bootstrap, CStringView{ "has_vk_result" }), observed) && !observed));
+    TEST_EXPECT(test, (doc.boolean_value(doc.object_child(devices, CStringView{ "has_vk_result" }), observed) && observed));
+    TEST_EXPECT(test, (doc.signed_integer_value(doc.object_child(devices, CStringView{ "vk_result" }), result) &&
+        (result == (failed ? -4 : 0))));
+    TEST_EXPECT(test, (doc.string_value(doc.object_child(devices, CStringView{ "diagnostic" })) ==
+        CStringView{ failed ? "device lost" : "" }));
+    if (failed)
+    {
+        number(devices, "requested", 0x12345678abcdef01ull);
+        number(devices, "allowed", 0x1234567812345678ull);
+    }
+}
+
+static void failed_observation(tests::TTestContext& test, SAuditFacts& facts, const SAuditProvenance& provenance)
+{
+    facts.complete = false;
+    SAuditQuery& devices = facts.queries[1];
+    devices.result = VK_ERROR_DEVICE_LOST;
+    devices.status = EQueryStatus::failed;
+    devices.requested = 0x12345678abcdef01ull;
+    devices.allowed = 0x1234567812345678ull;
+    devices.diagnostic = "device lost";
+    for (const bool observed : { true, false })
+    {
+        devices.has_result = observed;
+        schema::CBakedDataBlock report;
+        schema::CDataBlockView view;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, (compose(facts, provenance, report) && view.bind(report, {}, diagnostic)));
+        if (!view.is_ready()) return;
+        TEST_EXPECT(test, (validate_audit(view, provenance) == observed));
+        if (observed) check_observations(test, view, true);
+    }
+}
+
+static void label_cases(tests::TTestContext& test)
+{
+    //  Exercise every mapping in isolation. These combinations test authoring,
+    //  independent of which paths a particular driver can actually select.
+    constexpr EQueryKind kinds[]{ EQueryKind::bootstrap, EQueryKind::devices, EQueryKind::properties, EQueryKind::features,
+        EQueryKind::identity, EQueryKind::driver, EQueryKind::maintenance, EQueryKind::queues, EQueryKind::memory,
+        EQueryKind::extensions, EQueryKind::formats, EQueryKind::shaders, EQueryKind::surface, EQueryKind::image, EQueryKind::budget };
+    constexpr EQueryStatus statuses[]{ EQueryStatus::success, EQueryStatus::unsupported, EQueryStatus::unavailable,
+        EQueryStatus::not_requested, EQueryStatus::failed, EQueryStatus::limited };
+    constexpr EQueryPath paths[]{ EQueryPath::none, EQueryPath::legacy, EQueryPath::core11, EQueryPath::core12,
+        EQueryPath::core13, EQueryPath::khr, EQueryPath::ext, EQueryPath::observation };
+    constexpr const char* kind_names[]{ "bootstrap", "devices", "properties", "features", "identity", "driver", "maintenance",
+        "queues", "memory", "extensions", "formats", "shaders", "surface", "image", "budget" };
+    constexpr const char* status_names[]{ "success", "unsupported", "unavailable", "not_requested", "failed", "limited" };
+    constexpr const char* path_names[]{ "none", "legacy", "core11", "core12", "core13", "khr", "ext", "observation" };
+    static_assert(std::size(kinds) == std::size(kind_names));
+    static_assert(std::size(statuses) == std::size(status_names));
+    static_assert(std::size(paths) == std::size(path_names));
+    constexpr std::size_t path_mask = std::size(paths) - 1u;
+    static_assert((std::size(paths) & path_mask) == 0u);
+    SAuditFacts facts;
+    SAuditProvenance provenance{ 71u, 1u };
+    for (const EQueryKind kind : kinds)
+    {
+        const std::size_t i = facts.queries.size();
+        TEST_EXPECT(test, facts.queries.push_back({ 0u, kind, statuses[i % std::size(statuses)], paths[i & path_mask] }));
+    }
+    if (facts.queries.size() != std::size(kinds)) return;
+    for (unsigned i = 0u; i < std::size(statuses); ++i)
+    {
+        provenance.platform_status = statuses[i];
+        schema::CBakedDataBlock report;
+        schema::CDataBlockView view;
+        schema::SDataOperationDiagnostic diagnostic;
+        CBakedDocumentBlock exported;
+        TEST_EXPECT(test, (compose(facts, provenance, report) && view.bind(report, {}, diagnostic) &&
+            schema::export_data(view, {}, exported, diagnostic)));
+        if (!exported.is_ready()) return;
+        const CBakedDocument doc = exported.document();
+        const auto label = [&](const CBakedValueIndex row, const char* const key, const char* const expected)
+        {
+            TEST_EXPECT(test, (doc.string_value(doc.object_child(row, CStringView{ key })) == CStringView{ expected }));
+        };
+        label(audit_header(doc), "platform_status", status_names[i]);
+        if (i) continue;
+        const CBakedValueIndex queries = audit_queries(doc);
+        for (std::uint32_t n = 0u; n < facts.queries.size(); ++n)
+        {
+            const CBakedValueIndex row = doc.array_at(queries, n);
+            label(row, "kind", kind_names[n]);
+            label(row, "status", status_names[n % std::size(status_names)]);
+            label(row, "path", path_names[n & path_mask]);
+        }
+    }
+
+    const auto author = [&]()
+    {
+        CLiveDocument doc;
+        return author_audit(facts, provenance, doc);
+    };
+    SAuditQuery& row = facts.queries[0];
+    const SAuditQuery saved = row;
+    for (const unsigned value : { 0u, 777u })
+    {
+        row.kind = static_cast<EQueryKind>(value);
+        TEST_EXPECT(test, !author());
+        row = saved;
+        row.status = static_cast<EQueryStatus>(value);
+        TEST_EXPECT(test, !author());
+        row = saved;
+        provenance.platform_status = static_cast<EQueryStatus>(value);
+        TEST_EXPECT(test, !author());
+        provenance.platform_status = EQueryStatus::not_requested;
+    }
+    row.path = static_cast<EQueryPath>(777u);
+    TEST_EXPECT(test, !author());
+    row = saved;
+
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    tests::TMemoryContextScope scope{ &context };
+    TEST_EXPECT(test, (author() && context.is_attribution_empty()));
+    const std::size_t count = requests.attempts;
+    TEST_EXPECT(test, (count > 0u));
+    for (std::size_t index = 0u; index < count; ++index)
+    {
+        requests = {};
+        requests.fail_on = index;
+        TEST_EXPECT(test, (!author() && requests.failed && context.is_attribution_empty()));
+    }
+}
+
+static void authoring_cases(tests::TTestContext& test)
+{
+    label_cases(test);
+    const SAccess access = controlled_access();
+    SAuditLimits limits;
+    limits.attempts = 2u;
+    limits.devices = 43u;
+    limits.queues = 157u;
+    limits.layers = 211u;
+    limits.extensions = 911u;
+    limits.aggregate_extensions = 32767u;
+    limits.calls = 7999u;
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access, limits));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step)
+    {
+        TEST_EXPECT(test, query.advance(access));
+    }
+    SAuditFacts& facts = query.facts();
+    TEST_EXPECT(test, (query.finished() && facts.complete && (facts.queries.size() >= 2u)));
+    if (!facts.complete || (facts.queries.size() < 2u))
+    {
+        return;
+    }
+    const SAuditProvenance provenance{ 71u, 1u };
+    schema::CBakedDataBlock report;
+    schema::CDataBlockView view;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, (compose(facts, provenance, report) && view.bind(report, {}, diagnostic) && validate_audit(view, provenance)));
+    if (!view.is_ready()) return;
+    failed_observation(test, facts, provenance);
+    query.invalidate();
+    check_observations(test, view, false);
+}
+
 static void query_cases(tests::TTestContext& test)
 {
     for (std::uint32_t scenario = 0u; scenario < 36u; ++scenario)
@@ -635,6 +839,7 @@ int run_vulkan_audit(const char* const scenario)
         run_platform_pipeline_cases(test, static_cast<unsigned>(scenario[16] - '0'));
     }
     else if (std::strcmp(scenario, "query") == 0) audit_tests::query_cases(test);
+    else if (std::strcmp(scenario, "authoring") == 0) audit_tests::authoring_cases(test);
     else if (std::strcmp(scenario, "ownership") == 0) audit_tests::ownership_cases(test, 0u);
     else if (std::strcmp(scenario, "status") == 0) audit_tests::ownership_cases(test, 25u);
     else if (std::strncmp(scenario, "prepare-", 8u) == 0)

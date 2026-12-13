@@ -23,10 +23,58 @@
 namespace rendering::vulkan
 {
 
-static constexpr const char* k_status_names[]{ "", "success", "unsupported", "unavailable", "not_requested", "failed", "limited" };
-static constexpr const char* k_kind_names[]{ "", "bootstrap", "devices", "properties", "features", "identity", "driver", "maintenance",
-    "queues", "memory", "extensions", "formats", "shaders", "surface", "image", "budget" };
-static constexpr const char* k_path_names[]{ "none", "legacy", "core11", "core12", "core13", "khr", "ext", "observation" };
+static const char* audit_label(const EQueryStatus value) noexcept
+{
+    switch (value)
+    {
+        case EQueryStatus::success: return "success";
+        case EQueryStatus::unsupported: return "unsupported";
+        case EQueryStatus::unavailable: return "unavailable";
+        case EQueryStatus::not_requested: return "not_requested";
+        case EQueryStatus::failed: return "failed";
+        case EQueryStatus::limited: return "limited";
+    }
+    return nullptr;
+}
+
+static const char* audit_label(const EQueryKind value) noexcept
+{
+    switch (value)
+    {
+        case EQueryKind::bootstrap: return "bootstrap";
+        case EQueryKind::devices: return "devices";
+        case EQueryKind::properties: return "properties";
+        case EQueryKind::features: return "features";
+        case EQueryKind::identity: return "identity";
+        case EQueryKind::driver: return "driver";
+        case EQueryKind::maintenance: return "maintenance";
+        case EQueryKind::queues: return "queues";
+        case EQueryKind::memory: return "memory";
+        case EQueryKind::extensions: return "extensions";
+        case EQueryKind::formats: return "formats";
+        case EQueryKind::shaders: return "shaders";
+        case EQueryKind::surface: return "surface";
+        case EQueryKind::image: return "image";
+        case EQueryKind::budget: return "budget";
+    }
+    return nullptr;
+}
+
+static const char* audit_label(const EQueryPath value) noexcept
+{
+    switch (value)
+    {
+        case EQueryPath::none: return "none";
+        case EQueryPath::legacy: return "legacy";
+        case EQueryPath::core11: return "core11";
+        case EQueryPath::core12: return "core12";
+        case EQueryPath::core13: return "core13";
+        case EQueryPath::khr: return "khr";
+        case EQueryPath::ext: return "ext";
+        case EQueryPath::observation: return "observation";
+    }
+    return nullptr;
+}
 
 CByteConstView audit_schema_source() noexcept
 {
@@ -148,7 +196,9 @@ static CNodeKey collection(CLiveDocument& doc, const CNodeKey data, const schema
 
 bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, CLiveDocument& doc) noexcept
 {
-    if (!provenance.owner || !provenance.capture || !document_parser::parse(audit_schema_source(), doc).accepted())
+    const char* const platform_status = audit_label(provenance.platform_status);
+    if (!platform_status || !provenance.owner || !provenance.capture ||
+        !document_parser::parse(audit_schema_source(), doc).accepted())
     {
         return false;
     }
@@ -244,9 +294,16 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
     for (std::size_t n = 0u; n < facts.queries.size(); ++n)
     {
         const SAuditQuery& query = facts.queries[n];
+        const char* const kind = audit_label(query.kind);
+        const char* const status = audit_label(query.status);
+        const char* const path = audit_label(query.path);
+        if (!kind || !status || !path)
+        {
+            return false;
+        }
         CRow row{ doc, append(doc, queries, doc.create_array()) };
-        row.add(query.subject); row.text(k_kind_names[static_cast<std::uint32_t>(query.kind)]); row.text(k_status_names[static_cast<std::uint32_t>(query.status)]);
-        row.text(k_path_names[static_cast<std::uint32_t>(query.path)]); row.boolean(query.has_result); row.signed_value(query.result);
+        row.add(query.subject); row.text(kind); row.text(status); row.text(path);
+        row.boolean(query.has_result); row.signed_value(query.result);
         row.add(static_cast<std::uint32_t>(query.limit)); row.add(query.requested); row.add(query.allowed); row.text(query.diagnostic);
         if (!row.valid()) return false;
     }
@@ -288,7 +345,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
     CRow header{ doc, append(doc, instance, doc.create_array(CStringView{ "declaration" })) };
     header.add(1u); header.text("vulkan_device_audit_v1"); header.add(provenance.owner); header.add(provenance.capture);
     header.add(facts.begin_ns); header.add(facts.end_ns); header.text("system_awake_ns"); header.boolean(facts.complete);
-    header.text(k_status_names[static_cast<std::uint32_t>(provenance.platform_status)]); header.add(provenance.platform.platform_instance.value);
+    header.text(platform_status); header.add(provenance.platform.platform_instance.value);
     header.add(provenance.platform.capture_id); header.add(provenance.revision);
     header.add(provenance.platform_service_status);
     header.add(static_cast<unsigned>(provenance.provider_status.last_update));

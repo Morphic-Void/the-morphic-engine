@@ -13,6 +13,8 @@
 #include "framework/platform/report_validation.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "tests/support/test_context.hpp"
+#include "tests/support/test_allocator.hpp"
+#include "tests/support/test_scopes.hpp"
 #include "tests/support/report_fixture.hpp"
 #include <string>
 #include <vector>
@@ -513,6 +515,80 @@ static void shared_mode_values(tests::TTestContext& tests)
         (candidate.catalogues[2].modes.first == 2) && (candidate.catalogues[3].modes.first == 4)));
 }
 
+static void authoring_cases(tests::TTestContext& tests, platform::runtime::SReportCandidate& candidate)
+{
+    CLiveDocument declarations;
+    schema::CResolvedTypes types;
+    schema::SDiagnostic resolution;
+    TEST_EXPECT(tests, (document_parser::parse(schema_source(), declarations).accepted() && types.resolve(declarations, resolution)));
+    const auto author = [&]()
+    {
+        platform::runtime::CReportAuthor writer;
+        if (!writer.begin(candidate, types)) return false;
+        while (!writer.finished())
+        {
+            if (!writer.append_batch(candidate, types))
+            {
+                return false;
+            }
+        }
+        return writer.take().is_ready();
+    };
+    candidate.queries[1].diagnostic = {};
+    PlatformQueryResult extra = candidate.queries[1];
+    extra.diagnostic = { static_cast<std::int32_t>(candidate.text.append("retained text")) };
+    TEST_EXPECT(tests, (extra.diagnostic.string_value_id > 0));
+    for (unsigned i = 2u; i < 9u; ++i)
+    {
+        TEST_EXPECT(tests, candidate.queries.push_back(extra));
+    }
+    candidate.header.queries = { 777, 0, 9u };
+    {
+        tests::TAllocationFailureFixture requests;
+        memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+        memory::CMemoryContext context{ allocator };
+        tests::TMemoryContextScope scope{ &context };
+        TEST_EXPECT(tests, (author() && context.is_attribution_empty()));
+        const std::size_t count = requests.attempts;
+        TEST_EXPECT(tests, (count > 0u));
+        for (std::size_t index = 0u; index < count; ++index)
+        {
+            requests = {};
+            requests.fail_on = index;
+            TEST_EXPECT(tests, (!author() && requests.failed && context.is_attribution_empty()));
+        }
+    }
+
+    CBakedDocumentBlock bytes;
+    schema::CBakedDataBlock block;
+    schema::SDataBlockDiagnostic storage;
+    schema::CDataBlockView view;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(tests, (tests::compose_report(candidate, bytes) && block.adopt_local(std::move(bytes), storage) &&
+        view.bind(block, {}, diagnostic)));
+    if (!view.is_ready()) return;
+    schema::CDataValueView header, field, row;
+    schema::SDataRangeView range;
+    schema::SDataTextView text;
+    TEST_EXPECT(tests, view.value(view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }), 0u, header));
+    TEST_EXPECT(tests, (view.member(header, CStringView{ "adapters" }, field) && view.span(field, range) && range.absent));
+    TEST_EXPECT(tests, (view.member(header, CStringView{ "native_identities" }, field) && view.span(field, range) &&
+        !range.absent && !range.count));
+    TEST_EXPECT(tests, (view.member(header, CStringView{ "queries" }, field) && view.span(field, range) &&
+        !range.absent && !range.first && (range.count == 9u)));
+    TEST_EXPECT(tests, (view.element(range, 0u, row) && view.member(row, CStringView{ "diagnostic" }, field) &&
+        view.text(field, text) && text.absent));
+    TEST_EXPECT(tests, (view.element(range, 1u, row) && view.member(row, CStringView{ "diagnostic" }, field) &&
+        view.text(field, text) && !text.absent && !text.stored_text.length()));
+    TEST_EXPECT(tests, (view.element(range, 8u, row) && view.member(row, CStringView{ "diagnostic" }, field) &&
+        view.text(field, text) && !text.absent && (text.stored_text == CStringView{ "retained text" })));
+    candidate.queries[1].diagnostic = { INT32_MAX };
+    TEST_EXPECT(tests, !author());
+    candidate.queries[1].diagnostic = {};
+    candidate.queries[1].kind = static_cast<PlatformQueryKind>(777u);
+    TEST_EXPECT(tests, !author());
+}
+
 static void malformed(tests::TTestContext& tests)
 {
     constexpr SCaptureIdentity identity{ { 7u }, 9u };
@@ -605,6 +681,7 @@ static void malformed(tests::TTestContext& tests)
             block.clear();
             TEST_EXPECT(tests, (encoded && block.adopt_local(std::move(complete), storage)));
             TEST_EXPECT(tests, (validate_report(block, identity, {}).reason == EReason::invalid_data));
+            authoring_cases(tests, candidate);
         }
     }
 }

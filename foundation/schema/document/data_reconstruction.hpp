@@ -6,7 +6,7 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    19 Oct 26
 //
-//  Internal binary-to-document reconstruction for bulk data import into CSchema.
+//  Internal complete values for generated records and bulk data import.
 
 #pragma once
 
@@ -17,6 +17,16 @@
 
 namespace schema::detail
 {
+
+struct SReferenceDecoding;
+
+//  One trusted generated record paired by the producer with its canonical
+//  resolved type. Keep the source stationary and unedited, separate from
+//  the private output. A synchronous decoder must return a fresh detached
+//  literal disjoint from all nodes under construction. Discard output on failure.
+[[nodiscard]] CNodeKey write_positional_record(CLiveDocument& document, const CResolvedTypes& schema,
+    const CTypesIndex type, const CByteConstView record, const SReferenceDecoding* const references,
+    const CStringView& name = {}, const unsigned depth_limit = UINT32_MAX) noexcept;
 
 [[nodiscard]] bool reconstruct_bulk_records(CLiveDocument& document, const CResolvedTypes& schema,
     const CNodeKey entry, const CTypesIndex type, const std::uint8_t* const bytes,

@@ -9,6 +9,7 @@
 //  Authors typed report values and passes logical text and named spans to the schema baker.
 
 #include "runtime/report_candidate.hpp"
+#include "schema/document/data_reconstruction.hpp"
 #include "schema/values/reference_value.hpp"
 #include <algorithm>
 
@@ -30,144 +31,83 @@ static CNodeKey object(CLiveDocument& doc, const CNodeKey parent, const char* co
     return child(doc, parent, doc.create_object(CStringView{ name }));
 }
 
-template<typename T>
-static T read_scalar(const std::uint8_t* const bytes) noexcept
+//  Only the capture knows the local strings, sentinels and span targets.
+//  The synchronous decoder creates a new detached literal on every call.
+struct SReportReferences
 {
-    T value;
-    std::memcpy(&value, bytes, sizeof(value));
-    return value;
-}
+    const schema::CResolvedTypes& types;
+    const CStableStrings& text;
 
-//  Staging descriptors contain capture-local text IDs and logical ranges.
-//  The baker independently assigns document string and collection IDs.
-static CNodeKey logical_value(CLiveDocument& doc, const schema::CResolvedTypes& types,
-    const schema::CTypesIndex type, const std::uint8_t* const bytes, const CStableStrings& text,
-    const CStringView name = {}) noexcept
-{
-    schema::SType layout;
-    if (!types.type(type, layout)) return {};
-    switch (layout.category)
+    static CNodeKey decode(void* const context, CLiveDocument& doc, const schema::CTypesIndex type,
+        const std::uint8_t* const bytes, const CStringView& name, schema::EReason& reason) noexcept
     {
-        case schema::ECategory::primitive:
+        const SReportReferences& source = *static_cast<const SReportReferences*>(context);
+        schema::SType layout;
+        reason = schema::EReason::invalid_input;
+        if (!source.types.type(type, layout)) return {};
+        CNodeKey result;
+        if (layout.category == schema::ECategory::text)
         {
-            switch (layout.primitive)
-            {
-                case schema::EPrimitive::u8:
-                {
-                    return doc.create_unsigned_integer(*bytes, name);
-                }
-                case schema::EPrimitive::u32:
-                {
-                    return doc.create_unsigned_integer(read_scalar<std::uint32_t>(bytes), name);
-                }
-                case schema::EPrimitive::u64:
-                {
-                    return doc.create_unsigned_integer(read_scalar<std::uint64_t>(bytes), name);
-                }
-                case schema::EPrimitive::i32:
-                {
-                    return doc.create_signed_integer(read_scalar<std::int32_t>(bytes), name);
-                }
-                default:
-                {
-                    return {};
-                }
-            }
-        }
-        case schema::ECategory::enumeration:
-        {
-            schema::SScalar scalar;
-            scalar.value.unsigned_value = read_scalar<std::uint32_t>(bytes);
-            schema::SLabel label;
-            if (!types.label(types.first_label_for_value(type, scalar), label))
+            schema::STextReference value;
+            std::memcpy(&value, bytes, sizeof(value));
+            const std::int32_t id = value.string_value_id;
+            if ((id > 0) && !source.text.is_valid_id(id))
             {
                 return {};
             }
-            return doc.create_string(types.name(label.name), name);
+            result = (id < 0) ? schema::write_reference(doc, schema::EReferenceMarker::absent, name) :
+                schema::write_reference(doc, (id ? source.text.view(id) : CStringView{ "" }), name);
         }
-        case schema::ECategory::structure:
+        else if (layout.category == schema::ECategory::span)
         {
-            const CNodeKey value = doc.create_array(name);
-            for (std::uint32_t n = 0u; n < layout.count; ++n)
-            {
-                schema::SMember member;
-                if (!types.member(types.member_at(type, n), member) ||
-                    !child(doc, value, logical_value(doc, types, member.type, (bytes + member.offset), text)).is_valid())
-                {
-                    return {};
-                }
-            }
-            return value;
-        }
-        case schema::ECategory::bit_structure:
-        {
-            const std::uint32_t bits = read_scalar<std::uint32_t>(bytes);
-            const CNodeKey value = doc.create_array(name);
-            for (std::uint32_t n = 0u; n < layout.count; ++n)
-            {
-                schema::SField field;
-                if (!types.field(types.field_at(type, n), field) ||
-                    !child(doc, value, doc.create_boolean((bits & field.mask) != 0u)).is_valid())
-                {
-                    return {};
-                }
-            }
-            return value;
-        }
-        case schema::ECategory::text:
-        {
-            const std::int32_t id = read_scalar<schema::STextReference>(bytes).string_value_id;
-            if (id < 0)
-            {
-                return schema::write_reference(doc, schema::EReferenceMarker::absent, name);
-            }
-            if (id && !text.is_valid_id(id))
-            {
-                return {};
-            }
-            return schema::write_reference(doc, (id ? text.view(id) : CStringView{ "" }), name);
-        }
-        case schema::ECategory::span:
-        {
-            const schema::SSpanReference range = read_scalar<schema::SSpanReference>(bytes);
+            schema::SSpanReference range;
+            std::memcpy(&range, bytes, sizeof(range));
             if (!range.count)
             {
                 const schema::EReferenceMarker marker = (range.collection_id < 0) ?
                     schema::EReferenceMarker::absent : schema::EReferenceMarker::empty;
-                return schema::write_reference(doc, marker, name);
+                result = schema::write_reference(doc, marker, name);
             }
-            schema::SType element;
-            if (!types.type(layout.element_or_storage, element))
+            else
             {
-                return {};
-            }
-            for (const reports::SCollection& collection : k_collections)
-            {
-                if (!(types.name(element.name) == CStringView{ collection.type }))
+                schema::SType element;
+                if (!source.types.type(layout.element_or_storage, element))
                 {
-                    continue;
+                    return {};
                 }
-                return schema::write_reference(doc, CStringView{ collection.name }, range.first, range.count, name);
+                const CStringView target = source.types.name(element.name);
+                const char* collection = nullptr;
+                for (const reports::SCollection& entry : k_collections)
+                {
+                    if (target == CStringView{ entry.type })
+                    {
+                        collection = entry.name;
+                        break;
+                    }
+                }
+                if (!collection) return {};
+                result = schema::write_reference(doc, CStringView{ collection }, range.first, range.count, name);
             }
-            return {};
         }
-        default:
-        {
-            return {};
-        }
+        else return {};
+        reason = result ? schema::EReason::none : schema::EReason::allocation_failed;
+        return result;
     }
-}
+};
 
 struct SRows
 {
     template<typename T>
     SRows(const reports::TCollection<T>& target, const TPodVector<T>& rows) noexcept :
         collection{ target }, bytes{ reinterpret_cast<const std::uint8_t*>(rows.data()) },
-        count{ rows.size() }, stride{ sizeof(T) } {}
+        count{ rows.size() }, stride{ sizeof(T) }, alignment{ alignof(T) }
+    {
+        static_assert(std::is_standard_layout_v<T> && std::is_trivially_copyable_v<T>);
+    }
 
     const reports::SCollection& collection;
     const std::uint8_t* bytes;
-    std::size_t count, stride;
+    std::size_t count, stride, alignment;
 };
 
 bool SReportCandidate::compact_list(const std::size_t index,
@@ -206,11 +146,18 @@ bool CReportAuthor::begin(const SReportCandidate& candidate, const schema::CReso
     CLiveDocument& doc = m_document;
     if (!doc.initialise()) return false;
     const CNodeKey instances = object(doc, doc.root(), "instances");
-    const CNodeKey group = object(doc, instances, "PlatformReportHeader");
+    using Header = platform_report_v1::PlatformReportHeader;
+    static_assert(std::is_standard_layout_v<Header> && std::is_trivially_copyable_v<Header>);
+    const Header& header = candidate.header;
+    static constexpr char header_name[] = "PlatformReportHeader";
+    const CNodeKey group = object(doc, instances, header_name);
     const CNodeKey report = object(doc, group, "report");
-    const auto header_type = types.find_type(CStringView{ "PlatformReportHeader" });
-    if (!child(doc, report, logical_value(doc, types, header_type, reinterpret_cast<const std::uint8_t*>(&candidate.header),
-        candidate.text, CStringView{ "declaration" })).is_valid())
+    const schema::CTypesIndex type = types.find_type(CStringView{ header_name });
+    SReportReferences source{ types, candidate.text };
+    const schema::detail::SReferenceDecoding references{ &source, &SReportReferences::decode };
+    const CByteConstView record{ reinterpret_cast<const std::uint8_t*>(&header), sizeof(Header), alignof(Header) };
+    const CNodeKey value = schema::detail::write_positional_record(doc, types, type, record, &references, CStringView{ "declaration" });
+    if (!child(doc, report, value).is_valid())
     {
         return false;
     }
@@ -232,21 +179,18 @@ bool CReportAuthor::append_batch(const SReportCandidate& candidate, const schema
         const schema::CTypesIndex type = types.find_type(CStringView{ rows.collection.type });
         if (!m_ordinal)
         {
-            schema::SType layout;
-            if (!types.type(type, layout) || (layout.size != rows.stride))
-            {
-                return false;
-            }
             const CNodeKey group = object(m_document, m_data, rows.collection.type);
             const CNodeKey entry = object(m_document, group, rows.collection.name);
             m_array = child(m_document, entry, m_document.create_array(CStringView{ "data" }));
             if (!m_array.is_valid()) return false;
         }
+        SReportReferences source{ types, candidate.text };
+        const schema::detail::SReferenceDecoding references{ &source, &SReportReferences::decode };
         const std::size_t limit = std::min(rows.count, (m_ordinal + 8u));
         while (m_ordinal < limit)
         {
-            const CNodeKey value = logical_value(m_document, types, type,
-                (rows.bytes + (m_ordinal * rows.stride)), candidate.text);
+            const CByteConstView record{ (rows.bytes + (m_ordinal * rows.stride)), rows.stride, rows.alignment };
+            const CNodeKey value = schema::detail::write_positional_record(m_document, types, type, record, &references);
             if (!child(m_document, m_array, value).is_valid())
             {
                 return false;

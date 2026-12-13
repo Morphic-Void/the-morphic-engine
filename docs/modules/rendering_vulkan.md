@@ -115,6 +115,13 @@ still needs an author, ownership and count rules, a coverage check and an
 independent test expectation. A new field still needs a declaration, projection,
 validation and baseline classification.
 
+The [positional writer](../../rendering/runtime/vulkan_audit_report.cpp) explicitly
+maps Query kind, status and path to schema labels. The header uses the same status
+mapping for Platform. Unsupported values fail authoring, including zero kind or
+status. Path zero means `none`. The [controlled tests](../../tests/vulkan_audit/audit_cases.cpp)
+check exported labels and seven distinct Bounds values by name, since exchanging
+two valid limits can still pass semantic admission.
+
 [Audit admission](../../rendering/runtime/vulkan_audit_report.cpp) first checks
 declarations, provenance and any Platform section. It bounds the header ranges
 and validates the recorded limits before reading device ordinals and their seven

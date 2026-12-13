@@ -19,6 +19,7 @@
 #include "tests/test_suites/DocumentBoundary_test_cases.hpp"
 #include "schema/resolved_types.hpp"
 #include "schema/document_query.hpp"
+#include "schema/document/data_reconstruction.hpp"
 #include "schema/types_wrappers.hpp"
 #include "schema/baked_bulk_data.hpp"
 #include "schema/live_bulk_data.hpp"
@@ -7970,10 +7971,48 @@ static void test_live_bulk_data_output(TTestContext& ctx)
         (output_view.count == 2u) && (output_view.bytes[0] == 3u));
 }
 
+static void test_complete_records(TTestContext& ctx, const CResolvedTypes& types)
+{
+    //  The generated-record route stays positional even without a decoder.
+    //  Bulk reconstruction uses the same walk with named multi-member rows.
+    alignas(2) const std::uint8_t nested[]{ 2u, 1u, 7u, 8u, 0u };
+    const CTypesIndex record = types.find_type(CStringView{ "Nested" });
+    CLiveDocument scratch;
+    TEST_EXPECT(ctx, scratch.initialise());
+    const CByteConstView input{ nested, 4u, 1u };
+    const CNodeKey row = detail::write_positional_record(scratch, types, record, input, nullptr);
+    std::int64_t first{};
+    std::uint64_t last{};
+    TEST_EXPECT(ctx, (row && (scratch.value_type(row) == ELiveValueType::array) &&
+        scratch.signed_integer_value(scratch.first_child(scratch.first_child(scratch.first_child(row))), first) &&
+        (first == -2) && scratch.unsigned_integer_value(scratch.first_child(scratch.last_child(scratch.last_child(row))), last) &&
+        (last == 8u)));
+    TEST_EXPECT(ctx, !detail::write_positional_record(scratch, types, record, {}, nullptr));
+    TEST_EXPECT(ctx, !detail::write_positional_record(scratch, types, record, { nested, 3u, 1u }, nullptr));
+    TEST_EXPECT(ctx, !detail::write_positional_record(scratch, types, record, { nested, 5u, 1u }, nullptr));
+    TEST_EXPECT(ctx, !detail::write_positional_record(scratch, types, record, { nested, 4u, 2u }, nullptr));
+    TEST_EXPECT(ctx, !detail::write_positional_record(scratch, types, record, input, nullptr, {}, 3u));
+    TEST_EXPECT(ctx, detail::write_positional_record(scratch, types, record, input, nullptr, {}, 4u));
+    EBulkDataLoadReason reason;
+    TEST_EXPECT(ctx, (!detail::reconstruct_bulk_records(scratch, types, scratch.root(), record, nested, 1u, reason, 3u) &&
+        (reason == EBulkDataLoadReason::invalid_range)));
+
+    const CTypesIndex padded = types.find_type(CStringView{ "Padded" });
+    std::uint8_t codes[]{ 2u, 0xffu, 2u, 0xabu };
+    const CByteConstView values{ codes, sizeof(codes), 1u };
+    const CNodeKey ordered = detail::write_positional_record(scratch, types, padded, values, nullptr);
+    const CNodeKey modes = scratch.first_child(ordered);
+    TEST_EXPECT(ctx, ((scratch.string_value(scratch.first_child(modes)) == CStringView{ "first" }) &&
+        (scratch.string_value(scratch.last_child(modes)) == CStringView{ "first" })));
+    codes[2] = 7u;
+    TEST_EXPECT(ctx, !detail::write_positional_record(scratch, types, padded, values, nullptr));
+}
+
 static void test_live_bulk_data_output_boundaries(TTestContext& ctx)
 {
     const std::string definitions = R"({"types":{
         "structures":{
+            "Padded":{"members":[{"modes":{"type":{"element":"Mode","count":2,"stride":2}}}]},
             "Single":{"members":[{"only":{"type":"u8"}}]},
             "Nested":{"members":[
                 {"norms":{"type":{"element":"Norm","count":2}}},
@@ -7986,6 +8025,8 @@ static void test_live_bulk_data_output_boundaries(TTestContext& ctx)
     CBakedTypes schema;
     SDiagnostic schema_error;
     TEST_EXPECT(ctx, schema.set_document(schema_block.document()) && schema.resolve(schema_error));
+    if (!schema.resolved()) return;
+    test_complete_records(ctx, *schema.resolved());
     SBulkDataDiagnostic error;
     CLiveBulkData empty;
     TEST_EXPECT(ctx, empty.initialise(schema));
@@ -8029,6 +8070,11 @@ static void test_live_bulk_data_output_boundaries(TTestContext& ctx)
     TEST_EXPECT(ctx, exported.import_from(source, export_error) && exported.save(exported_block, export_error));
     const CBulkDataDocumentQuery query = exported.bulk_data_query();
     const CBulkDataHandle data = query.object_child(query.root(), CStringView{ "data" });
+    const CBulkDataHandle arrays = query.object_child(query.object_child(data, CStringView{ "Nested" }), CStringView{ "arrays" });
+    const CBulkDataHandle compound = query.array_at(query.object_child(arrays, CStringView{ "data" }), 0u);
+    const CBulkDataHandle singles = query.object_child(compound, CStringView{ "singles" });
+    std::uint64_t only{};
+    TEST_EXPECT(ctx, (query.unsigned_integer_value(query.array_at(query.array_at(singles, 0u), 0u), only) && (only == 7u)));
     const CBulkDataHandle mode_entry = query.object_child(query.object_child(data, CStringView{ "Mode" }),
         CStringView{ "alias" });
     const CBulkDataHandle mode_array = query.object_child(mode_entry, CStringView{ "data" });
@@ -8100,6 +8146,7 @@ static void test_live_bulk_data_output_boundaries(TTestContext& ctx)
 
     const std::string incompatible = R"({"types":{
         "structures":{
+            "Padded":{"members":[{"modes":{"type":{"element":"Mode","count":2,"stride":2}}}]},
             "Single":{"members":[{"only":{"type":"u8"}}]},
             "Nested":{"members":[
                 {"norms":{"type":{"element":"Norm","count":2}}},

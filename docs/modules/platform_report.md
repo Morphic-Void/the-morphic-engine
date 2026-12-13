@@ -199,6 +199,16 @@ and query outcomes. Preserve provenance and identical-complete-list sharing. Aut
 logical text/span values and absent/present-empty forms; include complete referenced
 target collections without native pointers, temporary string IDs or external targets.
 
+[Platform authoring](../../platform/runtime/report_candidate.cpp) pairs the generated
+header and [nine typed collections](../../framework/platform/report_collections.def)
+with the installation's stationary, unedited canonical declarations. The
+[Foundation traversal](../../foundation/schema/document/data_reconstruction.cpp)
+checks the record extent, alignment and stride and emits positional values. Each
+collection batch still visits at most eight rows. Platform resolves text IDs and
+chooses span targets synchronously. Negative text IDs mean absent and zero means
+empty. For a zero-length span, a negative collection ID means absent and any
+other ID means present-empty. The baker assigns destination IDs.
+
 The worker requests `compose_roles` to `runtime_data_block`: input 0 is the retained
 declaration asset, input 1 the owned capture document, with `types_source = 0`,
 `instances_source = 1` and `data_source = 1`. Carry original capture deadline/limits.
