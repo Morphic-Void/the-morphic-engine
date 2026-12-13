@@ -2,10 +2,17 @@
 
 **Direction accepted by Ritchie, 12 December 2026.** This review follows the
 [first Rendering consolidation](rendering_consolidation.md) at `32ed2636`.
-It records three decisions and the first implementation review. Further work
-requires separate instruction. The [Platform](../modules/platform_report.md)
-and [Rendering](../modules/rendering_vulkan.md) references describe the current
-contracts.
+The [Platform](../modules/platform_report.md) and
+[Rendering](../modules/rendering_vulkan.md) references describe the current
+contracts. The first set landed in `0db93391` after the separate Host test
+warning fix in `dc3ba04e`.
+
+**Production design accepted by Ritchie, 12 December 2026.** The
+[third set](#third-set--evaluate-snapshot-ownership-and-scheduling)
+established the tradeoffs. The [fourth set](#fourth-set--implement-snapshot-composition)
+replaced export and merge (A) with independent snapshot composition (C)
+for all combined reports. Rendering uses the existing Host service and
+composes synchronously in a dedicated RenderPrep phase.
 
 ## Accepted decisions
 
@@ -15,9 +22,10 @@ contracts.
 2. **Start typed serialisation on the existing authored-document path.** Prove
    the interface with both producers before deciding whether direct binary
    construction would justify changes to ownership or Host processing.
-3. **Investigate combined reports separately using Foundation's `copy_data`.**
-   Compare it with the current export and merge path before selecting a
-   production implementation.
+3. **Combine complete baked contributions in Foundation.** The
+   [second set](#second-set--compare-combined-report-construction) tested
+   `copy_data` with explicit roots. Expose complete multi-source repacking
+   so each producer can evolve its own authoring independently.
 
 Keep [operational discovery](../../rendering/runtime/vulkan_selection_peer.cpp)
 independent of report construction, publication, comparison and storage.
@@ -52,7 +60,7 @@ the consuming projects too. Final focused checks passed on each target
 with 91,423 HostPump assertions and 2,269 Vulkan audit assertions across
 `section`, `ownership`, `baseline-invalid-0` and `baseline-changes-0`.
 
-### Agreed brief
+### Original first-set brief
 
 Scope this to one implementation chat, followed by coordinator review and any
 corrections. Keep the two changes independently reviewable. Use the existing
@@ -105,11 +113,277 @@ trying next or deferred. Agree whether another single implementation pass
 would remove a material cost or source of drift. Repeat this review after
 each authorised set and stop when the likely gains are marginal.
 
-The leading candidates for reconsideration are complete reference-free
-authoring on the current Host path, including `VulkanAuditBounds`, and the
-independent baked-composition experiment below. Neither belongs to this first
-set. Keep references, direct binary construction, broad generation changes
-and a general declaration importer outside it as well.
+## Second set — compare combined report construction
+
+**Evaluation and coordinator review complete, 12 December 2026.** Test-only
+experiment at `0db93391`. No production change. The three paths used the same
+controlled Vulkan observations, independently resolved Platform declarations,
+strict borrowed validation, associations and provenance.
+
+| Path | Construction | Disposition after set 2 |
+| --- | --- | --- |
+| A | Export Platform, promote, rewrite modes positionally, merge with authored Vulkan and bake. | Keep as the production reference. |
+| B | As A, passing named modes straight to the merge. | Reject as a replacement. The 1,025-mode case exceeded the existing work allowance. |
+| C | Bake and generically bind a private Vulkan contribution. Combine both protected blocks with `copy_data`, explicitly rooting every instance and collection. | Preferred candidate for integration assessment. |
+
+### Measured costs
+
+Release elapsed milliseconds, median of six rotating samples after warm-up.
+Each successful run includes binding and validating the Platform source,
+construction, source release, independent final admission and separate caller
+and current copies. Fixture construction, live scheduling and queueing are
+excluded. C held the original source through composition. The proposed
+snapshot cost is **not included**.
+
+| Target | Platform modes | A | B | C |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 2 | 47.58 | 47.36 | 56.11 |
+| x64 | 257 | 104.35 | 102.88 | 57.14 |
+| x64 | 1,025 | 299.70 | Rejected | 56.93 |
+| Win32 | 2 | 54.39 | 53.87 | 64.08 |
+| Win32 | 257 | 115.80 | 115.10 | 64.91 |
+| Win32 | 1,025 | 334.28 | Rejected | 67.27 |
+
+At 1,025 modes on x64, A spent 74.77 ms exporting, 12.49 ms promoting,
+66.56 ms rewriting and 124.80 ms merging and baking. C spent 13.69 ms
+baking Vulkan, 1.41 ms binding it and 26.58 ms copying. These are individual
+stage medians. Both paths still author Vulkan and validate the final report.
+
+Separate allocator runs exclude the pre-existing source and facts. Peak
+means simultaneously live bytes tracked by the test context.
+
+| Target and modes | Requests A / C | Cumulative bytes A / C | Peak bytes A / C |
+| --- | ---: | ---: | ---: |
+| x64, 2 | 1,406 / 1,949 | 5,695,632 / 6,370,216 | 1,237,552 / 1,057,560 |
+| x64, 1,025 | 2,530 / 1,949 | 56,278,992 / 6,701,096 | 5,536,048 / 1,270,168 |
+| Win32, 1,025 | 2,530 / 1,949 | 55,764,276 / 6,239,472 | 5,477,032 / 1,226,472 |
+
+At 1,025 modes B exceeded 4,194,304 work credits on both targets. Downward
+probes on x64 found minimum admitted limits of 1,537,342 for A's export and
+3,177,059 for merge/bake, against 615,793 for C's bake and 1,518,864 for
+copy. These are separate operation limits. They do not measure total work.
+
+### Correctness and limits of the evidence
+
+- Successful routes produced matching logical exports across repeats and
+  architectures. C matched the union of both inputs, including declarations,
+  selections, shared ranges, mode qualifiers, text, absent and empty values,
+  associations and provenance. The authors omit empty groups. The generic
+  baker rejected an explicit zero-row collection.
+- The fragment alone failed final admission. Remapped IDs, reordered
+  catalogues and equivalent rational refresh rates gave no differences.
+  Large changed reports gave 2,049 differences on both paths. Comparison
+  used 3,181,130 credits on A and 3,179,138 on C.
+- Focused limit, allocation failure and fallback probes passed. Generic
+  copy carried an invalid raw enum that export rejected. Standalone and
+  final semantic validation both rejected it. A changed padding byte passed
+  both gates. Preserve semantic checks and review persisted padding separately.
+- The full Win32 Release two-report A case passed. The original full Debug
+  case timed out twice at 30 seconds, including an idle retry. The reduced
+  257-mode case passed. Single Debug constructions and earlier comparison
+  replay leave the full Debug schedule unqualified. The initial Win32
+  Release build reported five C4244 warnings in external Basis Universal.
+
+Local evidence under `build/schema-composition-set2/` is ignored by Git.
+`commands.txt` records reproduction steps and binary identities. `set2.inl`
+extends an isolated copy of [the baseline fixture](../../tests/vulkan_audit/baseline.cpp).
+`summary.py` produced `stages.csv`. `compare.py` checked the per-case
+exports and recorded `observations.txt`. The figures above preserve the
+decision evidence independently of that local directory.
+
+## Third set — evaluate snapshot ownership and scheduling
+
+**Evaluation and coordinator review complete, 12 December 2026.** The
+test-only prototype at `0db93391` compared A, C holding the source through
+composition, and C taking an independent snapshot (S in the evidence).
+Snapshot C transfers the admitted local result to the caller and still
+copies the current publication. Held C makes both copies.
+
+### Construction and storage
+
+Release elapsed milliseconds, median of six rotating samples after warm-up.
+The 790-mode case approximated the earlier Windows inventory with one device,
+298 extensions, 16 layers and six queues. It produced 148,208 bytes. The
+other cases used the smaller Vulkan inventory from set 2.
+
+| Target | Modes | A | Held C | Snapshot C |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 2 | 47.72 | 55.10 | 56.16 |
+| x64 | 790 | 251.04 | 70.03 | 70.34 |
+| x64 | 1,025 | 295.94 | 58.24 | 58.69 |
+| Win32 | 2 | 56.34 | 67.08 | 68.31 |
+| Win32 | 790 | 275.15 | 80.58 | 81.28 |
+| Win32 | 1,025 | 326.29 | 65.56 | 66.47 |
+
+On representative x64 input the snapshot took 0.08 ms to copy and 1.03 ms
+to rebind. Local source retention fell from 124.97 ms on A and 58.49 ms on
+held C to 1.40 ms on snapshot C. Separate allocator runs measured cumulative
+construction requests of 40.75 MB on A and 8.53 MB on snapshot C, with peaks
+of 4.97 and 1.48 MB. These figures exclude the existing source and facts.
+Tracking Host and Prep together, including the prior current report and both
+provider generations, gave peaks of 5.99 and 2.50 MB.
+
+### Service behaviour and decision
+
+The controlled schedules used the Host asset service, one native conditioning
+worker, controlled Platform grants and retirement, a 2 ms dispatch delay and
+3 ms of reply pressure. These individual observations include protocol work.
+They are separate from the construction medians.
+
+| 790 modes, elapsed ms | x64 A | x64 snapshot C | Win32 A | Win32 snapshot C |
+| --- | ---: | ---: | ---: | ---: |
+| Longest gap between Prep turns | 117.06 | 29.45 | 129.27 | 36.10 |
+| Host worker execution | 100.42 | 20.96 | 120.88 | 23.93 |
+| Platform grant to retirement | 121.31 | 4.21 | 133.62 | 4.65 |
+
+At two modes the longest Prep gap rose from 10 to 27 ms on x64 and 12 to
+33 ms on Win32. Copy runs synchronously. At 790 modes a cancellation signal
+during copy took 26.6 ms on x64 and 31.5 ms on Win32 to reach quiescence.
+Shutdown took 26.4 and 33.2 ms respectively. These samples give no upper bound.
+
+Reports are infrequent, typically at startup, recovery, substantial change
+or requested re-audit. Ritchie accepted the small-report cost in return for
+simpler ownership and the gains on representative inputs. The
+[Rendering session](../../rendering/runtime/vulkan_session_owner.cpp) can
+advance frames using installed resources without per-frame Prep replies.
+New resources, control and completion handling on Prep may wait. Batch
+submission can run inline and would need completion routing. Extending Host
+would change its processing and ownership contracts. Neither is justified
+by the current evidence.
+
+Logical exports matched across routes and architectures. Changed baselines
+gave 1,579 differences at 790 modes and 2,049 at 1,025. The probes exercised
+replacement, stale replies, cancellation, shutdown, late success, forced
+failures and prior publication. An early shutdown needed two further turns
+to settle a busy native access return after the capture result.
+
+The final focused Release logs passed for 65 x64 and 49 Win32 cases. Final
+builds were warning-free. Live native refresh, concurrent frame timing and
+the full Win32 Debug schedule remain unqualified by this experiment.
+Local evidence in `build/schema-composition-set3/` is ignored by Git.
+`commands.txt` describes reproduction and case names. `stages.csv`,
+`service.csv`, `credits.csv` and `observations.txt` record the results.
+
+## Fourth set — implement snapshot composition
+
+**Coordinator review complete, 13 December 2026.** The production changes
+in the shared checkout preserve Vulkan-only reporting, operational selection,
+the Host message contract and stored report layouts. The
+[capture reference](../modules/rendering_vulkan.md#capture-limits-and-storage)
+accounts for the twelve separately bounded operations, overlapping owners
+and cleanup retries. The experimental credit split was discarded.
+
+The new multi-source `repack_data` overload exposed a locator ordering defect
+in the [shared publisher](../../foundation/schema/blocks/data_candidate.cpp).
+Contributions can revisit a type after another group. Payload placement now
+follows the grouped description while keeping entry indices stable for
+references and parents. The [regression case](../../tests/test_suites/SchemaReference_validation_cases.cpp)
+checks overlapping ranges and an unreferenced collection after releasing
+the sources.
+
+### Production evidence
+
+- Final x64 and Win32 Release solution builds and the Win32 Debug test build
+  had zero warnings and errors. On each Release target 63 focused cases
+  passed 80,745 assertions. A separate 35 controlled worker schedules passed
+  on each target. Logical exports matched the combined inputs and the set 3
+  observations after accounting for capture identity and times.
+- The Win32 Debug `baseline-bounds-1` case authored and independently
+  validated two 131,960-byte reports containing 1,025 modes each. Comparison
+  found 2,049 differences using 3,179,138 credits. The run finished in
+  19 seconds under the unchanged 30-second watchdog. The earlier timeout
+  applied to path A. The new run included authoring. The separate limit
+  injection case also passed.
+- Native current and refresh capture passed on x64 and Win32 with 790 modes
+  and balanced acquisitions. The x64 native schema shutdown case exercised
+  a Vulkan-only request.
+
+In the controlled 790-mode service case the longest observed gap between
+Prep turns was 28.64 ms on x64 and 34.27 ms on Win32, compared with 117.06
+and 129.27 ms on A. Tracked service peaks were 2.50 and 2.43 MB. At two
+modes the gaps increased from 10.27 and 11.73 ms to 26.36 and 33.88 ms.
+These are individual observations. Concurrent live frame timing remains
+unmeasured. Reproduction commands, observations, service traces and native
+and Debug results are local to `build/schema-composition-set4/`.
+
+### Accepted implementation brief
+
+### Foundation and ownership
+
+1. Expose complete multi-source repacking, preferably as a small overload
+   of [`repack_data`](../../foundation/schema/data_copy.hpp). Share the
+   existing preparation, [`CDataCopy::all`](../../foundation/schema/blocks/data_copy.cpp)
+   and publication code with the single-source operation. Keep explicit
+   root selection available through `copy_data`. Test repeated backing,
+   distinct sources with conflicting names, compatible and conflicting types,
+   empty domains, shared dependencies and failure with an empty destination.
+2. In [`CAuditCapture`](../../rendering/runtime/vulkan_audit_capture.cpp),
+   strictly validate the exact Platform grant and compute associations under
+   protection. Take an aligned owned snapshot using
+   [`copy_audit_block`](../../rendering/runtime/vulkan_baseline_report.cpp).
+   Clear validation and borrowed views before release. Settle release and
+   route closure, including retries, then bind the snapshot before authoring.
+3. Send only the owned Vulkan document through the existing
+   [Host request](../../framework/assets/schema_messages.hpp) with `existing`.
+   A successful Platform claim makes this intermediate result incomplete.
+   Keep it private, bind it generically under acquisition and combine the two
+   blocks synchronously in a separate RenderPrep phase.
+4. Clear both input views and discard the owned snapshot. Release the Host
+   acquisition and dispose of its temporary asset. Independently bind and
+   validate the complete result.
+   Clear its views and use [`release_local`](../../foundation/schema/blocks/baked_data_block.cpp)
+   to transfer it to the caller. Prepare a separate current copy before
+   installing report, provenance, generation, facts and device map together.
+
+### Failure, storage and work policies
+
+- **Failure and cancellation.** Source preparation failures, including
+  snapshot copy or rebind, retain the Vulkan-only fallback with failed
+  Platform status. Clear the associations, Platform identity and revision.
+  Preserve the Vulkan capture identity. Failed
+  composition, admission or publication leaves the prior current report
+  intact. Preserve local diagnostics separately from Host status. Observe
+  cancellation at phase boundaries and before publication. Drain late grants,
+  busy releases, disposal and native access returns through quiescence.
+- **Padding.** Preserve payload-internal padding on copy as allowed by the
+  [block format](../schema/common-binary-block.md). A deliberately inserted
+  `0xA5` query padding byte survived save and reload on C. Path A cleared it.
+  Both validated and compared equal. Engine producers must initialise unused
+  storage deterministically. [Authored construction](../../foundation/schema/document/schema_runtime.cpp)
+  already zeroes payloads. Test both ordinary output and the altered byte.
+  Avoid an extra clearing traversal or changes to generic copy semantics.
+- **Bounded processing.** Retain operation limits and account for the whole
+  request, including operation counts, traversal, authoring, attachment,
+  source and result sizes, overlapping storage and retries. Avoid repeating
+  expensive work on busy delivery. Representative x64 minimum admitted limits
+  summed to 5,295,595 credits on A and 3,944,934 on snapshot C. The trial
+  split of 4,142,000 credits across nine operations passed the tested sizes.
+  These probes establish feasibility only. Keep fixture-specific thresholds
+  out of production and distinguish measured consumption from probed limits.
+
+### Removal and acceptance checks
+
+Remove `prepare_platform_modes`, `mode_members`, the promoted Platform tree
+and the combined `merge_two` branch in Rendering. Update the
+[baseline fixture](../../tests/vulkan_audit/baseline.cpp) and replace
+[rewrite tests](../../tests/vulkan_audit/ownership.cpp) with composition and
+ownership coverage. Preserve independent logical inspection, including the
+[test fixture's Platform export](../../rendering/runtime/vulkan_prep.cpp)
+while the grant is protected.
+
+Check current and refresh provenance, semantic rejection, shared ranges,
+logical exports and baseline differences after source retirement. Exercise
+failure and cancellation around submission, composition and publication under
+pressure. Confirm independent caller and current storage. Compare production
+costs with set 3 on x64 and Win32. Include the full Win32 Debug two-report
+schedule with its existing watchdog and focused native combined capture where
+available. Record any outstanding qualification gaps.
+
+Update maintained fixtures and implementation references with the production
+change. Follow the [pre-release rules](../../AGENTS.md) for affected contracts.
+After coordinator review, reassess shared typed authoring for both producers.
+Direct binary construction and further scheduling changes remain separate
+decisions.
 
 ## Findings at the start of the review
 
@@ -162,7 +436,7 @@ types and enum labels also recur across authoring and validation.
 
 ### Three records for evaluating reads and writes
 
-| Record | Current writing and ingestion | What should remain local |
+| Record | Writing and ingestion at the start of the review | What should remain local |
 | --- | --- | --- |
 | `VulkanAuditBounds`, 28 bytes | Seven ordered `limits.add` calls and seven named `scalar` reads. Swapping two unsigned values can leave a well-formed report. | Operational defaults, projection from `SAuditLimits`, `valid()` and checks against observed counts. |
 | `VulkanAuditAssociation`, 24 bytes | Writer builds an eight-byte LUID array. Reader extracts each scalar and traverses the array with `audit_bytes`. | Match devices to adapter evidence, distinguish unavailable, absent and ambiguous matches, and recompute the expected association on validation. |
@@ -174,9 +448,8 @@ type differs, assign the report fields by name in one projection. Generating
 the layout removes the second ordering decision. It cannot tell whether an
 observation was populated correctly. Use distinct nonzero fixture values.
 
-For modes, adding an eighth member currently exceeds the seven-child limit in
-[`mode_members`](../../rendering/runtime/vulkan_audit_report.cpp). Removing
-the rewrite would remove that restriction. A seventh knownness bit also
+For modes, set 4 removed the seven-child limit in `mode_members` along with
+the rewrite. A seventh knownness bit still
 affects `mode_fields`, the API-specific `baseline_fields`, `known_bit` and the
 64-entry mask histogram. Use generated masks where possible and review the
 meaning of the new fact separately.
@@ -207,7 +480,7 @@ Also consider
 retaining canonical audit declarations with their backing across validations
 if repeated parsing proves material.
 
-## Can the combined path avoid reconstructing Platform?
+## Combined capture at `0db93391`
 
 [`CAuditCapture::progress`](../../rendering/runtime/vulkan_audit_capture.cpp)
 checks the acquired provider, revision and capture. A current read may carry
@@ -219,27 +492,12 @@ result, rewrites mode rows and releases the acquisition. Host processes
 `merge_two` for combined input or `existing` for Vulkan alone. Rendering
 validates the result and retains independent caller and current storage.
 
-Try baking the Vulkan contribution with the calculated associations and
-provenance, then combining it with the protected Platform block through
-[`copy_data`](../../foundation/schema/blocks/data_copy.cpp). It merges type
-catalogues, imports selected roots and dependencies, copies selections and
-relocates text and collection IDs. It also reloads sources, allocates staging
-and checks the result. Keep logical export for inspection.
-
-Before choosing that path, establish all of the following.
-
-- Retain every required entry, shared range and mode association. Validate the
-  final combined report independently. A Vulkan fragment claiming successful
-  Platform capture is incomplete until the Platform section is present.
-- Compare holding the acquisition across the Vulkan bake with taking an
-  independent snapshot. Clear every borrowed view before release. Include
-  retirement delay and peak concurrent storage in the comparison.
-- Preserve cancellation, work limits, failure diagnostics and service
-  responsiveness. Decide how failed source preparation differs from failed
-  final composition. Today a failed source export can yield a Vulkan report
-  with failed Platform status.
-- If direct composition costs too much, consider emitting positional complete
-  records during logical export to remove the mode rewrite alone.
+The second set showed that [`copy_data`](../../foundation/schema/blocks/data_copy.cpp)
+can avoid reconstructing Platform in the controlled cases. It merges type
+catalogues, imports roots and dependencies, copies selections and relocates
+text and collection IDs. It also reloads sources, allocates staging and checks
+the result. A fragment claiming successful Platform capture is incomplete
+until the Platform section is present. Keep logical export for inspection.
 
 ## Later options and boundaries
 
@@ -295,8 +553,8 @@ had 790 modes, an 83,712-byte report and an 89.668 ms schema round trip.
 That interval includes scheduling and result delivery. It cannot predict a
 copying saving. Measure authoring, export, promotion, composition, baking and
 validation separately, alongside work credits, peak storage, acquisition
-duration and longest worker turn. The Win32 baseline author/export/merge
-timeout remains unresolved. Comparison replay alone cannot qualify it.
+duration and longest worker turn. The fourth set resolved the Win32 Debug
+schedule by exercising full construction and comparison.
 
 Use the [Platform fixture](../../tests/support/report_fixture.hpp),
 [audit ownership cases](../../tests/vulkan_audit/ownership.cpp),

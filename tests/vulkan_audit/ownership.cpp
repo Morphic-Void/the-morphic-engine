@@ -18,6 +18,8 @@
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "tests/environment/test_environment.hpp"
+#include "tests/environment/test_paths.hpp"
+#include "foundation/platform/filesystem/file.hpp"
 #include "tests/vulkan_audit/baseline_platform.hpp"
 #include "tests/vulkan_audit/session_controlled.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
@@ -323,7 +325,17 @@ struct SBaselineTestAccess
         return baseline.m_comparison.begin(baseline.m_adopted, *baseline.m_candidate, limits);
     }
     static unsigned phase(const CBaseline& baseline) noexcept { return static_cast<unsigned>(baseline.m_phase); }
-    static unsigned phase(const CAuditCapture& capture) noexcept { return 100u + static_cast<unsigned>(capture.m_phase); }
+    using AuditPhase = CAuditCapture::EPhase;
+    static unsigned phase(const AuditPhase value) noexcept { return 100u + static_cast<unsigned>(value); }
+    static unsigned phase(const CAuditCapture& capture) noexcept { return phase(capture.m_phase); }
+    static const SAuditProvenance& provenance(const CAuditCapture& capture) noexcept { return capture.m_result.provenance; }
+    static CByteConstView current(const CAuditCapture& capture) noexcept { return capture.m_current.buffer_bytes(); }
+    static CByteConstView combined(const CAuditCapture& capture) noexcept { return capture.m_combined.file_bytes(); }
+    static bool inputs_retired(const CAuditCapture& capture) noexcept
+    {
+        return detached(capture) && !capture.m_platform_view.is_ready() && !capture.m_platform_block.loaded_ready() &&
+            !capture.m_snapshot.is_ready();
+    }
     static bool traversing(const CAuditCapture& capture) noexcept
     {
         return (capture.m_phase == CAuditCapture::EPhase::traverse_source) && capture.m_view.is_ready() &&
@@ -456,6 +468,17 @@ private:
 
 using TDeviceWorker = rendering::TRenderWorker<rendering::SRenderingWork, CDeviceTestOwner>;
 
+// The gap before elapsed_ns belongs to the payload and survives repacking.
+static constexpr std::size_t k_padding = offsetof(PlatformQueryResult, call_count) + sizeof(PlatformQueryResult::call_count);
+static_assert(k_padding < offsetof(PlatformQueryResult, elapsed_ns));
+
+static bool query_bytes(const schema::CDataBlockView& view, CByteConstView& bytes)
+{
+    schema::CDataValueView row;
+    return view.value(view.find_collection(CStringView{ "PlatformQueryResult" }, CStringView{ "queries" }), 0u, row) &&
+        view.bytes(row, bytes) && (bytes.size() == sizeof(PlatformQueryResult));
+}
+
 struct SProbe
 {
     tests::TTestContext& test;
@@ -482,7 +505,9 @@ struct SProbe
     unsigned admission_index{}, close_at{ UINT_MAX }, after_closed{}, submission_calls{}, release_busy{}, disposal_busy{};
     unsigned returns{}, new_after_stop{}, schema_requests{};
     unsigned provider_status_case{};
-    bool corrupt_bytes{};
+    bool corrupt_bytes{}, check_composition{}, alter_padding{};
+    SBaselineTestAccess::AuditPhase fail_phase{};
+    memory::CMemoryContext* failure_context{};
     bool hold_refresh{}, master_pending{}, cancelled_refresh{}, stale_close{}, check_close_negatives{}, close_settled{};
     unsigned semantic_close_busy{}, close_requests{}, cancelled_terminals{}, bad_source{};
     std::uint64_t last_close_request{};
@@ -952,7 +977,12 @@ struct SProbe
     services::SFacilityGrant grant()
     {
         source = {};
-        if (partial_platform)
+        if (check_composition)
+        {
+            platform::runtime::SReportCandidate candidate;
+            TEST_EXPECT(test, (baseline_platform(candidate) && tests::compose_report(candidate, source)));
+        }
+        else if (partial_platform)
         {
             platform::runtime::SReportCandidate candidate;
             const unsigned subsidiary = (partial_platform == 1u) ? 0u : ((partial_platform <= 5u) ? (partial_platform - 1u) : 5u);
@@ -978,6 +1008,21 @@ struct SProbe
         schema::SDataBlockDiagnostic diagnostic;
         TEST_EXPECT(test, checked.attach_asset(CAssetId{ 301u }, source.buffer_bytes().const_view(), diagnostic));
         TEST_EXPECT(test, (platform::reports::validate_report(checked, { { 7u }, source_capture }, {}).reason == platform::reports::EReason::none));
+        if (check_composition)
+        {
+            schema::CDataBlockView view;
+            schema::SDataOperationDiagnostic binding;
+            CByteConstView bytes;
+            TEST_EXPECT(test, (view.bind(checked, {}, binding) && query_bytes(view, bytes)));
+            if (bytes.data())
+            {
+                for (std::size_t index = k_padding; index < offsetof(PlatformQueryResult, elapsed_ns); ++index)
+                {
+                    TEST_EXPECT(test, (bytes.data()[index] == 0u));
+                }
+                if (alter_padding) const_cast<std::uint8_t*>(bytes.data())[k_padding] = 0xa5u;
+            }
+        }
         snapshot = {};
         snapshot.kind = schema::ESchemaOutput::runtime_data_block;
         snapshot.provider = { corrupt ? 99u : 7u };
@@ -1199,13 +1244,16 @@ struct SProbe
                 TEST_EXPECT(test, !released_source);
                 TEST_EXPECT(test, SBaselineTestAccess::detached(prep.audit()));
                 released_source = true;
+                std::memset(source.buffer_bytes().data(), 0xdd, source.buffer_bytes().size());
                 source = {};
                 snapshot = {};
             }
             else
             {
                 TEST_EXPECT(test, (release.acquisition == CAssetAcquisitionId{ 102u }) && !released_output);
+                TEST_EXPECT(test, SBaselineTestAccess::inputs_retired(prep.audit()));
                 released_output = true;
+                std::memset(output.buffer_bytes().data(), 0xdd, output.buffer_bytes().size());
                 output = {};
                 descriptor = {};
             }
@@ -1344,9 +1392,11 @@ struct SProbe
             ++schema_requests;
             TEST_EXPECT(test, !source.is_ready());
             const schema::SSchemaAssemblyPlan plan{ request->operation, request->output_kind, request->input_count };
-            const schema::SSchemaProcessSource inputs[3]{ { &request->inputs.slots[0].document }, { &request->inputs.slots[1].document } };
+            TEST_EXPECT(test, ((request->operation == schema::ESchemaAssembly::existing) && (request->input_count == 1u) &&
+                (request->inputs.slots[0].kind == ESchemaInput::owned_document)));
+            const schema::SSchemaProcessSource inputs[3]{ { &request->inputs.slots[0].document } };
             schema::SSchemaProcessingDiagnostic error;
-            TEST_EXPECT(test, schema::process_schema(plan, inputs, {}, output, error));
+            TEST_EXPECT(test, schema::process_schema(plan, inputs, request->limits, output, error));
             descriptor.kind = schema::ESchemaOutput::runtime_data_block;
             descriptor.bytes = output.buffer_bytes().const_view();
             released_output = disposed = false;
@@ -1471,6 +1521,9 @@ struct SProbe
         if (device_owner) TEST_EXPECT(test, prep.service_local(continuation));
         else
         {
+            const bool inject = failure_context &&
+                (SBaselineTestAccess::phase(prep.audit()) == SBaselineTestAccess::phase(fail_phase));
+            const tests::TMemoryContextScope scope{ inject ? failure_context : memory::get_ambient_memory_context() };
             TEST_EXPECT(test, prep.audit().progress(prep, &dependency, continuation));
             TEST_EXPECT(test, prep.baseline().progress(continuation));
         }
@@ -1722,15 +1775,19 @@ void baseline_boundary_cases(tests::TTestContext& test, const unsigned group)
     SBaselineResult saved;
     TEST_EXPECT(test, (finish_baseline(seed, saved) && (saved.save == EBaselineSave::saved)));
     if (!seed.disk.is_ready()) return;
-    static constexpr unsigned capture_boundaries[]{ 104u, 105u, 106u, 112u, 113u, 114u, 115u, 117u,
-        122u, 123u, 124u, 125u, 126u, 127u };
+    using Phase = SBaselineTestAccess::AuditPhase;
+    static constexpr Phase capture_boundaries[]{ Phase::acquiring, Phase::query_begin, Phase::query, Phase::reading,
+        Phase::validate_source, Phase::traverse_source, Phase::snapshot_source, Phase::releasing_source,
+        Phase::bind_snapshot, Phase::author, Phase::schema, Phase::schema_wait, Phase::bind_output, Phase::compose,
+        Phase::release_output, Phase::releasing_output, Phase::dispose, Phase::disposing, Phase::admit_combined, Phase::finish };
     const bool capture = group >= 8u;
     const bool preparation = capture ? (group >= 12u) : (group >= 4u);
-    const unsigned first = (group & 3u) << 2u;
-    const unsigned count = capture ? std::min(4u, (static_cast<unsigned>(std::extent_v<decltype(capture_boundaries)>) - first)) : 4u;
+    constexpr unsigned per_group = std::extent_v<decltype(capture_boundaries)> >> 2u;
+    const unsigned count = capture ? per_group : 4u;
+    const unsigned first = (group & 3u) * count;
     for (unsigned i = first; i < (first + count); ++i)
     {
-        const unsigned boundary = capture ? capture_boundaries[i] : (i + 1u);
+        const unsigned boundary = capture ? SBaselineTestAccess::phase(capture_boundaries[i]) : (i + 1u);
         std::printf("Baseline %s boundary %u %s\n", preparation ? "preparation" : "cancel", boundary, SBaselineTestAccess::name(boundary));
         SProbe probe{ test };
         probe.baseline_fixture = probe.captured_platform = probe.retained_save_asset = probe.pressure = true;
@@ -2183,91 +2240,148 @@ static bool platform_section(const schema::CDataBlockView& view, const SAuditPro
     return complete && (failure.reason == platform::reports::EReason::none);
 }
 
-static CDocumentWriteResult mode_roundtrip(CLiveDocument& authored)
+void composition_cases(tests::TTestContext& test)
 {
-    const schema::SSchemaAssemblyPlan plan{ schema::ESchemaAssembly::existing, schema::ESchemaOutput::runtime_data_block, 1u };
-    const schema::SSchemaProcessSource inputs[3]{ { &authored } };
-    schema::SSchemaProcessingDiagnostic process;
-    CBakedDocumentBlock bytes;
-    schema::CBakedDataBlock block, independent;
-    schema::SDataBlockDiagnostic storage;
-    schema::SDataOperationDiagnostic diagnostic;
-    schema::CDataBlockView view;
-    if (!schema::process_schema(plan, inputs, {}, bytes, process) || !block.adopt_local(std::move(bytes), storage) ||
-        !view.bind(block, {}, diagnostic) || !schema::repack_data(view, {}, independent, diagnostic))
+    using Phase = SBaselineTestAccess::AuditPhase;
+    struct SFault
     {
-        return {};
+        Phase phase;
+        EAuditStage stage;
+        bool fallback;
+    };
+    constexpr SFault faults[]{
+        { Phase::snapshot_source, EAuditStage::snapshot, true },
+        { Phase::bind_snapshot, EAuditStage::rebind, true },
+        { Phase::bind_output, EAuditStage::host_block, false },
+        { Phase::compose, EAuditStage::compose, false },
+        { Phase::admit_combined, EAuditStage::admission, false },
+        { Phase::finish, EAuditStage::publication, false }
+    };
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    SProbe probe{ test };
+    probe.check_composition = probe.pressure = true;
+    CAuditCapture& audit = probe.prep.audit();
+    std::uint64_t correlation{};
+    for (const SFault fault : faults)
+    {
+        // Allow the association vector before rejecting snapshot allocation.
+        requests = {};
+        requests.fail_on = (fault.phase == Phase::snapshot_source) ? 1u : 0u;
+        probe.failure_context = &context;
+        probe.fail_phase = fault.phase;
+        probe.release_busy = probe.disposal_busy = 2u;
+        const CByteConstView prior = SBaselineTestAccess::current(audit);
+        TEST_EXPECT(test, (audit.capture({ ++correlation }) == EAuditOutcome::success));
+        SAuditResult result;
+        TEST_EXPECT(test, (probe.finish(result) && requests.failed && result.cleanup_complete &&
+            (result.schema_status == ESchemaProcessStatus::success) && (result.provenance.capture == correlation) &&
+            probe.released_source && probe.released_output && probe.disposed && SBaselineTestAccess::inputs_retired(audit)));
+        const SAuditFailure& failure = fault.fallback ? result.platform_failure : result.local_failure;
+        TEST_EXPECT(test, ((failure.stage == fault.stage) && (failure.diagnostic.reason == schema::EDataOperationReason::allocation_failed)));
+        if (fault.fallback)
+        {
+            TEST_EXPECT(test, (result.published &&
+                (result.local_failure.stage == EAuditStage::none) && (result.provenance.platform_status == EQueryStatus::failed) &&
+                !result.provenance.platform.platform_instance.value && !result.provenance.platform.capture_id && !result.provenance.revision));
+            CBaselineReport checked;
+            schema::SDataOperationDiagnostic diagnostic;
+            const schema::CDataBlockView& view = checked.view();
+            schema::CDataValueView row;
+            rendering_audit_v1::VulkanAuditAssociation association{};
+            TEST_EXPECT(test, ((checked.open(result.report.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid) &&
+                !view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }) &&
+                view.value(view.find_collection(CStringView{ k_association_type }, CStringView{ "vulkan_associations" }), 0u, row) &&
+                checked.readers().associations.read(view, row, association) &&
+                (association.match == static_cast<unsigned>(EAssociation::unavailable)) && !association.platform_adapter));
+        }
+        else
+        {
+            TEST_EXPECT(test, ((result.outcome == EAuditOutcome::failed) && !result.published && result.retained_current &&
+                (SBaselineTestAccess::current(audit).data() == prior.data()) && audit.live({ 2u, 1u })));
+            TEST_EXPECT(test, (result.report.is_ready() == (fault.stage == EAuditStage::publication)));
+        }
+        TEST_EXPECT(test, context.is_attribution_empty());
     }
-    view.clear();
-    block.clear();
-    authored = {};
-    if (!view.bind(independent, {}, diagnostic)) return {};
-    return inspect_audit(view);
 }
 
 void mode_cases(tests::TTestContext& test)
 {
-    static constexpr char values[] = R"json({"data":{"PlatformDisplayModeValue":{"mode_values":{"data":[{
-      "known_fields":{"extent":true,"refresh":true,"depth":true,"scan":true,"scaling":true,"rotation":true},
-      "extent":{"width":1920,"height":1080},"refresh":{"precision":"rational","numerator":60000,"denominator":1001},
-      "bits_per_pixel":32,"scan":{"value":"progressive","native_code":1},
-      "scaling":{"value":"unknown","native_code":0},"rotation":{"value":"identity","native_code":1}
-    }]}}}})json";
-    CLiveDocument declarations;
-    schema::CResolvedTypes canonical;
-    schema::SDiagnostic error;
-    TEST_EXPECT(test, document_parser::parse(platform::reports::schema_source(), declarations).accepted() && canonical.resolve(declarations, error));
-    for (unsigned scenario = 0u; scenario < 8u; ++scenario)
+    using Phase = SBaselineTestAccess::AuditPhase;
+    CBaselineReport saved[2];
+    for (unsigned attempt = 0u; attempt < 2u; ++attempt)
     {
-        CLiveDocument document, rows_source;
-        TEST_EXPECT(test, document_parser::parse(platform::reports::schema_source(), document).accepted());
-        TEST_EXPECT(test, document_parser::parse({ reinterpret_cast<const std::uint8_t*>(values), (sizeof(values) - 1u), 1u }, rows_source).accepted());
-        const CNodeKey copied = document_translation::copy_subtree(document, rows_source,
-            rows_source.object_child(rows_source.root(), CStringView{ "data" }), CStringView{ "data" });
-        TEST_EXPECT(test, copied && document.append_child(document.root(), copied).succeeded());
-        const CNodeKey group = document.object_child(copied, CStringView{ "PlatformDisplayModeValue" });
-        const CNodeKey collection = document.first_child(group);
-        const CNodeKey row = document.first_child(document.first_child(collection));
-        const CNodeKey extent = document.object_child(row, CStringView{ "extent" });
-        if (scenario == 1u)
+        SProbe probe{ test };
+        probe.check_composition = probe.pressure = true;
+        probe.alter_padding = attempt != 0u;
+        probe.release_busy = probe.disposal_busy = 2u;
+        CAuditCapture& audit = probe.prep.audit();
+        TEST_EXPECT(test, (audit.capture({ 1u }) == EAuditOutcome::success));
+        const void* destination{};
+        SAuditResult result;
+        for (unsigned step = 0u; step < 400u; ++step)
         {
-            // Both outer and nested named order differ from canonical declaration order.
-            const CNodeKey first = document.first_child(row);
-            const CNodeKey nested = document.first_child(extent);
-            TEST_EXPECT(test, document.detach(first) && document.append_child(row, first).succeeded());
-            TEST_EXPECT(test, document.detach(nested) && document.append_child(extent, nested).succeeded());
+            probe.turn();
+            if (SBaselineTestAccess::phase(audit) == SBaselineTestAccess::phase(Phase::compose))
+            {
+                TEST_EXPECT(test, (probe.released_source && probe.close_settled && !probe.released_output));
+                schema::CBakedDataBlock fragment;
+                schema::SDataBlockDiagnostic storage;
+                schema::SDataOperationDiagnostic diagnostic;
+                schema::CDataBlockView view;
+                TEST_EXPECT(test, (fragment.attach_borrowed(probe.output.buffer_bytes().const_view(), storage) &&
+                    view.bind(fragment, {}, diagnostic) && !view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }) &&
+                    !validate_audit(view, SBaselineTestAccess::provenance(audit))));
+            }
+            if (SBaselineTestAccess::phase(audit) == SBaselineTestAccess::phase(Phase::finish))
+            {
+                TEST_EXPECT(test, (probe.released_output && probe.disposed && SBaselineTestAccess::inputs_retired(audit)));
+                destination = SBaselineTestAccess::combined(audit).data();
+            }
+            if (audit.take_result(result)) break;
         }
-        else if (scenario == 2u) TEST_EXPECT(test, document.erase(document.first_child(extent)));
-        else if (scenario == 3u) TEST_EXPECT(test, document.append_child(extent, document.create_unsigned_integer(1u, CStringView{ "extra" })).succeeded());
-        else if (scenario == 4u)
+        TEST_EXPECT(test, (result.published && result.cleanup_complete && (probe.schema_requests == 1u) && destination &&
+            (destination == result.report.buffer_bytes().data()) && !SBaselineTestAccess::combined(audit).size()));
+        if (!result.published || !destination)
         {
-            const CNodeKey width = document.first_child(extent);
-            TEST_EXPECT(test, document.erase_payload(width) && document.attach_payload(width, document.create_string(CStringView{ "wrong" })).is_valid());
+            return;
         }
-        else if (scenario == 5u) TEST_EXPECT(test, document.set_name(extent, CStringView{ "redirected" }));
-        else if (scenario == 6u) TEST_EXPECT(test, document.set_name(collection, CStringView{ "redirected" }));
-        else if (scenario == 7u) TEST_EXPECT(test, document.erase_payload(extent) && document.attach_payload(extent, document.create_null()).is_valid());
-        CBakedDocumentBlock saved;
-        CLiveDocument baseline;
-        TEST_EXPECT(test, document_translation::bake(document, saved) && document_translation::promote(saved.document(), baseline));
-        const bool prepared = prepare_platform_modes(document, canonical);
-        TEST_EXPECT(test, (prepared == (scenario < 2u)));
-        if (!prepared)
+        const CByteConstView current = SBaselineTestAccess::current(audit);
+        TEST_EXPECT(test, ((current.data() != destination) && (current.size() == result.report.buffer_bytes().size()) &&
+            !std::memcmp(current.data(), destination, current.size())));
+        std::memset(result.report.buffer_bytes().data(), 0xdd, result.report.buffer_bytes().size());
+        result.report = {};
+        const std::string path = test_environment::test_output_path(attempt ? "padding-altered.bsd" : "padding-authored.bsd");
+        TEST_EXPECT(test, platform::filesystem::saveFile(path.c_str(), current));
+        CByteBuffer disk = platform::filesystem::loadFile(path.c_str(), 0u, 128u);
+        schema::SDataOperationDiagnostic diagnostic;
+        CBaselineReport& report = saved[attempt];
+        TEST_EXPECT(test, (report.open(disk.const_view(), diagnostic) == EBaselineValidation::valid));
+        disk = {};
+        const schema::CDataBlockView& view = report.view();
+        CByteConstView bytes;
+        TEST_EXPECT(test, (query_bytes(view, bytes) && (bytes.data()[k_padding] == (attempt ? 0xa5u : 0u))));
+        TEST_EXPECT(test, (validate_audit(view, result.provenance) && inspect_audit(view).report.succeeded()));
+        platform::runtime::SReportCandidate expected;
+        TEST_EXPECT(test, baseline_platform(expected));
+        const schema::CDataEntryHandle modes = view.find_collection(CStringView{ "PlatformDisplayModeValue" }, CStringView{ "mode_values" });
+        for (std::uint32_t i = 0u; i < 2u; ++i)
         {
-            // Correspondence failure occurs before mutation of even the first row.
-            CBakedDocumentBlock unchanged;
-            TEST_EXPECT(test, document_translation::bake(document, unchanged));
-            const CDocumentWriteResult before = document_writer::write(saved.document());
-            const CDocumentWriteResult after = document_writer::write(unchanged.document());
-            TEST_EXPECT(test, before.report.succeeded() && after.report.succeeded() &&
-                (before.output.size() == after.output.size()) && !std::memcmp(before.output.data(), after.output.data(), before.output.size()));
-            continue;
+            schema::CDataValueView row;
+            PlatformDisplayModeValue observed{};
+            TEST_EXPECT(test, (view.value(modes, i, row) && report.readers().modes.read(view, row, observed) &&
+                !platform::reports::compare_modes(observed, expected.modes[i])));
         }
-        const CDocumentWriteResult before = mode_roundtrip(baseline);
-        const CDocumentWriteResult after = mode_roundtrip(document);
-        TEST_EXPECT(test, before.report.succeeded() && after.report.succeeded() &&
-            (before.output.size() == after.output.size()) && !std::memcmp(before.output.data(), after.output.data(), before.output.size()));
     }
+    CBaselineComparison comparison;
+    SBaselineComparison result;
+    TEST_EXPECT(test, comparison.begin(&saved[0], saved[1]));
+    for (unsigned step = 0u; !comparison.finished() && (step < 100000u); ++step)
+    {
+        (void)comparison.advance();
+    }
+    TEST_EXPECT(test, (comparison.take_result(result) && result.complete && !result.has_changes && !result.has_unresolved));
 }
 
 static void standalone_cases(tests::TTestContext& test, const schema::CResolvedTypes& canonical)

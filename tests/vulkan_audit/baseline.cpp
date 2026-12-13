@@ -14,6 +14,7 @@
 #include "rendering/runtime/vulkan_baseline_compare.hpp"
 #include "schema/schema.hpp"
 #include "schema/types/type_compatibility.hpp"
+#include "data_model/document_parser.hpp"
 #include "data_model/document_translation.hpp"
 #include "data_model/baked_document_format.hpp"
 #include "tests/support/test_allocator.hpp"
@@ -37,18 +38,25 @@ SAccess controlled_inventory(const std::uint32_t count) noexcept;
 static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provenance, CBakedDocumentBlock& output,
     const platform::runtime::SReportCandidate* const platform = nullptr) noexcept
 {
-    CLiveDocument authored, native;
+    CLiveDocument authored;
+    schema::CBakedDataBlock snapshot;
+    schema::CDataBlockView platform_view;
+    schema::SDataBlockDiagnostic storage;
+    schema::SDataOperationDiagnostic operation;
     SAuditProvenance historical = provenance;
     if (platform)
     {
-        CBakedDocumentBlock source, exported;
+        CBakedDocumentBlock source, copy;
         schema::CBakedDataBlock block;
         schema::CDataBlockView view;
-        schema::SDataBlockDiagnostic storage;
-        schema::SDataOperationDiagnostic operation;
+        CLiveDocument declarations;
+        schema::CResolvedTypes canonical;
+        schema::SDiagnostic resolution;
         schema::SSchemaProcessingDiagnostic composition;
         if (!tests::compose_report(*platform, source, platform::reports::schema_source(), &composition) ||
-            !block.adopt_local(std::move(source), storage) || !view.bind(block, {}, operation))
+            !block.adopt_local(std::move(source), storage) || !view.bind(block, {}, operation) ||
+            !document_parser::parse(platform::reports::schema_source(), declarations).accepted() ||
+            !canonical.resolve(declarations, resolution))
         {
             std::printf("Baseline native fixture construction stage %u reason %u operation %u\n", static_cast<unsigned>(composition.stage),
                 static_cast<unsigned>(composition.reason), static_cast<unsigned>(operation.reason));
@@ -59,7 +67,7 @@ static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provena
         historical.revision = 41u;
         historical.provider_status = { platform->header.capture_id, {}, platform::reports::ELastUpdate::succeeded };
         platform::reports::CReportValidation validation;
-        platform::reports::SFailure failure = validation.begin(block, historical.platform, {}, *view.types());
+        platform::reports::SFailure failure = validation.begin(view, historical.platform, canonical);
         bool finished{};
         unsigned steps{};
         while (!finished && (failure.reason == platform::reports::EReason::none))
@@ -73,10 +81,15 @@ static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provena
                 static_cast<unsigned>(failure.stage), static_cast<unsigned>(failure.reason));
             return false;
         }
-        if (!associate_platform(facts, view) || !schema::export_data(view, {}, exported, operation) ||
-            !document_translation::promote(exported.document(), native) || !prepare_platform_modes(native, *view.types()))
+        validation.clear();
+        if (!associate_platform(facts, view) || !copy_audit_block(view.file_bytes(), copy, operation))
         {
-            std::printf("Baseline native fixture export reason %u\n", static_cast<unsigned>(operation.reason));
+            return false;
+        }
+        view.clear();
+        block.clear();
+        if (!snapshot.adopt_local(std::move(copy), storage) || !platform_view.bind(snapshot, {}, operation))
+        {
             return false;
         }
     }
@@ -84,11 +97,25 @@ static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provena
     {
         return false;
     }
-    const schema::SSchemaAssemblyPlan plan{ platform ? schema::ESchemaAssembly::merge_two : schema::ESchemaAssembly::existing,
-        schema::ESchemaOutput::runtime_data_block, platform ? 2u : 1u };
-    const schema::SSchemaProcessSource inputs[3]{ { &authored }, { &native } };
+    const schema::SSchemaAssemblyPlan plan{ schema::ESchemaAssembly::existing, schema::ESchemaOutput::runtime_data_block, 1u };
+    const schema::SSchemaProcessSource inputs[3]{ { &authored } };
     schema::SSchemaProcessingDiagnostic diagnostic;
-    return schema::process_schema(plan, inputs, {}, output, diagnostic);
+    CBakedDocumentBlock bytes;
+    if (!schema::process_schema(plan, inputs, {}, (platform ? bytes : output), diagnostic))
+    {
+        return false;
+    }
+    if (!platform) return true;
+    schema::CBakedDataBlock fragment, combined;
+    schema::CDataBlockView view;
+    const schema::CDataBlockView* const sources[]{ &view, &platform_view };
+    if (!fragment.adopt_local(std::move(bytes), storage) || !view.bind(fragment, {}, operation) ||
+        !schema::repack_data(sources, 2u, {}, combined, operation))
+    {
+        return false;
+    }
+    output = {};
+    return combined.release_local(output);
 }
 
 static void compare(tests::TTestContext& test, const CBaselineReport& previous, const CBaselineReport& fresh,
@@ -1375,6 +1402,7 @@ static void baseline_bounds_comparison(tests::TTestContext& test, const CBaselin
     std::printf("Baseline large-mode comparison steps %u work %llu peak %llu differences %zu reason %u limit %u\n", steps,
         static_cast<unsigned long long>(result.work_used), static_cast<unsigned long long>(result.peak_storage), result.differences.size(),
         static_cast<unsigned>(result.diagnostic.reason), static_cast<unsigned>(result.diagnostic.limit));
+    TEST_EXPECT(test, (result.differences.size() == 2049u));
     if (group == 1u)
     {
         SBaselineComparison cancelled;
@@ -1525,10 +1553,7 @@ void baseline_bounds_cases(tests::TTestContext& test, const unsigned group)
     while (!query.finished()) TEST_EXPECT(test, query.advance(access));
     platform::runtime::SReportCandidate native;
     TEST_EXPECT(test, baseline_platform(native));
-    // The combined 32-bit Debug fixture exceeds the controlled 30-second process
-    // allowance for 1,024 rows. Retain that failed schedule separately; exercise
-    // the same limit transitions here without increasing the watchdog or budget.
-    constexpr std::uint32_t count = (sizeof(void*) == 4u) ? 256u : 1024u;
+    constexpr std::uint32_t count = 1024u;
     std::printf("Baseline bounded-mode fixture rows %u pointer_bits %zu\n", count, (sizeof(void*) << 3u));
     std::fflush(stdout);
     const platform_report_v1::PlatformDisplayModeValue gdi = native.modes[0], dxgi = native.modes[1];
@@ -1575,7 +1600,14 @@ void baseline_bounds_cases(tests::TTestContext& test, const unsigned group)
     const std::string fresh_path = test_environment::test_output_path("baseline-bounds-current.bsd");
     TEST_EXPECT(test, platform::filesystem::saveFile(previous_path.c_str(), previous.view().file_bytes()));
     TEST_EXPECT(test, platform::filesystem::saveFile(fresh_path.c_str(), fresh.view().file_bytes()));
-    std::printf("Baseline bounds authored and independently validated both reports\n");
+    for (const CBaselineReport* const report : { &previous, &fresh })
+    {
+        const schema::CDataBlockView& view = report->view();
+        schema::SDataEntryInfo modes;
+        TEST_EXPECT(test, (view.entry(view.find_collection(CStringView{ "PlatformDisplayModeValue" }, CStringView{ "mode_values" }), modes) &&
+            (modes.count == (count + 1u))));
+        std::printf("Baseline bounds authored and independently validated modes %u bytes %zu\n", modes.count, view.file_bytes().size());
+    }
     std::fflush(stdout);
     baseline_bounds_comparison(test, previous, fresh, group);
 }

@@ -32,8 +32,6 @@ struct SAuditProvenance
 CByteConstView audit_schema_source() noexcept;
 bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, CLiveDocument& document) noexcept;
 bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform) noexcept;
-// Only an owned export of an already validated canonical Platform report is admitted.
-bool prepare_platform_modes(CLiveDocument& document, const schema::CResolvedTypes& canonical) noexcept;
 
 // Published only on successful validation, for that exact view generation.
 // Vulkan-only reports leave the Platform reader unbound.

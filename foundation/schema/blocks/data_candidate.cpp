@@ -12,6 +12,7 @@
 #include "schema/document/document_construction.hpp"
 #include "schema/blocks/data_block_construction.hpp"
 #include "schema/operations/data_operation_internal.hpp"
+#include "schema/types/type_compatibility.hpp"
 #include "data_model/string_value_remap.hpp"
 
 #include <cstring>
@@ -272,6 +273,60 @@ static bool attach(CLiveDocument& document, const CNodeKey parent, const CNodeKe
     return child && document.append_child(parent, child).succeeded();
 }
 
+// Imports can revisit a type after another group, even across sources.
+// Plan in the same group order as the description without renumbering
+// candidate entries (collection IDs and instance parents use those indices).
+struct SEntryPlacement
+{
+    std::uint32_t group{}, offset{}, extent{};
+};
+
+static bool plan_groups(const CDataCandidate& candidate, TPodVector<SEntryPlacement>& placements) noexcept
+{
+    const TVector<SDataCandidateEntry>& entries = candidate.entries;
+    CDataOperation& operation = candidate.operation;
+    COrdinalHashIndex groups;
+    const auto hash = [&entries](const std::size_t index) noexcept
+    {
+        const SDataCandidateEntry& entry = entries[index];
+        return COrdinalHashIndex::hash_key((static_cast<std::uint64_t>(entry.type.query_value()) << 1u) |
+            static_cast<unsigned>(entry.kind == EDataEntryKind::collection));
+    };
+    if (!placements.resize(entries.size()) || !groups.reserve(entries.size(), 0u, hash))
+    {
+        return operation.fail(EDataOperationReason::allocation_failed);
+    }
+    for (std::uint32_t index = 0u; index < entries.size(); ++index)
+    {
+        if (!operation.work()) return false;
+        const SDataCandidateEntry& entry = entries[index];
+        if (!entry.alive) continue;
+        const std::uint32_t key = hash(index);
+        const std::uint32_t first = groups.find(key, [&entries, &entry](const std::uint32_t prior)
+        {
+            return (entries[prior].type == entry.type) && (entries[prior].kind == entry.kind);
+        });
+        if (first == COrdinalHashIndex::k_missing_record)
+        {
+            if (!groups.insert(index, key)) return false;
+            placements[index] = { index, 0u, static_cast<std::uint32_t>(entry.bytes.size()) };
+        }
+        else
+        {
+            // All extents in a group are multiples of that type's alignment.
+            SEntryPlacement& group = placements[first];
+            const std::uint64_t end = static_cast<std::uint64_t>(group.extent) + entry.bytes.size();
+            if (!operation.output(end) || (end > memory::k_byte_size_ceiling))
+            {
+                return false;
+            }
+            placements[index] = { first, group.extent };
+            group.extent = static_cast<std::uint32_t>(end);
+        }
+    }
+    return true;
+}
+
 bool CDataCandidate::publish(CBakedDataBlock& output) noexcept
 {
     operation.stage(EDataOperationStage::baking);
@@ -291,8 +346,9 @@ bool CDataCandidate::publish(CBakedDataBlock& output) noexcept
     }
     CReferenceConstruction retained{ description, operation };
     TPodVector<CNodeKey> nodes;
-    TPodVector<std::uint32_t> offsets;
-    if (!nodes.resize(entries.size()) || !offsets.resize(entries.size()))
+    TPodVector<SEntryPlacement> placements;
+    if (!plan_groups(*this, placements)) return false;
+    if (!nodes.resize(entries.size()))
     {
         return operation.fail(EDataOperationReason::allocation_failed);
     }
@@ -322,14 +378,19 @@ bool CDataCandidate::publish(CBakedDataBlock& output) noexcept
         {
             return operation.fail(EDataOperationReason::invalid_input);
         }
-        const std::uint64_t offset = (totals[domain] + (layout.alignment - 1u)) & ~(layout.alignment - 1u);
-        const std::uint64_t end = offset + entry.bytes.size();
-        if ((end > memory::k_byte_size_ceiling) || !operation.output(end))
+        SEntryPlacement& placement = placements[index];
+        if (placement.group == index)
         {
-            return false;
+            const std::uint64_t start = (totals[domain] + (layout.alignment - 1u)) & ~(layout.alignment - 1u);
+            const std::uint64_t end = start + placement.extent;
+            if (!operation.output(end) || (end > memory::k_byte_size_ceiling))
+            {
+                return false;
+            }
+            totals[domain] = static_cast<std::size_t>(end);
+            placement.offset = static_cast<std::uint32_t>(start);
         }
-        totals[domain] = static_cast<std::size_t>(end);
-        offsets[index] = static_cast<std::uint32_t>(offset);
+        else placement.offset += placements[placement.group].offset;
         CNodeKey group;
         if (!bulk && (entry.parent != UINT32_MAX))
         {
@@ -378,7 +439,7 @@ bool CDataCandidate::publish(CBakedDataBlock& output) noexcept
         const CNodeKey created = description.create_object(document.name(entry.metadata));
         const CNodeKey locator = description.create_object(CStringView{ "locator" });
         if (!attach(description, group, created) || !attach(description, created, locator) ||
-            !attach(description, locator, description.create_unsigned_integer(offset, CStringView{ "offset" })) ||
+            !attach(description, locator, description.create_unsigned_integer(placement.offset, CStringView{ "offset" })) ||
             !attach(description, locator, description.create_boolean(true, CStringView{ "valid" })) ||
             !attach(description, locator, description.create_unsigned_integer(entry.bytes.size(), CStringView{ "size" })))
         {
@@ -425,7 +486,7 @@ bool CDataCandidate::publish(CBakedDataBlock& output) noexcept
             return false;
         }
         std::uint8_t* const bytes = entry.bytes.size() ?
-            payloads[(entry.kind == EDataEntryKind::collection) ? 1u : 0u].data() + offsets[index] : nullptr;
+            payloads[(entry.kind == EDataEntryKind::collection) ? 1u : 0u].data() + placements[index].offset : nullptr;
         if (entry.bytes.size()) std::memcpy(bytes, entry.bytes.data(), entry.bytes.size());
         SType layout;
         (void)types.resolved()->type(entry.type, layout);
@@ -454,7 +515,7 @@ bool CDataCandidate::publish(CBakedDataBlock& output) noexcept
         (void)types.resolved()->type(entry.type, type);
         for (std::uint32_t record = 0u; record < entry.count; ++record)
         {
-            std::uint8_t* const bytes = type.size ? payload.data() + offsets[index] + (type.size * record) : nullptr;
+            std::uint8_t* const bytes = type.size ? payload.data() + placements[index].offset + (type.size * record) : nullptr;
             if (!retained.relocate_text(*types.resolved(), entry.type, bytes, mapping))
             {
                 return false;

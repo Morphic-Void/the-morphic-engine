@@ -139,8 +139,8 @@ ordering are unchanged by this source-layout reconfiguration.
   accepted Stage 1 changes covering device lifetime, selection and reporting,
   resource ownership, scheduling and report representation.
 - [Platform and Vulkan report schemas](backlog/rendering_schema_consolidation.md)
-  records the second review, the three accepted decisions and where to
-  reassess further consolidation.
+  records the binding and typed reading changes, independent Platform snapshots
+  and the validation results for combined baked reports.
 - [Shader-system roadmap](backlog/shader_system_stages.md): Stage 1 is complete;
   explicit resource/structure binding, libraries, semantic/provider facilities
   and application-data integration remain separate future work.

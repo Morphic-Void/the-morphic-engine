@@ -34,6 +34,15 @@ struct SAuditNativeFailure
     std::uint64_t requested{}, allowed{};
     char diagnostic[256]{};
 };
+enum class EAuditStage : std::uint8_t
+{
+    none, platform, association, snapshot, rebind, author, submit, host_block, compose, admission, transfer, publication
+};
+struct SAuditFailure
+{
+    EAuditStage stage{};
+    schema::SDataOperationDiagnostic diagnostic;
+};
 struct SAuditResult
 {
     std::uint64_t correlation{}, generation{};
@@ -45,6 +54,8 @@ struct SAuditResult
     SAuditNativeFailure native_failure;
     ESchemaProcessStatus schema_status{ ESchemaProcessStatus::invalid_request };
     SSchemaProcessFailure schema_failure;
+    // A recoverable Platform failure can precede a separate local or Host failure.
+    SAuditFailure platform_failure, local_failure;
 };
 struct SLiveDeviceReference { std::uint64_t capture{}; std::uint32_t device{}; };
 
@@ -81,13 +92,16 @@ private:
     bool m_baseline_reserved{};
     static constexpr std::int32_t k_first_slot = 0x30000000, k_last_slot = 0x40000000;
     enum class EPhase { idle, ensure, ensuring, access, acquiring, query_begin, query, dependency, dependency_wait,
-        open, opening, read, reading, validate_source, traverse_source, export_source, release_source, releasing_source,
-        close_route, closing_route, author, schema, schema_wait, validate_output, release_output, releasing_output,
-        dispose, disposing, finish, result };
+        open, opening, read, reading, validate_source, traverse_source, snapshot_source, release_source, releasing_source,
+        close_route, closing_route, bind_snapshot, author, schema, schema_wait, bind_output, compose,
+        release_output, releasing_output, dispose, disposing, admit_combined, finish, result };
     bool next_slot() noexcept;
     bool submit(const threading::CErasedPodMsg& message, const EPhase waiting, bool& continuation) noexcept;
     bool source_grant(const services::SFacilityGrant grant) noexcept;
     void clear_views() noexcept;
+    void discard_inputs() noexcept;
+    void platform_failed(const EAuditStage stage) noexcept;
+    bool admit(const schema::CBakedDataBlock& block) noexcept;
     void finish() noexcept;
     bool publish() noexcept;
     static bool query_step(void* const self, const SAccess& access) noexcept;
@@ -106,7 +120,9 @@ private:
     services::SFacilityGrant m_source;
     SSchemaProcessSuccess m_output;
     threading::CErasedOwnerMsg m_envelope;
-    CLiveDocument m_platform_document;
+    CBakedDocumentBlock m_snapshot;
+    schema::CBakedDataBlock m_platform_block, m_combined;
+    schema::CDataBlockView m_platform_view;
     schema::CBakedDataBlock m_block;
     schema::CDataBlockView m_view;
     platform::reports::CReportValidation m_validation;

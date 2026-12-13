@@ -34,6 +34,12 @@ struct SDataCopyName
     const SDataCopyRoot* const roots, const std::size_t root_count,
     const SDataCopyName* const names, const std::size_t name_count,
     const SDataOperationLimits limits, CBakedDataBlock& output, SDataOperationDiagnostic& diagnostic) noexcept;
+
+//  Repack all named entries, including unreferenced collections and empty
+//  domains. Repeated backing contributes once. Distinct sources must agree
+//  on common declarations and have non-conflicting entry names.
+[[nodiscard]] bool repack_data(const CDataBlockView* const* const sources, const std::size_t source_count,
+    const SDataOperationLimits limits, CBakedDataBlock& output, SDataOperationDiagnostic& diagnostic) noexcept;
 [[nodiscard]] bool repack_data(const CDataBlockView& source, const SDataOperationLimits limits,
     CBakedDataBlock& output, SDataOperationDiagnostic& diagnostic) noexcept;
 

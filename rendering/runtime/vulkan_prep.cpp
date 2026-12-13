@@ -1256,7 +1256,7 @@ bool CPrepPeer::advance_test(bool& continuation) noexcept
             const bool platform = (m_audit_stop == 2u) && m_audit_platform_ready &&
                 (((phase == EPhase::reading) && m_audit.m_acknowledged) || (phase == EPhase::validate_source));
             const bool schema = (m_audit_stop == 3u) &&
-                (((phase == EPhase::schema_wait) && m_audit.m_acknowledged) || (phase == EPhase::validate_output));
+                (((phase == EPhase::schema_wait) && m_audit.m_acknowledged) || (phase == EPhase::bind_output));
             const bool cancel_refresh = (m_audit_stop == 4u) && m_audit_platform_ready &&
                 (phase == EPhase::reading) && m_audit.m_acknowledged;
             if (cancel_refresh)
@@ -1507,7 +1507,7 @@ bool CPrepPeer::service_local(bool& continuation) noexcept
 {
     if (!m_closed && ((m_test == ETest::auditing_current) || (m_test == ETest::auditing_refresh) ||
         (m_test == ETest::baseline_current) || (m_test == ETest::baseline_refresh)) &&
-        (m_audit.m_phase == CAuditCapture::EPhase::export_source))
+        (m_audit.m_phase == CAuditCapture::EPhase::snapshot_source))
     {
         // Fixture-only full standalone export under the source acquisition. The
         // runner compares every canonical definition and value after full combined

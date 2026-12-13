@@ -340,14 +340,20 @@ bool copy_data(const CDataBlockView* const* const sources, const std::size_t sou
 bool repack_data(const CDataBlockView& source, const SDataOperationLimits limits,
     CBakedDataBlock& output, SDataOperationDiagnostic& diagnostic) noexcept
 {
+    const CDataBlockView* const sources[]{ &source };
+    return repack_data(sources, 1u, limits, output, diagnostic);
+}
+
+bool repack_data(const CDataBlockView* const* const sources, const std::size_t source_count,
+    const SDataOperationLimits limits, CBakedDataBlock& output, SDataOperationDiagnostic& diagnostic) noexcept
+{
     diagnostic = {};
     detail::CDataOperation operation{ limits };
     const detail::CDataOperationScope scope{ operation };
     CLiveTypes types;
     detail::CDataCopy copy{ operation };
     detail::CDataCandidate candidate{ operation, types };
-    const CDataBlockView* const sources[]{ &source };
-    const bool success = !output.loaded_ready() && copy.prepare(sources, 1u, nullptr, 0u, types) &&
+    const bool success = !output.loaded_ready() && copy.prepare(sources, source_count, nullptr, 0u, types) &&
         candidate.initialise() && copy.all(candidate) && candidate.publish(output);
     if (!success)
     {

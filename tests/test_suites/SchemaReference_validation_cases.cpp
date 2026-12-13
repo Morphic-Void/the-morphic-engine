@@ -181,6 +181,8 @@ void dependency_identity(tests::TTestContext& context)
     schema::CBakedDataBlock conflict;
     TEST_EXPECT(context, !schema::copy_data(two, 2u, both, 2u, nullptr, 0u, {}, conflict, error));
     TEST_EXPECT(context, (error.reason == schema::EDataOperationReason::naming_conflict) && !conflict.loaded_ready());
+    TEST_EXPECT(context, (!schema::repack_data(two, 2u, {}, conflict, error) && !conflict.loaded_ready() &&
+        (error.reason == schema::EDataOperationReason::naming_conflict)));
     const schema::SDataCopyName rename[]{ { 1u, both[1].entry, CStringView{ "other leaves" } } };
     TEST_EXPECT(context, schema::copy_data(two, 2u, both, 2u, rename, 1u, {}, conflict, error));
     schema::CDataBlockView distinct;
@@ -191,6 +193,70 @@ void dependency_identity(tests::TTestContext& context)
         distinct.member(record, CStringView{ "label" }, label) && distinct.text(label, text) && (text.stored_text == CStringView{ "A" }));
     TEST_EXPECT(context, distinct.value(distinct.find_collection(CStringView{ "Leaf" }, CStringView{ "other leaves" }), 0u, record) &&
         distinct.member(record, CStringView{ "label" }, label) && distinct.text(label, text) && (text.stored_text == CStringView{ "Different" }));
+}
+
+void complete_sources(tests::TTestContext& context)
+{
+    // The first Leaf group will be revisited after importing Group rows.
+    // Locators must follow the grouped document even with interleaved imports.
+    schema::CBakedDataBlock graph, compatible, incompatible, instances, data, output;
+    schema::CDataBlockView first, repeated, extra, conflict, empty_instances, empty_data, result;
+    if (!fixture(context, graph, first)) return;
+    schema::SSchemaDiagnostic authored;
+    schema::SDataOperationDiagnostic error;
+    TEST_EXPECT(context, (repeated.bind(graph, {}, error) &&
+        tests::bake_schema_document(R"({"types":{"structures":{"Leaf":{"members":[{"label":{"type":{"kind":"text"}}},
+            {"flag":{"type":"b8"}},{"value":{"type":"u32"}}]}}},"data":{"Leaf":{"extra":{"data":[["Z",true,8]]}}}})",
+            compatible, authored) && extra.bind(compatible, {}, error)));
+    TEST_EXPECT(context, (tests::bake_schema_document(R"({"types":{"structures":{"Leaf":{"members":[{"value":{"type":"i32"}}]}}},
+        "instances":{}})", incompatible, authored) && conflict.bind(incompatible, {}, error)));
+    const schema::CDataBlockView* const wrong[]{ &first, &conflict };
+    TEST_EXPECT(context, (!schema::repack_data(wrong, 2u, {}, output, error) && !output.loaded_ready() &&
+        (error.reason == schema::EDataOperationReason::type_mismatch)));
+    const schema::CDataBlockView* const sources[]{ &extra, &first, &repeated };
+    schema::SDataOperationLimits small;
+    small.result_bytes = 1u;
+    TEST_EXPECT(context, (!schema::repack_data(sources, 3u, small, output, error) && !output.loaded_ready() &&
+        (error.reason == schema::EDataOperationReason::limit_exceeded)));
+    const bool complete = schema::repack_data(sources, 3u, {}, output, error);
+    TEST_EXPECT(context, complete);
+    if (!complete)
+    {
+        std::cerr << "repack failure " << static_cast<unsigned>(error.reason) << " stage " << static_cast<unsigned>(error.stage)
+            << " entry " << error.entry << " path " << error.path << " block " << static_cast<unsigned>(error.block.reason) << '\n';
+        return;
+    }
+    TEST_EXPECT(context, (!schema::repack_data(sources, 3u, {}, output, error) &&
+        (error.reason == schema::EDataOperationReason::destination_not_empty)));
+    first.clear();
+    repeated.clear();
+    extra.clear();
+    graph.clear();
+    compatible.clear();
+    TEST_EXPECT(context, (result.bind(output, {}, error) && (result.entry_count(schema::EDataEntryKind::instance) == 2u) &&
+        (result.entry_count(schema::EDataEntryKind::collection) == 4u) &&
+        result.find_collection(CStringView{ "Leaf" }, CStringView{ "extra" }) &&
+        result.find_collection(CStringView{ "Leaf" }, CStringView{ "spare" })));
+    const schema::CDataEntryHandle groups = result.find_collection(CStringView{ "Group" }, CStringView{ "groups" });
+    CByteConstView overlap[2];
+    for (std::uint32_t i = 0u; i < 2u; ++i)
+    {
+        schema::CDataValueView group, span, leaf, label;
+        schema::SDataRangeView range;
+        schema::SDataTextView text;
+        TEST_EXPECT(context, (result.value(groups, i, group) && result.member(group, CStringView{ "leaves" }, span) &&
+            result.span(span, range) && (range.first == i) && (range.count == 2u) &&
+            result.element(range, (1u - i), leaf) && result.bytes(leaf, overlap[i]) &&
+            result.member(leaf, CStringView{ "label" }, label) && result.text(label, text) && (text.stored_text == CStringView{ "B" })));
+    }
+    TEST_EXPECT(context, (overlap[0].data() && (overlap[0].data() == overlap[1].data())));
+
+    TEST_EXPECT(context, (tests::bake_schema_document(R"({"types":{},"instances":{}})", instances, authored) &&
+        tests::bake_schema_document(R"({"types":{},"data":{}})", data, authored) &&
+        empty_instances.bind(instances, {}, error) && empty_data.bind(data, {}, error)));
+    const schema::CDataBlockView* const empty[]{ &empty_instances, &empty_data };
+    schema::CBakedDataBlock both;
+    TEST_EXPECT(context, (schema::repack_data(empty, 2u, {}, both, error) && both.has_instances() && both.has_bulk_data()));
 }
 
 void rollback_and_limits(tests::TTestContext& context)
@@ -1589,6 +1655,7 @@ void run_schema_reference_validation_cases(tests::TTestContext& context)
 {
     malformed(context);
     dependency_identity(context);
+    complete_sources(context);
     rollback_and_limits(context);
     owner_lifetimes(context);
     nested_operation_scopes(context);

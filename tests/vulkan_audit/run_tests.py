@@ -466,8 +466,8 @@ def main():
     parser.add_argument("--device-uuid", help="32 hex digits for explicit UUID selection from the first setup; requires --device-selection uuid")
     parser.add_argument("--availability-order", choices=("before", "after"))
     parser.add_argument("--retire-order", choices=("input-first", "graphics-first"), default="input-first")
-    parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,024-mode previous report for a bounds replay")
-    parser.add_argument("--baseline-current", type=Path, help="Exact valid 1,024-mode current report for a bounds replay")
+    parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,025-mode previous report for a bounds replay")
+    parser.add_argument("--baseline-current", type=Path, help="Exact valid 1,025-mode current report for a bounds replay")
     parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native Core qualification")
     parser.add_argument("--watchdog", type=int)
     parser.add_argument("--input-report", type=Path, help="Immutable native audit test artifact for audit-budget")
@@ -549,7 +549,7 @@ def main():
                                 ROOT, log, None, watchdog)
                 inventory["passed"] = inventory["exit_code"] == 0 and "502 classified fields, 8 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
                 records.append(inventory)
-        cases = ("query", "ownership", "status", "selection", "section", "modes", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
+        cases = ("query", "ownership", "status", "selection", "section", "modes", "composition", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
         if not replay:
             cases = tuple(case for case in cases if not case.startswith("baseline-bounds-loaded-"))
         if args.suite == "device-controlled":

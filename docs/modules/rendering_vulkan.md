@@ -79,12 +79,68 @@ Platform observations retain their own provenance; audit-local indices do not
 establish live display/window associations. The combined schema owns its result
 after source acquisitions are returned.
 
-Current-report reads do not imply refresh. A failed refresh preserves the
-previous publication. While the Platform acquisition is held, a borrowed
-schema block validates and traverses its bytes directly. Clear the view before
-release. Publication, caller-owned outputs and Host saves that outlive their
-source still need independent storage. Those copies preserve the validated
-baked bytes. Inspection borrows the stored block.
+A current read can return the prior successful Platform capture with status
+from a later attempt. A refresh grant must identify the successful completed
+capture. [RenderPrep](../../rendering/runtime/vulkan_audit_capture.cpp)
+checks the exact provider, revision and identity, validates the standalone
+report and computes adapter associations under that acquisition. It takes an
+aligned byte snapshot, clears the borrowed views and settles both release and
+route closure before binding its own copy. Failure during this preparation
+clears the Platform identity, revision and associations. The same Vulkan
+capture can proceed with failed Platform status.
+
+Host processes one owned Vulkan document with `existing`. For a combined
+audit its result is a private fragment. RenderPrep binds it under acquisition
+and synchronously [repacks both complete blocks](../schema/text-and-spans.md)
+in a dedicated turn. This can delay other Prep work and cancellation until
+the next turn. Both input views and the snapshot retire before Host release
+and disposal. RenderPrep then independently binds and validates the combined
+block, clears the view and transfers local ownership to the caller. Vulkan-only
+capture validates and copies the acquired Host result directly. Authored
+payloads start zeroed. Repacking preserves internal padding and relocates
+declared references. Inspection exports logical values independently.
+
+A separate current copy must succeed before installing the report, provenance,
+generation, facts and device map together. Composition, admission or publication
+failure and cancellation preserve the prior report. Native access retirement
+can still invalidate its device handles. [Capture results](../../rendering/runtime/vulkan_audit_capture.hpp)
+keep Platform preparation and local failure stages and diagnostics separate
+from Host schema status. A successful Host result alone cannot publish a report.
+
+### Capture limits and storage
+
+One combined request uses at most twelve separately bounded operations.
+
+| Stage | Operations | Large simultaneous owners |
+| --- | --- | --- |
+| Protected source | Attach, bind, snapshot copy | Provider bytes, binding and validation scratch, then snapshot |
+| Preparation and Host | Adopt snapshot, bind, process Vulkan | Snapshot and binding, authored Vulkan tree transferred to Host, Host staging and fragment |
+| Composition | Attach fragment, bind, repack | Snapshot, fragment, both bindings, repack scratch and independent output |
+| Admission and publication | Bind result, validate, copy current | Local result and validation scratch, then caller block and prepared current copy |
+
+Each operation retains the [Foundation limits](../../foundation/schema/data_operation.hpp),
+including 4,194,304 work credits, 64 MiB inspected and 64 MiB owned, and a
+16 MiB result ceiling. The twelve credit ceilings sum to 50,331,648.
+A failed snapshot bind followed by Vulkan-only capture uses at most eleven
+operations, including the direct caller copy. At composition the two input
+blocks and output can total 48 MiB. The previous current report, retained
+facts, canonical declarations and any provider replacement can also be live.
+Operation storage includes scratch and can overlap these blocks. The limits
+do not specify a single process memory ceiling.
+
+These sums bound the separate meters. They do not measure elapsed time or
+all CPU work. Container checks charge the input size and meter scratch.
+There is one [standalone traversal](../../framework/platform/report_validation.cpp)
+in batches, one association pass over up to 64 devices and the validated
+adapter identities, and one Vulkan authoring pass bounded by the
+[query limits](../../rendering/runtime/vulkan_audit_query.hpp). Final admission
+checks both sections and recomputes the matches. Busy delivery retains the
+same envelope or cleanup obligation. A terminal refusal can require another
+release, close or disposal request. Retries cannot repeat capture, authoring,
+baking, repacking or admission. Cleanup depends on continued service and can
+outlast cancellation.
+
+### Baseline adoption
 
 Baseline load and candidate validation use two stable report slots. Compare
 against the adopted slot and swap roles on adoption. This keeps each bound
@@ -357,9 +413,11 @@ Initial implementation qualification has these practical limits:
 - Alternate queue-family/noncoherent/failure/notification schedules use controlled
   adapters where labelled. Retained-parent exits demonstrate failure/retention,
   not successful cleanup or actual installed-driver fault injection.
-- The Win32 baseline author/export/merge timeout remains an unmet schedule;
-  full-size comparison replay does not qualify it. Native file/save evidence has
-  its recorded ReFS/WSL backend limits. Earlier failed runs remain failures.
+- The earlier Win32 Debug export and merge path timed out. On 13 December
+  2026 the [snapshot path](../backlog/rendering_schema_consolidation.md#fourth-set--implement-snapshot-composition)
+  authored, validated and compared two full 1,025-mode reports in 19 seconds
+  under the original 30-second watchdog. Native file/save evidence retains
+  its recorded ReFS/WSL backend limits.
 - Final formatting/test-only compute changes have current rebuilt consumers and
   targeted reflection/artifact checks; their reused native/whole-composition
   evidence retains its earlier source and binary identity. No fresh native result

@@ -6,9 +6,11 @@ for coordinator review. The [implementation reference](../modules/rendering_vulk
 describes current behaviour. The analysis below records the original design,
 its costs and the decisions that led to the changes.
 
-The [second review](rendering_schema_consolidation.md) records the accepted
-direction for typed Platform and Vulkan report construction and reading,
-and a separate investigation into combining baked reports.
+The [second review](rendering_schema_consolidation.md) records the typed
+reading changes and the decision to combine baked reports on RenderPrep
+using an independent Platform snapshot. Its [fourth work set](rendering_schema_consolidation.md#fourth-set--implement-snapshot-composition)
+records the implementation and validation of the replacement for the
+export and merge path described below.
 
 This review covers Stage 1 through compute and readback at `5c78a692`,
 reviewed at `d458bcb5`. The subsequent checkout at `ec0753b4`
@@ -347,8 +349,9 @@ towards the frame budget without proving scanout.
 
 The [existing qualification record](../modules/rendering_vulkan.md#validation-entry-points-and-limits)
 distinguishes Windows x64 native results from controlled failure, queue and
-noncoherent cases. The Win32 baseline author/export/merge timeout remains
-unresolved. The original review added no runtime evidence.
+noncoherent cases. The original review added no runtime evidence. The
+Win32 Debug two-report schedule that timed out on export and merge later
+passed with [snapshot composition](rendering_schema_consolidation.md#fourth-set--implement-snapshot-composition).
 
 ### Original review order
 

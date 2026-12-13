@@ -307,6 +307,7 @@ void ownership_cases(tests::TTestContext& test, const unsigned group);
 void device_peer_cases(tests::TTestContext& test, const char* const scenario);
 void section_cases(tests::TTestContext& test);
 void mode_cases(tests::TTestContext& test);
+void composition_cases(tests::TTestContext& test);
 void admission_cases(tests::TTestContext& test);
 void close_cases(tests::TTestContext& test);
 void baseline_cpu_cases(tests::TTestContext& test);
@@ -671,6 +672,7 @@ int run_vulkan_audit(const char* const scenario)
     }
     else if (std::strcmp(scenario, "section") == 0) audit_tests::section_cases(test);
     else if (std::strcmp(scenario, "modes") == 0) audit_tests::mode_cases(test);
+    else if (std::strcmp(scenario, "composition") == 0) audit_tests::composition_cases(test);
     else if (std::strcmp(scenario, "admission") == 0) audit_tests::admission_cases(test);
     else if (std::strcmp(scenario, "close") == 0) audit_tests::close_cases(test);
     else if (std::strcmp(scenario, "baseline-cpu") == 0) audit_tests::baseline_cpu_cases(test);

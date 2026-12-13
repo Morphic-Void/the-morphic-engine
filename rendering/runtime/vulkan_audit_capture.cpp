@@ -16,7 +16,8 @@
 #include "framework/services/service_borrow.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "data_model/document_parser.hpp"
-#include "data_model/document_translation.hpp"
+#include "schema/operations/data_operation_internal.hpp"
+#include "schema/operations/operation_meter.hpp"
 #include "runtime/vulkan_baseline_report.hpp"
 
 namespace rendering::vulkan
@@ -52,7 +53,6 @@ EAuditOutcome CAuditCapture::begin(const SAuditRequest& request) noexcept
     m_result.provenance.platform_status = (request.display == EDisplayMode::none) ? EQueryStatus::not_requested : EQueryStatus::unavailable;
     m_query = {};
     m_slot_reserved = false;
-    m_platform_document = {};
     m_cancelled = m_acknowledged = m_cancel_sent = m_query_ok = m_source_valid = m_output_valid = false;
     m_phase = EPhase::ensure;
     return EAuditOutcome::success;
@@ -219,6 +219,46 @@ void CAuditCapture::clear_views() noexcept
     m_block.clear();
 }
 
+void CAuditCapture::discard_inputs() noexcept
+{
+    clear_views();
+    m_platform_view.clear();
+    m_platform_block.clear();
+    m_snapshot = {};
+}
+
+void CAuditCapture::platform_failed(const EAuditStage stage) noexcept
+{
+    discard_inputs();
+    m_source_valid = false;
+    m_result.platform_failure.stage = stage;
+    m_query.facts().associations = {};
+    m_result.provenance.platform_status = EQueryStatus::failed;
+    m_result.provenance.platform = {};
+    m_result.provenance.revision = 0u;
+}
+
+// Container checks can allocate scratch before a view exists. Keep failures
+// distinguishable from bad input and never retain a temporary node handle.
+template<class TAttach>
+static bool attach_block(const CByteConstView bytes, schema::SDataOperationDiagnostic& diagnostic,
+    const TAttach& attach) noexcept
+{
+    schema::detail::CDataOperation operation{ {} };
+    schema::detail::CDataOperationScope scope{ operation };
+    operation.stage(schema::EDataOperationStage::binding);
+    schema::SDataBlockDiagnostic storage;
+    if (operation.output(bytes.size()) && operation.source(bytes.data(), bytes.size()) &&
+        operation.bytes_work(bytes.size()) && attach(storage) && schema::detail::data_healthy())
+    {
+        return true;
+    }
+    (void)operation.fail(schema::EDataOperationReason::invalid_input);
+    operation.block_diagnostic(storage);
+    operation.diagnose(diagnostic);
+    return false;
+}
+
 bool CAuditCapture::source_grant(const services::SFacilityGrant grant) noexcept
 {
     // An acquisition is an obligation even when its descriptor subsequently fails validation.
@@ -303,7 +343,7 @@ bool CAuditCapture::host(const threading::CErasedPodMsg& pod) noexcept
             MV_LOG(info, "Vulkan audit close capture {} route {} request {} status {}",
                 m_result.provenance.capture, m_route.value, m_request_id, static_cast<unsigned>(reply.status));
             m_route = {};
-            m_phase = EPhase::author;
+            m_phase = m_source_valid ? EPhase::bind_snapshot : EPhase::author;
             return true;
         }
         if ((m_request.display != EDisplayMode::refresh) || (reply.opcode != platform::reports::k_refresh))
@@ -354,7 +394,7 @@ bool CAuditCapture::host(const threading::CErasedPodMsg& pod) noexcept
             m_output = schema.success;
             MV_LOG(info, "Vulkan audit schema grant capture {} acquisition {} temporary {}", m_result.provenance.capture,
                 m_output.acquisition.query_value(), m_output.asset.query_value());
-            m_phase = EPhase::validate_output;
+            m_phase = EPhase::bind_output;
             return m_acknowledged && m_output.acquisition && m_output.asset;
         }
         m_result.schema_failure = schema.failure;
@@ -402,7 +442,7 @@ bool CAuditCapture::host(const threading::CErasedPodMsg& pod) noexcept
         }
         MV_LOG(info, "Vulkan audit disposed temporary {} capture {}", m_output.asset.query_value(), m_result.provenance.capture);
         m_output = {};
-        m_phase = EPhase::finish;
+        m_phase = m_combined.loaded_ready() ? EPhase::admit_combined : EPhase::finish;
         return true;
     }
     return false;
@@ -414,16 +454,28 @@ bool CAuditCapture::query_step(void* const self, const SAccess& access) noexcept
     return (capture.m_phase == EPhase::query_begin) ? capture.m_query.begin(access, capture.m_request.limits) : capture.m_query.advance(access);
 }
 
+bool CAuditCapture::admit(const schema::CBakedDataBlock& block) noexcept
+{
+    schema::SDataOperationDiagnostic& diagnostic = m_result.local_failure.diagnostic;
+    SAuditReaders readers;
+    if (!m_view.bind(block, {}, diagnostic) || !validate_audit(m_view, m_result.provenance, {}, diagnostic, readers))
+    {
+        m_result.local_failure.stage = EAuditStage::admission;
+        return false;
+    }
+    return true;
+}
+
 bool CAuditCapture::publish() noexcept
 {
     if (!m_output_valid || m_cancelled || !m_query.facts().complete)
     {
         return true;
     }
-    schema::SDataOperationDiagnostic diagnostic;
     CBakedDocumentBlock current;
-    if (!copy_audit_block(m_result.report.buffer_bytes().const_view(), current, diagnostic))
+    if (!copy_audit_block(m_result.report.buffer_bytes().const_view(), current, m_result.local_failure.diagnostic))
     {
+        m_result.local_failure.stage = EAuditStage::publication;
         return false;
     }
     // One owner path installs report, generation and handle map together.
@@ -440,7 +492,13 @@ bool CAuditCapture::publish() noexcept
 
 void CAuditCapture::finish() noexcept
 {
-    clear_views();
+    discard_inputs();
+    if (m_output_valid && !m_cancelled && m_combined.loaded_ready() && !m_combined.release_local(m_result.report))
+    {
+        m_result.local_failure.stage = EAuditStage::transfer;
+        m_output_valid = false;
+    }
+    m_combined.clear();
     // Reserved scalar diagnostics remain useful when no schema candidate can be
     // constructed. Copy engine-authored text into the owned terminal result.
     for (std::size_t i = 0u; i < m_query.facts().queries.size(); ++i)
@@ -475,7 +533,6 @@ void CAuditCapture::finish() noexcept
     m_result.retained_current = !m_result.published && m_current.is_ready();
     m_query.invalidate();
     m_envelope = {};
-    m_platform_document = {};
     m_phase = EPhase::result;
     MV_LOG(info, "Vulkan audit terminal capture {} outcome {} published {} cleanup {}", m_result.provenance.capture,
         static_cast<unsigned>(m_result.outcome), static_cast<unsigned>(m_result.published), static_cast<unsigned>(m_result.cleanup_complete));
@@ -495,7 +552,7 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
         {
             case EPhase::ensure: case EPhase::access: case EPhase::query_begin: case EPhase::query:
             case EPhase::dependency: case EPhase::dependency_wait: case EPhase::open:
-            case EPhase::author: case EPhase::schema:
+            case EPhase::bind_snapshot: case EPhase::author: case EPhase::schema: case EPhase::admit_combined:
             {
                 m_envelope = {};
                 m_phase = m_route.value ? EPhase::close_route : EPhase::finish;
@@ -506,7 +563,13 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
                 m_phase = EPhase::close_route;
                 break;
             }
-            case EPhase::validate_source: case EPhase::traverse_source: case EPhase::export_source:
+            case EPhase::bind_output: case EPhase::compose:
+            {
+                discard_inputs();
+                m_phase = EPhase::release_output;
+                break;
+            }
+            case EPhase::validate_source: case EPhase::traverse_source: case EPhase::snapshot_source:
             {
                 clear_views();
                 m_phase = EPhase::release_source;
@@ -609,15 +672,17 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
         {
             platform::reports::SProviderStatus status;
             schema::SDiagnostic diagnostic;
-            schema::SDataBlockDiagnostic storage;
-            schema::SDataOperationDiagnostic binding;
+            schema::SDataOperationDiagnostic& binding = m_result.platform_failure.diagnostic;
             schema::CDataValueView row;
             CByteConstView bytes;
             platform_report_v1::PlatformReportHeader header{};
             const auto* const descriptor = m_source.descriptor;
             m_source_valid = platform::reports::snapshot(m_source, m_provider, status) && descriptor &&
-                (descriptor->bytes.size() <= schema::SDataOperationLimits{}.result_bytes) &&
-                m_block.attach_borrowed(descriptor->bytes, storage) && m_view.bind(m_block, {}, binding) &&
+                attach_block(descriptor->bytes, binding, [&](schema::SDataBlockDiagnostic& storage)
+                {
+                    return m_block.attach_borrowed(descriptor->bytes, storage);
+                }) &&
+                m_view.bind(m_block, {}, binding) &&
                 m_view.value(m_view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }), 0u, row) &&
                 m_view.bytes(row, bytes) && (bytes.size() == sizeof(header));
             if (m_source_valid)
@@ -646,6 +711,7 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
             }
             MV_LOG(info, "Vulkan audit Platform source capture {} valid {} revision {}", m_result.provenance.capture,
                 static_cast<unsigned>(m_source_valid), m_result.provenance.revision);
+            if (!m_source_valid) platform_failed(EAuditStage::platform);
             m_phase = m_source_valid ? EPhase::traverse_source : EPhase::release_source;
             continuation = true;
             break;
@@ -654,43 +720,63 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
         {
             bool complete{};
             const platform::reports::SFailure failure = m_validation.advance(complete);
-            if (failure.reason != platform::reports::EReason::none) { m_source_valid = false; m_phase = EPhase::release_source; }
-            else if (complete) { m_validation.clear(); m_phase = EPhase::export_source; }
+            if (failure.reason != platform::reports::EReason::none)
+            {
+                platform_failed(EAuditStage::platform);
+                m_phase = EPhase::release_source;
+            }
+            else if (complete)
+            {
+                m_validation.clear();
+                m_phase = EPhase::snapshot_source;
+            }
             continuation = true;
             break;
         }
-        case EPhase::export_source:
+        case EPhase::snapshot_source:
         {
-            schema::SDataOperationDiagnostic diagnostic;
-            CBakedDocumentBlock exported;
-            m_source_valid = m_view.is_ready() && associate_platform(m_query.facts(), m_view) &&
-                schema::export_data(m_view, {}, exported, diagnostic) &&
-                document_translation::promote(exported.document(), m_platform_document) &&
-                prepare_platform_modes(m_platform_document, m_platform_types);
+            if (!associate_platform(m_query.facts(), m_view)) platform_failed(EAuditStage::association);
+            else if (!copy_audit_block(m_view.file_bytes(), m_snapshot, m_result.platform_failure.diagnostic))
+            {
+                platform_failed(EAuditStage::snapshot);
+            }
+            else clear_views();
             m_phase = EPhase::release_source;
             continuation = true;
             break;
         }
         case EPhase::release_source:
         {
-            clear_views();
-            if (!m_source_valid)
-            {
-                m_query.facts().associations = {};
-                m_result.provenance.platform_status = EQueryStatus::failed;
-                m_result.provenance.platform = {};
-                m_result.provenance.revision = 0u;
-            }
-            else m_result.provenance.platform_status = EQueryStatus::success;
             m_source.descriptor = nullptr;
             if (!next_slot()) return false;
             return submit(threading::make_pod_message(m_slot, AssetReleaseRequest{ m_source.acquisition }), EPhase::releasing_source, continuation);
         }
         case EPhase::close_route:
         {
-            if (!m_route.value) { m_phase = EPhase::author; continuation = true; break; }
+            if (!m_route.value)
+            {
+                m_phase = m_source_valid ? EPhase::bind_snapshot : EPhase::author;
+                continuation = true;
+                break;
+            }
             if (!next_slot()) return false;
             return submit(threading::make_pod_message(m_slot, services::CloseServiceRequest{ m_route, { m_request_id } }), EPhase::closing_route, continuation);
+        }
+        case EPhase::bind_snapshot:
+        {
+            schema::SDataOperationDiagnostic& diagnostic = m_result.platform_failure.diagnostic;
+            const bool attached = attach_block(m_snapshot.buffer_bytes().const_view(), diagnostic, [&](schema::SDataBlockDiagnostic& storage)
+            {
+                return m_platform_block.adopt_local(std::move(m_snapshot), storage);
+            });
+            if (!attached || !m_platform_view.bind(m_platform_block, {}, diagnostic))
+            {
+                platform_failed(EAuditStage::rebind);
+            }
+            else m_result.provenance.platform_status = EQueryStatus::success;
+            m_phase = EPhase::author;
+            continuation = true;
+            break;
         }
         case EPhase::author:
         {
@@ -699,20 +785,16 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
             auto* const request = m_envelope.owner().payload<SchemaProcessRequest>();
             if (!request || !author_audit(m_query.facts(), m_result.provenance, request->inputs.slots[0].document))
             {
+                m_result.local_failure.stage = EAuditStage::author;
                 m_phase = EPhase::finish;
                 continuation = true;
                 break;
             }
             request->request_id = { m_request_id };
             request->output_kind = schema::ESchemaOutput::runtime_data_block;
-            request->operation = m_source_valid ? schema::ESchemaAssembly::merge_two : schema::ESchemaAssembly::existing;
-            request->input_count = m_source_valid ? 2u : 1u;
+            request->operation = schema::ESchemaAssembly::existing;
+            request->input_count = 1u;
             request->inputs.slots[0].kind = ESchemaInput::owned_document;
-            if (m_source_valid)
-            {
-                request->inputs.slots[1].kind = ESchemaInput::owned_document;
-                request->inputs.slots[1].document = std::move(m_platform_document);
-            }
             m_phase = EPhase::schema;
             continuation = true;
             break;
@@ -724,6 +806,7 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
             if (!modules::accepted(status))
             {
                 if (status == modules::ESubmission::closed) close();
+                else m_result.local_failure.stage = EAuditStage::submit;
                 m_phase = EPhase::finish;
                 continuation = true;
                 break;
@@ -742,25 +825,54 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
             }
             break;
         }
-        case EPhase::validate_output:
+        case EPhase::bind_output:
         {
             const auto* const descriptor = m_output.descriptor;
-            schema::SDataBlockDiagnostic storage;
-            schema::SDataOperationDiagnostic diagnostic;
-            const bool envelope = !m_cancelled && descriptor && (descriptor->size == sizeof(*descriptor)) && (descriptor->version == 1u) &&
-                (descriptor->kind == schema::ESchemaOutput::runtime_data_block) && !descriptor->reserved &&
-                m_block.attach_asset(m_output.asset, descriptor->bytes, storage) && m_view.bind(m_block, {}, diagnostic);
-            const bool semantic = envelope && validate_audit(m_view, m_result.provenance);
-            m_output_valid = semantic && copy_audit_block(descriptor->bytes, m_result.report, diagnostic);
-            MV_LOG(info, "Vulkan audit output capture {} checked {} semantic {} copied {}", m_result.provenance.capture,
-                static_cast<unsigned>(envelope), static_cast<unsigned>(semantic), static_cast<unsigned>(m_output_valid));
+            schema::SDataOperationDiagnostic& diagnostic = m_result.local_failure.diagnostic;
+            m_phase = EPhase::release_output;
+            if (!descriptor || (descriptor->size != sizeof(*descriptor)) || (descriptor->version != 1u) ||
+                (descriptor->kind != schema::ESchemaOutput::runtime_data_block) || descriptor->reserved)
+            {
+                diagnostic.reason = schema::EDataOperationReason::invalid_input;
+                m_result.local_failure.stage = EAuditStage::host_block;
+            }
+            else if (!attach_block(descriptor->bytes, diagnostic, [&](schema::SDataBlockDiagnostic& storage)
+            {
+                return m_block.attach_asset(m_output.asset, descriptor->bytes, storage);
+            }))
+            {
+                m_result.local_failure.stage = EAuditStage::host_block;
+            }
+            else if (m_source_valid)
+            {
+                // The private Vulkan contribution claims a Platform section it
+                // does not yet contain. Only generic binding is valid here.
+                if (m_view.bind(m_block, {}, diagnostic)) m_phase = EPhase::compose;
+                else m_result.local_failure.stage = EAuditStage::host_block;
+            }
+            else if (admit(m_block))
+            {
+                m_output_valid = copy_audit_block(descriptor->bytes, m_result.report, diagnostic);
+                if (!m_output_valid) m_result.local_failure.stage = EAuditStage::transfer;
+            }
+            if (m_phase == EPhase::release_output) discard_inputs();
+            continuation = true;
+            break;
+        }
+        case EPhase::compose:
+        {
+            const schema::CDataBlockView* const inputs[]{ &m_view, &m_platform_view };
+            if (!schema::repack_data(inputs, 2u, {}, m_combined, m_result.local_failure.diagnostic))
+            {
+                m_result.local_failure.stage = EAuditStage::compose;
+            }
+            discard_inputs();
             m_phase = EPhase::release_output;
             continuation = true;
             break;
         }
         case EPhase::release_output:
         {
-            clear_views();
             m_output.descriptor = nullptr;
             if (!next_slot()) return false;
             return submit(threading::make_pod_message(m_slot, AssetReleaseRequest{ m_output.acquisition }), EPhase::releasing_output, continuation);
@@ -769,6 +881,16 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
         {
             if (!next_slot()) return false;
             return submit(threading::make_pod_message(m_slot, AssetDisposeRequest{ m_output.asset }), EPhase::disposing, continuation);
+        }
+        case EPhase::admit_combined:
+        {
+            // Both grants and the Host temporary have settled. Re-establish
+            // every semantic invariant on the independent composition.
+            m_output_valid = admit(m_combined);
+            m_view.clear();
+            m_phase = EPhase::finish;
+            continuation = true;
+            break;
         }
         case EPhase::finish:
         {

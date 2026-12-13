@@ -113,8 +113,17 @@ name mappings. It includes required instance ancestors and complete transitive
 collection dependencies. A collection is copied once per source context and source
 collection identity, preserving record order and overlapping ranges. Equal numeric
 IDs from different source blocks never imply shared identity. Name conflicts
-require explicit mappings. `repack_data` retains all named entries and selections.
-Completed outputs own independent backing; source contexts can then be released.
+require explicit mappings.
+
+[`repack_data`](../../foundation/schema/data_copy.hpp) accepts a single view or
+a nonempty array of protected views. It retains all named entries, selections
+and present domains, including empty domains. Views of the same backing
+contribute once. Distinct blocks can share compatible declarations. Conflicting
+definitions or duplicate names within a group fail the whole operation. Use
+`copy_data` for explicit roots and renaming. Payload offsets follow the grouped
+description even when imports from several sources revisit an earlier type.
+Both operations publish independent backing only on success. A failed call
+leaves an empty destination empty and an occupied destination unchanged.
 
 Copy/repack preserve raw non-reference bytes, including padding and scalar encodings
 that have no faithful authoring literal. Only declared reference slots relocate.
