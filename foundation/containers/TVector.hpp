@@ -258,6 +258,7 @@ inline T* TVector<T>::emplace(const std::size_t index, TArgs&&... args) noexcept
 template<typename T>
 inline bool TVector<T>::erase(const std::size_t index, const std::size_t count) noexcept
 {
+    if (count > k_max_elements) return false;
     if (!is_valid() || (index > m_size) || (count > (m_size - index)))
     {
         return false;

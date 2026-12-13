@@ -212,6 +212,17 @@ void test_erase_ranges(TTestContext& ctx)
             }
         }
     }
+    {
+        TVector<SMoveOnly> vector;
+        TEST_EXPECT(ctx, (vector.emplace_back(10) != nullptr));
+        TEST_EXPECT(ctx, (vector.emplace_back(20) != nullptr));
+        const int destroyed = STracked::destroyed;
+        const int moves = STracked::moves;
+        TEST_EXPECT(ctx, !vector.erase(1u, 2u));
+        TEST_EXPECT(ctx, !vector.erase(1u, std::numeric_limits<std::size_t>::max()));
+        TEST_EXPECT(ctx, ((STracked::destroyed == destroyed) && (STracked::moves == moves)));
+        TEST_EXPECT(ctx, ((vector.size() == 2u) && (vector[0u].tracked.value == 10) && (vector[1u].tracked.value == 20)));
+    }
     expect_balanced(ctx);
 }
 

@@ -337,11 +337,13 @@ static void selection_cases(tests::TTestContext& test)
 {
     SAuditFacts facts;
     facts.complete = true;
-    TEST_EXPECT(test, facts.devices.push_back_zeroed(3u) != nullptr);
+    SAuditDevice* const devices = facts.devices.push_back_zeroed(3u);
+    TEST_EXPECT(test, (devices != nullptr));
+    if (!devices) return;
     EEligibility eligibility[]{ EEligibility::eligible, EEligibility::eligible, EEligibility::eligible };
     for (std::uint32_t i = 0u; i < 3u; ++i)
     {
-        SAuditDevice& device = facts.devices[i];
+        SAuditDevice& device = devices[i];
         device.id = i + 1u;
         device.effective_api = VK_API_VERSION_1_1;
         device.identity_queried = true;
@@ -361,8 +363,8 @@ static void selection_cases(tests::TTestContext& test)
     TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[0].identity.deviceUUID).status == ESelection::ambiguous));
     for (std::size_t i = 0u; i < 3u; ++i)
     {
-        facts.devices[i].identity.deviceUUID[0] = static_cast<std::uint8_t>(i + 1u);
-        facts.devices[i].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
+        devices[i].identity.deviceUUID[0] = static_cast<std::uint8_t>(i + 1u);
+        devices[i].properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
     }
     TEST_EXPECT(test, (select_device(facts, eligibility).status == ESelection::explicit_required));
     TEST_EXPECT(test, (select_device(facts, eligibility, facts.devices[1].identity.deviceUUID).status == ESelection::selected));
@@ -397,7 +399,10 @@ static void selection_cases(tests::TTestContext& test)
     required.storage_bytes = 1024u;
     TEST_EXPECT(test, (compute_eligibility(facts, device, required).reason == EEligibilityReason::missing_queries));
     facts.complete = true;
-    TEST_EXPECT(test, facts.queues.push_back({ 1u, 0u, { VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT, 1u, 64u, { 1u, 1u, 1u } } }));
+    const bool added_queue = facts.queues.push_back({ 1u, 0u,
+        { (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT), 1u, 64u, { 1u, 1u, 1u } } });
+    TEST_EXPECT(test, added_queue);
+    if (!added_queue) return;
     device.queue_count = 1u;
     device.memory.memoryHeapCount = device.memory.memoryTypeCount = 1u;
     device.memory.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
@@ -419,9 +424,11 @@ static void selection_cases(tests::TTestContext& test)
     ++limits.maxComputeWorkGroupInvocations;
     device.memory.memoryTypes[0].propertyFlags = 0u;
     TEST_EXPECT(test, (compute_eligibility(facts, device, required).reason == EEligibilityReason::memory));
+    SAuditFormat* const formats = facts.formats.push_back_zeroed(4u);
+    TEST_EXPECT(test, (formats != nullptr));
+    if (!formats) return;
     device.format_count = 4u;
-    TEST_EXPECT(test, facts.formats.push_back_zeroed(4u) != nullptr);
-    facts.formats[0].value.optimalTilingFeatures = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    formats[0].value.optimalTilingFeatures = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
     device.swapchain = device.maintenance = device.khr_maintenance = device.khr_dependencies = facts.enabled_khr = true;
     limits.maxColorAttachments = limits.maxFragmentOutputAttachments = limits.maxViewports = 1u;
     limits.maxVertexOutputComponents = limits.maxFragmentInputComponents = 4u;

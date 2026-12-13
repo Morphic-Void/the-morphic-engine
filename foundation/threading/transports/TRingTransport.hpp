@@ -250,6 +250,7 @@ inline bool TRing<T>::post(const T* const src, const std::uint32_t count) noexce
 template<typename T>
 inline std::uint32_t TRing<T>::writable_count() const noexcept
 {
+    if (m_capacity == 0u) return 0u;
     const std::uint32_t count = m_occupied_count.load(std::memory_order_acquire);
     return (count <= m_capacity) ? (m_capacity - count) : 0u;
 }
@@ -289,6 +290,7 @@ inline bool TRing<T>::read(T* const dst, const std::uint32_t count) noexcept
 template<typename T>
 inline std::uint32_t TRing<T>::readable_count() const noexcept
 {
+    if (m_capacity == 0u) return 0u;
     const std::uint32_t count = m_occupied_count.load(std::memory_order_acquire);
     return (count <= m_capacity) ? count : 0u;
 }

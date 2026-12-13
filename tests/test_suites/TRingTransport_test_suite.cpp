@@ -177,6 +177,8 @@ void test_ring_initial_allocation_failure(TTestContext& ctx)
 
     TEST_EXPECT_FALSE(ctx, ring.is_ready());
     TEST_EXPECT_TRUE(ctx, ring.is_valid());
+    TEST_EXPECT_EQ(ctx, ring.readable_count(), 0u);
+    TEST_EXPECT_EQ(ctx, ring.writable_count(), 0u);
 }
 
 void test_ring_zero_and_null_behaviour(TTestContext& ctx)
