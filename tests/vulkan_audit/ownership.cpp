@@ -213,6 +213,10 @@ struct SSessionTestAccess
 
 struct SPipelineTestAccess
 {
+    static bool finishing(const CPipelinePrep& prep) noexcept
+    {
+        return prep.m_phase == CPipelinePrep::EPhase::finish;
+    }
     static bool ensuring(const CPipelinePrep& prep) noexcept
     {
         return prep.m_phase == CPipelinePrep::EPhase::ensuring;
@@ -4331,7 +4335,9 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     const bool workers = owner_first || prep_first || worker_loss;
     const bool queued = (std::strcmp(scenario, "pipeline-peer-queued") == 0) || terminals || workers || replacement_case || coexist;
     const bool pressure = std::strcmp(scenario, "pipeline-peer-pressure") == 0;
-    const bool known = (std::strcmp(scenario, "pipeline-peer") == 0) || terminals || replacement_case ||
+    const bool cancellation = std::strcmp(scenario, "pipeline-peer-cancel") == 0;
+    const bool basic = std::strcmp(scenario, "pipeline-peer") == 0;
+    const bool known = basic || terminals || replacement_case || cancellation ||
         (ineligible && (scenario[25] >= '1') && (scenario[25] <= '4')) || child_cancel || coexist || reject_case ||
         wake_case || baseline_case || workers || queued || pressure || capability_reuse || access_cancel ||
         close_local || close_inflight || missing_compiler;
@@ -4438,6 +4444,28 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         }
         return false;
     };
+    CPipelinePrep& pipelines = probe.prep.pipelines();
+    const auto check_candidate = [&](const std::uint64_t resource)
+    {
+        TEST_EXPECT(test, resource && pipelines.status().operation_pending);
+        TEST_EXPECT(test, pipelines.withdraw(resource) == EPipelineOutcome::not_pending);
+        TEST_EXPECT(test, !pipelines.status().closing);
+    };
+    const auto check_late_cancel = [&](const EPipelineMessage reply, const std::uint64_t correlation)
+    {
+        // Deliver the first reply of this kind without the local progress step that normally follows it.
+        const unsigned kind = static_cast<unsigned>(reply);
+        for (unsigned turn = 0u; !probe.pipeline_posts[kind] && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_posts[kind] == 1u) && (probe.replies.size() == 1u));
+        if (probe.replies.empty()) return;
+        TEST_EXPECT(test, probe.prep.receive(probe.replies.front(), false));
+        probe.replies.erase(probe.replies.begin());
+        TEST_EXPECT(test, SPipelineTestAccess::finishing(pipelines) && !pipelines.status().result_ready);
+        TEST_EXPECT(test, !pipelines.cancel(correlation));
+        probe.turn();
+        TEST_EXPECT(test, pipelines.status().result_ready && !pipelines.cancel(correlation));
+        TEST_EXPECT(test, !probe.pipeline_posts[static_cast<unsigned>(EPipelineMessage::withdraw)]);
+    };
     CBakedDocumentBlock shader_backing;
     image::texture::CEncodedTexture texture_backing;
     probe.pipeline_coexist = probe.pipeline_hold_batch = coexist;
@@ -4474,6 +4502,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
             probe.turn();
         }
         TEST_EXPECT(test, SDevicePeerTestAccess::awaiting_grant(probe.prep.devices()));
+        check_candidate(pipelines.status().resources[0]);
         TEST_EXPECT(test, probe.prep.pipelines().cancel(1u));
         for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
         TEST_EXPECT(test, probe.prep.pipelines().status().result_ready);
@@ -4509,6 +4538,29 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
         TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
         return;
+    }
+    if (pressure)
+    {
+        const unsigned offer = static_cast<unsigned>(EPipelineMessage::offer);
+        const unsigned accepted = static_cast<unsigned>(EPipelineMessage::accepted);
+        const std::uint64_t resource = pipelines.status().resources[0];
+        for (unsigned turn = 0u; (probe.pipeline_pressure[offer] == 3u) && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_pressure[offer] < 3u) && !probe.pipeline_posts[offer] && !pipelines.status().exposed &&
+            (pipeline_tests::live_native_children() == 3u));
+        check_candidate(resource);
+        probe.turn();
+        TEST_EXPECT(test, (pipelines.status().occupied == 1u) && (pipeline_tests::live_native_children() == 3u));
+        for (unsigned turn = 0u; (probe.pipeline_pressure[accepted] == 3u) && (turn < 12u); ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_pressure[accepted] < 3u) && (pipelines.status().exposed == 1u) && !owner.pipelines().current() &&
+            !probe.pipeline_posts[accepted] && (pipeline_tests::live_native_children() == 3u));
+        check_candidate(resource);
+    }
+    if (basic)
+    {
+        const std::uint64_t resource = pipelines.status().resources[0];
+        check_late_cancel(EPipelineMessage::accepted, 1u);
+        TEST_EXPECT(test, pipelines.prepared(resource, EPipelineKind::graphics_triangle));
+        TEST_EXPECT(test, !pipelines.status().closing && (owner.pipelines().current() == resource));
     }
     if (coexist)
     {
@@ -4549,6 +4601,11 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::busy);
     SPipelineResult first;
     TEST_EXPECT(test, finish(first));
+    if (basic || pressure)
+    {
+        TEST_EXPECT(test, !pipelines.cancel(first.correlation) && !pipelines.take_result(first));
+        TEST_EXPECT(test, !first.cleanup_complete && (pipelines.status().current[0] == first.resource));
+    }
     if (missing_compiler)
     {
         TEST_EXPECT(test, (first.outcome == EPipelineOutcome::compilation_failed) &&
@@ -4626,6 +4683,98 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         // No clean proof exists. This failure subprocess must retain all backing.
         std::_Exit(result ? result : 23);
     }
+    if (cancellation)
+    {
+        const unsigned offer = static_cast<unsigned>(EPipelineMessage::offer);
+        const unsigned accepted = static_cast<unsigned>(EPipelineMessage::accepted);
+        const unsigned rejected = static_cast<unsigned>(EPipelineMessage::rejected);
+        const unsigned withdraw = static_cast<unsigned>(EPipelineMessage::withdraw);
+        const unsigned retired = static_cast<unsigned>(EPipelineMessage::retired);
+        const auto cancel_candidate = [&](const std::uint64_t correlation)
+        {
+            const std::uint64_t resource = pipelines.status().resources[1];
+            check_candidate(resource);
+            TEST_EXPECT(test, !pipelines.cancel(resource));
+            TEST_EXPECT(test, pipelines.cancel(correlation));
+            TEST_EXPECT(test, !pipelines.cancel(correlation));
+            TEST_EXPECT(test, pipeline_tests::live_native_children() == 6u);
+            return resource;
+        };
+        const auto cancelled = [&](const std::uint64_t correlation, const std::uint64_t resource, const bool installed)
+        {
+            SPipelineResult result;
+            TEST_EXPECT(test, finish(result));
+            TEST_EXPECT(test, (result.correlation == correlation) && (result.resource == resource) &&
+                (result.outcome == EPipelineOutcome::cancelled) && result.created &&
+                (result.accepted == installed) && result.cleanup_complete);
+            TEST_EXPECT(test, !pipelines.take_result(result) && !pipelines.cancel(correlation));
+            TEST_EXPECT(test, (pipeline_tests::live_native_children() == 3u) && (pipelines.status().occupied == 1u));
+            if (!installed)
+            {
+                TEST_EXPECT(test, !probe.pipeline_posts[withdraw] && !probe.pipeline_posts[retired] &&
+                    (pipelines.status().current[0] == first.resource) && (owner.pipelines().current() == first.resource));
+                TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
+                TEST_EXPECT(test, owner.pipelines().release(first.resource));
+            }
+        };
+
+        // No publication. Prep can dispose of the candidate locally.
+        probe.pipeline_pressure[offer] = UINT_MAX;
+        TEST_EXPECT(test, prepare(11u) == EPipelineOutcome::success);
+        for (unsigned turn = 0u; (probe.pipeline_pressure[offer] == UINT_MAX) && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_pressure[offer] < UINT_MAX) && (pipelines.status().exposed == 1u));
+        const std::uint64_t local = cancel_candidate(11u);
+        probe.pipeline_pressure[offer] = 0u;
+        cancelled(11u, local, false);
+        TEST_EXPECT(test, probe.pipeline_posts[offer] == 1u);
+
+        // Even a rejected offer borrows the descriptor until the reply arrives.
+        probe.pipeline_mutation = 1u;
+        probe.pipeline_pressure[rejected] = UINT_MAX;
+        TEST_EXPECT(test, prepare(12u) == EPipelineOutcome::success);
+        for (unsigned turn = 0u; (probe.pipeline_pressure[rejected] == UINT_MAX) && (turn < 1600u); ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_pressure[rejected] < UINT_MAX) && (pipelines.status().exposed == 2u));
+        const std::uint64_t exposed = cancel_candidate(12u);
+        probe.turn();
+        TEST_EXPECT(test, !pipelines.status().result_ready && (pipelines.status().exposed == 2u) &&
+            (pipeline_tests::live_native_children() == 6u));
+        probe.pipeline_pressure[rejected] = probe.pipeline_mutation = 0u;
+        cancelled(12u, exposed, false);
+        TEST_EXPECT(test, probe.pipeline_posts[rejected] == 1u);
+
+        // Rendering has published acceptance, but Prep has yet to consume it.
+        TEST_EXPECT(test, prepare(13u) == EPipelineOutcome::success);
+        for (unsigned turn = 0u; (probe.pipeline_posts[accepted] == 1u) && (turn < 1600u); ++turn) probe.turn();
+        const std::uint64_t replacement = cancel_candidate(13u);
+        TEST_EXPECT(test, (owner.pipelines().current() == replacement) && (pipelines.status().accepted == 1u));
+        TEST_EXPECT(test, !owner.pipelines().acquire(first.resource));
+        TEST_EXPECT(test, owner.pipelines().acquire(replacement));
+        probe.pipeline_pressure[withdraw] = 2u;
+        probe.pipeline_pressure[retired] = UINT_MAX;
+        for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pipelines().current() && !pipelines.status().current[0] &&
+            (probe.pipeline_posts[withdraw] == 1u) && !probe.pipeline_posts[retired] &&
+            !pipelines.status().result_ready && (pipeline_tests::live_native_children() == 6u));
+        TEST_EXPECT(test, owner.pipelines().release(replacement));
+        for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_pressure[retired] < UINT_MAX) && !pipelines.status().result_ready &&
+            (pipelines.status().occupied == 2u) && (pipeline_tests::live_native_children() == 3u));
+        probe.pipeline_pressure[retired] = 0u;
+        cancelled(13u, replacement, true);
+        TEST_EXPECT(test, (probe.pipeline_posts[retired] == 1u) && !owner.pipelines().current() &&
+            !pipelines.status().current[0] && (pipelines.status().closing == 1u));
+        TEST_EXPECT(test, owner.pipelines().release(first.resource));
+        for (unsigned turn = 0u; turn < 12u; ++turn) probe.turn();
+        TEST_EXPECT(test, (probe.pipeline_posts[offer] == 3u) && (probe.pipeline_posts[accepted] == 2u) &&
+            (probe.pipeline_posts[retired] == 2u) && (probe.pipeline_posts[withdraw] == 1u));
+        TEST_EXPECT(test, !pipeline_tests::live_native_children() && !pipelines.pending() &&
+            !owner.pipelines().unresolved_children());
+        probe.prep.close();
+        owner.close();
+        for (unsigned turn = 0u; turn < 100u; ++turn) probe.turn();
+        TEST_EXPECT(test, !owner.pending() && !probe.prep.pending() && !vulkan_tests::driver().live);
+        return;
+    }
     if (reject_case)
     {
         const unsigned group = rejected_wake ? 0u : static_cast<unsigned>(scenario[21] - '0');
@@ -4635,8 +4784,10 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
         {
             probe.pipeline_mutation = index + (group * 6u);
             TEST_EXPECT(test, prepare(index + 1u) == EPipelineOutcome::success);
+            if (index == 1u) check_late_cancel(EPipelineMessage::rejected, (index + 1u));
             SPipelineResult rejected;
             TEST_EXPECT(test, finish(rejected));
+            TEST_EXPECT(test, !pipelines.take_result(rejected));
             TEST_EXPECT(test, (rejected.outcome == EPipelineOutcome::rejected) && rejected.created && !rejected.accepted && rejected.cleanup_complete);
             TEST_EXPECT(test, (owner.pipelines().current() == first.resource) && (pipeline_tests::live_native_children() == 3u));
             TEST_EXPECT(test, owner.pipelines().acquire(first.resource) == held);
@@ -4876,6 +5027,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
             TEST_EXPECT(test, prepare(operation) == EPipelineOutcome::success);
             if (operation == 6u)
             {
+                check_candidate(pipelines.status().resources[1]);
                 TEST_EXPECT(test, probe.prep.pipelines().cancel(operation));
                 TEST_EXPECT(test, !probe.prep.pipelines().cancel(operation));
             }
@@ -4883,6 +5035,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
             {
                 for (unsigned turn = 0u; !probe.prep.pipelines().status().job_pending && (turn < 1600u); ++turn) probe.turn();
                 TEST_EXPECT(test, probe.prep.pipelines().status().job_pending);
+                check_candidate(pipelines.status().resources[1]);
                 TEST_EXPECT(test, probe.prep.pipelines().cancel(operation));
                 TEST_EXPECT(test, probe.batch.outstanding() == 1u);
                 TEST_EXPECT(test, probe.prep.pipelines().status().occupied == 2u);

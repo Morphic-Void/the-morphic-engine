@@ -11,9 +11,11 @@
 
 #include "rendering/runtime/vulkan_pipeline_native.hpp"
 #include "tests/support/test_context.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <atomic>
 #include <thread>
+#include <vector>
 
 namespace pipeline_tests
 {
@@ -24,9 +26,10 @@ bool runtime_inputs(tests::TTestContext& test, shader::CShaderCompileReport (&ru
 struct SFaultDriver
 {
     tests::TTestContext* test{};
-    unsigned fail{}, calls{}, destroyed{}, live{};
+    unsigned fail{}, calls{}, destroyed{};
     bool failed_handle{};
     const char* missing{};
+    std::vector<unsigned> live;
 };
 static SFaultDriver* driver{};
 static std::atomic<bool> hold_native{}, entered_native{}, release_native{};
@@ -44,7 +47,7 @@ template<typename Handle> static VkResult create_handle(Handle* const output) no
     if (!failed || driver->failed_handle)
     {
         *output = handle<Handle>(driver->calls);
-        ++driver->live;
+        driver->live.push_back(driver->calls);
     }
     return failed ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_SUCCESS;
 }
@@ -98,16 +101,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL pipeline(VkDevice, const VkPipelineCache c
     }
     return create_handle(output);
 }
-static void destroyed() noexcept
+template<typename Handle> static void destroyed(const Handle value) noexcept
 {
-    TEST_EXPECT(*driver->test, driver->live != 0u);
-    --driver->live;
+    // A duplicate destruction must not mask a different leaked handle.
+    const auto found = std::find_if(driver->live.begin(), driver->live.end(),
+        [value](const unsigned id) { return handle<Handle>(id) == value; });
+    TEST_EXPECT(*driver->test, found != driver->live.end());
+    if (found == driver->live.end()) return;
+    driver->live.erase(found);
     ++driver->destroyed;
 }
-static VKAPI_ATTR void VKAPI_CALL destroy_module(VkDevice, VkShaderModule, const VkAllocationCallbacks*) { destroyed(); }
-static VKAPI_ATTR void VKAPI_CALL destroy_pass(VkDevice, VkRenderPass, const VkAllocationCallbacks*) { destroyed(); }
-static VKAPI_ATTR void VKAPI_CALL destroy_layout(VkDevice, VkPipelineLayout, const VkAllocationCallbacks*) { destroyed(); }
-static VKAPI_ATTR void VKAPI_CALL destroy_pipeline(VkDevice, VkPipeline, const VkAllocationCallbacks*) { destroyed(); }
+static VKAPI_ATTR void VKAPI_CALL destroy_module(VkDevice, const VkShaderModule value, const VkAllocationCallbacks*) { destroyed(value); }
+static VKAPI_ATTR void VKAPI_CALL destroy_pass(VkDevice, const VkRenderPass value, const VkAllocationCallbacks*) { destroyed(value); }
+static VKAPI_ATTR void VKAPI_CALL destroy_layout(VkDevice, const VkPipelineLayout value, const VkAllocationCallbacks*) { destroyed(value); }
+static VKAPI_ATTR void VKAPI_CALL destroy_pipeline(VkDevice, const VkPipeline value, const VkAllocationCallbacks*) { destroyed(value); }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(VkDevice, const char* const name)
 {
     if (driver->missing && !std::strcmp(driver->missing, name))
@@ -156,7 +163,7 @@ PFN_vkGetDeviceProcAddr controlled_native(tests::TTestContext& test) noexcept
     driver = &controlled;
     return &resolve;
 }
-unsigned live_native_children() noexcept { return driver->live; }
+unsigned live_native_children() noexcept { return static_cast<unsigned>(driver->live.size()); }
 unsigned native_calls() noexcept { return driver->calls; }
 void fail_next_native() noexcept { driver->fail = driver->calls + 5u; driver->failed_handle = true; }
 void hold_native_callback() noexcept
@@ -194,16 +201,16 @@ void native_fault_cases(tests::TTestContext& test)
     {
         for (const bool failed_handle : { false, true })
         {
-            controlled = { &test, fail, 0u, 0u, 0u, failed_handle };
+            controlled = { &test, fail, 0u, 0u, failed_handle };
             CPipelineNativeJob job;
             TEST_EXPECT(test, job.prepare(access, recipe, runtime[0].shader.view(), runtime[1].shader.view()));
             job.run();
             TEST_EXPECT(test, controlled.calls == (fail ? fail : 5u));
             TEST_EXPECT(test, job.result.outcome == (fail ? EPipelineNative::creation_failed : EPipelineNative::success));
             if (fail) TEST_EXPECT(test, job.result.result == VK_ERROR_OUT_OF_DEVICE_MEMORY);
-            const unsigned created = controlled.live;
+            const unsigned created = live_native_children();
             job.destroy();
-            TEST_EXPECT(test, (job.handles.empty() && !controlled.live && (controlled.destroyed == created)));
+            TEST_EXPECT(test, (job.handles.empty() && controlled.live.empty() && (controlled.destroyed == created)));
             job.destroy();
             TEST_EXPECT(test, controlled.destroyed == created);
         }
@@ -217,7 +224,7 @@ void native_fault_cases(tests::TTestContext& test)
         TEST_EXPECT(test, !job.prepare(access, recipe, runtime[0].shader.view(), runtime[1].shader.view()));
         job.run();
         job.destroy();
-        TEST_EXPECT(test, ((job.result.outcome == EPipelineNative::missing_entry) && !controlled.calls && !controlled.live));
+        TEST_EXPECT(test, ((job.result.outcome == EPipelineNative::missing_entry) && !controlled.calls && controlled.live.empty()));
     }
     for (unsigned invalid = 0u; invalid < 18u; ++invalid)
     {
@@ -322,7 +329,7 @@ void native_fault_cases(tests::TTestContext& test)
         TEST_EXPECT(test, !job.prepare(device, changed, vertex, runtime[1].shader.view()));
         job.run();
         job.destroy();
-        TEST_EXPECT(test, (job.result.outcome == EPipelineNative::invalid_input) && !controlled.calls && !controlled.live);
+        TEST_EXPECT(test, (job.result.outcome == EPipelineNative::invalid_input) && !controlled.calls && controlled.live.empty());
     }
     driver = nullptr;
 }

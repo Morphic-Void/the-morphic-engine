@@ -122,7 +122,8 @@ void CPipelinePrep::finish(const EPipelineOutcome outcome) noexcept
 
 bool CPipelinePrep::cancel(const std::uint64_t correlation) noexcept
 {
-    if ((m_phase == EPhase::idle) || (m_phase == EPhase::result) || (correlation != m_last_correlation) || m_cancelled)
+    if ((m_phase == EPhase::idle) || (m_phase == EPhase::finish) || (m_phase == EPhase::result) ||
+        (correlation != m_last_correlation) || m_cancelled)
     {
         return false;
     }
@@ -136,7 +137,7 @@ EPipelineOutcome CPipelinePrep::withdraw(const std::uint64_t resource) noexcept
 {
     for (SRecord& record : m_records)
     {
-        if (record.occupied && (record.descriptor.resource == resource))
+        if (record.occupied && record.accepted && (record.descriptor.resource == resource))
         {
             record.closing = true;
             return EPipelineOutcome::success;
