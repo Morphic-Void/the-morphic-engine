@@ -10,6 +10,7 @@
 //  Exercise the owner against scope-checked Vulkan functions and configuration outcomes.
 
 #include "tests/vulkan_audit/controlled.hpp"
+#include "tests/support/test_allocator.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/environment/test_environment.hpp"
 #include "tests/rendering_workers/shader_probe.hpp"
@@ -419,22 +420,74 @@ void bootstrap_cases(tests::TTestContext& test)
     TEST_EXPECT(test, control(test, headless, EControl::ensure, presentation).outcome == EOutcome::unsupported_backend);
     TEST_EXPECT(test, !state.scope_error && !state.live && ((state.opens - 2u) == state.unloads));
 
-    //  Failure to release the loader reference must leave the owner able to
-    //  settle it without destroying the instance a second time.
+    // Admit under a different context from peer construction and retirement.
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
     SLoader controlled = loader();
-    controlled.unload = [](const platform::module::NativeHandle) noexcept { return false; };
-    CInstance partial{ controlled, {} };
-    bool ready{};
-    for (unsigned step = 0u; !ready && (step < 20u); ++step)
     {
-        TEST_EXPECT(test, partial.probe(ready) == EOutcome::success);
+        COwnerPeer retry{ controlled };
+        const unsigned opens = state.opens;
+        requests.fail_on = 0u;
+        {
+            const tests::TMemoryContextScope scope{ &context };
+            TEST_EXPECT(test, retry.begin(EControl::ensure, 0u, {}) == EOutcome::success);
+        }
+        TEST_EXPECT(test, (complete(test, retry).outcome == EOutcome::allocation_failed) &&
+            requests.failed && context.is_attribution_empty() && (state.opens == opens));
+
+        memory::SMemoryAttribution retained;
+        for (const bool candidate : { true, false })
+        {
+            const unsigned creates = state.creates;
+            const unsigned destroys = state.destroys;
+            const unsigned unloads = state.unloads;
+            controlled.unload = [](const platform::module::NativeHandle) noexcept { return false; };
+            state.messenger_failure = candidate;
+            {
+                const tests::TMemoryContextScope scope{ &context };
+                TEST_EXPECT(test, retry.begin(EControl::ensure, 0u, validation) == EOutcome::success);
+            }
+            const std::size_t alignment = context.condition_alignment(memory::t_default_align<CInstance>());
+            const std::size_t bytes = context.condition_bytes(alignment, sizeof(CInstance));
+            TEST_EXPECT(test, (context.get_live_allocation_count() == (retained.allocation_count + 1u)) &&
+                (context.get_live_allocated_bytes() == (retained.allocation_size + bytes)));
+            if (!candidate)
+            {
+                const SMessage active = complete(test, retry);
+                TEST_EXPECT(test, active.generation && state.live && state.callback_data);
+                VkDebugUtilsMessengerCallbackDataEXT warning{ VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT };
+                warning.pMessage = "retained through unload retry";
+                TEST_EXPECT(test, state.callback(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+                    VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning, state.callback_data) == VK_FALSE);
+                TEST_EXPECT(test, retry.begin(EControl::retire, active.generation, {}) == EOutcome::success);
+            }
+            bool more{}, failed_unload{};
+            for (unsigned step = 0u; !failed_unload && (step < 32u); ++step)
+            {
+                failed_unload = !retry.service_local(more);
+            }
+            SMessage premature;
+            TEST_EXPECT(test, failed_unload && retry.pending() && !retry.take_result(premature) &&
+                !context.is_attribution_empty() && !state.live && (state.destroys == (destroys + 1u)));
+            controlled.unload = &unload;
+            state.messenger_failure = false;
+            const SMessage settled = complete(test, retry);
+            TEST_EXPECT(test, (settled.outcome == (candidate ? EOutcome::creation_failed : EOutcome::success)) &&
+                !settled.generation && !retry.pending() && (state.creates == (creates + 1u)) &&
+                (state.destroys == (destroys + 1u)) && (state.unloads == (unloads + 1u)) && !state.scope_error);
+            const SObservations* const probe = retry.last_probe();
+            TEST_EXPECT(test, probe && (probe->validation.size() == 2u));
+            if (!probe) return;
+            TEST_EXPECT(test, probe->retired_diagnostics.size() == (candidate ? 0u : 1u));
+            // The last probe can retain diagnostic capacity even with no recorded messages.
+            retained = probe->retired_diagnostics.memory_attribution();
+            TEST_EXPECT(test, (retained.source == &context) &&
+                (context.get_live_allocation_count() == retained.allocation_count) &&
+                (context.get_live_allocated_bytes() == retained.allocation_size));
+        }
     }
-    TEST_EXPECT(test, ready && (partial.create() == EOutcome::success));
-    const unsigned destroys = state.destroys;
-    const unsigned unloads = state.unloads;
-    TEST_EXPECT(test, !partial.retire() && !state.live && (state.destroys == (destroys + 1u)));
-    controlled.unload = &unload;
-    TEST_EXPECT(test, partial.retire() && (state.unloads == (unloads + 1u)) && (state.destroys == (destroys + 1u)));
+    TEST_EXPECT(test, context.is_attribution_empty());
 }
 
 void native_text_preflight(tests::TTestContext& test, COwnerPeer& owner, CPrepPeer& prep)

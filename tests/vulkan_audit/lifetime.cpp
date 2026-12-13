@@ -195,7 +195,9 @@ void lifetime_cases(tests::TTestContext& test, const char* const scenario)
         TEST_EXPECT(test, owner.progress.ready && prep.progress.ready && !driver().live);
         driver().available = true;
     }
-    TEST_EXPECT(test, consumer.control(EControl::ensure, 0u, {}) == EOutcome::success);
+    SConfig config;
+    if (is("held-transition")) config.diagnostics = EDiagnostics::required;
+    TEST_EXPECT(test, consumer.control(EControl::ensure, 0u, config) == EOutcome::success);
     TEST_EXPECT(test, prep.event(EExecutionEvent::service_async));
     TEST_EXPECT(test, owner.consume(prep.pop()));
     for (unsigned i = 0u; (i < 32u) && owner.lane.messages.empty(); ++i)
@@ -211,6 +213,13 @@ void lifetime_cases(tests::TTestContext& test, const char* const scenario)
     const threading::CErasedPodMsg granted = owner.pop();
     SMessage identity;
     TEST_EXPECT(test, granted.copy_payload_to(identity) && (identity.generation == 1u) && (identity.grant == 1u));
+    if (is("held-transition"))
+    {
+        // The callback registered during creation and the promoted grant must share the same instance.
+        TEST_EXPECT(test, identity.view && driver().callback_data &&
+            (identity.view->diagnostic_context == driver().callback_data) &&
+            (identity.view->observations == rendering.last_probe()));
+    }
     SMessage wrong;
     wrong.kind = EMessage::returned;
     wrong.generation = 9u;

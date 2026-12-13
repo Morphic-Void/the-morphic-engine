@@ -12,6 +12,7 @@
 
 #include "runtime/vulkan_pipeline_native.hpp"
 #include "framework/threading/CBatchWork.hpp"
+#include "containers/TInstance.hpp"
 
 namespace rendering::vulkan
 {
@@ -166,8 +167,7 @@ private:
     std::uint64_t m_next_resource{}, m_last_correlation{};
     SRecord m_records[2];
     std::uint32_t m_active{}, m_stage{};
-    CByteBuffer m_job_storage;
-    SStage* m_job{};
+    TInstance<SStage> m_job;
     CBakedDocumentBlock m_sources;
     bundle::CBundleView m_bundle;
     shader::CCompileRequest m_compile;

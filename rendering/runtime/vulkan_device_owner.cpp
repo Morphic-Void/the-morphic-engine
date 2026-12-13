@@ -11,7 +11,6 @@
 #include "framework/system/system_ids.hpp"
 #include <local_type_ids.hpp>
 #include "runtime/vulkan_peer.hpp"
-#include "framework/module/TExecutionInstance.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include <type_traits>
 
@@ -152,7 +151,7 @@ bool CDeviceOwner::begin(const EControl control, const SDeviceRequest& request) 
     else if ((control == EControl::ensure) && device_draining()) finish(EDeviceOutcome::cancelled);
     else
     {
-        const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_active)->access();
+        const SAccess& access = m_owner.m_active->access();
         if ((request.purposes & k_purpose_presentation) && !presentation_instance(access))
         {
             finish(EDeviceOutcome::instance_transition_required);
@@ -303,7 +302,7 @@ bool CDeviceOwner::begin_recheck() noexcept
     }
     m_recheck = {};
     m_surface_snapshot = m_window.snapshot();
-    const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_active)->access();
+    const SAccess& access = m_owner.m_active->access();
     if (!m_recheck.begin(access, m_plan.physical, m_window.surface(), m_surface_device.queue_count,
         m_request.limits, m_result.failure.calls, binding))
     {
@@ -400,7 +399,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
                 break;
             }
             if (!m_window.ready()) break;
-            const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_active)->access();
+            const SAccess& access = m_owner.m_active->access();
             const EDeviceOutcome outcome = m_window.create_surface(access, m_owner.m_generation);
             if (outcome != EDeviceOutcome::success)
             {
@@ -417,7 +416,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         {
             if (!m_selection.reading())
             {
-                const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_active)->access();
+                const SAccess& access = m_owner.m_active->access();
                 if (!m_selection.begin(access, m_view, m_request, m_window.surface(), m_window.snapshot(), m_window.binding()))
                 {
                     finish(EDeviceOutcome::invalid_request);
@@ -519,7 +518,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             }
             else
             {
-                const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_active)->access();
+                const SAccess& access = m_owner.m_active->access();
                 const EDeviceOutcome outcome = m_device.create(access, m_plan, ++m_next_generation);
                 const std::uint32_t calls = m_result.failure.calls;
                 m_result.failure = m_device.failure();

@@ -16,6 +16,7 @@
 #include "runtime/vulkan_audit_capture.hpp"
 #include "runtime/vulkan_baseline.hpp"
 #include "runtime/vulkan_device_peer.hpp"
+#include "containers/TInstance.hpp"
 
 namespace rendering { class CRenderPrep; }
 
@@ -62,15 +63,14 @@ private:
     friend struct SDevicePeerTestAccess;
     CDeviceOwner m_devices;
     std::uint64_t m_invocation_deadline{ UINT64_MAX };
-    enum class EPhase { idle, preflight, drain, create, created, result };
-    bool reclaim(void*& storage) noexcept;
-    bool discard_candidate() noexcept;
+    enum class EPhase { idle, preflight, drain, create, created, discard, result };
+    bool reclaim(TInstance<CInstance>& instance) noexcept;
+    bool discard_candidate(const EOutcome outcome) noexcept;
     void finish(const EOutcome outcome) noexcept;
     bool accept_access(const std::int32_t slot, const std::uint64_t generation) noexcept;
     const SLoader& m_loader;
     SWorkerLink m_link;
-    void* m_active{};
-    void* m_candidate{};
+    TInstance<CInstance> m_active, m_candidate;
     SObservations m_last_probe;
     bool m_have_last_probe{};
     std::uint64_t m_generation{}, m_next_generation{}, m_next_grant{}, m_grant{}, m_previous{};

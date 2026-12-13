@@ -11,7 +11,6 @@
 #include "framework/system/system_ids.hpp"
 #include <local_type_ids.hpp>
 #include "runtime/vulkan_peer.hpp"
-#include "framework/module/TExecutionInstance.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "platform/threading/awake_clock.hpp"
 
@@ -345,7 +344,7 @@ bool CSessionOwner::query(bool& continuation) noexcept
         else
         {
             m_binding = binding;
-            const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_owner.m_active)->access();
+            const SAccess& access = m_owner.m_owner.m_active->access();
             m_query = {};
             if (!m_query.begin(access, m_owner.m_device.plan().physical, m_owner.m_window.surface(), m_owner.m_presentation_device.queue_count,
                 {}, 0u, binding)) finish(ESessionOutcome::needs_setup);
@@ -555,7 +554,7 @@ bool CSessionOwner::progress(bool& continuation) noexcept
         }
         m_snapshot = snapshot;
         m_binding = binding;
-        const SAccess& access = modules::TExecutionInstance<CInstance>::get(m_owner.m_owner.m_active)->access();
+        const SAccess& access = m_owner.m_owner.m_active->access();
         m_query = {};
         if (!m_query.begin(access, m_owner.m_device.plan().physical, m_owner.m_window.surface(), m_owner.m_presentation_device.queue_count,
             {}, 0u, binding)) finish(ESessionOutcome::needs_setup);

@@ -13,7 +13,6 @@
 #include "runtime/vulkan_peer.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include <cstring>
-#include <new>
 
 namespace rendering::vulkan
 {
@@ -115,6 +114,8 @@ EPipelineOutcome CPipelinePrep::prepare(const std::uint64_t correlation, const S
 
 void CPipelinePrep::finish(const EPipelineOutcome outcome) noexcept
 {
+    // Preparation failure, rejection or a consumed discard leaves no reports to move.
+    if (!m_queued && m_job) m_job = {};
     m_result.outcome = outcome;
     m_phase = EPhase::finish;
     if (outcome != EPipelineOutcome::success) m_records[m_active].closing = true;
@@ -363,11 +364,11 @@ EPipelineOutcome CPipelinePrep::reserve_stage() noexcept
             entry.options.warnings_as_errors = true;
         }
     }
-    if (!m_job_storage.resize(sizeof(SStage), alignof(SStage)))
+    MV_ASSERT(!m_job);
+    if (!m_job.emplace())
     {
         return EPipelineOutcome::allocation_failed;
     }
-    m_job = ::new (static_cast<void*>(m_job_storage.data())) SStage;
     shader_compiler::SLimits compile;
     shader_reflection::SLimits reflection;
     compile.artifact_bytes = reflection.artifact_bytes = k_pipeline_artifact_bytes;
@@ -455,9 +456,8 @@ void CPipelinePrep::collect(const threading::EBatchCompletion completion) noexce
         record.descriptor.stages[m_stage] = m_job->derivation;
         m_result.original[m_stage] = std::move(m_job->compile.report);
         m_result.runtime[m_stage] = std::move(m_job->runtime);
-        m_job->~SStage();
-        m_job = nullptr;
-        m_job_storage = {};
+        // A fresh empty owner captures the collection context for the next stage.
+        m_job = {};
         if (m_result.original[m_stage].compilation.status != shader::EStatus::success) finish(EPipelineOutcome::compilation_failed);
         else if (m_result.original[m_stage].reflection.status() != shader_reflection::EStatus::success) finish(EPipelineOutcome::reflection_failed);
         else if (outcome == EPipelineArtifact::reflection_failed) finish(EPipelineOutcome::reflection_failed);
@@ -497,12 +497,6 @@ bool CPipelinePrep::cleanup() noexcept
     if (m_queued || m_lost)
     {
         return true;
-    }
-    if ((m_phase == EPhase::finish) && m_job)
-    {
-        m_job->~SStage();
-        m_job = nullptr;
-        m_job_storage = {};
     }
     bool any{};
     for (SRecord& record : m_records)
@@ -617,7 +611,7 @@ bool CPipelinePrep::progress(bool& continuation) noexcept
         {
             const EPipelineOutcome prepared = reserve_stage();
             if (prepared != EPipelineOutcome::success) finish(prepared);
-            else if (!submit(&SStage::execute, m_job))
+            else if (!submit(&SStage::execute, &*m_job))
             {
                 return false;
             }

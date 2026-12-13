@@ -11,13 +11,10 @@
 #include "framework/system/system_ids.hpp"
 #include <local_type_ids.hpp>
 #include "runtime/vulkan_peer.hpp"
-#include "framework/module/TExecutionInstance.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 
 namespace rendering::vulkan
 {
-
-using Instance = modules::TExecutionInstance<CInstance>;
 
 COwnerPeer::~COwnerPeer() noexcept
 {
@@ -29,32 +26,38 @@ SMessage COwnerPeer::context_status() const noexcept
     SMessage status;
     status.kind = EMessage::result;
     status.generation = m_generation;
-    if (m_active) status.config = Instance::get(m_active)->config();
+    if (m_active) status.config = m_active->config();
     return status;
 }
 
 const SObservations* COwnerPeer::last_probe() const noexcept
 {
     if (m_have_last_probe) return &m_last_probe;
-    return m_active ? &Instance::get(m_active)->observations() : nullptr;
+    return m_active ? &m_active->observations() : nullptr;
 }
 
-bool COwnerPeer::reclaim(void*& storage) noexcept
+bool COwnerPeer::reclaim(TInstance<CInstance>& instance) noexcept
 {
-    if (!storage) return true;
-    CInstance& instance = *Instance::get(storage);
-    if (!instance.retire()) return false;
-    if (!instance.diagnostics_complete()) m_result.outcome = EOutcome::cleanup_failed;
-    instance.take_observations(m_last_probe);
+    if (!instance) return true;
+    if (!instance->retire()) return false;
+    if (!instance->diagnostics_complete()) m_result.outcome = EOutcome::cleanup_failed;
+    instance->take_observations(m_last_probe);
     m_have_last_probe = true;
-    Instance::destroy(storage);
-    storage = nullptr;
+    instance.reset();
     return true;
 }
 
-bool COwnerPeer::discard_candidate() noexcept
+bool COwnerPeer::discard_candidate(const EOutcome outcome) noexcept
 {
-    return reclaim(m_candidate);
+    // If unload fails, retry retirement without repeating probe or native creation.
+    if (!reclaim(m_candidate))
+    {
+        if (m_result.outcome != EOutcome::cleanup_failed) m_result.outcome = outcome;
+        m_phase = EPhase::discard;
+        return false;
+    }
+    finish(outcome);
+    return true;
 }
 
 void COwnerPeer::finish(const EOutcome outcome) noexcept
@@ -95,14 +98,15 @@ EOutcome COwnerPeer::begin(const EControl operation, const std::uint64_t expecte
     }
     else if ((operation == EControl::ensure) && m_active)
     {
-        const SConfig actual = Instance::get(m_active)->config();
+        const SConfig actual = m_active->config();
         const bool compatible = (actual.profile >= config.profile) && (actual.diagnostics == config.diagnostics);
         finish(compatible ? EOutcome::success : EOutcome::transition_required);
     }
     else if (m_next_generation == UINT64_MAX) finish(EOutcome::exhausted);
     else
     {
-        m_candidate = Instance::create(m_loader, config);
+        // Capture the operation's ambient context on each admission.
+        m_candidate = TInstance<CInstance>::create(m_loader, config);
         if (m_candidate) m_phase = EPhase::preflight;
         else finish(EOutcome::allocation_failed);
     }
@@ -171,22 +175,22 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
     if (!m_devices.progress(continuation)) return false;
     if (m_cancelled && ((m_phase == EPhase::preflight) || (m_phase == EPhase::create) || (m_phase == EPhase::created)))
     {
-        if (!discard_candidate()) return false;
-        finish(EOutcome::cancelled);
+        if (!discard_candidate(EOutcome::cancelled))
+        {
+            return false;
+        }
     }
     switch (m_phase)
     {
         case EPhase::preflight:
         {
             bool ready{};
-            CInstance& candidate = *Instance::get(m_candidate);
-            const EOutcome outcome = candidate.probe(ready);
+            const EOutcome outcome = m_candidate->probe(ready);
             if (outcome != EOutcome::success)
             {
-                const char* const missing = candidate.observations().missing;
+                const char* const missing = m_candidate->observations().missing;
                 MV_LOG_RICH(info, "Vulkan preflight failed outcome %u missing %s", static_cast<unsigned>(outcome), (missing ? missing : ""));
-                if (!discard_candidate()) return false;
-                finish(outcome);
+                if (!discard_candidate(outcome)) return false;
             }
             else if (ready)
             {
@@ -204,8 +208,10 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
             m_generation = 0u;
             if (m_cancelled || (m_operation == EControl::retire))
             {
-                if (!discard_candidate()) return false;
-                finish(m_cancelled ? EOutcome::cancelled : EOutcome::success);
+                if (!discard_candidate(m_cancelled ? EOutcome::cancelled : EOutcome::success))
+                {
+                    return false;
+                }
             }
             else m_phase = EPhase::create;
             continuation = true;
@@ -213,12 +219,11 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
         }
         case EPhase::create:
         {
-            const EOutcome outcome = Instance::get(m_candidate)->create();
+            const EOutcome outcome = m_candidate->create();
             if (outcome == EOutcome::success) m_phase = EPhase::created;
             else
             {
-                if (!discard_candidate()) return false;
-                finish(outcome);
+                if (!discard_candidate(outcome)) return false;
             }
             // Observe intervening cancellation before installing a newly created instance.
             continuation = true;
@@ -228,10 +233,19 @@ bool COwnerPeer::service_local(bool& continuation) noexcept
         {
             m_last_probe = {};
             m_have_last_probe = false;
-            m_active = m_candidate;
-            m_candidate = nullptr;
+            MV_ASSERT(!m_active);
+            m_active = std::move(m_candidate);
             m_generation = ++m_next_generation;
             finish(EOutcome::success);
+            break;
+        }
+        case EPhase::discard:
+        {
+            if (!discard_candidate(m_result.outcome))
+            {
+                return false;
+            }
+            continuation = true;
             break;
         }
         case EPhase::result:
@@ -271,7 +285,7 @@ bool COwnerPeer::accept_access(const std::int32_t slot, const std::uint64_t gene
     {
         m_grant = ++m_next_grant;
         m_grant_reply.grant = m_grant;
-        m_grant_reply.view = &Instance::get(m_active)->access();
+        m_grant_reply.view = &m_active->access();
     }
     m_grant_output = true;
     m_closing_sent = false;

@@ -213,6 +213,15 @@ struct SSessionTestAccess
 
 struct SPipelineTestAccess
 {
+    static const void* stage(const CPipelinePrep& prep) noexcept
+    {
+        return prep.m_job ? &*prep.m_job : nullptr;
+    }
+    static std::size_t stage_bytes(const memory::CMemoryContext& context) noexcept
+    {
+        const std::size_t alignment = context.condition_alignment(memory::t_default_align<CPipelinePrep::SStage>());
+        return context.condition_bytes(alignment, sizeof(CPipelinePrep::SStage));
+    }
     static bool finishing(const CPipelinePrep& prep) noexcept
     {
         return prep.m_phase == CPipelinePrep::EPhase::finish;
@@ -4303,8 +4312,33 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
     device_surface_dispatch = nullptr;
 }
 
+static void collect_cancelled_stage(SProbe& probe, memory::CMemoryContext& context)
+{
+    tests::TTestContext& test = probe.test;
+    CPipelinePrep& pipelines = probe.prep.pipelines();
+    threading::transports::TAcquiredArenaSlot<threading::SBatchWork, threading::k_batch_channel_capacity> item(
+        probe.batch_shared.work);
+    TEST_EXPECT(test, static_cast<bool>(item));
+    if (!item) return;
+    const threading::SBatchWork work = *item;
+    TEST_EXPECT(test, item.recycle());
+    TEST_EXPECT(test, work.object && (work.object == SPipelineTestAccess::stage(pipelines)));
+    work.function(work.object);
+    TEST_EXPECT(test, work.requester->complete({ work.correlation, threading::EBatchCompletion::executed }));
+    TEST_EXPECT(test, pipelines.reading() && (SPipelineTestAccess::stage(pipelines) == work.object));
+
+    // Only the next stage's backing should inherit this collection context.
+    const tests::TMemoryContextScope scope{ &context };
+    bool continuation{};
+    TEST_EXPECT(test, probe.pipeline_domain.service(continuation));
+    TEST_EXPECT(test, !pipelines.reading() && !SPipelineTestAccess::stage(pipelines));
+}
+
 void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
 {
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext stage_context{ allocator };
     SProbe probe{ test };
     const bool missing_compiler = std::strcmp(scenario, "pipeline-peer-no-compiler") == 0;
     const bool terminals = std::strcmp(scenario, "pipeline-peer-terminals") == 0;
@@ -4601,6 +4635,7 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     TEST_EXPECT(test, prepare(2u) == EPipelineOutcome::busy);
     SPipelineResult first;
     TEST_EXPECT(test, finish(first));
+    TEST_EXPECT(test, !SPipelineTestAccess::stage(pipelines));
     if (basic || pressure)
     {
         TEST_EXPECT(test, !pipelines.cancel(first.correlation) && !pipelines.take_result(first));
@@ -5017,13 +5052,14 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
     if (terminals)
     {
         const VkPipeline original_pipeline = held ? held->objects.pipeline : VkPipeline{};
-        for (std::uint64_t operation = 2u; operation < 8u; ++operation)
+        for (std::uint64_t operation = 2u; operation < 9u; ++operation)
         {
             probe.pipeline_hold_batch = operation == 5u;
             if (operation == 2u) probe.pipeline_completion = threading::EBatchCompletion::discarded_requester_exiting;
             if (operation == 3u) probe.pipeline_completion = threading::EBatchCompletion::discarded_context_install_failed;
             if (operation == 4u) pipeline_tests::fail_next_native();
-            if (operation == 7u) probe.batch.close_admission();
+            if (operation == 7u) requests.fail_on = requests.attempts;
+            if (operation == 8u) probe.batch.close_admission();
             TEST_EXPECT(test, prepare(operation) == EPipelineOutcome::success);
             if (operation == 6u)
             {
@@ -5040,13 +5076,28 @@ void pipeline_peer_cases(tests::TTestContext& test, const char* const scenario)
                 TEST_EXPECT(test, probe.batch.outstanding() == 1u);
                 TEST_EXPECT(test, probe.prep.pipelines().status().occupied == 2u);
                 TEST_EXPECT(test, !probe.prep.pipelines().take_result(first));
+                collect_cancelled_stage(probe, stage_context);
                 probe.pipeline_hold_batch = false;
             }
             SPipelineResult failed;
             TEST_EXPECT(test, finish(failed));
-            const EPipelineOutcome expected = (operation < 4u) ? EPipelineOutcome::batch_discarded :
-                ((operation == 4u) ? EPipelineOutcome::native_failed : ((operation < 7u) ? EPipelineOutcome::cancelled : EPipelineOutcome::batch_rejected));
-            TEST_EXPECT(test, failed.outcome == expected);
+            constexpr EPipelineOutcome expected[]{
+                EPipelineOutcome::batch_discarded, EPipelineOutcome::batch_discarded, EPipelineOutcome::native_failed,
+                EPipelineOutcome::cancelled, EPipelineOutcome::cancelled, EPipelineOutcome::allocation_failed,
+                EPipelineOutcome::batch_rejected
+            };
+            TEST_EXPECT(test, failed.outcome == expected[operation - 2u]);
+            TEST_EXPECT(test, !SPipelineTestAccess::stage(pipelines) && stage_context.is_attribution_empty());
+            if (operation == 5u)
+            {
+                TEST_EXPECT(test, (failed.original[0].compilation.status == shader::EStatus::success) &&
+                    (failed.runtime[0].status == shader::EStatus::success));
+            }
+            if (operation == 7u)
+            {
+                TEST_EXPECT(test, requests.failed && (requests.attempts == 1u) &&
+                    (requests.bytes == SPipelineTestAccess::stage_bytes(stage_context)));
+            }
             TEST_EXPECT(test, (!failed.accepted && failed.cleanup_complete && (pipeline_tests::live_native_children() == 3u)));
             TEST_EXPECT(test, (owner.pipelines().current() == first.resource) && held && (held->objects.pipeline == original_pipeline));
             const SPipelineDescriptor* const current = owner.pipelines().acquire(first.resource);
