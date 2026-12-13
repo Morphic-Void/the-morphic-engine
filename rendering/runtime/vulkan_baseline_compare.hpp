@@ -11,6 +11,7 @@
 #pragma once
 
 #include "runtime/vulkan_baseline_report.hpp"
+#include "containers/TInstance.hpp"
 
 namespace rendering::vulkan
 {
@@ -69,11 +70,13 @@ struct SBaselineComparison
 const char* baseline_field_name(const std::uint32_t field) noexcept;
 bool baseline_field_coverage(const schema::CResolvedTypes& types) noexcept;
 
+struct SCompareState;
+
 class CBaselineComparison final
 {
 public:
-    CBaselineComparison() noexcept = default;
-    ~CBaselineComparison() noexcept { clear(); }
+    CBaselineComparison() noexcept;
+    ~CBaselineComparison() noexcept;
     CBaselineComparison(const CBaselineComparison&) = delete;
     CBaselineComparison& operator=(const CBaselineComparison&) = delete;
     // Checked sources remain owned and immutable until clear/take_result.
@@ -85,8 +88,9 @@ public:
     bool take_result(SBaselineComparison& result) noexcept;
     void clear() noexcept;
 private:
-    CByteBuffer m_storage;
+    // The state borrows the result until reset or destruction.
     SBaselineComparison m_result;
+    TInstance<SCompareState> m_state;
 };
 
 }   // namespace rendering::vulkan

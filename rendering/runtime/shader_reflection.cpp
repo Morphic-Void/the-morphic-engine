@@ -14,7 +14,6 @@
 #include "text/utf8_string.hpp"
 #include <charconv>
 #include <limits>
-#include <new>
 
 #define SPV_ENABLE_UTILITY_CODE
 #include "runtime/shader_reflection_spirv.hpp"
@@ -2875,32 +2874,17 @@ static EStatus build(const SRequest& request, const SLimits& limits, schema::CSc
     return status;
 }
 
-CReflection::~CReflection() noexcept
-{
-    if (m_module_storage.is_ready())
-    {
-        auto* const module = reinterpret_cast<detail::CModule*>(m_module_storage.data());
-        module->~CModule();
-    }
-}
+CReflection::CReflection() noexcept = default;
+CReflection::~CReflection() noexcept = default;
 
 bool CReflection::prepare() noexcept
 {
-    if (m_module_storage.is_ready())
-    {
-        return false;
-    }
-    if (!m_module_storage.resize(sizeof(detail::CModule), alignof(detail::CModule)))
-    {
-        return false;
-    }
-    ::new (static_cast<void*>(m_module_storage.data())) detail::CModule;
-    return true;
+    return m_module.is_empty() && m_module.emplace();
 }
 
 bool CReflection::ready() const noexcept
 {
-    return m_module_storage.is_ready() && !m_started;
+    return m_module.is_ready() && !m_started;
 }
 
 EStatus CReflection::run(const SRequest& request, const SLimits& limits, CResult& result) noexcept
@@ -2910,8 +2894,7 @@ EStatus CReflection::run(const SRequest& request, const SLimits& limits, CResult
         return EStatus::invalid_input;
     }
     m_started = true;
-    auto& module = *reinterpret_cast<detail::CModule*>(m_module_storage.data());
-    return reflect_module(request, limits, result, module, m_module_storage.memory_attribution().allocation_size);
+    return reflect_module(request, limits, result, *m_module, m_module.memory_attribution().allocation_size);
 }
 
 EStatus reflect(const SRequest& request, const SLimits& limits, CResult& result) noexcept

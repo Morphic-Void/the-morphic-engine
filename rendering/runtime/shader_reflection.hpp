@@ -14,7 +14,7 @@
 #define RENDERING_RUNTIME_SHADER_REFLECTION_HPP_INCLUDED
 
 #include "shader/shader_data.hpp"
-#include "containers/ByteBuffers.hpp"
+#include "containers/TInstance.hpp"
 #include "schema/schema.hpp"
 #include "platform/platform_defines.hpp"
 
@@ -203,7 +203,7 @@ class CReflection final
 {
 
 public:
-    CReflection() noexcept = default;
+    CReflection() noexcept;
     ~CReflection() noexcept;
     CReflection(const CReflection&) = delete;
     CReflection& operator=(const CReflection&) = delete;
@@ -223,9 +223,7 @@ private:
     friend struct SReflectionTestAccess;
     [[nodiscard]] static EStatus reflect_module(const SRequest& request, const SLimits& limits,
         CResult& result, detail::CModule& module, const std::uint64_t owner_bytes) noexcept;
-    //  Opaque, aligned engine-owned storage keeps vendor types out of this header.
-    //  The module is constructed once during prepare and destroyed before storage.
-    CByteBuffer m_module_storage;
+    TInstance<detail::CModule> m_module;
     bool m_started{ false };
 };
 

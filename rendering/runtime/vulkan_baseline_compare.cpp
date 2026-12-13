@@ -14,7 +14,6 @@
 #include "schema/operations/data_operation_internal.hpp"
 #include <cmath>
 #include <cstring>
-#include <new>
 
 namespace rendering::vulkan
 {
@@ -2030,10 +2029,13 @@ void SCompareState::finish(const bool complete) noexcept
     phase = EPhase::done;
 }
 
+CBaselineComparison::CBaselineComparison() noexcept = default;
+CBaselineComparison::~CBaselineComparison() noexcept = default;
+
 bool CBaselineComparison::begin(const CBaselineReport* const previous, const CBaselineReport& candidate,
     const schema::SDataOperationLimits limits) noexcept
 {
-    if (m_storage.is_ready()) return false;
+    if (m_state) return false;
     m_result = {};
     m_result.no_baseline = previous == nullptr;
     if (!candidate.ready() || (previous && !previous->ready()))
@@ -2042,24 +2044,23 @@ bool CBaselineComparison::begin(const CBaselineReport* const previous, const CBa
         m_result.diagnostic.reason = schema::EDataOperationReason::invalid_input;
         return false;
     }
-    if (!m_storage.reallocate(sizeof(SCompareState), sizeof(SCompareState), alignof(SCompareState)))
+    if (!m_state.emplace(limits, m_result))
     {
         m_result.has_unresolved = true;
         m_result.diagnostic.reason = schema::EDataOperationReason::allocation_failed;
         return false;
     }
-    SCompareState* const state = new (m_storage.data()) SCompareState{ limits, m_result };
     if (previous)
     {
-        state->snapshots[0].view = &previous->view();
-        state->snapshots[0].readers = &previous->readers();
+        m_state->snapshots[0].view = &previous->view();
+        m_state->snapshots[0].readers = &previous->readers();
     }
-    state->snapshots[1].view = &candidate.view();
-    state->snapshots[1].readers = &candidate.readers();
-    if (!state->operation.valid() || !state->operation.reserve_external(m_storage.capacity()))
+    m_state->snapshots[1].view = &candidate.view();
+    m_state->snapshots[1].readers = &candidate.readers();
+    if (!m_state->operation.valid() || !m_state->operation.reserve_external(m_state.memory_attribution().allocation_size))
     {
-        (void)state->fail();
-        state->finish(false);
+        (void)m_state->fail();
+        m_state->finish(false);
         return false;
     }
     return true;
@@ -2067,8 +2068,8 @@ bool CBaselineComparison::begin(const CBaselineReport* const previous, const CBa
 
 bool CBaselineComparison::advance() noexcept
 {
-    if (!m_storage.is_ready()) return false;
-    SCompareState& state = *reinterpret_cast<SCompareState*>(m_storage.data());
+    if (!m_state) return false;
+    SCompareState& state = *m_state;
     if (state.phase == SCompareState::EPhase::done)
     {
         return true;
@@ -2320,13 +2321,13 @@ bool CBaselineComparison::advance() noexcept
 
 void CBaselineComparison::cancel() noexcept
 {
-    if (m_storage.is_ready()) reinterpret_cast<SCompareState*>(m_storage.data())->cancel = true;
+    if (m_state) m_state->cancel = true;
 }
 
 bool CBaselineComparison::finished() const noexcept
 {
-    return m_storage.is_ready() ?
-        (reinterpret_cast<const SCompareState*>(m_storage.data())->phase == SCompareState::EPhase::done) :
+    return m_state ?
+        (m_state->phase == SCompareState::EPhase::done) :
         (m_result.diagnostic.reason != schema::EDataOperationReason::none);
 }
 
@@ -2340,11 +2341,7 @@ bool CBaselineComparison::take_result(SBaselineComparison& result) noexcept
 
 void CBaselineComparison::clear() noexcept
 {
-    if (m_storage.is_ready())
-    {
-        reinterpret_cast<SCompareState*>(m_storage.data())->~SCompareState();
-        m_storage.deallocate();
-    }
+    m_state.reset();
     m_result = {};
 }
 

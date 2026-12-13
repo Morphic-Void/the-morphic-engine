@@ -77,11 +77,12 @@ struct SReflectionTestAccess
 {
     static std::uint64_t owner_bytes(const CReflectJob& job) noexcept
     {
-        return job.m_reflection.m_module_storage.memory_attribution().allocation_size;
+        return job.m_reflection.m_module.memory_attribution().allocation_size;
     }
     static const detail::CModule* module(const CReflectJob& job) noexcept
     {
-        return reinterpret_cast<const detail::CModule*>(job.m_reflection.m_module_storage.data());
+        const TInstance<detail::CModule>& owner = job.m_reflection.m_module;
+        return owner ? &*owner : nullptr;
     }
 };
 
@@ -1950,6 +1951,7 @@ static void preflight_storage_limits(tests::TTestContext& ctx)
     CResult good;
     TEST_EXPECT(ctx, reflect({ &report, CStringView{ "preflight-storage" } }, {}, good) == EStatus::success);
     TEST_EXPECT(ctx, good.storage_statistics().preflight_bytes != 0u);
+    TEST_EXPECT(ctx, (good.storage_statistics().reflection_owner_bytes == 0u));
     for (std::uint32_t mode = 0u; mode < 3u; ++mode)
     {
         SAdmissionAllocations observation;
@@ -2667,10 +2669,22 @@ static void lifetime(tests::TTestContext& ctx, const shader::CShaderCompileRepor
     memory::CMemoryContext context{ allocator };
     {
         SContextScope scope{ context };
-        CReflectJob job{ { &report, CStringView{ "unprepared" } } };
+        SLimits limits;
+        limits.instructions = 0u;
+        CReflectJob job{ { &report, CStringView{ "unprepared" } }, limits };
         TEST_EXPECT(ctx, !job.prepare());
         job.run();
         TEST_EXPECT(ctx, job.result.status() == EStatus::not_executed);
+        TEST_EXPECT(ctx, (failure.failed && context.is_attribution_empty()));
+        failure.reject_all = false;
+        TEST_EXPECT(ctx, job.prepare());
+        const std::uint64_t bytes = context.get_live_allocated_bytes();
+        TEST_EXPECT(ctx, ((context.get_live_allocation_count() == 1u) && (bytes >= sizeof(detail::CModule))));
+        job.run();
+        TEST_EXPECT(ctx, (job.result.status() == EStatus::limit_exceeded));
+        TEST_EXPECT(ctx, (job.result.diagnostic().reason == EReason::instruction_limit));
+        TEST_EXPECT(ctx, (job.result.storage_statistics().reflection_owner_bytes == bytes));
+        TEST_EXPECT(ctx, !job.prepare());
     }
     TEST_EXPECT(ctx, context.is_attribution_empty());
 }

@@ -251,6 +251,40 @@ void baseline_cpu_cases(tests::TTestContext& test)
     }
 }
 
+static void comparison_ownership(tests::TTestContext& test, const CBaselineReport& previous, const CBaselineReport& fresh)
+{
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, tests::allocate_with_failure, tests::deallocate_test_memory };
+    memory::CMemoryContext parent{ allocator };
+    {
+        tests::TMemoryContextScope scope{ &parent };
+        CBaselineComparison comparison;
+        TEST_EXPECT(test, comparison.begin(&previous, fresh));
+        const std::uint64_t bytes = parent.get_live_allocated_bytes();
+        TEST_EXPECT(test, ((parent.get_live_allocation_count() == 1u) && (bytes != 0u)));
+        TEST_EXPECT(test, !comparison.begin(&previous, fresh));
+        comparison.cancel();
+        SBaselineComparison result;
+        TEST_EXPECT(test, (!comparison.advance() && comparison.take_result(result)));
+        TEST_EXPECT(test, (!result.complete && result.has_unresolved && (result.work_used == 0u) &&
+            (result.peak_storage == bytes) && parent.is_attribution_empty()));
+
+        schema::SDataOperationLimits limits;
+        limits.owned_bytes = bytes - 1u;
+        TEST_EXPECT(test, (!comparison.begin(&previous, fresh, limits) && comparison.take_result(result)));
+        TEST_EXPECT(test, ((result.diagnostic.limit == schema::EDataOperationLimit::owned_bytes) &&
+            (result.diagnostic.requested == bytes) && parent.is_attribution_empty()));
+
+        // The comparison and both private snapshots are gone when compare returns.
+        compare(test, previous, fresh, result);
+        TEST_EXPECT(test, (result.complete && (result.peak_storage > bytes) && (result.work_used != 0u)));
+        TEST_EXPECT(test, ((result.differences.memory_attribution().source == &parent) &&
+            (result.impacts.memory_attribution().source == &parent) && (result.values.memory_attribution().source == &parent)));
+        TEST_EXPECT(test, (!result.impacts.is_empty() && (result.impacts[0].difference < result.differences.size())));
+    }
+    TEST_EXPECT(test, parent.is_attribution_empty());
+}
+
 void baseline_allocation_cases(tests::TTestContext& test, const bool loading)
 {
     const SAccess access = controlled_access();
@@ -286,12 +320,17 @@ void baseline_allocation_cases(tests::TTestContext& test, const bool loading)
                 compare(test, previous, fresh, result);
                 TEST_EXPECT(test, (failure.failed ? (!result.complete && result.has_unresolved) :
                     (result.complete && result.has_changes && result.invalidate_prior_environment)));
+                if (index == 0u)
+                {
+                    TEST_EXPECT(test, (failure.failed && (result.diagnostic.reason == schema::EDataOperationReason::allocation_failed)));
+                }
             }
         }
         TEST_EXPECT(test, context.is_attribution_empty());
     }
     if (!loading)
     {
+        comparison_ownership(test, previous, fresh);
         schema::SDataOperationLimits limits;
         limits.result_bytes = 1u;
         SBaselineComparison result;

@@ -32,6 +32,10 @@
 //  - T must be nothrow destructible.
 //  - create(...) and emplace(...) require T to be nothrow constructible
 //    from the supplied arguments.
+//  - T may be forward-declared when declaring an owner member. Define the
+//    enclosing type's constructors, destructor and move operations out of
+//    line where T is complete. Use that definition for emplace, reset and
+//    validity checks too. Context selection still occurs at construction.
 
 #pragma once
 
@@ -55,8 +59,6 @@ class TInstance final
     static_assert(!std::is_reference_v<T>, "TInstance<T> does not support reference types.");
     static_assert(!std::is_const_v<T>, "TInstance<T> should not own const-qualified types.");
     static_assert(!std::is_volatile_v<T>, "TInstance<T> should not own volatile-qualified types.");
-    static_assert(std::is_nothrow_destructible_v<T>, "TInstance<T> requires T to be nothrow destructible.");
-    static_assert(sizeof(T) <= memory::k_byte_size_ceiling, "TInstance<T> element size exceeds the shared byte ceiling.");
 
 public:
 
@@ -107,10 +109,17 @@ private:
     [[nodiscard]] T* object_ptr() noexcept { return static_cast<T*>(m_token.data()); }
     [[nodiscard]] const T* object_ptr() const noexcept { return static_cast<const T*>(m_token.data()); }
 
-    static constexpr std::size_t k_element_size = sizeof(T);
-    static constexpr std::size_t k_align = memory::t_default_align<T>();
+    // Instantiate the checks with the operations that need a complete T.
+    struct SElement
+    {
+        static_assert(std::is_nothrow_destructible_v<T>, "TInstance<T> requires T to be nothrow destructible.");
+        static_assert(sizeof(T) <= memory::k_byte_size_ceiling, "TInstance<T> element size exceeds the shared byte ceiling.");
+        static constexpr std::size_t k_size = sizeof(T);
+        static constexpr std::size_t k_alignment = memory::t_default_align<T>();
+        static void destroy(T* const ptr) noexcept { ptr->~T(); }
+    };
 
-    memory::CMemoryToken m_token{ 1u, k_align };
+    memory::CMemoryToken m_token{ 1u, SElement::k_alignment };
 };
 
 //==============================================================================
@@ -134,7 +143,7 @@ inline TInstance<T> make_object_owner(TArgs&&... args) noexcept
 //==============================================================================
 
 template<typename T>
-inline TInstance<T>::TInstance(memory::CMemoryContext& context) noexcept : m_token(1u, k_align, &context)
+inline TInstance<T>::TInstance(memory::CMemoryContext& context) noexcept : m_token(1u, SElement::k_alignment, &context)
 {
 }
 
@@ -154,11 +163,11 @@ inline bool TInstance<T>::is_valid() const noexcept
 {
     if (!m_token.is_relocatable() ||
         (m_token.stride() != 1u) ||
-        (m_token.storage_alignment() != k_align))
+        (m_token.storage_alignment() != SElement::k_alignment))
     {
         return false;
     }
-    return (object_ptr() != nullptr) ? (m_token.count() == k_element_size) : (m_token.count() == 0u);
+    return (object_ptr() != nullptr) ? (m_token.count() == SElement::k_size) : (m_token.count() == 0u);
 }
 
 template<typename T>
@@ -209,9 +218,9 @@ inline bool TInstance<T>::emplace(TArgs&&... args) noexcept
     T* ptr = object_ptr();
     if (ptr != nullptr)
     {   //  existing storage - preserve owner identity, deconstruct and reconstruct in-place
-        ptr->~T();
+        SElement::destroy(ptr);
     }
-    else if (m_token.allocate(k_element_size))
+    else if (m_token.allocate(SElement::k_size))
     {   //  storage allocated
         ptr = object_ptr();
     }
@@ -229,7 +238,7 @@ inline void TInstance<T>::destroy_and_deallocate() noexcept
     T* const ptr = object_ptr();
     if (ptr != nullptr)
     {
-        ptr->~T();
+        SElement::destroy(ptr);
     }
 
     m_token.deallocate();
