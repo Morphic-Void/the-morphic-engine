@@ -22,7 +22,8 @@ namespace platform::runtime
 
 struct SReportCandidate
 {
-    platform_report_v1::PlatformReportHeader header{};
+    //  MSVC x86 needs explicit alignment for stack candidates read as schema records.
+    alignas(platform_report_v1::PlatformReportHeader) platform_report_v1::PlatformReportHeader header{};
     TPodVector<platform_report_v1::PlatformAdapter> adapters;
     TPodVector<platform_report_v1::PlatformDisplaySource> sources;
     TPodVector<platform_report_v1::PlatformDisplay> displays;
