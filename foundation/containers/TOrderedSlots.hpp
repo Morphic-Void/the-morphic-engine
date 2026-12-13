@@ -89,6 +89,12 @@ class TOrderedSlots : public slots::TOrderedSlotManager<TOrderedSlotsStorage<T, 
     using slot_data_class = TOrderedSlotsStorage<T, TKey>;
     using slot_meta_class = slots::TOrderedSlotManager<slot_data_class, std::int32_t>;
 
+protected:
+
+    using slot_meta_class::m_slots;
+    using slot_meta_class::m_keys;
+    using slot_meta_class::m_swap_slot;
+
 public:
 
     //  Default and deleted lifetime
@@ -230,7 +236,7 @@ inline bool TOrderedSlots<T, TKey>::is_valid() const noexcept
     //  Backing growth precedes metadata growth. A failed metadata allocation
     //  may retain excess backing. Every metadata slot must still be covered.
     const std::uint32_t capacity = slot_meta_class::capacity();
-    return this->m_slots.is_valid() && this->m_keys.is_valid() && (this->m_slots.size() >= capacity) && (this->m_keys.size() >= capacity);
+    return m_slots.is_valid() && m_keys.is_valid() && (m_slots.size() >= capacity) && (m_keys.size() >= capacity);
 }
 
 template<typename T, typename TKey>
@@ -242,7 +248,7 @@ inline bool TOrderedSlots<T, TKey>::is_empty() const noexcept
 template<typename T, typename TKey>
 inline bool TOrderedSlots<T, TKey>::is_ready() const noexcept
 {
-    return this->m_slots.is_ready() && this->m_keys.is_ready();
+    return m_slots.is_ready() && m_keys.is_ready();
 }
 
 template<typename T, typename TKey>
@@ -266,22 +272,22 @@ inline const T* TOrderedSlots<T, TKey>::get_slot(const TKey& key) const noexcept
 template<typename T, typename TKey>
 inline T* TOrderedSlots<T, TKey>::get_slot(const std::int32_t slot_index) noexcept
 {
-    return slot_meta_class::is_lexed_slot(slot_index) ? this->m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
+    return slot_meta_class::is_lexed_slot(slot_index) ? m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
 }
 
 template<typename T, typename TKey>
 inline const T* TOrderedSlots<T, TKey>::get_slot(const std::int32_t slot_index) const noexcept
 {
-    return slot_meta_class::is_lexed_slot(slot_index) ? this->m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
+    return slot_meta_class::is_lexed_slot(slot_index) ? m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
 }
 
 template<typename T, typename TKey>
 inline const TKey* TOrderedSlots<T, TKey>::key_at_slot(const std::int32_t slot_index) const noexcept
 {
     const std::size_t index = static_cast<std::size_t>(slot_index);
-    if ((index < this->m_keys.size()) && slot_meta_class::is_lexed_slot(slot_index))
+    if ((index < m_keys.size()) && slot_meta_class::is_lexed_slot(slot_index))
     {
-        return this->m_keys.data() + index;
+        return m_keys.data() + index;
     }
     return nullptr;
 }
@@ -355,7 +361,7 @@ template<typename T, typename TKey>
 inline bool TOrderedSlots<T, TKey>::erase(const std::int32_t slot_index) noexcept
 {
     if (!slot_meta_class::erase(slot_index)) return false;
-    this->m_slots[static_cast<std::size_t>(slot_index)] = T{};
+    m_slots[static_cast<std::size_t>(slot_index)] = T{};
     return true;
 }
 
@@ -387,9 +393,9 @@ template<typename T, typename TKey>
 inline void TOrderedSlots<T, TKey>::deallocate() noexcept
 {
     (void)slot_meta_class::shutdown();
-    this->m_slots.deallocate();
-    this->m_keys.deallocate();
-    this->m_swap_slot = T{};
+    m_slots.deallocate();
+    m_keys.deallocate();
+    m_swap_slot = T{};
 }
 
 template<typename T, typename TKey>
@@ -407,7 +413,7 @@ template<typename T, typename TKey>
 inline memory::SMemoryAttribution TOrderedSlots<T, TKey>::memory_attribution() const noexcept
 {
     const memory::SMemoryAttribution backing =
-        memory::combine_memory_attribution(this->m_slots.memory_attribution(), this->m_keys.memory_attribution());
+        memory::combine_memory_attribution(m_slots.memory_attribution(), m_keys.memory_attribution());
     return memory::combine_memory_attribution(backing, slot_meta_class::memory_attribution());
 }
 
@@ -415,8 +421,8 @@ template<typename T, typename TKey>
 inline void TOrderedSlots<T, TKey>::unsafe_replace_memory_context_without_accounting(
     memory::CMemoryContext* const expected_source, memory::CMemoryContext* const target) noexcept
 {
-    this->m_slots.unsafe_replace_memory_context_without_accounting(expected_source, target);
-    this->m_keys.unsafe_replace_memory_context_without_accounting(expected_source, target);
+    m_slots.unsafe_replace_memory_context_without_accounting(expected_source, target);
+    m_keys.unsafe_replace_memory_context_without_accounting(expected_source, target);
     slot_meta_class::unsafe_replace_memory_context_without_accounting(expected_source, target);
 }
 
@@ -429,8 +435,8 @@ inline std::int32_t TOrderedSlots<T, TKey>::insert_value(const TKey& key, TSourc
     if (slot_index < 0) return -1;
     const std::size_t index = static_cast<std::size_t>(slot_index);
     //  A key may be a member of the incoming object.
-    this->m_keys[index] = key;
-    this->m_slots[index] = std::forward<TSource>(value);
+    m_keys[index] = key;
+    m_slots[index] = std::forward<TSource>(value);
     return slot_index;
 }
 

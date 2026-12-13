@@ -94,6 +94,11 @@ private:
     static_assert(std::is_trivially_copyable_v<T>, "TPodOrderedSlots<T, TKey> requires trivially copyable T.");
     static_assert(std::is_trivially_copyable_v<TKey>, "TPodOrderedSlots<T, TKey> requires trivially copyable TKey.");
 
+protected:
+
+    using slot_meta_class::m_slots;
+    using slot_meta_class::m_keys;
+
 public:
 
     //  Default and deleted lifetime
@@ -245,8 +250,8 @@ inline bool TPodOrderedSlots<T, TKey>::is_valid() const noexcept
     //  Backing growth precedes metadata growth. A failed metadata allocation
     //  may retain excess backing; every metadata slot must still be covered.
     return
-        this->m_slots.is_valid() && (this->m_slots.size() >= slot_meta_class::capacity()) &&
-        this->m_keys.is_valid() && (this->m_keys.size() >= slot_meta_class::capacity());
+        m_slots.is_valid() && (m_slots.size() >= slot_meta_class::capacity()) &&
+        m_keys.is_valid() && (m_keys.size() >= slot_meta_class::capacity());
 }
 
 template<typename T, typename TKey>
@@ -258,7 +263,7 @@ inline bool TPodOrderedSlots<T, TKey>::is_empty() const noexcept
 template<typename T, typename TKey>
 inline bool TPodOrderedSlots<T, TKey>::is_ready() const noexcept
 {
-    return this->m_slots.is_ready() && this->m_keys.is_ready();
+    return m_slots.is_ready() && m_keys.is_ready();
 }
 
 template<typename T, typename TKey>
@@ -277,11 +282,11 @@ template<typename T, typename TKey>
 inline T* TPodOrderedSlots<T, TKey>::get_slot(const std::int32_t slot_index) noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_slots.size())
+    if (element_index < m_slots.size())
     {
         if (slot_meta_class::is_lexed_slot(slot_index))
         {
-            return &this->m_slots[element_index];
+            return &m_slots[element_index];
         }
     }
     return nullptr;
@@ -297,11 +302,11 @@ template<typename T, typename TKey>
 inline const T* TPodOrderedSlots<T, TKey>::get_slot(const std::int32_t slot_index) const noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_slots.size())
+    if (element_index < m_slots.size())
     {
         if (slot_meta_class::is_lexed_slot(slot_index))
         {
-            return &this->m_slots[element_index];
+            return &m_slots[element_index];
         }
     }
     return nullptr;
@@ -311,11 +316,11 @@ template<typename T, typename TKey>
 [[nodiscard]] inline const TKey* TPodOrderedSlots<T, TKey>::key_at_slot(const std::int32_t slot_index) const noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_keys.size())
+    if (element_index < m_keys.size())
     {
         if (slot_meta_class::is_lexed_slot(slot_index))
         {
-            return &this->m_keys[element_index];
+            return &m_keys[element_index];
         }
     }
     return nullptr;
@@ -360,13 +365,13 @@ inline slots::RankMap TPodOrderedSlots<T, TKey>::build_rank_map() const noexcept
 template<typename T, typename TKey>
 inline std::int32_t TPodOrderedSlots<T, TKey>::reverse_lookup_index_scan(const T* const slot) const noexcept
 {
-    const std::size_t element_count = this->m_slots.size();
+    const std::size_t element_count = m_slots.size();
     for (std::size_t element_index = 0u; element_index < element_count; ++element_index)
     {
         const std::int32_t slot_index = static_cast<std::int32_t>(element_index);
         if (slot_meta_class::is_lexed_slot(slot_index))
         {
-            if (slot == &this->m_slots[element_index])
+            if (slot == &m_slots[element_index])
             {
                 return slot_index;
             }
@@ -385,8 +390,8 @@ inline std::int32_t TPodOrderedSlots<T, TKey>::insert(const TKey& key, const T& 
     }
 
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    this->m_slots[element_index] = value;
-    this->m_keys[element_index] = key;
+    m_slots[element_index] = value;
+    m_keys[element_index] = key;
     return slot_index;
 }
 
@@ -416,15 +421,15 @@ inline bool TPodOrderedSlots<T, TKey>::initialise(const std::size_t initial_slot
     if (slot_meta_class::initialise(count))
     {
         const std::size_t size = slot_meta_class::capacity();
-        if (this->m_slots.allocate(size))
+        if (m_slots.allocate(size))
         {
-            if (this->m_keys.allocate(size))
+            if (m_keys.allocate(size))
             {
-                (void)this->m_slots.set_size(size);
-                (void)this->m_keys.set_size(size);
+                (void)m_slots.set_size(size);
+                (void)m_keys.set_size(size);
                 return true;
             }
-            this->m_slots.deallocate();
+            m_slots.deallocate();
         }
         (void)slot_meta_class::shutdown();
     }
@@ -435,8 +440,8 @@ template<typename T, typename TKey>
 inline void TPodOrderedSlots<T, TKey>::deallocate() noexcept
 {
     (void)slot_meta_class::shutdown();
-    this->m_slots.deallocate();
-    this->m_keys.deallocate();
+    m_slots.deallocate();
+    m_keys.deallocate();
 }
 
 template<typename T, typename TKey>

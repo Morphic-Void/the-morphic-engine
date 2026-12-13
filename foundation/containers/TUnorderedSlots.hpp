@@ -74,6 +74,10 @@ class TUnorderedSlots : public slots::TUnorderedSlotManager<TUnorderedSlotsStora
 {
     using slot_meta_class = slots::TUnorderedSlotManager<TUnorderedSlotsStorage<T>, std::int32_t>;
 
+protected:
+
+    using slot_meta_class::m_slots;
+
 public:
 
     //  Default and deleted lifetime
@@ -183,7 +187,7 @@ inline bool TUnorderedSlots<T>::is_valid() const noexcept
 {
     //  Backing growth precedes metadata growth. A failed metadata allocation
     //  may retain excess backing. Every metadata slot must still be covered.
-    return this->m_slots.is_valid() && (this->m_slots.size() >= slot_meta_class::capacity());
+    return m_slots.is_valid() && (m_slots.size() >= slot_meta_class::capacity());
 }
 
 template<typename T>
@@ -195,7 +199,7 @@ inline bool TUnorderedSlots<T>::is_empty() const noexcept
 template<typename T>
 inline bool TUnorderedSlots<T>::is_ready() const noexcept
 {
-    return this->m_slots.is_ready();
+    return m_slots.is_ready();
 }
 
 template<typename T>
@@ -207,13 +211,13 @@ inline std::uint32_t TUnorderedSlots<T>::occupied_count() const noexcept
 template<typename T>
 inline T* TUnorderedSlots<T>::get_slot(const std::int32_t slot_index) noexcept
 {
-    return slot_meta_class::is_loose_slot(slot_index) ? this->m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
+    return slot_meta_class::is_loose_slot(slot_index) ? m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
 }
 
 template<typename T>
 inline const T* TUnorderedSlots<T>::get_slot(const std::int32_t slot_index) const noexcept
 {
-    return slot_meta_class::is_loose_slot(slot_index) ? this->m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
+    return slot_meta_class::is_loose_slot(slot_index) ? m_slots.get(static_cast<std::size_t>(slot_index)) : nullptr;
 }
 
 template<typename T>
@@ -273,7 +277,7 @@ template<typename T>
 inline bool TUnorderedSlots<T>::erase(const std::int32_t slot_index) noexcept
 {
     if (!slot_meta_class::erase(slot_index)) return false;
-    this->m_slots[static_cast<std::size_t>(slot_index)] = T{};
+    m_slots[static_cast<std::size_t>(slot_index)] = T{};
     return true;
 }
 
@@ -305,7 +309,7 @@ template<typename T>
 inline void TUnorderedSlots<T>::deallocate() noexcept
 {
     (void)slot_meta_class::shutdown();
-    this->m_slots.deallocate();
+    m_slots.deallocate();
 }
 
 template<typename T>
@@ -322,14 +326,14 @@ inline bool TUnorderedSlots<T>::check_integrity() const noexcept
 template<typename T>
 inline memory::SMemoryAttribution TUnorderedSlots<T>::memory_attribution() const noexcept
 {
-    return memory::combine_memory_attribution(this->m_slots.memory_attribution(), slot_meta_class::memory_attribution());
+    return memory::combine_memory_attribution(m_slots.memory_attribution(), slot_meta_class::memory_attribution());
 }
 
 template<typename T>
 inline void TUnorderedSlots<T>::unsafe_replace_memory_context_without_accounting(
     memory::CMemoryContext* const expected_source, memory::CMemoryContext* const target) noexcept
 {
-    this->m_slots.unsafe_replace_memory_context_without_accounting(expected_source, target);
+    m_slots.unsafe_replace_memory_context_without_accounting(expected_source, target);
     slot_meta_class::unsafe_replace_memory_context_without_accounting(expected_source, target);
 }
 
@@ -340,7 +344,7 @@ inline std::int32_t TUnorderedSlots<T>::insert_value(TSource&& value) noexcept
     static_assert(std::is_nothrow_assignable_v<T&, TSource&&>, "TUnorderedSlots insertion requires nonthrowing assignment.");
     const std::int32_t slot_index = slot_meta_class::reserve_and_acquire();
     if (slot_index < 0) return -1;
-    this->m_slots[static_cast<std::size_t>(slot_index)] = std::forward<TSource>(value);
+    m_slots[static_cast<std::size_t>(slot_index)] = std::forward<TSource>(value);
     return slot_index;
 }
 

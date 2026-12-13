@@ -115,6 +115,12 @@ private:
     static_assert(std::is_nothrow_destructible_v<T>, "TOrderedCollection<T, TKey> requires T to be nothrow destructible.");
     static_assert(std::is_trivially_copyable_v<TKey>, "TOrderedCollection<T, TKey> requires trivially copyable TKey.");
 
+protected:
+
+    using slot_meta_class::m_storage;
+    using slot_meta_class::m_slots;
+    using slot_meta_class::m_keys;
+
 public:
 
     //  Default and deleted lifetime
@@ -295,9 +301,9 @@ inline bool TOrderedCollection<T, TKey>::is_valid() const noexcept
     //  may retain excess backing; every metadata slot must still be covered.
     return
         storage_is_valid() &&
-        this->m_slots.is_valid() && (this->m_slots.size() >= slot_meta_class::capacity()) &&
-        this->m_keys.is_valid() &&  (this->m_keys.size() >= slot_meta_class::capacity()) &&
-        (this->m_storage.count() <= this->m_slots.size());
+        m_slots.is_valid() && (m_slots.size() >= slot_meta_class::capacity()) &&
+        m_keys.is_valid() &&  (m_keys.size() >= slot_meta_class::capacity()) &&
+        (m_storage.count() <= m_slots.size());
 }
 
 template<typename T, typename TKey>
@@ -309,7 +315,7 @@ inline bool TOrderedCollection<T, TKey>::is_empty() const noexcept
 template<typename T, typename TKey>
 inline bool TOrderedCollection<T, TKey>::is_ready() const noexcept
 {
-    return this->m_slots.is_ready() && storage_is_ready();
+    return m_slots.is_ready() && storage_is_ready();
 }
 
 template<typename T, typename TKey>
@@ -322,9 +328,9 @@ template<typename T, typename TKey>
 inline T* TOrderedCollection<T, TKey>::get_object(const std::int32_t slot_index) noexcept
 {
     const std::size_t internal_slot_index = static_cast<std::size_t>(slot_index);
-    if (internal_slot_index < this->m_slots.size())
+    if (internal_slot_index < m_slots.size())
     {
-        const SlotData& slot = this->m_slots[internal_slot_index];
+        const SlotData& slot = m_slots[internal_slot_index];
         if (slot.state == SlotState::Constructed)
         {
             T* const element = storage_index_ptr(slot.storage_index);
@@ -345,9 +351,9 @@ template<typename T, typename TKey>
 inline const T* TOrderedCollection<T, TKey>::get_object(const std::int32_t slot_index) const noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_slots.size())
+    if (element_index < m_slots.size())
     {
-        const SlotData& slot = this->m_slots[element_index];
+        const SlotData& slot = m_slots[element_index];
         if (slot.state == SlotState::Constructed)
         {
             const T* const element = storage_index_ptr(slot.storage_index);
@@ -362,12 +368,12 @@ template<typename T, typename TKey>
 [[nodiscard]] inline const TKey* TOrderedCollection<T, TKey>::key_at_slot(const std::int32_t slot_index) const noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_keys.size())
+    if (element_index < m_keys.size())
     {
-        const SlotData& slot = this->m_slots[element_index];
+        const SlotData& slot = m_slots[element_index];
         if (slot.state == SlotState::Constructed)
         {
-            return &this->m_keys[element_index];
+            return &m_keys[element_index];
         }
     }
     return nullptr;
@@ -412,10 +418,10 @@ inline slots::RankMap TOrderedCollection<T, TKey>::build_rank_map() const noexce
 template<typename T, typename TKey>
 inline std::int32_t TOrderedCollection<T, TKey>::reverse_lookup_slot_index_scan(const T* const object) const noexcept
 {
-    const std::size_t element_count = this->m_slots.size();
+    const std::size_t element_count = m_slots.size();
     for (std::size_t element_index = 0u; element_index < element_count; ++element_index)
     {
-        const SlotData& slot = this->m_slots[element_index];
+        const SlotData& slot = m_slots[element_index];
         if (slot.state == SlotState::Constructed)
         {
             if (object == storage_index_ptr(slot.storage_index))
@@ -443,7 +449,7 @@ inline std::int32_t TOrderedCollection<T, TKey>::emplace(const TKey& key, TArgs&
 
     //  Fetch or map backing storage
     T* element = nullptr;
-    SlotData& slot = this->m_slots[static_cast<std::size_t>(slot_index)];
+    SlotData& slot = m_slots[static_cast<std::size_t>(slot_index)];
     MV_ASSERT(slot.state != SlotState::Constructed);
     if (slot.state == SlotState::Unmapped)
     {
@@ -467,7 +473,7 @@ inline std::int32_t TOrderedCollection<T, TKey>::emplace(const TKey& key, TArgs&
     //  Construct the object
     new (element) T(std::forward<TArgs>(args)...);
     slot.state = SlotState::Constructed;
-    this->m_keys[static_cast<std::size_t>(slot_index)] = key;
+    m_keys[static_cast<std::size_t>(slot_index)] = key;
     return slot_index;
 }
 
@@ -481,9 +487,9 @@ template<typename T, typename TKey>
 inline bool TOrderedCollection<T, TKey>::erase(const std::int32_t slot_index) noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_slots.size())
+    if (element_index < m_slots.size())
     {
-        SlotData& slot = this->m_slots[element_index];
+        SlotData& slot = m_slots[element_index];
         if (slot.state == SlotState::Constructed)
         {
             T* const element = storage_index_ptr(slot.storage_index);
@@ -513,23 +519,23 @@ inline bool TOrderedCollection<T, TKey>::initialise(const std::size_t initial_sl
     if (slot_meta_class::initialise(count))
     {
         memory::CMemoryToken storage{ k_element_size, k_element_align,
-            memory::collection_buffer_capacity_hint(slots_per_buffer), this->m_storage.context() };
+            memory::collection_buffer_capacity_hint(slots_per_buffer), m_storage.context() };
         if (storage.is_stable())
         {
             const std::size_t size = slot_meta_class::capacity();
-            if (this->m_slots.allocate(size))
+            if (m_slots.allocate(size))
             {
-                if (this->m_keys.allocate(size))
+                if (m_keys.allocate(size))
                 {
                     for (std::size_t i = 0u; i < size; ++i)
                     {
-                        (void)this->m_slots.push_back({ SlotState::Unmapped, i });
+                        (void)m_slots.push_back({ SlotState::Unmapped, i });
                     }
-                    (void)this->m_keys.set_size(size);
-                    this->m_storage = std::move(storage);
+                    (void)m_keys.set_size(size);
+                    m_storage = std::move(storage);
                     return true;
                 }
-                this->m_slots.deallocate();
+                m_slots.deallocate();
             }
         }
         (void)slot_meta_class::shutdown();
@@ -542,9 +548,9 @@ inline void TOrderedCollection<T, TKey>::deallocate() noexcept
 {
     deconstruct_payload();
     (void)slot_meta_class::shutdown();
-    this->m_storage.deallocate();
-    this->m_slots.deallocate();
-    this->m_keys.deallocate();
+    m_storage.deallocate();
+    m_slots.deallocate();
+    m_keys.deallocate();
 }
 
 template<typename T, typename TKey>
@@ -563,11 +569,11 @@ inline bool TOrderedCollection<T, TKey>::check_integrity() const noexcept
     }
 
     //  metadata coherence check
-    const std::size_t element_count = this->m_slots.size();
+    const std::size_t element_count = m_slots.size();
     for (std::size_t element_index = 0u; element_index < element_count; ++element_index)
     {
         const std::int32_t slot_index = static_cast<std::int32_t>(element_index);
-        const SlotData& slot = this->m_slots[element_index];
+        const SlotData& slot = m_slots[element_index];
         if (slot.storage_index >= element_count)
         {
             return failed_integrity_check();
@@ -622,7 +628,7 @@ inline bool TOrderedCollection<T, TKey>::check_integrity() const noexcept
     }
 
     //  storage mapping permutation check
-    if (!algo::validate_extracted_permutation(this->m_slots.data(), this->m_slots.size(),
+    if (!algo::validate_extracted_permutation(m_slots.data(), m_slots.size(),
         [](const SlotData& slot) noexcept { return slot.storage_index; }))
     {
         return failed_integrity_check();
@@ -652,54 +658,54 @@ inline void TOrderedCollection<T, TKey>::unsafe_replace_memory_context_without_a
 template<typename T, typename TKey>
 inline bool TOrderedCollection<T, TKey>::storage_is_valid() const noexcept
 {
-    if (!this->m_storage.is_configured())
+    if (!m_storage.is_configured())
     {
-        return !this->m_storage.owns_storage() &&
-            (this->m_storage.count() == 0u) &&
-            (this->m_storage.stride() == 0u) &&
-            (this->m_storage.storage_alignment() == 0u) &&
-            (this->m_storage.per_buffer_capacity() == 0u);
+        return !m_storage.owns_storage() &&
+            (m_storage.count() == 0u) &&
+            (m_storage.stride() == 0u) &&
+            (m_storage.storage_alignment() == 0u) &&
+            (m_storage.per_buffer_capacity() == 0u);
     }
 
-    return this->m_storage.is_stable() &&
-        (this->m_storage.stride() == k_element_size) &&
-        (this->m_storage.storage_alignment() == k_element_align) &&
-        (this->m_storage.per_buffer_capacity() >= memory::k_collection_min_buffer_capacity) &&
-        bit_ops::is_pow2(this->m_storage.per_buffer_capacity()) &&
-        (this->m_storage.count() <= k_max_elements);
+    return m_storage.is_stable() &&
+        (m_storage.stride() == k_element_size) &&
+        (m_storage.storage_alignment() == k_element_align) &&
+        (m_storage.per_buffer_capacity() >= memory::k_collection_min_buffer_capacity) &&
+        bit_ops::is_pow2(m_storage.per_buffer_capacity()) &&
+        (m_storage.count() <= k_max_elements);
 }
 
 template<typename T, typename TKey>
 inline bool TOrderedCollection<T, TKey>::storage_is_ready() const noexcept
 {
-    return this->m_storage.is_stable();
+    return m_storage.is_stable();
 }
 
 template<typename T, typename TKey>
 inline T* TOrderedCollection<T, TKey>::storage_index_ptr(const std::size_t storage_index) noexcept
 {
-    return static_cast<T*>(this->m_storage.index_ptr(storage_index));
+    return static_cast<T*>(m_storage.index_ptr(storage_index));
 }
 
 template<typename T, typename TKey>
 inline const T* TOrderedCollection<T, TKey>::storage_index_ptr(const std::size_t storage_index) const noexcept
 {
-    return static_cast<const T*>(this->m_storage.index_ptr(storage_index));
+    return static_cast<const T*>(m_storage.index_ptr(storage_index));
 }
 
 template<typename T, typename TKey>
 inline T* TOrderedCollection<T, TKey>::storage_map_index(const std::size_t storage_index) noexcept
 {
-    return static_cast<T*>(this->m_storage.map_index(storage_index));
+    return static_cast<T*>(m_storage.map_index(storage_index));
 }
 
 template<typename T, typename TKey>
 inline void TOrderedCollection<T, TKey>::deconstruct_payload() noexcept
 {
-    const std::size_t element_count = this->m_slots.size();
+    const std::size_t element_count = m_slots.size();
     for (std::size_t element_index = 0u; element_index < element_count; ++element_index)
     {
-        SlotData& slot = this->m_slots[element_index];
+        SlotData& slot = m_slots[element_index];
         if (slot.state == SlotState::Constructed)
         {
             T* element = storage_index_ptr(slot.storage_index);

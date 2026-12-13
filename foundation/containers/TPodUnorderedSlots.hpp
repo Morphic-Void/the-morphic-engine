@@ -83,6 +83,10 @@ private:
     static_assert(std::is_copy_assignable_v<T>, "TPodUnorderedSlots<T> requires copy-assignable T.");
     static_assert(std::is_trivially_copyable_v<T>, "TPodUnorderedSlots<T> requires trivially copyable T.");
 
+protected:
+
+    using slot_meta_class::m_slots;
+
 public:
 
     //  Default and deleted lifetime
@@ -204,7 +208,7 @@ inline bool TPodUnorderedSlots<T>::is_valid() const noexcept
 {
     //  Backing growth precedes metadata growth. A failed metadata allocation
     //  may retain excess backing; every metadata slot must still be covered.
-    return this->m_slots.is_valid() && (this->m_slots.size() >= slot_meta_class::capacity());
+    return m_slots.is_valid() && (m_slots.size() >= slot_meta_class::capacity());
 }
 
 template<typename T>
@@ -216,7 +220,7 @@ inline bool TPodUnorderedSlots<T>::is_empty() const noexcept
 template<typename T>
 inline bool TPodUnorderedSlots<T>::is_ready() const noexcept
 {
-    return this->m_slots.is_ready();
+    return m_slots.is_ready();
 }
 
 template<typename T>
@@ -229,11 +233,11 @@ template<typename T>
 inline T* TPodUnorderedSlots<T>::get_slot(const std::int32_t slot_index) noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_slots.size())
+    if (element_index < m_slots.size())
     {
         if (slot_meta_class::is_loose_slot(slot_index))
         {
-            return &this->m_slots[element_index];
+            return &m_slots[element_index];
         }
     }
     return nullptr;
@@ -243,11 +247,11 @@ template<typename T>
 inline const T* TPodUnorderedSlots<T>::get_slot(const std::int32_t slot_index) const noexcept
 {
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    if (element_index < this->m_slots.size())
+    if (element_index < m_slots.size())
     {
         if (slot_meta_class::is_loose_slot(slot_index))
         {
-            return &this->m_slots[element_index];
+            return &m_slots[element_index];
         }
     }
     return nullptr;
@@ -286,13 +290,13 @@ inline slots::RankMap TPodUnorderedSlots<T>::build_rank_map() const noexcept
 template<typename T>
 inline std::int32_t TPodUnorderedSlots<T>::reverse_lookup_index_scan(const T* const slot) const noexcept
 {
-    const std::size_t element_count = this->m_slots.size();
+    const std::size_t element_count = m_slots.size();
     for (std::size_t element_index = 0u; element_index < element_count; ++element_index)
     {
         const std::int32_t slot_index = static_cast<std::int32_t>(element_index);
         if (slot_meta_class::is_loose_slot(slot_index))
         {
-            if (slot == &this->m_slots[element_index])
+            if (slot == &m_slots[element_index])
             {
                 return slot_index;
             }
@@ -311,7 +315,7 @@ inline std::int32_t TPodUnorderedSlots<T>::insert(const T& value) noexcept
     }
 
     const std::size_t element_index = static_cast<std::size_t>(slot_index);
-    this->m_slots[element_index] = value;
+    m_slots[element_index] = value;
     return slot_index;
 }
 
@@ -335,9 +339,9 @@ inline bool TPodUnorderedSlots<T>::initialise(const std::size_t initial_slot_cou
     if (slot_meta_class::initialise(count))
     {
         const std::size_t size = slot_meta_class::capacity();
-        if (this->m_slots.allocate(size))
+        if (m_slots.allocate(size))
         {
-            (void)this->m_slots.set_size(size);
+            (void)m_slots.set_size(size);
             return true;
         }
         (void)slot_meta_class::shutdown();
@@ -349,7 +353,7 @@ template<typename T>
 inline void TPodUnorderedSlots<T>::deallocate() noexcept
 {
     (void)slot_meta_class::shutdown();
-    this->m_slots.deallocate();
+    m_slots.deallocate();
 }
 
 template<typename T>
