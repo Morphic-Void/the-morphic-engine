@@ -188,6 +188,12 @@ bool runtime_inputs(tests::TTestContext& test, shader::CShaderCompileReport (&ru
 static void retained_words(tests::TTestContext& test, const shader::CShaderCompileReport& original,
     const shader::CShaderCompileReport& runtime, const SPipelineDerivation& derivation)
 {
+    const CByteBuffer& bytes = runtime.shader.bytes;
+    TEST_EXPECT(test, ((bytes.capacity() == original.shader.bytes.size()) &&
+        (bytes.size() == (static_cast<std::size_t>(derivation.runtime_words) << 2u)) &&
+        (bytes.align() >= 16u) && ((reinterpret_cast<std::uintptr_t>(bytes.data()) & 15u) == 0u)));
+    std::printf("Pipeline artifact original %zu runtime %zu capacity %zu alignment %zu\n",
+        original.shader.bytes.size(), bytes.size(), bytes.capacity(), bytes.align());
     const auto* const source = reinterpret_cast<const std::uint32_t*>(original.shader.bytes.data());
     const auto* const target = reinterpret_cast<const std::uint32_t*>(runtime.shader.bytes.data());
     TEST_EXPECT(test, std::memcmp(source, target, 20u) == 0);

@@ -14,6 +14,7 @@
 #include "framework/communications/module_tests.hpp"
 #include "framework/module/module_messages.hpp"
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <type_traits>
@@ -32,6 +33,7 @@
 #include "tests/environment/test_environment.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "tests/support/test_context.hpp"
+#include "tests/support/test_allocator.hpp"
 #include "tests/support/thread_helpers.hpp"
 #include "tests/test_suites/TextureBatch_test_suite.hpp"
 #include "types/fp16data_t.hpp"
@@ -51,6 +53,38 @@ static_assert(!std::is_copy_constructible_v<rendering::CTextureDecodeJob> &&
 
 namespace texture_batch_tests
 {
+static void codec_storage(tests::TTestContext& test, const CByteRectConstView pixels,
+    const image::texture::CEncodedTexture& encoded)
+{
+    using namespace image::texture;
+    const auto exact = [](const CByteBuffer& buffer)
+    {
+        return buffer.size() && (buffer.size() == buffer.capacity()) && (buffer.align() >= 16u) &&
+            ((reinterpret_cast<std::uintptr_t>(buffer.data()) & 15u) == 0u);
+    };
+    TEST_EXPECT(test, exact(encoded.buffer));
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    CDecodedTexture decoded{ CByteBuffer{ context }, {} };
+    CEncodedTexture rejected{ CByteBuffer{ context }, {} };
+    const auto decode = [&](const EStorageFormat format)
+    {
+        return rendering::basis_codec::transcode_ktx2(encoded.buffer.const_view(), format, 0u, decoded);
+    };
+    TEST_EXPECT(test, ((decode(EStorageFormat::rgba8) == ETextureStatus::success) && exact(decoded.buffer) &&
+        (decoded.buffer.size() == 64u) && !std::memcmp(decoded.buffer.data(), pixels.data(), 64u)));
+    TEST_EXPECT(test, ((decode(EStorageFormat::bc7_unorm) == ETextureStatus::success) && exact(decoded.buffer) &&
+        (decoded.buffer.size() == 16u)));
+    std::printf("Codec capacity KTX2 %zu BC7 %zu\n", encoded.buffer.capacity(), decoded.buffer.capacity());
+    requests.reject_all = true;
+    TEST_EXPECT(test, ((decode(EStorageFormat::rgba8) == ETextureStatus::allocation_failed) &&
+        !decoded.buffer.is_ready() && !decoded.description.width));
+    TEST_EXPECT(test, ((rendering::basis_codec::encode_ktx2({ pixels }, {}, rejected) == ETextureStatus::allocation_failed) &&
+        !rejected.buffer.is_ready() && !rejected.description.levels));
+    TEST_EXPECT(test, (requests.failed && context.is_attribution_empty()));
+}
+
 static void test_jobs(tests::TTestContext& ctx, SFixture& fixture)
 {
     TextureEncodeRequest input;
@@ -87,6 +121,7 @@ static void test_jobs(tests::TTestContext& ctx, SFixture& fixture)
             {
                 return;
             }
+            if (!queued) codec_storage(ctx, input.input.const_view(), source->texture);
             const CByteConstView bytes = source->texture.buffer.const_view();
             TextureDecodeRequest request;
             const TextureDecodeWork decode{ (&request), (&bytes) };

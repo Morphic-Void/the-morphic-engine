@@ -13,6 +13,7 @@
 #include "tests/vulkan_audit/baseline_platform.hpp"
 #include "rendering/runtime/vulkan_baseline_compare.hpp"
 #include "schema/schema.hpp"
+#include "schema/blocks/data_block_format.hpp"
 #include "schema/types/type_compatibility.hpp"
 #include "data_model/document_parser.hpp"
 #include "data_model/document_translation.hpp"
@@ -718,9 +719,15 @@ void baseline_changes_cases(tests::TTestContext& test, const unsigned group)
 static bool multiset_facts(SAuditFacts& facts) noexcept
 {
     SAuditDevice& device = facts.devices[0];
-    device.memory.memoryHeapCount = device.memory.memoryTypeCount = 2u;
+    device.memory.memoryHeapCount = 2u;
+    device.memory.memoryTypeCount = VK_MAX_MEMORY_TYPES;
     device.memory.memoryHeaps[1] = { UINT64_C(512) << 20u, 0u };
     device.memory.memoryTypes[1] = { VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 1u };
+    for (std::uint32_t i = 2u; i < VK_MAX_MEMORY_TYPES; ++i)
+    {
+        const VkMemoryPropertyFlags flags = (i & 1u) ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        device.memory.memoryTypes[i] = { flags, 0u };
+    }
     SAuditQueue queue = facts.queues[0];
     queue.index = 1u;
     queue.value.queueFlags = VK_QUEUE_TRANSFER_BIT;
@@ -1324,9 +1331,8 @@ void baseline_gpu_cases(tests::TTestContext& test, const unsigned group)
             {
                 std::swap(facts.queues[0].value, facts.queues[1].value);
                 std::swap(device.memory.memoryHeaps[0], device.memory.memoryHeaps[1]);
-                device.memory.memoryTypes[0].heapIndex = 1u;
-                device.memory.memoryTypes[1].heapIndex = 0u;
-                std::swap(device.memory.memoryTypes[0], device.memory.memoryTypes[1]);
+                for (VkMemoryType& type : device.memory.memoryTypes) type.heapIndex ^= 1u;
+                std::reverse(device.memory.memoryTypes, (device.memory.memoryTypes + VK_MAX_MEMORY_TYPES));
                 std::reverse(facts.extensions.data() + device.extension_first,
                     facts.extensions.data() + device.extension_first + device.extension_count);
                 std::reverse(facts.queries.data(), facts.queries.data() + facts.queries.size());
@@ -1935,6 +1941,11 @@ static void record_cases(tests::TTestContext& test, const CByteConstView bytes, 
     CBakedDocumentBlock altered;
     TEST_EXPECT(test, copy_audit_block(view.file_bytes(), altered, diagnostic));
     if (!altered.is_ready()) return;
+    const CByteView copy = altered.buffer_bytes();
+    TEST_EXPECT(test, ((copy.data() != view.file_bytes().data()) && (copy.size() == view.file_bytes().size()) &&
+        (copy.align() >= schema::detail::k_data_block_alignment) &&
+        ((reinterpret_cast<std::uintptr_t>(copy.data()) & (schema::detail::k_data_block_alignment - 1u)) == 0u) &&
+        !std::memcmp(copy.data(), view.file_bytes().data(), copy.size())));
     const std::size_t offset = static_cast<std::size_t>(payload.data() - view.file_bytes().data());
     altered.buffer_bytes().data()[offset] ^= 1u;
     CBaselineReport forged;
@@ -2036,7 +2047,7 @@ static void device_range_cases(tests::TTestContext& test)
     reject(member(bounds, "queues"), 257u);
     reject(member(bounds, "extensions"), 1025u);
 
-    // The final allocations stage extension names and association inputs.
+    // The final scratch allocation stages extension names. Associations are checked one at a time.
     // An allocation failure here cannot authorise replacement of a saved file.
     SAuditReaders readers;
     tests::TAllocationFailureFixture requests;
@@ -2106,7 +2117,7 @@ void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
         schema::SDataOperationDiagnostic diagnostic;
         TEST_EXPECT(test, (tests::compose_report(native, encoded) && block.adopt_local(std::move(encoded), storage) &&
             view.bind(block, {}, diagnostic) && associate_platform(query.facts(), view)));
-        TEST_EXPECT(test, ((query.facts().associations.size() == 1u) &&
+        TEST_EXPECT(test, ((query.facts().associations.size() == 1u) && (query.facts().associations.capacity() == 1u) &&
             (query.facts().associations[0].match == EAssociation::ambiguous) && !query.facts().associations[0].adapter));
         TEST_EXPECT(test, (platform::reports::validate_report(block, { { 7u }, 9u }, {}).reason == platform::reports::EReason::invalid_data));
     }

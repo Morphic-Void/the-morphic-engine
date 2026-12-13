@@ -755,8 +755,14 @@ static void compiler_scratch(tests::TTestContext& ctx)
             compile(request, 0u, sources, limits, report);
             TEST_EXPECT(ctx, report.status == (include_limit ? EStatus::limit_exceeded : EStatus::success));
             TEST_EXPECT(ctx, report.shader.view().is_ready() == !include_limit);
+            if (!include_limit)
+            {
+                const CByteBuffer& bytes = report.shader.bytes;
+                TEST_EXPECT(ctx, ((bytes.capacity() == bytes.size()) && (bytes.align() >= 16u) &&
+                    ((reinterpret_cast<std::uintptr_t>(bytes.data()) & 15u) == 0u)));
+            }
             const std::string provenance{ (report.provenance.cstring() != nullptr) ? report.provenance.cstring() : "" };
-            TEST_EXPECT(ctx, provenance.find("define=VALUE=4\n") != std::string::npos);
+            TEST_EXPECT(ctx, (provenance.find("define=USE_INCLUDE_ROOT=\"\xc2\xa3\xf0\x9f\x98\x80\"\ndefine=VALUE=4\n") != std::string::npos));
             TEST_EXPECT(ctx, provenance.find("define=VALUE=2\n") == std::string::npos);
             const char* const dependency = "source=\xc3\xa9\xf0\x9f\x98\x80.hlsli;";
             const auto first = provenance.find(dependency);
@@ -799,6 +805,14 @@ static void compiler_scratch(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, first != std::string::npos);
     TEST_EXPECT(ctx, provenance.find(dependency, first + 1u) == std::string::npos);
     TEST_EXPECT(ctx, report.diagnostics.length() != 0u);
+
+    // Grow provenance while constructing the argument, then append another definition.
+    const std::string large(unicode_limits.definition_bytes, 'x');
+    TEST_EXPECT(ctx, request.definitions[1u].value.set(large.c_str()));
+    compile(request, 0u, sources, unicode_limits, report);
+    const std::string definitions = "define=USE_INCLUDE_ROOT=" + large + "\ndefine=VALUE=4\n";
+    TEST_EXPECT(ctx, ((report.status == EStatus::success) && report.provenance.cstring() &&
+        std::strstr(report.provenance.cstring(), definitions.c_str())));
 }
 
 static void group_limits(tests::TTestContext& ctx, const ShaderCompileWork& work,

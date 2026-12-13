@@ -1597,11 +1597,12 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
                     // A heap and its incident memory types form one typed multiset
                     // member. Identical heaps stay distinct through multiplicity.
                     schema::SDataRangeView memory;
-                    if (!member_range(view, row, "memory_types", memory))
+                    if (!member_range(view, row, "memory_types", memory) || (memory.count > VK_MAX_MEMORY_TYPES))
                     {
                         return fail();
                     }
-                    TPodVector<std::uint32_t> flags;
+                    std::uint32_t flags[VK_MAX_MEMORY_TYPES];
+                    std::uint32_t count{};
                     for (std::uint32_t t = 0u; t < memory.count; ++t)
                     {
                         schema::CDataValueView type;
@@ -1610,22 +1611,19 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
                         {
                             return fail();
                         }
-                        if ((native.heapIndex == i) && !flags.push_back(native.propertyFlags))
-                        {
-                            return fail(schema::EDataOperationReason::allocation_failed);
-                        }
+                        if (native.heapIndex == i) flags[count++] = native.propertyFlags;
                     }
-                    if (flags.size() && !schema::detail::data_sort(flags.data(), (flags.data() + flags.size()),
+                    if (count && !schema::detail::data_sort(flags, (flags + count),
                         [](const std::uint32_t a, const std::uint32_t b) noexcept { return a < b; }))
                     {
                         return false;
                     }
                     extra.first = static_cast<std::uint32_t>(snapshot.atoms.size());
-                    if (!number(snapshot, flags.size()))
+                    if (!number(snapshot, count))
                     {
                         return false;
                     }
-                    for (std::size_t t = 0u; t < flags.size(); ++t)
+                    for (std::uint32_t t = 0u; t < count; ++t)
                     {
                         if (!number(snapshot, flags[t], static_cast<unsigned>(EField::VulkanAuditMemoryType_propertyFlags)))
                         {

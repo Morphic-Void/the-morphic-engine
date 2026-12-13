@@ -41,7 +41,6 @@ bool CComputeBuffer::begin(const SDeviceAccess& access, const VkPhysicalDeviceMe
     m_mapped = nullptr;
     m_requirement = {};
     m_dedicated = {};
-    m_bound = false;
     m_progress_time = m_diagnostic_time = 0u;
     m_step = m_resolved ? EStep::create : EStep::resolve;
     return true;
@@ -280,11 +279,7 @@ bool CComputeBuffer::advance(const std::uint64_t deadline, bool& continuation) n
             called = true;
             const VkResult result = m_bind(m_access.device, m_buffer, m_allocation, 0u);
             if (result != VK_SUCCESS) fail(EComputePrepCall::memory_bind, result, EComputeOutcome::native_failed);
-            else
-            {
-                m_bound = true;
-                m_step = EStep::map;
-            }
+            else m_step = EStep::map;
             break;
         }
         case EStep::map:

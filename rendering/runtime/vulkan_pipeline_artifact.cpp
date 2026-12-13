@@ -862,8 +862,9 @@ EPipelineArtifact derive_pipeline_runtime(const shader::CShaderCompileReport& or
     {
         return diagnostic.outcome = EPipelineArtifact::malformed;
     }
+    // Filtering can only remove words. Allocate the input bound once and publish only retained words.
     CByteBuffer output;
-    if (!output.resize(input.size(), alignof(std::uint32_t)))
+    if (!output.allocate(input.size(), 16u))
     {
         return diagnostic.outcome = EPipelineArtifact::allocation_failed;
     }

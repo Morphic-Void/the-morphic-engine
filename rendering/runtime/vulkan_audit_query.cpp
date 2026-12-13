@@ -76,13 +76,22 @@ bool CAuditQuery::record(const EQueryKind kind, const EQueryStatus status, const
         VK_SUCCESS, EAuditLimit::none, 0u, 0u, diagnostic });
 }
 
+void CAuditQuery::finish() noexcept
+{
+    // Selection can still take the handles and borrow the captured facts.
+    m_extensions.deallocate();
+    m_queues.deallocate();
+    m_queues2.deallocate();
+    m_phase = EPhase::done;
+}
+
 bool CAuditQuery::fail(const EQueryKind kind, const char* const diagnostic) noexcept
 {
     while (m_facts.devices.size() && !m_facts.devices[m_facts.devices.size() - 1u].id)
     {
         (void)m_facts.devices.discard_back();
     }
-    m_phase = EPhase::done;
+    finish();
     m_facts.complete = false;
     (void)platform::threading::query_awake_nanoseconds(m_facts.end_ns);
     return record(kind, EQueryStatus::failed, EQueryPath::none, diagnostic);
@@ -95,7 +104,7 @@ bool CAuditQuery::limited(const EQueryKind kind, const EAuditLimit limit,
     {
         (void)m_facts.devices.discard_back();
     }
-    m_phase = EPhase::done;
+    finish();
     m_facts.complete = false;
     (void)platform::threading::query_awake_nanoseconds(m_facts.end_ns);
     if (!record(kind, EQueryStatus::limited)) return false;
@@ -309,7 +318,7 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
                 return false;
             }
             m_facts.complete = true;
-            m_phase = EPhase::done;
+            finish();
             return platform::threading::query_awake_nanoseconds(m_facts.end_ns).code == platform::threading::EWaitError::none;
         }
         m_phase = EPhase::properties;
@@ -341,12 +350,18 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
             {
                 return fail(EQueryKind::devices, "invalid device fill count");
             }
-            if (!m_devices.resize(m_count)) return false;
             if (!fill && m_count)
             {
+                // A retry starts a fresh inventory, including null sentinels for unwritten handles.
+                m_devices.clear();
+                if (!m_devices.reallocate(m_count, m_count))
+                {
+                    return false;
+                }
                 m_phase = EPhase::devices_fill;
                 return true;
             }
+            if (!m_devices.set_size(m_count)) return false;
             for (std::uint32_t i = 0u; i < m_count; ++i)
             {
                 if (!m_devices[i])
@@ -361,13 +376,14 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
                     }
                 }
             }
-            if ((m_count && !m_facts.devices.push_back_zeroed(m_count)) ||
+            if (!m_facts.devices.reallocate(m_count, m_count) ||
                 !record(EQueryKind::devices, EQueryStatus::success, EQueryPath::legacy))
             {
                 return false;
             }
             m_attempt = 0u;
-            m_phase = m_count ? EPhase::properties : EPhase::done;
+            if (m_count) m_phase = EPhase::properties;
+            else finish();
             m_facts.complete = !m_count;
             if (!m_count && access.diagnostics && !access.diagnostics(access.diagnostic_context, m_facts.diagnostics))
             {
@@ -419,7 +435,10 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
             {
                 return fail(EQueryKind::extensions, "invalid extension fill count");
             }
-            if (!m_extensions.resize(m_count)) return false;
+            if (!m_extensions.reallocate(m_count, std::max<std::size_t>(m_count, m_extensions.capacity())))
+            {
+                return false;
+            }
             if (!fill && m_count)
             {
                 m_phase = EPhase::extensions_fill;
@@ -590,13 +609,26 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
             }
             if (!verify && m_count)
             {
-                if (!m_queues.resize(m_count) || !m_queues2.resize(m_count))
+                if (device.baseline)
                 {
-                    return false;
+                    m_queues.deallocate();
+                    if (!m_queues2.allocate(std::max<std::size_t>(m_count, m_queues2.capacity())) ||
+                        !m_queues2.set_size(m_count))
+                    {
+                        return false;
+                    }
+                    for (std::size_t n = 0u; n < m_queues2.size(); ++n)
+                    {
+                        m_queues2[n] = { VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 };
+                    }
                 }
-                for (std::size_t n = 0u; n < m_queues2.size(); ++n)
+                else
                 {
-                    m_queues2[n] = { VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 };
+                    m_queues2.deallocate();
+                    if (!m_queues.reallocate(m_count, std::max<std::size_t>(m_count, m_queues.capacity())))
+                    {
+                        return false;
+                    }
                 }
                 m_phase = EPhase::queues_fill;
                 break;
@@ -710,7 +742,7 @@ void CAuditQuery::invalidate() noexcept
     m_format_properties = nullptr;
     m_device_extensions = nullptr;
     if (!finished()) m_facts.complete = false;
-    m_phase = EPhase::done;
+    finish();
 }
 
 }   //  namespace rendering::vulkan

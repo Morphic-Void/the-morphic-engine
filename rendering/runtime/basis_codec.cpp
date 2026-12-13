@@ -256,14 +256,15 @@ ETextureStatus encode_ktx2(
         basisu::basis_free_data(encoded);
         return ETextureStatus::codec_failed;
     }
-    const bool allocated = output.buffer.resize(encoded_size, 16u);
+    const bool allocated = output.buffer.allocate(encoded_size, 16u);
     if (allocated)
     {
         std::memcpy(output.buffer.data(), encoded, encoded_size);
     }
     basisu::basis_free_data(encoded);
-    if (!allocated)
+    if (!allocated || !output.buffer.set_size(encoded_size))
     {
+        output.buffer.deallocate();
         MV_LOG(error, "Rendering Basis: encoded buffer allocation failed ({} bytes)", encoded_size);
         return ETextureStatus::allocation_failed;
     }
@@ -333,7 +334,7 @@ ETextureStatus transcode_ktx2(
     const std::uint32_t height = info.m_orig_height;
     const std::uint32_t bytes = basist::basis_compute_transcoded_image_size_in_bytes(basis_target, width, height);
     const std::uint32_t unit_bytes = basist::basis_get_bytes_per_block_or_pixel(basis_target);
-    if ((bytes == 0u) || (unit_bytes == 0u) || !output.buffer.resize(bytes, 16u))
+    if ((bytes == 0u) || (unit_bytes == 0u) || !output.buffer.allocate(bytes, 16u))
     {
         MV_LOG(error, "Rendering Basis: transcode buffer allocation failed ({} bytes)", bytes);
         return ETextureStatus::allocation_failed;
@@ -343,6 +344,11 @@ ETextureStatus transcode_ktx2(
         output.buffer.deallocate();
         MV_LOG(error, "Rendering Basis: transcode failed");
         return ETextureStatus::codec_failed;
+    }
+    if (!output.buffer.set_size(bytes))
+    {
+        output.buffer.deallocate();
+        return ETextureStatus::allocation_failed;
     }
     const bool blocks = (target == EStorageFormat::bc7_unorm) || (target == EStorageFormat::bc7_srgb) ||
         (target == EStorageFormat::bc6h_ufloat);

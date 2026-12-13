@@ -80,6 +80,11 @@ EDeviceOutcome CDevicePrep::control(const EControl operation, const SDeviceReque
 
 void CDevicePrep::finish(const EDeviceOutcome outcome) noexcept
 {
+    // A reentrant close is settled by discover_step after the native call returns.
+    if (!m_prep.m_in_call && !m_discovery.finished())
+    {
+        m_discovery.invalidate();
+    }
     release_snapshot();
     m_result = {};
     m_result.instance = m_setup.request.instance;

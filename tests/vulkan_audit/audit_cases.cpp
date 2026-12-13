@@ -657,8 +657,93 @@ static void authoring_cases(tests::TTestContext& test)
     check_observations(test, view, false);
 }
 
+static void inventory_storage(tests::TTestContext& test)
+{
+    const SAccess access = controlled_access();
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    const tests::TMemoryContextScope scope{ &context };
+    for (const bool legacy : { false, true })
+    {
+        driver = {};
+        if (legacy) driver.api = VK_API_VERSION_1_0;
+        CAuditQuery query;
+        TEST_EXPECT(test, (query.begin(access) && query.advance(access)));
+        // Retry a one-slot enumeration at three slots, then return just two handles.
+        driver.unstable = true;
+        TEST_EXPECT(test, query.advance(access));
+        driver.unstable = false;
+        driver.devices = 3u;
+        TEST_EXPECT(test, query.advance(access));
+        driver.devices = 2u;
+        TEST_EXPECT(test, (query.advance(access) && (query.facts().devices.capacity() == 2u)));
+        // A short extension fill after VK_INCOMPLETE must only expose the final prefix.
+        TEST_EXPECT(test, (query.advance(access) && query.advance(access)));
+        driver.fault = 9u;
+        TEST_EXPECT(test, query.advance(access));
+        driver.fault = 0u;
+        driver.extension_count = 6u;
+        TEST_EXPECT(test, query.advance(access));
+        driver.extension_count = 4u;
+        TEST_EXPECT(test, query.advance(access));
+        for (unsigned step = 0u; !query.finished() && (step < 100u); ++step)
+        {
+            const std::uint32_t queues = driver.queue_calls;
+            if (queues == 2u)
+            {
+                // Verification now sees a larger list, requiring a fresh count and fill.
+                driver.queues = 2u;
+                driver.session_queues = true;
+            }
+            const std::uint32_t live = context.get_live_allocation_count();
+            TEST_EXPECT(test, query.advance(access));
+            if (!queues && driver.queue_calls)
+            {
+                TEST_EXPECT(test, (context.get_live_allocation_count() == (live + 1u)));
+            }
+        }
+        TEST_EXPECT(test, query.finished());
+        {
+            const TPodVector<VkPhysicalDevice> handles = query.take_devices();
+            const SAuditFacts facts = std::move(query.facts());
+            TEST_EXPECT(test, (facts.complete && (facts.devices.size() == 2u) && (handles.size() == 2u) &&
+                (handles.capacity() == 3u) && (facts.queues.size() == 4u) && (facts.extensions.size() == 8u) &&
+                !facts.devices[0].swapchain && (driver.queue_calls == 9u)));
+            std::printf("Audit inventory legacy %u devices %zu capacity %zu stride %zu retained bytes %llu\n",
+                static_cast<unsigned>(legacy), facts.devices.size(), facts.devices.capacity(), sizeof(SAuditDevice),
+                static_cast<unsigned long long>(context.get_live_allocated_bytes()));
+        }
+        // The query itself is still alive. All storage should have travelled with the facts and handles.
+        TEST_EXPECT(test, context.is_attribution_empty());
+    }
+    for (const bool cancel : { false, true })
+    {
+        driver = {};
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        for (unsigned step = 0u; !driver.queue_calls && (step < 20u); ++step)
+        {
+            TEST_EXPECT(test, query.advance(access));
+        }
+        TEST_EXPECT(test, (driver.queue_calls == 1u));
+        if (cancel) query.invalidate();
+        else
+        {
+            requests.reject_all = true;
+            TEST_EXPECT(test, (query.advance(access) && !query.advance(access) && requests.failed));
+            requests.reject_all = false;
+            query.invalidate();
+        }
+        TEST_EXPECT(test, (query.finished() && !query.facts().complete));
+        query.facts() = {};
+        TEST_EXPECT(test, context.is_attribution_empty());
+    }
+}
+
 static void query_cases(tests::TTestContext& test)
 {
+    inventory_storage(test);
     for (std::uint32_t scenario = 0u; scenario < 36u; ++scenario)
     {
         driver = {};
@@ -756,6 +841,7 @@ static void query_cases(tests::TTestContext& test)
         TEST_EXPECT(test, (driver.calls == query.facts().native_calls));
         if (!expected) continue;
         TEST_EXPECT(test, (query.facts().devices.size() == driver.devices));
+        TEST_EXPECT(test, (query.facts().devices.capacity() == driver.devices));
         if (driver.devices)
         {
             const SAuditDevice& device = query.facts().devices[0];

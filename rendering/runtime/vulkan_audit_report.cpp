@@ -484,13 +484,85 @@ static bool audit_bytes(const schema::CDataBlockView& view, const schema::CDataV
     return true;
 }
 
+struct SAdapterTable
+{
+    schema::CDataEntryHandle adapters;
+    schema::SDataEntryInfo info;
+
+    bool open(const schema::CDataBlockView& view) noexcept
+    {
+        adapters = platform::reports::collections::adapters.find(view);
+        return !adapters || view.entry(adapters, info);
+    }
+};
+
+static bool associate_device(const schema::CDataBlockView& platform, const SAdapterTable& table,
+    const bool queried, const VkPhysicalDeviceIDProperties& properties, SAuditAssociation& value) noexcept
+{
+    bool nonzero{};
+    for (const std::uint8_t byte : properties.deviceLUID) nonzero |= byte != 0u;
+    if (!queried || !properties.deviceLUIDValid || !nonzero)
+    {
+        return true;
+    }
+    std::memcpy(value.luid, properties.deviceLUID, sizeof(value.luid));
+    value.node_mask = properties.deviceNodeMask;
+    value.match = EAssociation::absent;
+    std::uint32_t matches{};
+    for (std::uint32_t a = 0u; a < table.info.count; ++a)
+    {
+        schema::CDataValueView adapter;
+        schema::SDataRangeView identities;
+        std::uint32_t id{};
+        if (!platform.value(table.adapters, a, adapter) || !scalar(platform, adapter, "id", id) ||
+            !range(platform, adapter, "identities", platform::reports::collections::identities, identities))
+        {
+            return false;
+        }
+        bool matching{};
+        for (std::uint32_t i = 0u; i < identities.count; ++i)
+        {
+            schema::CDataValueView identity;
+            std::uint32_t kind{};
+            if (!platform.element(identities, i, identity) || !scalar(platform, identity, "kind", kind))
+            {
+                return false;
+            }
+            if (kind != static_cast<unsigned>(platform_report_v1::PlatformNativeIdentityKind::windows_adapter_luid))
+            {
+                continue;
+            }
+            schema::SDataRangeView bytes;
+            if (!range(platform, identity, "bytes", platform::reports::collections::bytes, bytes) || (bytes.count != VK_LUID_SIZE))
+            {
+                return false;
+            }
+            bool same{ true };
+            for (std::uint32_t b = 0u; b < VK_LUID_SIZE; ++b)
+            {
+                schema::CDataValueView byte;
+                std::uint8_t raw{};
+                if (!platform.element(bytes, b, byte) || !scalar(platform, byte, "value", raw))
+                {
+                    return false;
+                }
+                same &= raw == value.luid[b];
+            }
+            matching |= same;
+        }
+        if (matching) { ++matches; value.adapter = id; }
+    }
+    if (matches == 1u) value.match = EAssociation::matched;
+    if (matches > 1u) { value.match = EAssociation::ambiguous; value.adapter = 0u; }
+    return true;
+}
+
 bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform) noexcept
 {
     if (facts.devices.size() > 64u) return false;
     facts.associations = {};
-    const schema::CDataEntryHandle adapters = platform::reports::collections::adapters.find(platform);
-    schema::SDataEntryInfo table;
-    if (adapters && !platform.entry(adapters, table))
+    SAdapterTable table;
+    if (!table.open(platform) || !facts.associations.allocate(facts.devices.size()))
     {
         return false;
     }
@@ -499,61 +571,8 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
         const SAuditDevice& device = facts.devices[n];
         SAuditAssociation value;
         value.device = device.id;
-        bool nonzero{};
-        for (const std::uint8_t byte : device.identity.deviceLUID) nonzero |= byte != 0u;
-        if (device.identity_queried && device.identity.deviceLUIDValid && nonzero)
-        {
-            std::memcpy(value.luid, device.identity.deviceLUID, sizeof(value.luid));
-            value.node_mask = device.identity.deviceNodeMask;
-            value.match = EAssociation::absent;
-            std::uint32_t matches{};
-            for (std::uint32_t a = 0u; a < table.count; ++a)
-            {
-                schema::CDataValueView adapter;
-                schema::SDataRangeView identities;
-                std::uint32_t id{};
-                if (!platform.value(adapters, a, adapter) || !scalar(platform, adapter, "id", id) ||
-                    !range(platform, adapter, "identities", platform::reports::collections::identities, identities))
-                {
-                    return false;
-                }
-                bool matching{};
-                for (std::uint32_t i = 0u; i < identities.count; ++i)
-                {
-                    schema::CDataValueView identity;
-                    std::uint32_t kind{};
-                    if (!platform.element(identities, i, identity) || !scalar(platform, identity, "kind", kind))
-                    {
-                        return false;
-                    }
-                    if (kind != static_cast<unsigned>(platform_report_v1::PlatformNativeIdentityKind::windows_adapter_luid))
-                    {
-                        continue;
-                    }
-                    schema::SDataRangeView bytes;
-                    if (!range(platform, identity, "bytes", platform::reports::collections::bytes, bytes) || (bytes.count != VK_LUID_SIZE))
-                    {
-                        return false;
-                    }
-                    bool same{ true };
-                    for (std::uint32_t b = 0u; b < VK_LUID_SIZE; ++b)
-                    {
-                        schema::CDataValueView byte;
-                        std::uint8_t raw{};
-                        if (!platform.element(bytes, b, byte) || !scalar(platform, byte, "value", raw))
-                        {
-                            return false;
-                        }
-                        same &= raw == value.luid[b];
-                    }
-                    matching |= same;
-                }
-                if (matching) { ++matches; value.adapter = id; }
-            }
-            if (matches == 1u) value.match = EAssociation::matched;
-            if (matches > 1u) { value.match = EAssociation::ambiguous; value.adapter = 0u; }
-        }
-        if (!facts.associations.push_back(value))
+        if (!associate_device(platform, table, device.identity_queried, device.identity, value) ||
+            !facts.associations.push_back(value))
         {
             return false;
         }
@@ -708,7 +727,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
     bool advertisements[maximum_devices + 1u][13]{}, enabled_names[13]{};
     struct SName { std::uint32_t owner, source; CStringView text; };
     TPodVector<SName> names;
-    if (!names.reserve(extensions.count)) return false;
+    if (!names.allocate(extensions.count)) return false;
     std::uint32_t extension_counts[maximum_devices + 1u]{}, instance_counts[2]{}, previous_owner{};
     for (std::uint32_t i = 0u; i < extensions.count; ++i)
     {
@@ -773,8 +792,14 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         return false;
     }
     std::uint32_t extension_first = extension_counts[0];
-    SAuditFacts association_facts;
-    if (!association_facts.devices.resize(devices.count))
+    std::uint32_t platform_status{};
+    if (!scalar(view, header, "platform_status", platform_status))
+    {
+        return false;
+    }
+    const bool platform_available = platform_status == static_cast<unsigned>(EQueryStatus::success);
+    SAdapterTable adapters;
+    if (platform_available && !adapters.open(view))
     {
         return false;
     }
@@ -802,13 +827,10 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             return false;
         }
         schema::CDataValueView native_identity, native_driver;
-        SAuditDevice& associated = association_facts.devices[i];
-        associated = {};
-        associated.id = id;
-        associated.identity_queried = identity != 0u;
+        VkPhysicalDeviceIDProperties properties{};
         if (!view.member(row, CStringView{ "identity" }, native_identity) ||
-            !audit_bytes(view, native_identity, "deviceLUID", associated.identity.deviceLUID) ||
-            !scalar(view, native_identity, "deviceNodeMask", associated.identity.deviceNodeMask) ||
+            !audit_bytes(view, native_identity, "deviceLUID", properties.deviceLUID) ||
+            !scalar(view, native_identity, "deviceNodeMask", properties.deviceNodeMask) ||
             !view.member(row, CStringView{ "driver" }, native_driver) ||
             !audit_text(view, native_driver, "driverName", VK_MAX_DRIVER_NAME_SIZE) ||
             !audit_text(view, native_driver, "driverInfo", VK_MAX_DRIVER_INFO_SIZE))
@@ -820,7 +842,21 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         {
             return false;
         }
-        associated.identity.deviceLUIDValid = valid_luid;
+        properties.deviceLUIDValid = valid_luid;
+        // Recompute from device and Platform evidence before reading the reported association.
+        SAuditAssociation calculated;
+        calculated.device = id;
+        schema::CDataValueView association;
+        rendering_audit_v1::VulkanAuditAssociation actual{};
+        static_assert(sizeof(actual.luid) == sizeof(calculated.luid));
+        if ((platform_available && !associate_device(view, adapters, (identity != 0u), properties, calculated)) ||
+            !view.element(associations, i, association) || !association_reader.read(view, association, actual) ||
+            (actual.device != calculated.device) || (actual.platform_adapter != calculated.adapter) ||
+            (actual.match != static_cast<unsigned>(calculated.match)) || (actual.node_mask != calculated.node_mask) ||
+            std::memcmp(actual.luid, calculated.luid, sizeof(actual.luid)))
+        {
+            return false;
+        }
         if (complete)
         {
             const bool* const advertised = advertisements[id];
@@ -855,31 +891,6 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         expected_paths[id][7] = static_cast<unsigned>(maintenance ? (khr ? EQueryPath::khr : EQueryPath::ext) : EQueryPath::none);
         expected_paths[id][10] = expected_paths[id][11] = static_cast<unsigned>(EQueryPath::legacy);
         expected_paths[id][12] = static_cast<unsigned>(EQueryPath::observation);
-    }
-    std::uint32_t platform_status{};
-    if (!scalar(view, header, "platform_status", platform_status))
-    {
-        return false;
-    }
-    if ((platform_status == static_cast<unsigned>(EQueryStatus::success)) && !associate_platform(association_facts, view))
-    {
-        return false;
-    }
-    for (std::uint32_t i = 0u; i < associations.count; ++i)
-    {
-        schema::CDataValueView row;
-        rendering_audit_v1::VulkanAuditAssociation actual{};
-        SAuditAssociation expected;
-        expected.device = i + 1u;
-        if (association_facts.associations.size()) expected = association_facts.associations[i];
-        static_assert(sizeof(actual.luid) == sizeof(expected.luid));
-        if (!view.element(associations, i, row) || !association_reader.read(view, row, actual) ||
-            (actual.device != expected.device) || (actual.platform_adapter != expected.adapter) ||
-            (actual.match != static_cast<unsigned>(expected.match)) || (actual.node_mask != expected.node_mask) ||
-            std::memcmp(actual.luid, expected.luid, sizeof(actual.luid)))
-        {
-            return false;
-        }
     }
     for (std::uint32_t i = 0u; i < layers.count; ++i)
     {

@@ -124,6 +124,7 @@ private:
     bool result(const EQueryKind kind, const VkResult result, const bool fill, const EPhase restart) noexcept;
     bool copy_bootstrap(const SAccess& access) noexcept;
     bool has(const char* const name) const noexcept;
+    void finish() noexcept;
     SAuditFacts m_facts;
     EPhase m_phase{};
     VkInstance m_instance{};

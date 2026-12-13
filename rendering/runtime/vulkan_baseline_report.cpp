@@ -60,12 +60,17 @@ bool copy_audit_block(const CByteConstView bytes, CBakedDocumentBlock& output,
         return false;
     }
     CByteBuffer copy;
-    if (!copy.reallocate(bytes.size(), bytes.size(), schema::detail::k_data_block_alignment))
+    if (!copy.allocate(bytes.size(), schema::detail::k_data_block_alignment))
     {
         diagnostic.reason = schema::EDataOperationReason::allocation_failed;
         return false;
     }
     std::memcpy(copy.data(), bytes.data(), bytes.size());
+    if (!copy.set_size(bytes.size()))
+    {
+        diagnostic.reason = schema::EDataOperationReason::allocation_failed;
+        return false;
+    }
     // Container validation can allocate scratch. Keep that operation's error
     // separately from the container's boolean so OOM never becomes corruption.
     schema::detail::CDataOperationScope scope{ operation };

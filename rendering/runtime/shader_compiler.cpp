@@ -840,11 +840,14 @@ void compile(const CCompileRequest& request, const std::uint32_t member, const b
         failure(report, EStatus::allocation_failed, "Could not retain compiler provenance", limits);
         return;
     }
-    auto add_definition = [&](const SDefinition& definition) noexcept {
-        CByteBuffer value;
-        return append(value, definition.name.view()) && append(value, "=") && append(value, definition.value.view()) &&
-               arguments.add(L"-D") && arguments.add(text(value)) &&
-               append(provenance, "define=") && append(provenance, text(value)) && append(provenance, "\n");
+    const auto add_definition = [&](const SDefinition& definition) noexcept {
+        if (!append(provenance, "define=")) return false;
+        const std::size_t first = provenance.size();
+        // Keep an offset across growth. add copies the complete argument before the next append.
+        return append(provenance, definition.name.view()) && append(provenance, "=") &&
+            append(provenance, definition.value.view()) && arguments.add(L"-D") &&
+            arguments.add(CStringView{ (provenance.data() + first), (provenance.size() - first) }) &&
+            append(provenance, "\n");
     };
     for (std::uint32_t i = 0u; i < request.definitions.count(); ++i)
     {
@@ -1000,12 +1003,18 @@ void compile(const CCompileRequest& request, const std::uint32_t member, const b
         failure(report, inspected, "Could not retain or validate compiled shader requirements", limits);
         return;
     }
-    if (!report.shader.requirements.set(requirements.data(), requirements.size()) || !report.shader.bytes.resize(object->GetBufferSize(), 16u))
+    const std::size_t bytes = object->GetBufferSize();
+    if (!report.shader.requirements.set(requirements.data(), requirements.size()) || !report.shader.bytes.allocate(bytes, 16u))
     {
         failure(report, EStatus::allocation_failed, "Could not retain compiled shader", limits);
         return;
     }
-    std::memcpy(report.shader.bytes.data(), object->GetBufferPointer(), object->GetBufferSize());
+    std::memcpy(report.shader.bytes.data(), object->GetBufferPointer(), bytes);
+    if (!report.shader.bytes.set_size(bytes))
+    {
+        failure(report, EStatus::allocation_failed, "Could not retain compiled shader", limits);
+        return;
+    }
     report.shader.stage = entry.stage;
     report.shader.target = entry.options.target;
 }
