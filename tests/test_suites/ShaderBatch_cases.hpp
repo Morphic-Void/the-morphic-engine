@@ -356,8 +356,92 @@ static void resource_groups(tests::TTestContext& ctx, texture_batch_tests::SFixt
     TEST_EXPECT(ctx, fixture.valid && fixture.assets.is_idle() && !fixture.requests->pending());
 }
 
+static void saturated_group_reuse(tests::TTestContext& ctx, texture_batch_tests::SFixture& fixture)
+{
+    constexpr std::uint32_t queued = threading::k_batch_channel_capacity;
+    constexpr std::uint32_t count = queued + 1u;
+    CBakedDocumentBlock block;
+    bundle::CBundleView sources;
+    shader::CCompileRequest request;
+    const bool ready = make_bundle(block, sources) && request.entries.initialise(count);
+    TEST_EXPECT(ctx, ready);
+    if (!ready) return;
+    for (std::uint32_t i = 0u; i < count; ++i)
+    {
+        shader::SEntry& entry = request.entries[i];
+        TEST_EXPECT(ctx, entry.source_path.set("main.hlsl") && entry.entry_point.set("cs"));
+        entry.stage = EStage::compute;
+    }
+
+    //  Drain callbacks before releasing either borrowed input, including on early return.
+    texture_batch_tests::SStopRendering stop{ fixture };
+    const bool started = fixture.start(true);
+    TEST_EXPECT(ctx, started);
+    if (!started) return;
+    threading::SBatchResponse stale;
+    for (std::int32_t pass = 0; pass < 2; ++pass)
+    {
+        texture_batch_tests::SLocalWork message;
+        message.set_async_slot(510 + pass);
+        message.assign_payload(ShaderCompileWork{ &request, sources });
+        TEST_EXPECT(ctx, fixture.package->post(message));
+        TEST_EXPECT_EQ(ctx, fixture.package->batch.outstanding(), queued);
+        //  The final member ran inline. A previous occupant's terminal cannot retire a new job.
+        if (pass)
+        {
+            const bool accepted = fixture.package->shaders.complete(stale);
+            TEST_EXPECT(ctx, !accepted);
+            if (accepted) return;
+        }
+        texture_batch_tests::SLocalReply reply;
+        for (std::uint32_t i = 0u; i < queued; ++i)
+        {
+            TEST_EXPECT(ctx, !fixture.package->read(reply));
+            const bool acquired = fixture.acquire();
+            TEST_EXPECT(ctx, acquired);
+            if (!acquired) return;
+            if (!i)
+            {
+                //  Execute the earliest callback through the address published before growth.
+                TEST_EXPECT_EQ(ctx, fixture.held.memory_context, test_environment::rendering_memory_context());
+                tests::TMemoryContextScope memory{ fixture.held.memory_context };
+                fixture.held.function(fixture.held.object);
+                stale = { fixture.held.correlation, threading::EBatchCompletion::executed };
+                TEST_EXPECT(ctx, fixture.complete(stale.completion));
+            }
+            else
+            {
+                TEST_EXPECT(ctx, fixture.complete(threading::EBatchCompletion::discarded_context_install_failed));
+            }
+        }
+        TEST_EXPECT(ctx, fixture.package->read(reply));
+        TEST_EXPECT_EQ(ctx, reply.query_async_slot(), (510 + pass));
+        const ShaderCompileResult* const result = reply.owner().payload<ShaderCompileResult>();
+        TEST_EXPECT(ctx, result && (result->group.reports.count() == count));
+        if (!result || (result->group.reports.count() != count))
+        {
+            return;
+        }
+        TEST_EXPECT_EQ(ctx, result->status, EStatus::success);
+        TEST_EXPECT_EQ(ctx, result->group.summary.outcome, shader::EOutcome::interrupted);
+        TEST_EXPECT_EQ(ctx, result->group.summary.succeeded, 2u);
+        TEST_EXPECT_EQ(ctx, result->group.summary.failed, 0u);
+        TEST_EXPECT_EQ(ctx, result->group.summary.not_executed, (queued - 1u));
+        for (std::uint32_t i = 0u; i < count; ++i)
+        {
+            const shader::CShaderCompileReport& report = result->group.reports[i];
+            TEST_EXPECT_EQ(ctx, report.member, i);
+            const bool executed = !i || (i == queued);
+            TEST_EXPECT_EQ(ctx, report.status, (executed ? EStatus::success : EStatus::not_executed));
+        }
+        TEST_EXPECT(ctx, !fixture.package->read(reply));
+        TEST_EXPECT(ctx, !fixture.package->shaders.pending() && !fixture.package->batch.outstanding());
+    }
+}
+
 static void run(tests::TTestContext& ctx, texture_batch_tests::SFixture& fixture)
 {
+    saturated_group_reuse(ctx, fixture);
     for (std::uint32_t pass = 0u; pass < 3u; ++pass)
     {
         const bool queued = (pass != 0u);
