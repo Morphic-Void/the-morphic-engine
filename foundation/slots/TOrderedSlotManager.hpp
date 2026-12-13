@@ -120,7 +120,7 @@ protected:
     //  Initialise or re-initialise management data.
     //
     //  Calls shutdown() and then allocates and initialises the metadata domain.
-    [[nodiscard]] bool initialise(const std::uint32_t capacity = 32) noexcept;
+    [[nodiscard]] bool initialise(const std::uint32_t capacity = memory::k_slot_manager_default_capacity) noexcept;
 
     //  Capacity management.
     //

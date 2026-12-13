@@ -286,7 +286,7 @@ inline void TUnorderedSlots<T>::pack() noexcept
 template<typename T>
 inline bool TUnorderedSlots<T>::initialise(const std::size_t initial_slot_count) noexcept
 {
-    const std::size_t capacity = std::max(initial_slot_count, std::size_t{ 32u });
+    const std::size_t capacity = std::max<std::size_t>(initial_slot_count, memory::k_movable_slots_min_capacity);
     if ((capacity > slot_meta_class::capacity_limit()) || (capacity > TVector<T>::k_max_elements))
     {
         return false;

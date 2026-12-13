@@ -85,6 +85,10 @@ means that construction completed; it does not inspect that state.
 
 ## Capacity and failure
 
+Automatic growth starts at a minimum of 16 elements, subject to the
+element ceiling. Single appends from empty grow through 16, 24, 32 and 48.
+An initial `reserve(16)` requests 24. Use `allocate(16)` for exactly 16.
+
 | Operation | Contract |
 | --- | --- |
 | `allocate(capacity)` | Exact capacity and size zero on success. Reuses matching capacity after destroying live objects. |

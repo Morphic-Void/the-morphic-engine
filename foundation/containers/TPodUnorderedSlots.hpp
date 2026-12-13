@@ -331,7 +331,8 @@ template<typename T>
 inline bool TPodUnorderedSlots<T>::initialise(const std::size_t initial_slot_count) noexcept
 {
     deallocate();
-    if (slot_meta_class::initialise(std::max(static_cast<std::uint32_t>(initial_slot_count), 32u)))
+    const std::uint32_t count = std::max(static_cast<std::uint32_t>(initial_slot_count), memory::k_movable_slots_min_capacity);
+    if (slot_meta_class::initialise(count))
     {
         const std::size_t size = slot_meta_class::capacity();
         if (this->m_slots.allocate(size))

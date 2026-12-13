@@ -161,7 +161,7 @@ inline std::size_t buffer_growth_policy(
 }
 
 constexpr std::size_t k_vector_growth_policy_capped_rate{ 1024u };
-constexpr std::size_t k_vector_growth_policy_min_capacity{ 32u };
+constexpr std::size_t k_vector_growth_policy_min_capacity{ 16u };
 
 inline std::size_t vector_growth_policy(
     const std::size_t required,
@@ -171,6 +171,19 @@ inline std::size_t vector_growth_policy(
         std::max(capped_growth_rate_curve(required, k_vector_growth_policy_capped_rate, maximum_capacity),
             k_vector_growth_policy_min_capacity),
         maximum_capacity);
+}
+
+//  Managers accept smaller explicit capacities. Owning containers clamp their
+//  initial slot count independently of automatic growth and stable payload size.
+constexpr std::uint32_t k_slot_manager_default_capacity{ 16u };
+constexpr std::uint32_t k_movable_slots_min_capacity{ 16u };
+constexpr std::uint32_t k_collection_min_slot_capacity{ 16u };
+constexpr std::size_t k_collection_min_buffer_capacity{ 16u };
+
+[[nodiscard]] constexpr std::size_t collection_buffer_capacity_hint(const std::size_t requested) noexcept
+{
+    //  Zero selects the stable token's default block size.
+    return (requested == 0u) ? 0u : std::max(requested, k_collection_min_buffer_capacity);
 }
 
 constexpr std::size_t k_default_growth_policy_min_capacity{ 32u };

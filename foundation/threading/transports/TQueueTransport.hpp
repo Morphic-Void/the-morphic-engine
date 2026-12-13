@@ -70,7 +70,7 @@ private:
 
 public:
     static constexpr std::uint32_t k_max_capacity = 0x00100000u;
-    static constexpr std::uint32_t k_min_capacity = static_cast<std::uint32_t>(memory::k_vector_growth_policy_min_capacity);
+    static constexpr std::uint32_t k_min_capacity = 32u;
     static constexpr std::size_t k_element_size = sizeof(T);
     static constexpr std::size_t k_align = memory::t_default_align<T>();
 
@@ -122,6 +122,7 @@ public:
     [[nodiscard]] bool validate() const noexcept;
 
 private:
+    static constexpr std::size_t k_growth_capped_rate = 1024u;
     static constexpr std::uint32_t k_token_max_capacity = static_cast<std::uint32_t>(memory::t_max_elements<T>());
     static_assert((k_element_size <= 0xffffu), "TQueue<T> element size exceeds the memory token stride field.");
     static_assert((k_element_size <= memory::k_byte_size_ceiling), "TQueue<T> element size exceeds the shared byte ceiling.");
@@ -655,9 +656,9 @@ inline bool TQueue<T>::validate() const noexcept
 template<typename T>
 inline std::uint32_t TQueue<T>::growth_policy(const std::uint32_t capacity) noexcept
 {
-    return static_cast<std::uint32_t>(memory::vector_growth_policy(
-        static_cast<std::size_t>(capacity),
-        static_cast<std::size_t>(std::min(k_max_capacity, k_token_max_capacity))));
+    const std::size_t limit = std::min(k_max_capacity, k_token_max_capacity);
+    const std::size_t recommended = memory::capped_growth_rate_curve(capacity, k_growth_capped_rate, limit);
+    return std::max(k_min_capacity, static_cast<std::uint32_t>(recommended));
 }
 
 template<typename T>

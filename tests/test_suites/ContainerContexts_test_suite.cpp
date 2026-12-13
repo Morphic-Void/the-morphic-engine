@@ -260,6 +260,179 @@ void run_owner_cases(TTestContext& ctx)
     test_owner<TStableUnordered>(ctx);
 }
 
+template<typename T>
+void test_linear_growth(TTestContext& ctx)
+{
+    tests::TAllocationFailureFixture fixture;
+    memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    T owner{ context };
+    TEST_EXPECT(ctx, (owner.reserve(0u) && (fixture.attempts == 0u)));
+    for (std::uint32_t i = 0u; i < 33u; ++i)
+    {
+        if ((i == 16u) || (i == 24u) || (i == 32u))
+        {
+            const std::uint32_t* const data = owner.data();
+            fixture.reject_all = true;
+            TEST_EXPECT(ctx, !owner.ensure_free(1u));
+            fixture.reject_all = false;
+            TEST_EXPECT(ctx, ((owner.size() == i) && (owner.capacity() == i) && (owner.data() == data)));
+            expect_context(ctx, owner, context);
+        }
+        if constexpr (std::is_same_v<T, TPodFifo<std::uint32_t>>)
+        {
+            TEST_EXPECT(ctx, owner.ensure_free(1u));
+        }
+        TEST_EXPECT(ctx, owner.push_back(i));
+        if (i == 0u) TEST_EXPECT(ctx, (owner.capacity() == 16u));
+    }
+    TEST_EXPECT(ctx, (owner.capacity() == 48u));
+    for (std::uint32_t i = 0u; i < owner.size(); ++i)
+    {
+        TEST_EXPECT(ctx, (owner.data()[i] == i));
+    }
+    owner.deallocate();
+    TEST_EXPECT(ctx, (owner.reserve(16u) && (owner.capacity() == 24u)));
+    TEST_EXPECT(ctx, (owner.allocate(3u) && (owner.capacity() == 3u)));
+    expect_context(ctx, owner, context);
+    owner.deallocate();
+    TEST_EXPECT(ctx, context.is_attribution_empty());
+}
+
+template<typename T>
+void test_manager_capacity(TTestContext& ctx)
+{
+    struct TManager : T
+    {
+        using T::T;
+        using T::capacity;
+        using T::initialise;
+    };
+    memory::CMemoryAllocator allocator{ nullptr, &tests::allocate_scalar_test_memory, &tests::deallocate_scalar_test_memory };
+    memory::CMemoryContext context{ allocator };
+    TManager manager{ context };
+    TEST_EXPECT(ctx, (manager.initialise() && (manager.capacity() == 16u)));
+    TEST_EXPECT(ctx, (manager.initialise(3u) && (manager.capacity() == 3u)));
+}
+
+template<typename T>
+struct TObservedSlots : T
+{
+    using T::T;
+    using T::capacity;
+    std::size_t block_size() const noexcept { return this->m_storage.per_buffer_capacity(); }
+};
+
+template<typename T>
+void test_slot_growth(TTestContext& ctx)
+{
+    constexpr bool stable = std::is_same_v<T, TStableOrdered> || std::is_same_v<T, TStableUnordered>;
+    constexpr bool ordered = std::is_same_v<T, TOrdered> || std::is_same_v<T, TPodOrdered> ||
+        std::is_same_v<T, TStableOrdered>;
+    tests::TAllocationFailureFixture fixture;
+    memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    TObservedSlots<T> owner{ context };
+    TEST_EXPECT(ctx, (owner.initialise() && (owner.capacity() == 16u)));
+    if constexpr (stable)
+    {
+        TEST_EXPECT(ctx, (owner.block_size() == 32u));
+        TEST_EXPECT(ctx, (owner.initialise(1u, 0u) && (owner.block_size() == 32u)));
+        TEST_EXPECT(ctx, (owner.initialise(1u, 1u) && (owner.block_size() == 16u)));
+        TEST_EXPECT(ctx, (owner.initialise(1u, 17u) && (owner.block_size() == 32u)));
+    }
+    TEST_EXPECT(ctx, (owner.initialise(3u) && (owner.capacity() == 16u)));
+    TEST_EXPECT(ctx, (owner.initialise(19u) && (owner.capacity() == 19u)));
+
+    //  Fail each backing allocation, including the stable directory and second
+    //  payload block at insertion 17. Successful earlier reservations may remain.
+    for (const std::uint32_t full : { 16u, 24u })
+    {
+        const std::size_t replacements = (ordered ? 3u : 2u) + ((stable && (full == 16u)) ? 2u : 0u);
+        for (std::size_t fail = 0u; fail < replacements; ++fail)
+        {
+            if constexpr (stable)
+            {
+                TEST_EXPECT(ctx, (owner.initialise(0u, 16u) && (owner.block_size() == 16u)));
+            }
+            else
+            {
+                TEST_EXPECT(ctx, owner.initialise());
+            }
+            TEST_EXPECT(ctx, grow_slots<T>(owner, full));
+            TEST_EXPECT(ctx, (owner.capacity() == full));
+            const std::uint32_t* first = nullptr;
+            if constexpr (stable) first = owner.get_object(0);
+            fixture.failed = false;
+            fixture.fail_on = fixture.attempts + fail;
+            TEST_EXPECT(ctx, !grow_slots<T>(owner, (full + 1u)));
+            TEST_EXPECT(ctx, (fixture.failed && owner.check_integrity()));
+            expect_context(ctx, owner, context);
+            for (std::uint32_t i = 0u; i < full; ++i)
+            {
+                const std::int32_t slot = static_cast<std::int32_t>(i);
+                const std::uint32_t* value = nullptr;
+                if constexpr (stable) value = owner.get_object(slot);
+                else value = owner.get_slot(slot);
+                TEST_EXPECT(ctx, ((value != nullptr) && (*value == i)));
+                if constexpr (ordered)
+                {
+                    const SKey* const key = owner.key_at_slot(slot);
+                    TEST_EXPECT(ctx, ((key != nullptr) && (key->value == i)));
+                }
+            }
+            fixture.fail_on = std::numeric_limits<std::size_t>::max();
+            TEST_EXPECT(ctx, grow_slots<T>(owner, (full + 1u)));
+            TEST_EXPECT(ctx, (owner.capacity() == (full + 8u)));
+            const std::size_t attempts = fixture.attempts;
+            TEST_EXPECT(ctx, owner.erase(static_cast<std::int32_t>(full)));
+            TEST_EXPECT(ctx, grow_slots<T>(owner, (full + 1u)));
+            TEST_EXPECT(ctx, (fixture.attempts == attempts));
+            if constexpr (stable)
+            {
+                TEST_EXPECT(ctx, ((first != nullptr) && (owner.get_object(0) == first)));
+                TEST_EXPECT(ctx, (owner.get_object(static_cast<std::int32_t>(full)) != nullptr));
+            }
+            expect_context(ctx, owner, context);
+            owner.deallocate();
+            TEST_EXPECT(ctx, context.is_attribution_empty());
+        }
+    }
+}
+
+void test_string_index_growth(TTestContext& ctx)
+{
+    tests::TAllocationFailureFixture fixture;
+    memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext context{ allocator };
+    //  The initial 16-string request reserves 17 entries including the sentinel,
+    //  so all four index vectors first replace their 24 entries at string 24.
+    for (const std::size_t full : { 23u, 31u })
+    {
+        for (std::size_t fail = 0u; fail < 4u; ++fail)
+        {
+            CStableStrings table{ context };
+            for (std::size_t i = 0u; i < full; ++i)
+            {
+                char text[16]{};
+                (void)std::snprintf(text, sizeof(text), "key-%zu", i);
+                TEST_EXPECT(ctx, (table.append(text) == (i + 1u)));
+            }
+            fixture.failed = false;
+            fixture.fail_on = fixture.attempts + fail;
+            TEST_EXPECT(ctx, (table.append("next") == 0u));
+            TEST_EXPECT(ctx, (fixture.failed && (table.string_count() == full) && table.check_integrity()));
+            TEST_EXPECT(ctx, ((table.find_id("key-0") == 1u) && (table.find_id("next") == 0u)));
+            expect_context(ctx, table, context);
+            fixture.fail_on = std::numeric_limits<std::size_t>::max();
+            TEST_EXPECT(ctx, (table.append("next") == (full + 1u)));
+            TEST_EXPECT(ctx, table.check_integrity());
+            expect_context(ctx, table, context);
+        }
+        TEST_EXPECT(ctx, context.is_attribution_empty());
+    }
+}
+
 void test_replacement_failure(TTestContext& ctx)
 {
     tests::TAllocationFailureFixture fixture;
@@ -322,6 +495,18 @@ int run_container_context_tests()
     memory::CMemoryContext ambient{ allocator };
     {
         const tests::TMemoryContextScope scope{ &ambient };
+        test_linear_growth<TVector<std::uint32_t>>(ctx);
+        test_linear_growth<TPodVector<std::uint32_t>>(ctx);
+        test_linear_growth<TPodFifo<std::uint32_t>>(ctx);
+        test_manager_capacity<slots::TOrderedSlotManager<TPodOrderedSlotsStorage<std::uint32_t, SKey>>>(ctx);
+        test_manager_capacity<slots::TUnorderedSlotManager<TPodUnorderedSlotsStorage<std::uint32_t>>>(ctx);
+        test_slot_growth<TOrdered>(ctx);
+        test_slot_growth<TUnordered>(ctx);
+        test_slot_growth<TPodOrdered>(ctx);
+        test_slot_growth<TPodUnordered>(ctx);
+        test_slot_growth<TStableOrdered>(ctx);
+        test_slot_growth<TStableUnordered>(ctx);
+        test_string_index_growth(ctx);
         run_owner_cases(ctx);
         test_replacement_failure(ctx);
     }

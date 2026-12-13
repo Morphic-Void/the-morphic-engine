@@ -75,6 +75,12 @@ CStableStrings:
 
 ID value 0 is reserved as an invalid sentinel.
 
+On the first automatic append, the vector policy suggests 16 strings.
+Reserving space for the sentinel raises the request to 17 entries, which
+gives each of the four index vectors capacity 24. With distinct short
+strings and no other capacity changes, the indices grow on strings 24
+and 32. Payload bytes follow the separate 4 KiB buffer minimum.
+
 ## Observation model
 
 Accessors are fail-safe.

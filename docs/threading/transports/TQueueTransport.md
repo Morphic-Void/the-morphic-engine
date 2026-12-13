@@ -156,11 +156,16 @@ checks.
 Configured capacities are treated as minimum requested capacities, not
 necessarily exact internal capacities.
 
-Internal working capacities may be conditioned by implementation
-policy, including:
+All three buffers start with at least 32 elements each. Power-of-two
+requests at or above 32 are exact within the supported limits. Other
+requests use the queue's growth curve with a capped step of 1,024
+elements. For example, 16 gives 32 and 33 gives 48. These settings are
+independent of vector growth.
 
-- minimum capacity guarantee
-- growth-policy conditioning
+A nonzero maximum below the requested initial count is rejected. An
+accepted maximum is raised to at least the conditioned initial capacity,
+so `initialise_growable(16, 24)` sets both capacities to 32. A zero
+maximum selects the supported limit, including when the initial hint is zero.
 
 In fixed-capacity mode:
 

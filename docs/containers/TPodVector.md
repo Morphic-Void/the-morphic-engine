@@ -57,7 +57,10 @@ stride sizeof(T).
 ## Growth model
 
 Automatic growth uses memory::vector_growth_policy() with the vector's derived
-element-count ceiling supplied explicitly.
+element-count ceiling supplied explicitly. The minimum is 16 elements
+unless the ceiling is smaller. Single appends from empty grow through
+16, 24, 32 and 48. An initial `reserve(16)` requests 24, while
+`allocate(16)` requests exactly 16.
 
 Operations:
 

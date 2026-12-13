@@ -27,7 +27,11 @@ overload requires nonthrowing copy assignment. Ordered keys are trivially
 copyable, support nonthrowing copy assignment, and use the same
 `relationship()` contract as `TPodOrderedSlots`.
 
-`initialise()` creates an empty slot domain with at least 32 slots.
+`initialise()` creates an empty slot domain with at least 16 slots.
+The same minimum applies to `TPodOrderedSlots` and `TPodUnorderedSlots`.
+Larger supported initial counts are exact. With the default count,
+sequential insertion grows the backing at entries 17, 25 and 33.
+
 Both containers accept an explicit `memory::CMemoryContext&` constructor
 argument. This configures metadata and value backing, plus key backing for the
 ordered form, without allocating or requiring an ambient context.

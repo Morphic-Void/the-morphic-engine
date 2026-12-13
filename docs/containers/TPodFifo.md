@@ -159,8 +159,11 @@ logical FIFO sequence.
 
 This is a growable container.
 
-Capacity uses the same general growth-policy family as the other POD
-containers.
+`reserve()` and `ensure_free()` use the vector growth policy with a
+16-element minimum, subject to the element ceiling. Calling
+`ensure_free(1)` before each push grows through 16, 24, 32 and 48.
+`push_back()` alone requires sufficient free space. Explicit allocation
+and reallocation accept smaller capacities.
 
 allocate(capacity):
 

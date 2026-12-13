@@ -1344,7 +1344,7 @@ void test_payload_erasure_preserves_value_identity(TTestContext& ctx)
     TEST_EXPECT(ctx, document.check_integrity());
 }
 
-void test_payload_detach_reacquires_container_after_node_growth(TTestContext& ctx)
+void test_payload_detach_reacquires_container_after_node_growth(TTestContext& ctx, const std::uint32_t full)
 {
     CLiveDocument document;
     TEST_EXPECT(ctx, document.initialise());
@@ -1361,11 +1361,11 @@ void test_payload_detach_reacquires_container_after_node_growth(TTestContext& ct
     TEST_EXPECT(ctx, document.append_child(document.root(), source).succeeded());
     TEST_EXPECT(ctx, document.append_child(document.root(), after).succeeded());
 
-    while (SLiveDocumentTestAccess::occupied_node_count(document) < 32u)
+    while (SLiveDocumentTestAccess::occupied_node_count(document) < full)
     {
         TEST_EXPECT(ctx, document.create_null().is_valid());
     }
-    TEST_EXPECT(ctx, SLiveDocumentTestAccess::occupied_node_count(document) == 32u);
+    TEST_EXPECT(ctx, (SLiveDocumentTestAccess::occupied_node_count(document) == full));
     const std::uint64_t allocation_size_before =
         SLiveDocumentTestAccess::node_storage_allocation_size(document);
     const CNodeKey detached_payload = document.detach_payload(source);
@@ -2366,7 +2366,10 @@ int run_live_document_tests()
     test_empty_completeness_and_payload_round_trip(ctx);
     test_scalar_and_detached_payload_transfer(ctx);
     test_payload_erasure_preserves_value_identity(ctx);
-    test_payload_detach_reacquires_container_after_node_growth(ctx);
+    for (const std::uint32_t full : { 16u, 24u, 32u })
+    {
+        test_payload_detach_reacquires_container_after_node_growth(ctx, full);
+    }
     test_local_topology_failure_marks_document_known_bad(ctx);
     test_cyclic_subtree_audit_and_analysis_terminate(ctx);
     test_integrity_rejects_unrooted_cycles_and_shared_aggregates(ctx);

@@ -100,11 +100,19 @@ Objects are placement-constructed in stable token storage.
 - slot and key remapping does not relocate objects
 - storage_index determines object location
 
-The stable token uses `sizeof(T)` stride,
-`memory::t_default_align<T>()` storage alignment, and the established
-floor-32 per-buffer capacity hint. First storage mapping uses
-`map_index()`; subsequent access uses `index_ptr()`. The collection does
-not request a contiguous view of object storage.
+Initial slot metadata has a minimum capacity of 16. Larger supported
+initial counts are exact. Growing metadata leaves live objects in place.
+
+The stable token uses `sizeof(T)` stride and `memory::t_default_align<T>()`
+storage alignment. An omitted or zero `slots_per_buffer` selects 32 objects
+per payload block. Positive hints have a minimum of 16 and round up to
+a power of two. An explicit 16 saves space for small collections and
+requires a second block and a directory when the 17th object is mapped
+in sequential use.
+
+First storage mapping uses `map_index()` and subsequent access uses
+`index_ptr()`. The collection does not request a contiguous view of
+object storage.
 
 ## Ordering model
 

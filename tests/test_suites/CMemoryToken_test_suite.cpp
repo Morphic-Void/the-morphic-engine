@@ -203,7 +203,12 @@ void test_stable_bounds_and_max_count(TTestContext& ctx, memory::CMemoryContext&
 void test_growth_policy_ceiling(TTestContext& ctx)
 {
     TEST_EXPECT(ctx, memory::vector_growth_policy(1u, 1u) == 1u);
-    TEST_EXPECT(ctx, memory::vector_growth_policy(1u, 100u) == 32u);
+    TEST_EXPECT(ctx, (memory::vector_growth_policy(1u, 100u) == 16u));
+    TEST_EXPECT(ctx, (memory::vector_growth_policy(1u, 7u) == 7u));
+    TEST_EXPECT(ctx, (memory::vector_growth_policy(16u, 100u) == 24u));
+    TEST_EXPECT(ctx, (memory::vector_growth_policy(17u, 20u) == 20u));
+    TEST_EXPECT(ctx, (memory::vector_growth_policy(25u, 100u) == 32u));
+    TEST_EXPECT(ctx, (memory::default_growth_policy(1u, 100u) == 32u));
     TEST_EXPECT(ctx, memory::vector_growth_policy(100u, 100u) == 100u);
     TEST_EXPECT(ctx, memory::buffer_growth_policy(1u, 2048u) == 2048u);
     TEST_EXPECT(ctx, memory::buffer_growth_policy(1u, memory::k_byte_size_ceiling) == 4096u);

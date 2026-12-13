@@ -262,6 +262,9 @@ No automatic shrink.
 
 ## Lifecycle
 
+`initialise()` defaults to 16 metadata slots. An explicit supported
+nonzero count is exact, including counts below 16.
+
 Destructive:
 
 - initialise()

@@ -368,7 +368,7 @@ inline void TOrderedSlots<T, TKey>::sort_and_pack() noexcept
 template<typename T, typename TKey>
 inline bool TOrderedSlots<T, TKey>::initialise(const std::size_t initial_slot_count) noexcept
 {
-    const std::size_t capacity = std::max(initial_slot_count, std::size_t{ 32u });
+    const std::size_t capacity = std::max<std::size_t>(initial_slot_count, memory::k_movable_slots_min_capacity);
     if ((capacity > slot_meta_class::capacity_limit()) || (capacity > slot_data_class::k_backing_limit))
     {
         return false;

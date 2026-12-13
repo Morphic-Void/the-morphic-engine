@@ -355,7 +355,7 @@ void bounded_storage(tests::TTestContext& ctx)
     tests::TAllocationFailureFixture allocation;
     memory::CMemoryAllocator allocator{ &allocation, &tests::allocate_with_failure, &tests::deallocate_test_memory };
     memory::CMemoryContext context{ allocator, system_ids::host };
-    for (const std::uint32_t limit : { 3u, 32u, 1024u })
+    for (const std::uint32_t limit : { 3u, 16u, 17u, 24u, 25u, 32u, 1024u })
     {
         host::TModuleFifo<std::uint32_t> fifo{ context, limit };
         for (std::uint32_t index = 0u; index < limit; ++index)
@@ -373,6 +373,31 @@ void bounded_storage(tests::TTestContext& ctx)
         }
         TEST_EXPECT(ctx, fifo.ensure_free(limit));
     }
+    //  Earlier backing replacements must preserve the backlog and admission limit.
+    for (const std::uint32_t full : { 16u, 24u })
+    {
+        host::TModuleFifo<std::uint32_t> fifo{ context, 25u };
+        for (std::uint32_t index = 0u; index < full; ++index)
+        {
+            TEST_EXPECT(ctx, (fifo.ensure_free(1u) && fifo.push(index)));
+        }
+        TEST_EXPECT(ctx, (fifo.capacity() == full));
+        const std::uint64_t bytes = context.get_live_allocated_bytes();
+        allocation.reject_all = true;
+        TEST_EXPECT(ctx, !fifo.ensure_free(1u));
+        TEST_EXPECT(ctx, !fifo.push(full));
+        TEST_EXPECT(ctx, ((fifo.size() == full) && (fifo.capacity() == full)));
+        TEST_EXPECT(ctx, (context.get_live_allocated_bytes() == bytes));
+        allocation.reject_all = false;
+        TEST_EXPECT(ctx, (fifo.ensure_free(1u) && fifo.push(full)));
+        TEST_EXPECT(ctx, (fifo.capacity() <= fifo.limit()));
+        for (std::uint32_t index = 0u; index <= full; ++index)
+        {
+            std::uint32_t value = UINT32_MAX;
+            TEST_EXPECT(ctx, (fifo.pop(value) && (value == index)));
+        }
+    }
+    TEST_EXPECT(ctx, context.is_attribution_empty());
     host::TModuleFifo<std::uint32_t> refused{ context };
     allocation.reject_all = true;
     TEST_EXPECT(ctx, !refused.ensure_free(1u));

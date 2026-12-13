@@ -178,6 +178,69 @@ void test_queue_initialise_rejection_and_conditioning(TTestContext& ctx)
     }
 }
 
+void test_queue_conditioned_capacity(TTestContext& ctx)
+{
+    TAllocationGate gate;
+    memory::CMemoryAllocator allocator(&gate, allocate_test_memory, deallocate_test_memory, system_ids::host);
+    memory::CMemoryContext context(allocator, system_ids::host);
+
+    struct TCase
+    {
+        std::uint32_t hint;
+        std::uint32_t capacity;
+    };
+    constexpr TCase cases[] = {
+        { 0u, 32u }, { 1u, 32u }, { 16u, 32u }, { 17u, 32u }, { 24u, 32u },
+        { 32u, 32u }, { 33u, 48u }, { 49u, 64u }, { 4097u, 5120u }
+    };
+    for (const TCase& sample : cases)
+    {
+        const std::string full = make_repeated_string('A', sample.capacity);
+        for (const bool discard : { false, true })
+        {
+            TQueue<char> queue(&context);
+            TEST_EXPECT_TRUE(ctx, queue.initialise_fixed(sample.hint, discard));
+            TEST_EXPECT_EQ(ctx, context.get_live_allocation_count(), 3u);
+            TEST_EXPECT_EQ(ctx, context.get_live_allocated_bytes(), (3ull * sample.capacity));
+            TEST_EXPECT_TRUE(ctx, post_string(queue, full));
+            TEST_EXPECT_FALSE(ctx, post_string(queue, (full + 'X')));
+            TEST_EXPECT_EQ(ctx, queue.post('B'), discard);
+            TEST_EXPECT_EQ(ctx, drain_queue(queue), (discard ? std::string("B") : full));
+            TEST_EXPECT_TRUE(ctx, queue.post('B'));
+            TEST_EXPECT_EQ(ctx, drain_queue(queue), std::string("B"));
+            TEST_EXPECT_TRUE(ctx, queue.validate());
+        }
+
+        TQueue<char> queue(&context);
+        const std::uint32_t maximum = (sample.hint == 16u) ? 24u : sample.capacity;
+        TEST_EXPECT_TRUE(ctx, queue.initialise_growable(sample.hint, maximum));
+        TEST_EXPECT_EQ(ctx, context.get_live_allocated_bytes(), (3ull * sample.capacity));
+        TEST_EXPECT_TRUE(ctx, post_string(queue, full));
+        TEST_EXPECT_FALSE(ctx, queue.post('B'));
+        TEST_EXPECT_FALSE(ctx, queue.posting_poisoned());
+        TEST_EXPECT_EQ(ctx, drain_queue(queue), full);
+        TEST_EXPECT_TRUE(ctx, queue.post('B'));
+        TEST_EXPECT_EQ(ctx, drain_queue(queue), std::string("B"));
+        TEST_EXPECT_TRUE(ctx, queue.validate());
+    }
+
+    TQueue<char> queue(&context);
+    TEST_EXPECT_TRUE(ctx, queue.initialise_growable(17u, 56u));
+    TEST_EXPECT_EQ(ctx, context.get_live_allocated_bytes(), 96ull);
+    TEST_EXPECT_TRUE(ctx, post_string(queue, make_repeated_string('A', 33u)));
+    //  Two buffers grow with the pending publication. The third still holds 32.
+    TEST_EXPECT_EQ(ctx, context.get_live_allocated_bytes(), (48ull + 48ull + 32ull));
+    TEST_EXPECT_TRUE(ctx, post_string(queue, make_repeated_string('B', 23u)));
+    TEST_EXPECT_EQ(ctx, context.get_live_allocated_bytes(), (56ull + 56ull + 32ull));
+    TEST_EXPECT_FALSE(ctx, queue.post('C'));
+    TEST_EXPECT_EQ(ctx, drain_queue(queue), (make_repeated_string('A', 33u) + make_repeated_string('B', 23u)));
+    TEST_EXPECT_TRUE(ctx, queue.post('C'));
+    TEST_EXPECT_EQ(ctx, drain_queue(queue), std::string("C"));
+    TEST_EXPECT_TRUE(ctx, queue.validate());
+    queue.deallocate();
+    TEST_EXPECT_TRUE(ctx, context.is_attribution_empty());
+}
+
 void test_queue_respects_byte_ceiling(TTestContext& ctx)
 {
     struct alignas(256) TLargePod
@@ -645,6 +708,7 @@ int test_queue_transport()
     test_queue_uninitialised_state(ctx);
     test_queue_memory_context_configuration(ctx);
     test_queue_initialise_rejection_and_conditioning(ctx);
+    test_queue_conditioned_capacity(ctx);
     test_queue_respects_byte_ceiling(ctx);
     test_queue_initial_allocation_failure(ctx);
     test_queue_zero_and_null_behaviour(ctx);

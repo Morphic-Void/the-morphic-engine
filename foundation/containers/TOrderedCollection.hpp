@@ -509,10 +509,11 @@ template<typename T, typename TKey>
 inline bool TOrderedCollection<T, TKey>::initialise(const std::size_t initial_slot_count, const std::size_t slots_per_buffer) noexcept
 {
     deallocate();
-    if (slot_meta_class::initialise(std::max(static_cast<std::uint32_t>(initial_slot_count), 32u)))
+    const std::uint32_t count = std::max(static_cast<std::uint32_t>(initial_slot_count), memory::k_collection_min_slot_capacity);
+    if (slot_meta_class::initialise(count))
     {
         memory::CMemoryToken storage{ k_element_size, k_element_align,
-            std::max(slots_per_buffer, std::size_t{ 32u }), this->m_storage.context() };
+            memory::collection_buffer_capacity_hint(slots_per_buffer), this->m_storage.context() };
         if (storage.is_stable())
         {
             const std::size_t size = slot_meta_class::capacity();
@@ -663,7 +664,7 @@ inline bool TOrderedCollection<T, TKey>::storage_is_valid() const noexcept
     return this->m_storage.is_stable() &&
         (this->m_storage.stride() == k_element_size) &&
         (this->m_storage.storage_alignment() == k_element_align) &&
-        (this->m_storage.per_buffer_capacity() >= 32u) &&
+        (this->m_storage.per_buffer_capacity() >= memory::k_collection_min_buffer_capacity) &&
         bit_ops::is_pow2(this->m_storage.per_buffer_capacity()) &&
         (this->m_storage.count() <= k_max_elements);
 }

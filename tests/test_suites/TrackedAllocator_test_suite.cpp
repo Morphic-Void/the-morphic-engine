@@ -220,17 +220,19 @@ void test_mixed_allocations(TTestContext& ctx)
     TEST_EXPECT(ctx, fixture.context.is_attribution_empty());
 }
 
+template<std::size_t Count>
 void test_growth_failures(TTestContext& ctx)
 {
+    constexpr std::size_t payload_bytes = (Count * (Count + 1u)) >> 1u;
     //  Private payload, token backing, key backing, then index metadata.
     for (std::size_t failure = 0u; failure < 4u; ++failure)
     {
         SFixture fixture;
         {
             CTrackedAllocator owner;
-            TEST_EXPECT(ctx, owner.initialise(fixture.context, 32u));
-            std::uint8_t* pointers[32]{};
-            for (std::size_t i = 0u; i < 32u; ++i)
+            TEST_EXPECT(ctx, owner.initialise(fixture.context));
+            std::uint8_t* pointers[Count]{};
+            for (std::size_t i = 0u; i < Count; ++i)
             {
                 pointers[i] = static_cast<std::uint8_t*>(owner.allocate((i + 1u), 16u));
                 TEST_EXPECT(ctx, (pointers[i] != nullptr));
@@ -242,11 +244,11 @@ void test_growth_failures(TTestContext& ctx)
             fixture.state.fail_on = attempts + failure;
             TEST_EXPECT(ctx, (owner.allocate(65u, 64u) == nullptr));
             TEST_EXPECT(ctx, (fixture.state.failed && (fixture.state.attempts == (attempts + failure + 1u))));
-            TEST_EXPECT(ctx, ((owner.allocation_count() == 32u) && (owner.allocated_size() == 528u)));
+            TEST_EXPECT(ctx, ((owner.allocation_count() == Count) && (owner.allocated_size() == payload_bytes)));
             //  Later growth failure can retain expanded index storage.
             TEST_EXPECT(ctx, (owner.total_owned_size() >= before));
             expect_attribution(ctx, owner, fixture.context);
-            for (std::size_t i = 0u; i < 32u; ++i)
+            for (std::size_t i = 0u; i < Count; ++i)
             {
                 TEST_EXPECT(ctx, (owner.allocation_size(pointers[i]) == (i + 1u)));
                 TEST_EXPECT(ctx, ((pointers[i][0] == (i + 1u)) && (pointers[i][i] == (i + 1u))));
@@ -254,7 +256,7 @@ void test_growth_failures(TTestContext& ctx)
             fixture.state.fail_on = std::numeric_limits<std::size_t>::max();
             void* const added = owner.allocate(65u, 64u);
             TEST_EXPECT(ctx, (added != nullptr));
-            TEST_EXPECT(ctx, ((owner.allocation_count() == 33u) && (owner.allocated_size() == 593u)));
+            TEST_EXPECT(ctx, ((owner.allocation_count() == (Count + 1u)) && (owner.allocated_size() == (payload_bytes + 65u))));
             expect_attribution(ctx, owner, fixture.context);
             for (std::uint8_t* const pointer : pointers)
             {
@@ -344,7 +346,9 @@ int run_tracked_allocator_tests()
     const tests::TMemoryContextScope scope{ &ambient.context };
     test_initialisation(ctx);
     test_mixed_allocations(ctx);
-    test_growth_failures(ctx);
+    test_growth_failures<16u>(ctx);
+    test_growth_failures<24u>(ctx);
+    test_growth_failures<32u>(ctx);
     test_moves(ctx);
     test_no_ambient(ctx);
     TEST_EXPECT(ctx, (ambient.state.attempts == 0u));
