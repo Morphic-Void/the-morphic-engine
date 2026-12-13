@@ -20,6 +20,11 @@ namespace modules
 {
 struct SBoundModuleTestAccess
 {
+    static FPopulateCoreFunctions population_function(const CBoundModule& binding) noexcept
+    {
+        return binding.m_bootstrap.populate_core_functions;
+    }
+
     static EBindingResult MV_STD_ABI_CALL thread(const thread_ids::id_type) noexcept { return EBindingResult::success; }
     static EBindingResult MV_STD_ABI_CALL provision(void* const) noexcept { return EBindingResult::success; }
     static EBindingResult MV_STD_ABI_CALL memory(memory::CMemoryContext* const) noexcept { return EBindingResult::success; }

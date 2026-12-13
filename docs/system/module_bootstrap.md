@@ -13,14 +13,14 @@ Shared binding contracts and installation support live in `framework/module/`.
 `host/module/bound_module.*` owns the binding and native module lifetime;
 Foundation's `foundation/platform/module/binding.*` supplies the reusable native loader.
 
-The current pre-release ABI retains the nine-function core table, including
-installation of the Host-owned shared sequence counter. The common endpoint
-refactor resets the affected bootstrap contract to version 1; the Host and all
-modules must be rebuilt together. The exported entry point is
-`morphic_module_bootstrap_v1`. Host and module exchange the same
-`SAdvertisedIdentity` representation: claimed module ID, version, and inclusive
-functional-major range. No compatibility adapter is retained; all components
-are rebuilt together.
+The version-1 bootstrap entry point is `morphic_module_bootstrap_checked_v1`.
+The Host requires this export before it calls any bootstrap callback. The
+distinct name rejects older pre-release binaries with an incompatible core
+table population signature, even when they also advertise version 1. Rebuild
+and deploy the Host, modules and test fixtures together.
+
+The Host and module exchange an `SAdvertisedIdentity` containing the claimed
+module ID, version and inclusive functional-major range.
 
 `advertised_module_id` is deliberately named as such even within the advertised
 identity structure: it is the component's claim and is distinct from the
@@ -29,8 +29,14 @@ ambient module identity assigned and installed later for execution.
 The functional-major range describes the shared bootstrap/core protocol majors
 with which each participant can interoperate. Binding requires the two ranges
 to overlap and negotiates the highest common major. That selected major governs
-the core function table and subsequent function queries. Host, module, and
-functional majors are currently all 1.
+the core function table. Host, module, and functional majors are currently all 1.
+
+`populate_core_functions` takes the selected functional major, the destination
+capacity in bytes and the destination pointer. The module rejects a null pointer
+or a capacity below `sizeof(SCoreFunctions)` with `invalid_argument` before
+writing anything. With enough space, an unsupported major returns
+`unsupported_version` and an empty table. Success writes exactly the eight
+installation callbacks. Bytes beyond the table remain untouched.
 
 The executive validates and installs its immutable local-type table and its
 component-local erased-owner operation authority before returning bootstrap
@@ -58,7 +64,9 @@ live-allocation and byte counters. A context must be empty when installed.
 
 Only after all five services, the advertised peer identity, negotiated
 functional major, local type table, and erased-owner operation authority are
-installed is the module ready for function queries or thread setup.
+installed is the module ready for thread setup. The Host queries the required
+execution descriptor and optional service-provider descriptor through their
+own typed exports after installation.
 Thread identity, provisioning, and thread memory are installed later on each
 created module thread.
 

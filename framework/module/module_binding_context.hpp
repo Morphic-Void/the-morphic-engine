@@ -30,7 +30,6 @@ struct SModuleBindingConfig
     module_ids::id_type compatible_advertised_peer_id{};
     std::uint32_t minimum_peer_version_major{ 0u };
     std::uint32_t maximum_peer_version_major{ 0u };
-    FQueryFunction query_function{ nullptr };
     FQueryLocalTypeRegistryView query_local_type_registry_view{ nullptr };
     FQueryLocalErasedOwnerOperationsView query_local_erased_owner_operations_view{ nullptr };
 };
@@ -39,7 +38,6 @@ struct SModuleBindingConfig
 //  translation-unit-local names before expanding the macro:
 //  - k_advertised_module_id
 //  - k_advertised_version_minor
-//  - query_function
 #define MV_MODULE_BINDING_CONFIG() \
     { \
         { k_advertised_module_id, \
@@ -48,7 +46,6 @@ struct SModuleBindingConfig
         module_ids::executable, \
         modules::k_binding_abi_major, \
         modules::k_binding_abi_major, \
-        &query_function, \
         &local_type_registry::component_view, \
         &erased_owner_operations::local_operations_view \
     }
@@ -73,6 +70,7 @@ private:
     static EBindingResult MV_STD_ABI_CALL install_peer_identity(const SAdvertisedIdentity* const identity) noexcept;
     static EBindingResult MV_STD_ABI_CALL populate_core_functions(
         const std::uint32_t functional_major,
+        const std::uint32_t capacity,
         SCoreFunctions* const functions) noexcept;
 
     static EBindingResult MV_STD_ABI_CALL install_ambient_module_id(const module_ids::id_type module_id) noexcept;
@@ -83,10 +81,6 @@ private:
     static EBindingResult MV_STD_ABI_CALL install_ambient_thread_id(const thread_ids::id_type thread_id) noexcept;
     static EBindingResult MV_STD_ABI_CALL install_thread_memory_context(memory::CMemoryContext* const context) noexcept;
     static EBindingResult MV_STD_ABI_CALL install_thread_provisioning(void* const provisioning) noexcept;
-    static EBindingResult MV_STD_ABI_CALL query_function(
-        const system_type_id function_type,
-        const std::uint32_t functional_major,
-        FModuleFunction* const function) noexcept;
 
     SModuleBindingConfig m_config;
     SAdvertisedIdentity m_peer_identity;

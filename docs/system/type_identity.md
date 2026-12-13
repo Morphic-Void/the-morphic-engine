@@ -6,7 +6,7 @@ License: MIT (see LICENSE file in repository root)
 ## Categories
 
 System type identities are the deliberate cross-component identity category.
-Any C++ type used by a shared ABI, function query, erased payload, owner,
+Any C++ type used by a shared ABI, erased payload, owner,
 message, transport, or another component boundary requires a host-authored
 system ID. Component-confined erased storage may instead use local identity.
 `framework/system/system_type_ids.def` is the sole canonical system definition list.

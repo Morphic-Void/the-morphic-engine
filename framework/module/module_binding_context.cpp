@@ -54,7 +54,7 @@ bool CModuleBindingContext::is_thread_context_ready(const void* const provisioni
 
 EBindingResult CModuleBindingContext::bootstrap(SBootstrapFunctions* const functions) noexcept
 {
-    if ((functions == nullptr) || (m_config.query_function == nullptr) ||
+    if ((functions == nullptr) ||
         (m_config.query_local_type_registry_view == nullptr) ||
         (m_config.query_local_erased_owner_operations_view == nullptr) ||
         !is_valid_advertised_identity(m_config.advertised_identity) ||
@@ -259,31 +259,12 @@ EBindingResult MV_STD_ABI_CALL CModuleBindingContext::install_thread_provisionin
     return EBindingResult::success;
 }
 
-EBindingResult MV_STD_ABI_CALL CModuleBindingContext::query_function(
-    const system_type_id function_type,
-    const std::uint32_t functional_major,
-    FModuleFunction* const function) noexcept
-{
-    if ((s_active_binding == nullptr) || !s_active_binding->is_ready() || (function == nullptr))
-    {
-        return EBindingResult::invalid_argument;
-    }
-
-    *function = nullptr;
-    if (!s_active_binding->m_functional_major_negotiated ||
-        (functional_major != s_active_binding->m_negotiated_functional_major))
-    {
-        return EBindingResult::unsupported_version;
-    }
-
-    return s_active_binding->m_config.query_function(function_type, functional_major, function);
-}
-
 EBindingResult MV_STD_ABI_CALL CModuleBindingContext::populate_core_functions(
     const std::uint32_t functional_major,
+    const std::uint32_t capacity,
     SCoreFunctions* const functions) noexcept
 {
-    if ((functions == nullptr) || (s_active_binding == nullptr))
+    if ((functions == nullptr) || (capacity < sizeof(SCoreFunctions)) || (s_active_binding == nullptr))
     {
         return EBindingResult::invalid_argument;
     }
@@ -317,7 +298,6 @@ EBindingResult MV_STD_ABI_CALL CModuleBindingContext::populate_core_functions(
     populated.install_ambient_thread_id = &install_ambient_thread_id;
     populated.install_thread_memory_context = &install_thread_memory_context;
     populated.install_thread_provisioning = &install_thread_provisioning;
-    populated.query_function = &query_function;
     *functions = populated;
     s_active_binding->m_negotiated_functional_major = functional_major;
     s_active_binding->m_functional_major_negotiated = true;

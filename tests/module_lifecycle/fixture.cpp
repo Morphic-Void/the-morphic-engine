@@ -63,19 +63,6 @@ static constexpr char k_implementation_name[] =
 static_assert(modules::valid_implementation_name(k_implementation_name, sizeof(k_implementation_name) - 1u));
 static constexpr std::uint32_t k_advertised_version_minor{ 0u };
 
-static modules::EBindingResult MV_STD_ABI_CALL query_function(const system_type_id type,
-    const std::uint32_t functional_major, modules::FModuleFunction* const function) noexcept
-{
-    (void)type;
-    (void)functional_major;
-    if (function == nullptr)
-    {
-        return modules::EBindingResult::invalid_argument;
-    }
-    *function = nullptr;
-    return modules::EBindingResult::unsupported_function;
-}
-
 static constexpr modules::SModuleBindingConfig k_binding_config = MV_MODULE_BINDING_CONFIG();
 static modules::CModuleBindingContext s_binding{ k_binding_config };
 
@@ -285,7 +272,7 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity
 }
 #endif
 
-MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_v1(
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_checked_v1(
     modules::SBootstrapFunctions* const functions) noexcept
 {
     return module_lifecycle_tests::s_binding.bootstrap(functions);

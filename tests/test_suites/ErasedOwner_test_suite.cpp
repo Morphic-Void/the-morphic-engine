@@ -42,6 +42,7 @@
 #include "tests/test_suites/ErasedOwner_test_suite.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "tests/support/memory_context_test_access.hpp"
+#include "tests/support/module_preamble_fixture.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/support/thread_helpers.hpp"
 #include "tests/support/file_helpers.hpp"
@@ -444,6 +445,30 @@ void test_executive_context_and_module_unload_gate(TTestContext& ctx)
         modules::EBindingResult::success));
     TEST_EXPECT(ctx, core.is_complete());
     if (!core.is_complete()) return;
+
+    //  Exercise the DLL callback directly. The Host always supplies the exact capacity.
+    const modules::FPopulateCoreFunctions populate = modules::SBoundModuleTestAccess::population_function(module);
+    constexpr std::uint32_t major = modules::k_binding_abi_major;
+    struct SOutput
+    {
+        modules::SCoreFunctions table;
+        std::uint64_t guard{ 0x123456789abcdef0ull };
+    };
+    SOutput output;
+    output.table.install_sequence_counter = core.install_sequence_counter;
+    const std::uint64_t guard = output.guard;
+    unsigned char original[sizeof(output)];
+    std::memcpy(original, &output, sizeof(output));
+    TEST_EXPECT(ctx, (populate(major, sizeof(core), nullptr) == modules::EBindingResult::invalid_argument));
+    TEST_EXPECT(ctx, (populate(major, 0u, &output.table) == modules::EBindingResult::invalid_argument));
+    TEST_EXPECT(ctx, (std::memcmp(&output, original, sizeof(output)) == 0));
+    TEST_EXPECT(ctx, (populate(major, (sizeof(core) - 1u), &output.table) == modules::EBindingResult::invalid_argument));
+    TEST_EXPECT(ctx, (std::memcmp(&output, original, sizeof(output)) == 0));
+    TEST_EXPECT(ctx, (populate((major + 1u), sizeof(core), &output.table) == modules::EBindingResult::unsupported_version));
+    TEST_EXPECT(ctx, output.table.is_empty());
+    TEST_EXPECT(ctx, (populate(major, sizeof(output), &output.table) == modules::EBindingResult::success));
+    TEST_EXPECT(ctx, (output.table.is_complete() && (output.guard == guard)));
+
     TEST_EXPECT(ctx, (core.install_sequence_counter(nullptr) == modules::EBindingResult::invalid_argument));
     TEST_EXPECT(ctx, (core.install_ambient_thread_id(thread_ids::executive) == modules::EBindingResult::invalid_argument));
     TEST_EXPECT(ctx, !module.install(

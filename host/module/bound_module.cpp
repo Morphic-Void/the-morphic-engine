@@ -32,7 +32,7 @@ EBindingResult CBoundModule::populate_core_functions(const std::uint32_t functio
         return EBindingResult::invalid_argument;
     }
 
-    return m_bootstrap.populate_core_functions(functional_major, &functions);
+    return m_bootstrap.populate_core_functions(functional_major, sizeof(functions), &functions);
 }
 
 template<typename T>
@@ -150,18 +150,6 @@ bool CBoundModule::install(
 
     m_installed = true;
     return true;
-}
-
-bool CBoundModule::query_function(const system_type_id function_type, FModuleFunction& function) const noexcept
-{
-    function = nullptr;
-    if (!m_installed)
-    {
-        return false;
-    }
-
-    const EBindingResult result = m_core.query_function(function_type, m_negotiated_functional_major, &function);
-    return (result == EBindingResult::success) && (function != nullptr);
 }
 
 EBindingResult CBoundModule::query_execution(SExecutionV1& execution) const noexcept

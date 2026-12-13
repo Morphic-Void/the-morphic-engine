@@ -34,7 +34,7 @@ namespace memory { class CMemoryContext; }
 namespace modules
 {
 
-inline constexpr char k_bootstrap_symbol_name[]{ "morphic_module_bootstrap_v1" };
+inline constexpr char k_bootstrap_symbol_name[]{ "morphic_module_bootstrap_checked_v1" };
 inline constexpr std::uint32_t k_binding_abi_major = 1u;
 
 struct SVersion
@@ -108,8 +108,6 @@ template<std::size_t N>
     return EBindingResult::success;
 }
 
-using FModuleFunction = void(MV_STD_ABI_CALL*)() noexcept;
-
 using FQueryAdvertisedIdentity = EBindingResult(MV_STD_ABI_CALL*)(SAdvertisedIdentity* const identity) noexcept;
 using FInstallPeerIdentity = EBindingResult(MV_STD_ABI_CALL*)(const SAdvertisedIdentity* const identity) noexcept;
 
@@ -121,7 +119,6 @@ using FInstallDebugService = EBindingResult(MV_STD_ABI_CALL*)(debug_system::CDeb
 using FInstallAmbientThreadId = EBindingResult(MV_STD_ABI_CALL*)(const thread_ids::id_type thread_id) noexcept;
 using FInstallThreadMemoryContext = EBindingResult(MV_STD_ABI_CALL*)(memory::CMemoryContext* const context) noexcept;
 using FInstallThreadProvisioning = EBindingResult(MV_STD_ABI_CALL*)(void* const provisioning) noexcept;
-using FQueryFunction = EBindingResult(MV_STD_ABI_CALL*)(const system_type_id function_type, const std::uint32_t functional_major, FModuleFunction* const function) noexcept;
 
 struct SCoreFunctions
 {
@@ -133,7 +130,6 @@ struct SCoreFunctions
     FInstallAmbientThreadId install_ambient_thread_id{ nullptr };
     FInstallThreadMemoryContext install_thread_memory_context{ nullptr };
     FInstallThreadProvisioning install_thread_provisioning{ nullptr };
-    FQueryFunction query_function{ nullptr };
 
     [[nodiscard]] bool is_empty() const noexcept;
     [[nodiscard]] bool is_complete() const noexcept;
@@ -149,8 +145,7 @@ inline bool SCoreFunctions::is_empty() const noexcept
         (install_debug_service == nullptr) &&
         (install_ambient_thread_id == nullptr) &&
         (install_thread_memory_context == nullptr) &&
-        (install_thread_provisioning == nullptr) &&
-        (query_function == nullptr);
+        (install_thread_provisioning == nullptr);
 }
 
 inline bool SCoreFunctions::is_complete() const noexcept
@@ -163,11 +158,12 @@ inline bool SCoreFunctions::is_complete() const noexcept
         (install_debug_service != nullptr) &&
         (install_ambient_thread_id != nullptr) &&
         (install_thread_memory_context != nullptr) &&
-        (install_thread_provisioning != nullptr) &&
-        (query_function != nullptr);
+        (install_thread_provisioning != nullptr);
 }
 
-using FPopulateCoreFunctions = EBindingResult(MV_STD_ABI_CALL*)(const std::uint32_t functional_major, SCoreFunctions* const functions) noexcept;
+//  Capacity is in bytes. An undersized destination is left untouched.
+using FPopulateCoreFunctions = EBindingResult(MV_STD_ABI_CALL*)(const std::uint32_t functional_major,
+    const std::uint32_t capacity, SCoreFunctions* const functions) noexcept;
 
 struct SBootstrapFunctions
 {
@@ -183,7 +179,7 @@ static_assert(std::is_standard_layout_v<SAdvertisedIdentity> && std::is_triviall
 static_assert((sizeof(SAdvertisedIdentity) == 24u), "The version-1 advertised identity must retain its fixed ABI representation.");
 static_assert(std::is_standard_layout_v<SCoreFunctions> && std::is_trivially_copyable_v<SCoreFunctions>);
 static_assert(std::is_standard_layout_v<SBootstrapFunctions> && std::is_trivially_copyable_v<SBootstrapFunctions>);
-static_assert((sizeof(SCoreFunctions) == (sizeof(void*) * 9u)), "Version-1 core functions must contain exactly nine ABI function pointers.");
+static_assert((sizeof(SCoreFunctions) == (sizeof(void*) * 8u)), "Version-1 core functions must contain exactly eight ABI function pointers.");
 static_assert(sizeof(SBootstrapFunctions) == (sizeof(void*) * 3u));
 
 }   //  namespace modules

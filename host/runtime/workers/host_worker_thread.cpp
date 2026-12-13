@@ -346,10 +346,8 @@ static modules::EModuleStatus perform_module_work(SModuleWork& work) noexcept
         {
             status = modules::EModuleStatus::success;
             modules::SCoreFunctions unsupported;
-            modules::FModuleFunction unknown = nullptr;
             if ((work.binding->populate_core_functions(modules::k_binding_abi_major + 1u, unsupported) !=
-                    modules::EBindingResult::unsupported_version) || !unsupported.is_empty() ||
-                work.binding->query_function(system_type_ids::undefined, unknown) || (unknown != nullptr))
+                    modules::EBindingResult::unsupported_version) || !unsupported.is_empty())
             {
                 status = modules::EModuleStatus::binding_failed;
             }

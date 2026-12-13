@@ -51,7 +51,6 @@ public:
     void retain_until_process_exit() noexcept;
 
     [[nodiscard]] EBindingResult populate_core_functions(const std::uint32_t functional_major, SCoreFunctions& functions) const noexcept;
-    [[nodiscard]] bool query_function(const system_type_id function_type, FModuleFunction& function) const noexcept;
     [[nodiscard]] EBindingResult query_execution(SExecutionV1& execution) const noexcept;
     [[nodiscard]] EBindingResult query_service_provider(SServiceProviderV1& provider) const noexcept;
     [[nodiscard]] bool prepare_host_call(const thread_ids::id_type thread, void* const provisioning) noexcept;
