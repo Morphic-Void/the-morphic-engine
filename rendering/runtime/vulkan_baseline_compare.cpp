@@ -655,14 +655,22 @@ bool SCompareState::setup(SSnapshot& snapshot) noexcept
         }
         snapshot.rules[type.query_value()] = i;
     }
-    static constexpr const char* types[]{ "VulkanAuditDevice", "PlatformAdapter", "PlatformDisplaySource", "PlatformDisplay",
-        "PlatformDisplayPath", "PlatformModeCatalogue", "PlatformNativeIdentity", "PlatformQueryResult" };
-    static constexpr const char* names[]{ "vulkan_devices", "adapters", "sources", "displays", "paths", "mode_catalogues",
-        "native_identities", "queries" };
-    for (unsigned i = 0u; i < std::extent_v<decltype(types)>; ++i)
+    struct SBinding { ETable table; const schema::SCollectionName& collection; };
+    static constexpr SBinding bindings[]{
+        { ETable::devices, audit_collections::devices },
+        { ETable::adapters, platform::reports::collections::adapters },
+        { ETable::sources, platform::reports::collections::sources },
+        { ETable::displays, platform::reports::collections::displays },
+        { ETable::paths, platform::reports::collections::paths },
+        { ETable::catalogues, platform::reports::collections::catalogues },
+        { ETable::identities, platform::reports::collections::identities },
+        { ETable::queries, platform::reports::collections::queries }
+    };
+    static_assert(std::extent_v<decltype(bindings)> == static_cast<unsigned>(ETable::count));
+    for (const SBinding& binding : bindings)
     {
-        STable& table = snapshot.tables[i];
-        table.handle = view.find_collection(CStringView{ types[i] }, CStringView{ names[i] });
+        STable& table = snapshot.tables[static_cast<unsigned>(binding.table)];
+        table.handle = binding.collection.find(view);
         schema::SDataEntryInfo info;
         if (table.handle && !view.entry(table.handle, info))
         {

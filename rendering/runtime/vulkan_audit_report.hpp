@@ -33,9 +33,25 @@ CByteConstView audit_schema_source() noexcept;
 bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, CLiveDocument& document) noexcept;
 bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform) noexcept;
 
+inline constexpr char k_association_type[] = "VulkanAuditAssociation";
+namespace audit_collections
+{
+inline constexpr schema::SCollectionName devices{ "VulkanAuditDevice", "vulkan_devices" };
+inline constexpr schema::SCollectionName properties{ "VulkanAuditPhysicalDeviceProperties", "vulkan_properties" };
+inline constexpr schema::SCollectionName features{ "VulkanAuditPhysicalDeviceFeatures", "vulkan_features" };
+inline constexpr schema::SCollectionName heaps{ "VulkanAuditMemoryHeap", "vulkan_heaps" };
+inline constexpr schema::SCollectionName memory_types{ "VulkanAuditMemoryType", "vulkan_memory_types" };
+inline constexpr schema::SCollectionName queues{ "VulkanAuditQueueFamilyProperties", "vulkan_queues" };
+inline constexpr schema::SCollectionName formats{ "VulkanAuditFormat", "vulkan_formats" };
+inline constexpr schema::SCollectionName extensions{ "VulkanAuditExtension", "vulkan_extensions" };
+inline constexpr schema::SCollectionName layers{ "VulkanAuditLayer", "vulkan_layers" };
+inline constexpr schema::SCollectionName queries{ "VulkanAuditQuery", "vulkan_queries" };
+inline constexpr schema::SCollectionName associations{ k_association_type, "vulkan_associations" };
+inline constexpr schema::SCollectionName diagnostics{ "VulkanAuditDiagnostic", "vulkan_diagnostics" };
+}
+
 // Published only on successful validation, for that exact view generation.
 // Vulkan-only reports leave the Platform reader unbound.
-inline constexpr char k_association_type[] = "VulkanAuditAssociation";
 using CAssociationReader = schema::TDataRecordReader<rendering_audit_v1::VulkanAuditAssociation, k_association_type>;
 struct SAuditReaders
 {

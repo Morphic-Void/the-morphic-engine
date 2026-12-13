@@ -8,9 +8,10 @@ its costs and the decisions that led to the changes.
 
 The [second review](rendering_schema_consolidation.md) records the typed
 reading changes and the decision to combine baked reports on RenderPrep
-using an independent Platform snapshot. Its [fourth work set](rendering_schema_consolidation.md#fourth-set--implement-snapshot-composition)
-records the implementation and validation of the replacement for the
-export and merge path described below.
+using an independent Platform snapshot. The fourth work set replaced the
+export and merge path described below in `002348a4`. The
+[fifth work set](rendering_schema_consolidation.md#fifth-set--bind-collections-and-share-reference-writing)
+addresses repeated collection mappings, reference writing and Vulkan validation.
 
 This review covers Stage 1 through compute and readback at `5c78a692`,
 reviewed at `d458bcb5`. The subsequent checkout at `ec0753b4`

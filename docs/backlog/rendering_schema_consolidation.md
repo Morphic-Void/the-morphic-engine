@@ -10,9 +10,14 @@ warning fix in `dc3ba04e`.
 **Production design accepted by Ritchie, 12 December 2026.** The
 [third set](#third-set--evaluate-snapshot-ownership-and-scheduling)
 established the tradeoffs. The [fourth set](#fourth-set--implement-snapshot-composition)
-replaced export and merge (A) with independent snapshot composition (C)
+replaced export and merge (A) in `002348a4` with independent snapshot composition (C)
 for all combined reports. Rendering uses the existing Host service and
 composes synchronously in a dedicated RenderPrep phase.
+
+**Current scope, 13 December 2026.** Coordinator review of the
+[fifth set](#fifth-set--bind-collections-and-share-reference-writing) is
+complete. The next decision is whether shared typed authoring or further
+typed reads would remove enough remaining duplication to justify another set.
 
 ## Accepted decisions
 
@@ -267,7 +272,7 @@ Local evidence in `build/schema-composition-set3/` is ignored by Git.
 ## Fourth set — implement snapshot composition
 
 **Coordinator review complete, 13 December 2026.** The production changes
-in the shared checkout preserve Vulkan-only reporting, operational selection,
+in `002348a4` preserve Vulkan-only reporting, operational selection,
 the Host message contract and stored report layouts. The
 [capture reference](../modules/rendering_vulkan.md#capture-limits-and-storage)
 accounts for the twelve separately bounded operations, overlapping owners
@@ -384,6 +389,147 @@ change. Follow the [pre-release rules](../../AGENTS.md) for affected contracts.
 After coordinator review, reassess shared typed authoring for both producers.
 Direct binary construction and further scheduling changes remain separate
 decisions.
+
+## Fifth set — bind collections and share reference writing
+
+**Coordinator review complete, 13 December 2026.** No blocking findings.
+The implementation preserves the schemas, stored layouts, Host contracts,
+snapshot ownership, operational selection, work limits and cancellation
+boundaries established through `002348a4`.
+
+- The [Platform list](../../framework/platform/report_collections.def) binds
+  all nine candidate vectors and validation tables by member, record, logical
+  name and ID policy. Compilation rejected both exchanges of the 28-byte
+  adapter and identity vectors. Vulkan uses [twelve descriptions](../../rendering/runtime/vulkan_audit_report.hpp)
+  throughout authoring and admission. Baseline comparison binds its eight
+  tables explicitly. Tests retain independent expectations for all 21 pairs.
+- [Foundation](../../foundation/schema/values/reference_value.hpp) constructs
+  the reference literals. Producers still interpret local IDs and sentinel
+  states. Export retains its metering, unsigned `first` and re-encoding check.
+  A targeted zero count still reaches the baker with its target and offset.
+- [Vulkan admission](../../rendering/runtime/vulkan_audit_report.cpp) checks
+  each device ordinal and its seven ranges once. Absolute and recorded bounds
+  precede use. Up to 64 checked row views, physical API versions and extension
+  slices remain on the stack for the owner checks after the extension scan.
+  Exact inventory, independent association checks and the distinction between
+  invalid input and exhausted resources remain in force.
+
+Adding a collection still requires storage, ownership, coverage and comparison
+decisions. Adding an engine-owned Vulkan field still requires keeping positional
+writing in step with the declaration. A future typed writer would have to
+reduce that obligation while preserving native projections, semantic checks
+and independent test expectations.
+
+### Review evidence
+
+The x64 and Win32 Release runs each passed 42,640 assertions across 33
+processes. Three focused Win32 Debug runs passed 10,252 assertions. Final
+builds reported zero warnings and errors, with two existing policy diagnostics
+suppressed. Native current and refresh captures succeeded on both architectures
+with 790 modes. All 46 controlled logical exports matched their pre-change
+counterparts byte for byte. Baseline decisions, differences and comparison
+work counts also matched.
+
+Controlled 790-mode stage medians in milliseconds from 17 trials per build
+and architecture, before and after the change.
+
+| Stage | x64 before | x64 after | Win32 before | Win32 after |
+| --- | ---: | ---: | ---: | ---: |
+| Platform authoring | 12.876 | 12.258 | 14.938 | 14.928 |
+| Platform validation | 0.264 | 0.264 | 0.264 | 0.264 |
+| Vulkan authoring | 4.168 | 3.994 | 4.343 | 4.276 |
+| Vulkan-only validation | 5.022 | 4.949 | 5.310 | 5.372 |
+| Combined validation | 8.788 | 8.554 | 9.116 | 9.251 |
+
+These local measurements exclude service scheduling and composition.
+Tracked allocation counts and bytes were unchanged in the four measured
+stages. Platform authoring was outside the allocation probe. The small
+Win32 validation increases warrant recording alongside the x64 decreases.
+One series cannot establish a lasting performance change.
+Local evidence in `build/schema-bindings-set5/` includes `commands.txt`,
+`review.md`, `exchange.log`, `stages.csv`, `exports.csv` and the case logs.
+
+### Original brief
+
+**Approved by Ritchie, 13 December 2026.** One implementation pass starting
+at `002348a4`, followed by coordinator review and corrections. Keep the
+three changes independently reviewable. Preserve snapshot composition,
+operational selection, schema definitions, stored layouts, Host contracts,
+work limits and cancellation boundaries.
+
+### 1. Give each collection one authoritative description
+
+Platform currently pairs [nine collection names](../../framework/platform/report.hpp)
+with two independently ordered lists in the
+[writer](../../platform/runtime/report_candidate.cpp) and
+[validator](../../framework/platform/report_validation.cpp).
+`PlatformAdapter` and `PlatformNativeIdentity` both occupy 28 bytes, have
+four-byte alignment and begin with an ID. The writer's stride check cannot
+detect exchanging their source vectors. The validator also relies on
+positions 5 and 7 to skip ID indexing for mode values and bytes.
+
+Bind each candidate vector to its collection through its generated record
+type where unambiguous. Make the validator's destination and ID policy
+explicit. Preserve the order required for traversal, batching and output
+without making position determine identity.
+
+In [Vulkan audit](../../rendering/runtime/vulkan_audit_report.cpp), reuse
+the twelve collection descriptions for authoring, span targets, range
+checks and inventory validation. Reuse the appropriate subset in
+[baseline comparison](../../rendering/runtime/vulkan_baseline_compare.cpp).
+Keep field names, ownership, cardinality and comparison policy with the
+modules. Share simple mechanics in Foundation where both producers benefit.
+Avoid additional per-row allocation, type resolution or a runtime registry.
+
+If safe binding requires extensive generation changes, a registry or
+redesigning the producers' data structures, pause that part for discussion
+and continue the independent work below.
+
+### 2. Write logical references through Foundation
+
+Platform's `logical_value`, Vulkan's `CRow::span` and
+[Foundation export](../../foundation/schema/blocks/data_export.cpp)
+independently build reference literals. Use the existing
+[reference grammar](../../foundation/schema/values/reference_value.hpp)
+to guide a small shared writing operation. Keep capture-local string lookup,
+the choice of target and the meaning of missing observations with the
+producer. Foundation owns the document representation and destination IDs.
+
+Distinguish absent text from an empty string and absent spans from
+present-empty and populated spans. An explicitly targeted zero-length
+span still needs its target and bounds checked. Preserve named and positional
+contexts, accepted integer semantics for `first`, export round-trip checks,
+metering and failure diagnostics. Avoid silently changing inspection output.
+
+### 3. Consolidate Vulkan device validation
+
+`validate_audit_body` checks device IDs and seven owned ranges before
+`audit_facts` traverses them again. Map every check to its surviving owner
+before removing duplicate reads. Preserve prerequisites before allocation,
+indexing or iteration, including absolute maxima and tighter recorded limits.
+Keep declaration and provenance checks, exact collection coverage, independent
+association validation and the distinction between malformed input and
+resource failure.
+
+### Acceptance and stopping point
+
+- Demonstrate that same-size Platform records cannot silently exchange
+  targets. Keep independent expected names, types and field inventories in
+  tests. Check missing, extra, misnamed and wrongly typed collections.
+- Exercise reference states, malformed ranges, target mismatches, allocation
+  failure and work limits. Compare logical exports and baseline outcomes
+  with the committed inputs, including after source release.
+- Check wrong device ordinals, ownership, gaps, overlaps and excessive counts.
+  Preserve rejection before unsafe use and retain useful diagnostics.
+- Compare representative Platform and Vulkan authoring and validation costs
+  on x64 and Win32 against `002348a4`. Capture any missing baseline before
+  changing the relevant path. Separate stage measurements from service times.
+  Record warnings, commands, evidence paths and any unqualified cases.
+
+Review what disappeared and what a field or collection change now requires.
+Reconsider typed record writing and selected further ingestion only after
+that review. General declaration import, direct binary construction and
+scheduling changes remain outside this set.
 
 ## Findings at the start of the review
 

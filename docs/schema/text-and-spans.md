@@ -38,6 +38,17 @@ A targeted zero count still validates the target, type and boundary, then become
 canonical present-empty. A nonnullable span defaults to empty and a nullable span
 to absent. Explicit defaults may be empty/absent, never bound to a collection.
 
+[`schema::write_reference`](../../foundation/schema/values/reference_value.hpp)
+creates one detached live-document node. Pass a string, an explicit
+`EReferenceMarker` or a collection name with `first` and `count`. Supply the
+optional final member name for a named value or omit it for a positional value.
+An invalid key signals construction failure. The target overload always writes
+all three properties, including for a zero count. The baker checks nullability,
+target type and bounds and assigns destination IDs. Producers choose the target
+and interpret their own sentinels. Platform and Vulkan author signed `first`
+values. Export retains unsigned `first`, charges for strings and child nodes
+and checks that the reconstructed value encodes back to the original bytes.
+
 Reference values are atomic selection leaves. A positional raw `null` continues
 to mean an inheritance hole, not explicit absence. Bulk records require complete
 values. Fixed-array defaults may contain reference values and retain existing

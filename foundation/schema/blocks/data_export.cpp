@@ -68,18 +68,12 @@ struct SDataExport
                 {
                     return {};
                 }
-                result = document.create_string(text.stored_text, name);
-                reason = result ? EReason::none : EReason::allocation_failed;
-                return result;
+                result = write_reference(document, text.stored_text, name);
             }
-            if (!exporter.source.operation.nodes(1u))
+            else
             {
-                return {};
-            }
-            result = document.create_object(name);
-            if (!result || !document.append_child(result, document.create_boolean(true, CStringView{ "absent" })).succeeded())
-            {
-                return {};
+                if (!exporter.source.operation.nodes(1u)) return {};
+                result = write_reference(document, EReferenceMarker::absent, name);
             }
         }
         else
@@ -87,21 +81,21 @@ struct SDataExport
             std::uint32_t collection{}, first{}, count{};
             bool absent{};
             if (!exporter.source.span_id(type, bytes, collection, first, count, absent) ||
-                !exporter.source.operation.nodes(count ? 3u : 1u)) return {};
-            result = document.create_object(name);
-            if (!result) return {};
-            if (!count)
+                !exporter.source.operation.nodes(count ? 3u : 1u))
             {
-                if (!document.append_child(result, document.create_boolean(true, CStringView{ absent ? "absent" : "empty" })).succeeded())
-                {
-                    return {};
-                }
+                return {};
             }
-            else if (!document.append_child(result, document.create_string(exporter.source.document.name(exporter.source.collections[collection].entry), CStringView{ "collection" })).succeeded() ||
-                !document.append_child(result, document.create_unsigned_integer(first, CStringView{ "first" })).succeeded() ||
-                !document.append_child(result, document.create_unsigned_integer(count, CStringView{ "count" })).succeeded()) return {};
+            if (count)
+            {
+                const CStringView target = exporter.source.document.name(exporter.source.collections[collection].entry);
+                result = write_reference(document, target, first, count, name);
+            }
+            else
+            {
+                result = write_reference(document, (absent ? EReferenceMarker::absent : EReferenceMarker::empty), name);
+            }
         }
-        reason = EReason::none;
+        reason = result ? EReason::none : EReason::allocation_failed;
         return result;
     }
 

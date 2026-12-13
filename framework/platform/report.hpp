@@ -11,7 +11,7 @@
 #pragma once
 
 #include "framework/platform/report_layout.inl"
-#include "schema/data_operation.hpp"
+#include "schema/data_block_view.hpp"
 
 #include <cstring>
 
@@ -45,14 +45,32 @@ inline constexpr platform_report_v1::PlatformSchemaLimits schema_limits(const sc
         (a.orientation_filter.value == b.orientation_filter.value) && (a.orientation_filter.native_code == b.orientation_filter.native_code);
 }
 
-struct SCollectionName { const char* type; const char* name; };
-inline constexpr char k_mode_type[] = "PlatformDisplayModeValue";
-inline constexpr SCollectionName k_collections[] = {
-    { "PlatformAdapter", "adapters" }, { "PlatformDisplaySource", "sources" },
-    { "PlatformDisplay", "displays" }, { "PlatformDisplayPath", "paths" },
-    { "PlatformModeCatalogue", "mode_catalogues" }, { k_mode_type, "mode_values" },
-    { "PlatformNativeIdentity", "native_identities" }, { "PlatformByte", "identity_bytes" },
-    { "PlatformQueryResult", "queries" }
+enum class EIndex { fact_id, none };
+
+struct SCollection : schema::SCollectionName
+{
+    EIndex index;
+};
+
+template<typename T>
+struct TCollection : SCollection
+{
+    using Record = T;
+};
+
+namespace collections
+{
+#define MV_PLATFORM_COLLECTION(field, record, name, policy) \
+    inline constexpr char field##_type[] = #record; \
+    inline constexpr TCollection<platform_report_v1::record> field{ { { field##_type, name }, EIndex::policy } };
+#include "framework/platform/report_collections.def"
+#undef MV_PLATFORM_COLLECTION
+}
+
+inline constexpr SCollection k_collections[]{
+#define MV_PLATFORM_COLLECTION(field, record, name, policy) collections::field,
+#include "framework/platform/report_collections.def"
+#undef MV_PLATFORM_COLLECTION
 };
 
 [[nodiscard]] inline CByteConstView schema_source() noexcept

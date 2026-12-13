@@ -64,6 +64,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\threading\CThreadResources.hpp"><Filter>Framework\include\threading</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\window.hpp"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report.hpp"><Filter>Framework\include\platform</Filter></ClInclude>
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_collections.def"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_types.inl"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_layout.inl"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_messages.hpp"><Filter>Framework\include\platform</Filter></ClInclude>

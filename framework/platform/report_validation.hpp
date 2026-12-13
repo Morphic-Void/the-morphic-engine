@@ -20,7 +20,7 @@
 namespace platform::reports
 {
 
-using CModeReader = schema::TDataRecordReader<platform_report_v1::PlatformDisplayModeValue, k_mode_type>;
+using CModeReader = schema::TDataRecordReader<decltype(collections::modes)::Record, collections::modes_type>;
 
 // The caller retains the exact block and its acquisition until clear(). Each
 // successful advance completes a bounded traversal or one schema binding phase.

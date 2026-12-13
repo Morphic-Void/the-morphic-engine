@@ -17,6 +17,7 @@
 #include "schema/data_block_edit.hpp"
 #include "schema/data_copy.hpp"
 #include "schema/values/value_codec.hpp"
+#include "schema/values/reference_value.hpp"
 #include "schema/data_remap.hpp"
 #include "schema/operations/data_operation_internal.hpp"
 #include "schema/blocks/data_reference_context.hpp"
@@ -67,6 +68,57 @@ bool fixture(tests::TTestContext& context, schema::CBakedDataBlock& block, schem
     }
     TEST_EXPECT(context, success);
     return success;
+}
+
+void written_references(tests::TTestContext& context)
+{
+    using namespace schema;
+    CLiveDocument positional;
+    TEST_EXPECT(context, positional.initialise());
+    const CNodeKey array = positional.create_array(CStringView{ "values" });
+    TEST_EXPECT(context, positional.append_child(positional.root(), array).succeeded());
+    const auto check = [&](const CNodeKey literal, const ECategory category, const bool absent)
+    {
+        detail::SReferenceValue value;
+        TEST_EXPECT(context, (positional.append_child(array, literal).succeeded() &&
+            detail::read_reference_value(detail::CDocumentRead{ positional }, detail::SOccurrence{ literal },
+                category, true, value, true) && (value.absent == absent) && !value.targeted && !value.text.length()));
+    };
+    check(write_reference(positional, EReferenceMarker::absent), ECategory::text, true);
+    check(write_reference(positional, CStringView{ "" }), ECategory::text, false);
+    check(write_reference(positional, EReferenceMarker::absent), ECategory::span, true);
+    check(write_reference(positional, EReferenceMarker::empty), ECategory::span, false);
+
+    struct SCase { const char* target; std::int32_t first; std::uint32_t count; bool valid; };
+    const SCase cases[]{
+        { "groups", 2, 0u, true }, { "groups", 3, 0u, false }, { "missing", 0, 0u, false },
+        { "leaves", 0, 0u, false }, { "groups", -1, 1u, false }, { "groups", 1, 1u, true }
+    };
+    for (const SCase& input : cases)
+    {
+        CLiveDocument document;
+        TEST_EXPECT(context, tests::parse_document(k_graph, document));
+        CNodeKey parent = document.root();
+        for (const char* const field : { "instances", "Report", "root", "declaration" })
+        {
+            parent = document.object_child(parent, CStringView{ field });
+        }
+        const CStringView name{ "groups" };
+        const CNodeKey range = write_reference(document, CStringView{ input.target }, input.first, input.count, name);
+        std::int64_t first{};
+        TEST_EXPECT(context, (document.signed_integer_value(document.object_child(range, CStringView{ "first" }), first) &&
+            (first == input.first) && document.erase(document.object_child(parent, name)) &&
+            document.append_child(parent, range).succeeded()));
+        CSchema source;
+        CBakedDataBlock block;
+        SSchemaDiagnostic error;
+        const bool baked = source.try_adopt(std::move(document), error) && source.bake(block, error);
+        TEST_EXPECT(context, ((baked == input.valid) && (block.loaded_ready() == input.valid)));
+    }
+    const CNodeKey target = write_reference(positional, CStringView{ "groups" }, 1u, 1u);
+    std::uint64_t first{};
+    TEST_EXPECT(context, (positional.unsigned_integer_value(positional.object_child(target, CStringView{ "first" }), first) &&
+        (first == 1u)));
 }
 
 void malformed(tests::TTestContext& context)
@@ -1653,6 +1705,7 @@ void publication_failures(tests::TTestContext& context)
 
 void run_schema_reference_validation_cases(tests::TTestContext& context)
 {
+    written_references(context);
     malformed(context);
     dependency_identity(context);
     complete_sources(context);

@@ -153,12 +153,12 @@ struct STable
     std::uint32_t count{};
     TPodVector<SRowIndex> index;
 
-    bool bind_batch(const schema::CDataBlockView& view, const std::size_t category, std::uint32_t& ordinal, bool& finished, bool& allocation_failed) noexcept
+    bool bind_batch(const schema::CDataBlockView& view, const SCollection& collection, std::uint32_t& ordinal,
+        bool& finished, bool& allocation_failed) noexcept
     {
         if (!ordinal)
         {
-            const SCollectionName& collection = k_collections[category];
-            entry = view.find_collection(CStringView{ collection.type }, CStringView{ collection.name });
+            entry = collection.find(view);
             finished = true;
             if (!entry) return true;
             schema::SDataEntryInfo info;
@@ -167,10 +167,7 @@ struct STable
                 return false;
             }
             count = info.count;
-            if ((category == 5u) || (category == 7u))
-            {
-                return true; // Mode values and bytes have no fact ID.
-            }
+            if (collection.index == EIndex::none) return true;
             if (!index.resize(count))
             {
                 allocation_failed = true;
@@ -1169,9 +1166,9 @@ static SFailure begin_traversal(SValidationState& state, const schema::CDataEntr
             else
             {
                 bool named{};
-                for (const SCollectionName& collection : k_collections)
+                for (const SCollection& collection : k_collections)
                 {
-                    named |= (entry.type_name == CStringView{ collection.type }) && (entry.name == CStringView{ collection.name });
+                    named |= collection.matches(entry);
                 }
                 if (!named) return invalid;
                 ++state.section_collections;
@@ -1266,11 +1263,17 @@ SFailure CReportValidation::advance(bool& complete) noexcept
     {
         case Phase::index:
         {
-            STable* const tables[]{ &t.adapters, &t.sources, &t.displays, &t.paths, &t.catalogues, &t.modes, &t.identities, &t.bytes, &t.queries };
-            auto& table = *tables[state.index];
+            struct SBinding { STable& table; const SCollection& collection; };
+            const SBinding tables[]{
+#define MV_PLATFORM_COLLECTION(field, record, name, policy) { t.field, collections::field },
+#include "framework/platform/report_collections.def"
+#undef MV_PLATFORM_COLLECTION
+            };
+            const SBinding& binding = tables[state.index];
+            STable& table = binding.table;
             bool finished{};
             bool allocation_failed{};
-            if (!table.bind_batch(view, state.index, state.rows.ordinal, finished, allocation_failed))
+            if (!table.bind_batch(view, binding.collection, state.rows.ordinal, finished, allocation_failed))
             {
                 return allocation_failed ? SFailure{ EStage::validation, EReason::allocation_failed } : invalid;
             }

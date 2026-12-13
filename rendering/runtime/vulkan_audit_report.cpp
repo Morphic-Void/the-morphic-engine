@@ -9,6 +9,7 @@
 //  Named native-member mappings into owned logical documents; never native object bytes.
 
 #include "runtime/vulkan_audit_report.hpp"
+#include "schema/values/reference_value.hpp"
 #include "runtime/vulkan_audit_layout.inl"
 #include "runtime/vulkan_native_text.hpp"
 #include "framework/platform/report.hpp"
@@ -125,17 +126,13 @@ public:
     void signed_value(const std::int32_t value) noexcept { node(m_doc.create_signed_integer(value)); }
     void node(const CNodeKey value) noexcept { m_ok &= append(m_doc, m_row, value).is_valid(); }
     template<typename T> void native(const T& value) noexcept { node(mapped(m_doc, value)); }
-    void span(const char* const name, const std::uint32_t first, const std::uint32_t count) noexcept
+    void span(const schema::SCollectionName& target, const std::uint32_t first, const std::uint32_t count) noexcept
     {
-        const CNodeKey range = m_doc.create_object();
-        if (!count) m_ok &= append(m_doc, range, m_doc.create_boolean(true, CStringView{ "empty" })).is_valid();
-        else
+        if (count)
         {
-            m_ok &= append(m_doc, range, m_doc.create_string(CStringView{ name }, CStringView{ "collection" })).is_valid();
-            m_ok &= append(m_doc, range, m_doc.create_signed_integer(first, CStringView{ "first" })).is_valid();
-            m_ok &= append(m_doc, range, m_doc.create_unsigned_integer(count, CStringView{ "count" })).is_valid();
+            node(schema::write_reference(m_doc, CStringView{ target.name }, static_cast<std::int64_t>(first), count));
         }
-        node(range);
+        else node(schema::write_reference(m_doc, schema::EReferenceMarker::empty));
     }
     bool valid() const noexcept { return m_ok; }
 private:
@@ -144,9 +141,9 @@ private:
     bool m_ok;
 };
 
-static CNodeKey collection(CLiveDocument& doc, const CNodeKey data, const char* const type, const char* const name) noexcept
+static CNodeKey collection(CLiveDocument& doc, const CNodeKey data, const schema::SCollectionName& target) noexcept
 {
-    return append(doc, object(doc, object(doc, data, type), name), doc.create_array(CStringView{ "data" }));
+    return append(doc, object(doc, object(doc, data, target.type), target.name), doc.create_array(CStringView{ "data" }));
 }
 
 bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, CLiveDocument& doc) noexcept
@@ -156,11 +153,11 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         return false;
     }
     const CNodeKey data = object(doc, doc.root(), "data");
-    const CNodeKey devices = collection(doc, data, "VulkanAuditDevice", "vulkan_devices");
-    const CNodeKey properties = collection(doc, data, "VulkanAuditPhysicalDeviceProperties", "vulkan_properties");
-    const CNodeKey features = collection(doc, data, "VulkanAuditPhysicalDeviceFeatures", "vulkan_features");
-    const CNodeKey heaps = collection(doc, data, "VulkanAuditMemoryHeap", "vulkan_heaps");
-    const CNodeKey types = collection(doc, data, "VulkanAuditMemoryType", "vulkan_memory_types");
+    const CNodeKey devices = collection(doc, data, audit_collections::devices);
+    const CNodeKey properties = collection(doc, data, audit_collections::properties);
+    const CNodeKey features = collection(doc, data, audit_collections::features);
+    const CNodeKey heaps = collection(doc, data, audit_collections::heaps);
+    const CNodeKey types = collection(doc, data, audit_collections::memory_types);
     std::uint32_t heap_first{}, type_first{};
     for (std::size_t n = 0u; n < facts.devices.size(); ++n)
     {
@@ -172,8 +169,8 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         }
         CRow row{ doc, append(doc, devices, doc.create_array()) };
         row.add(device.id); row.add(device.effective_api); row.boolean(device.baseline);
-        row.span("vulkan_properties", (device.id - 1u), 1u);
-        row.span("vulkan_features", (device.id - 1u), 1u);
+        row.span(audit_collections::properties, (device.id - 1u), 1u);
+        row.span(audit_collections::features, (device.id - 1u), 1u);
         row.boolean(device.identity_queried); row.native(device.identity);
         row.boolean(device.driver_queried); row.native(device.driver);
         row.boolean(device.maintenance_queried); row.boolean(device.maintenance);
@@ -181,11 +178,11 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         row.boolean(device.khr_dependencies); row.boolean(device.ext_dependencies);
         row.boolean(device.google_hlsl); row.boolean(device.google_user_type); row.boolean(device.non_semantic);
         row.boolean(device.spirv14); row.boolean(device.float_controls);
-        row.span("vulkan_queues", device.queue_first, device.queue_count);
-        row.span("vulkan_heaps", heap_first, device.memory.memoryHeapCount);
-        row.span("vulkan_memory_types", type_first, device.memory.memoryTypeCount);
-        row.span("vulkan_extensions", device.extension_first, device.extension_count);
-        row.span("vulkan_formats", device.format_first, device.format_count);
+        row.span(audit_collections::queues, device.queue_first, device.queue_count);
+        row.span(audit_collections::heaps, heap_first, device.memory.memoryHeapCount);
+        row.span(audit_collections::memory_types, type_first, device.memory.memoryTypeCount);
+        row.span(audit_collections::extensions, device.extension_first, device.extension_count);
+        row.span(audit_collections::formats, device.format_first, device.format_count);
         if (!row.valid() || !append(doc, properties, mapped(doc, device.properties)).is_valid() ||
             !append(doc, features, mapped(doc, device.features)).is_valid())
         {
@@ -208,7 +205,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         heap_first += device.memory.memoryHeapCount;
         type_first += device.memory.memoryTypeCount;
     }
-    const CNodeKey queues = collection(doc, data, "VulkanAuditQueueFamilyProperties", "vulkan_queues");
+    const CNodeKey queues = collection(doc, data, audit_collections::queues);
     for (std::size_t n = 0u; n < facts.queues.size(); ++n)
     {
         const SAuditQueue& queue = facts.queues[n];
@@ -217,7 +214,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
             return false;
         }
     }
-    const CNodeKey formats = collection(doc, data, "VulkanAuditFormat", "vulkan_formats");
+    const CNodeKey formats = collection(doc, data, audit_collections::formats);
     for (std::size_t n = 0u; n < facts.formats.size(); ++n)
     {
         const SAuditFormat& format = facts.formats[n];
@@ -225,7 +222,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         row.add(format.format); row.native(format.value);
         if (!row.valid()) return false;
     }
-    const CNodeKey extensions = collection(doc, data, "VulkanAuditExtension", "vulkan_extensions");
+    const CNodeKey extensions = collection(doc, data, audit_collections::extensions);
     for (std::size_t n = 0u; n < facts.extensions.size(); ++n)
     {
         const SAuditExtension& extension = facts.extensions[n];
@@ -234,7 +231,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         row.add(extension.value.specVersion); row.boolean(extension.enabled);
         if (!row.valid()) return false;
     }
-    const CNodeKey layers = collection(doc, data, "VulkanAuditLayer", "vulkan_layers");
+    const CNodeKey layers = collection(doc, data, audit_collections::layers);
     for (std::size_t n = 0u; n < facts.layers.size(); ++n)
     {
         const VkLayerProperties& layer = facts.layers[n];
@@ -243,7 +240,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         row.boolean((facts.config.diagnostics != EDiagnostics::off) && (std::strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0));
         if (!row.valid()) return false;
     }
-    const CNodeKey queries = collection(doc, data, "VulkanAuditQuery", "vulkan_queries");
+    const CNodeKey queries = collection(doc, data, audit_collections::queries);
     for (std::size_t n = 0u; n < facts.queries.size(); ++n)
     {
         const SAuditQuery& query = facts.queries[n];
@@ -254,7 +251,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         if (!row.valid()) return false;
     }
     const CNodeKey instance = object(doc, object(doc, object(doc, doc.root(), "instances"), "RenderingAuditHeader"), "rendering_audit");
-    const CNodeKey associations = collection(doc, data, "VulkanAuditAssociation", "vulkan_associations");
+    const CNodeKey associations = collection(doc, data, audit_collections::associations);
     for (std::size_t n = 0u; n < facts.devices.size(); ++n)
     {
         SAuditAssociation value;
@@ -276,7 +273,7 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         row.add(value.node_mask);
         if (!row.valid()) return false;
     }
-    const CNodeKey diagnostics = collection(doc, data, "VulkanAuditDiagnostic", "vulkan_diagnostics");
+    const CNodeKey diagnostics = collection(doc, data, audit_collections::diagnostics);
     for (std::size_t n = 0u; n < facts.diagnostics.records.size(); ++n)
     {
         const SDiagnostic& value = facts.diagnostics.records[n];
@@ -312,12 +309,12 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
     header.add(facts.bootstrap_calls); header.add(facts.layer_attempts); header.add(facts.global_attempts); header.add(facts.validation_attempts);
     header.add(facts.diagnostics.total); header.add(facts.diagnostics.errors); header.add(facts.diagnostics.truncated);
     header.add(facts.diagnostics.dropped); header.add(facts.diagnostics.invalid_text); header.add(facts.diagnostics.pending);
-    header.span("vulkan_diagnostics", 0u, static_cast<std::uint32_t>(facts.diagnostics.records.size()));
-    header.span("vulkan_devices", 0u, static_cast<std::uint32_t>(facts.devices.size()));
-    header.span("vulkan_layers", 0u, static_cast<std::uint32_t>(facts.layers.size()));
-    header.span("vulkan_extensions", 0u, static_cast<std::uint32_t>(facts.extensions.size()));
-    header.span("vulkan_queries", 0u, static_cast<std::uint32_t>(facts.queries.size()));
-    header.span("vulkan_associations", 0u, static_cast<std::uint32_t>(facts.devices.size()));
+    header.span(audit_collections::diagnostics, 0u, static_cast<std::uint32_t>(facts.diagnostics.records.size()));
+    header.span(audit_collections::devices, 0u, static_cast<std::uint32_t>(facts.devices.size()));
+    header.span(audit_collections::layers, 0u, static_cast<std::uint32_t>(facts.layers.size()));
+    header.span(audit_collections::extensions, 0u, static_cast<std::uint32_t>(facts.extensions.size()));
+    header.span(audit_collections::queries, 0u, static_cast<std::uint32_t>(facts.queries.size()));
+    header.span(audit_collections::associations, 0u, static_cast<std::uint32_t>(facts.devices.size()));
     // Empty logical spans have no collection entry in the runtime block.
     CNodeKey group = doc.first_child(data);
     while (group.is_valid())
@@ -347,7 +344,7 @@ static bool scalar(const schema::CDataBlockView& view, const schema::CDataValueV
 }
 
 static bool range(const schema::CDataBlockView& view, const schema::CDataValueView& row, const char* const member,
-    const char* const type, const char* const name, schema::SDataRangeView& output) noexcept
+    const schema::SCollectionName& target, schema::SDataRangeView& output) noexcept
 {
     schema::CDataValueView value;
     if (!view.member(row, CStringView{ member }, value) || !view.span(value, output) || output.absent)
@@ -356,7 +353,7 @@ static bool range(const schema::CDataBlockView& view, const schema::CDataValueVi
     }
     if (!output.count) return true;
     schema::SDataEntryInfo info;
-    return view.entry(output.collection, info) && (info.type_name == CStringView{ type }) && (info.name == CStringView{ name });
+    return view.entry(output.collection, info) && target.matches(info);
 }
 
 static bool audit_text(const schema::CDataBlockView& view, const schema::CDataValueView& row,
@@ -434,7 +431,7 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
 {
     if (facts.devices.size() > 64u) return false;
     facts.associations = {};
-    const schema::CDataEntryHandle adapters = platform.find_collection(CStringView{ "PlatformAdapter" }, CStringView{ "adapters" });
+    const schema::CDataEntryHandle adapters = platform::reports::collections::adapters.find(platform);
     schema::SDataEntryInfo table;
     if (adapters && !platform.entry(adapters, table))
     {
@@ -459,7 +456,7 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
                 schema::SDataRangeView identities;
                 std::uint32_t id{};
                 if (!platform.value(adapters, a, adapter) || !scalar(platform, adapter, "id", id) ||
-                    !range(platform, adapter, "identities", "PlatformNativeIdentity", "native_identities", identities))
+                    !range(platform, adapter, "identities", platform::reports::collections::identities, identities))
                 {
                     return false;
                 }
@@ -477,7 +474,7 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
                         continue;
                     }
                     schema::SDataRangeView bytes;
-                    if (!range(platform, identity, "bytes", "PlatformByte", "identity_bytes", bytes) || (bytes.count != VK_LUID_SIZE))
+                    if (!range(platform, identity, "bytes", platform::reports::collections::bytes, bytes) || (bytes.count != VK_LUID_SIZE))
                     {
                         return false;
                     }
@@ -507,34 +504,102 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
     return true;
 }
 
-static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataValueView& header,
-    const CAssociationReader& association_reader) noexcept
+// Only these observations cross the extension inventory pass. Validate each
+// device's ordinal and owned ranges before allocating from reported counts.
+struct SDeviceInput
 {
-    struct STable { const char* type; const char* name; std::uint32_t count{}; };
-    STable tables[]{
-        { "VulkanAuditDevice", "vulkan_devices" }, { "VulkanAuditPhysicalDeviceProperties", "vulkan_properties" },
-        { "VulkanAuditPhysicalDeviceFeatures", "vulkan_features" }, { "VulkanAuditQueueFamilyProperties", "vulkan_queues" },
-        { "VulkanAuditMemoryHeap", "vulkan_heaps" }, { "VulkanAuditMemoryType", "vulkan_memory_types" },
-        { "VulkanAuditFormat", "vulkan_formats" }, { "VulkanAuditLayer", "vulkan_layers" },
-        { "VulkanAuditExtension", "vulkan_extensions" }, { "VulkanAuditQuery", "vulkan_queries" },
-        { "VulkanAuditDiagnostic", "vulkan_diagnostics" }, { k_association_type, "vulkan_associations" }
-    };
-    schema::SDataRangeView devices, layers, extensions, queries, diagnostics, associations;
-    if (!range(view, header, "devices", tables[0].type, tables[0].name, devices) || devices.first || (devices.count > 64u) ||
-        !range(view, header, "layers", tables[7].type, tables[7].name, layers) || layers.first || (layers.count > 256u) ||
-        !range(view, header, "extensions", tables[8].type, tables[8].name, extensions) || extensions.first || (extensions.count > 65536u) ||
-        !range(view, header, "queries", tables[9].type, tables[9].name, queries) || queries.first || !queries.count || (queries.count > 1024u) ||
-        !range(view, header, "diagnostics", tables[10].type, tables[10].name, diagnostics) || diagnostics.first || (diagnostics.count > 256u) ||
-        !range(view, header, "associations", tables[11].type, tables[11].name, associations) || associations.first || (associations.count != devices.count))
+    schema::CDataValueView row;
+    std::uint32_t physical_api{}, extension_first{}, extension_count{};
+};
+
+struct SOwnedCounts
+{
+    std::uint32_t queues{}, heaps{}, types{}, formats{};
+};
+
+static bool device_ranges(const schema::CDataBlockView& view, const schema::SDataRangeView& devices,
+    const std::uint32_t ordinal, const SAuditLimits& limits, const bool complete, SOwnedCounts& totals,
+    SDeviceInput& device) noexcept
+{
+    schema::CDataValueView& row = device.row;
+    schema::SDataRangeView properties, features, queues, heaps, types, formats, extensions;
+    std::uint32_t id{};
+    constexpr std::size_t format_count = std::extent_v<decltype(k_audit_formats)>;
+    // limits.valid() has already bounded queues and extensions by their absolute maxima.
+    if (!view.element(devices, ordinal, row) || !scalar(view, row, "id", id) || (id != (ordinal + 1u)) ||
+        !range(view, row, "properties", audit_collections::properties, properties) ||
+        (properties.first != ordinal) || (properties.count != 1u) ||
+        !range(view, row, "features", audit_collections::features, features) ||
+        (features.first != ordinal) || (features.count != 1u) ||
+        !range(view, row, "queues", audit_collections::queues, queues) || (queues.count > limits.queues) ||
+        (queues.count && (queues.first != totals.queues)) ||
+        !range(view, row, "memory_heaps", audit_collections::heaps, heaps) || (heaps.count > VK_MAX_MEMORY_HEAPS) ||
+        (heaps.count && (heaps.first != totals.heaps)) ||
+        !range(view, row, "memory_types", audit_collections::memory_types, types) || (types.count > VK_MAX_MEMORY_TYPES) ||
+        (types.count && (types.first != totals.types)) ||
+        !range(view, row, "formats", audit_collections::formats, formats) || (formats.count > format_count) ||
+        (complete && (formats.count != format_count)) || (formats.count && (formats.first != totals.formats)) ||
+        !range(view, row, "extensions", audit_collections::extensions, extensions) || (extensions.count > limits.extensions))
     {
         return false;
     }
-    tables[0].count = tables[1].count = tables[2].count = devices.count;
-    tables[7].count = layers.count;
-    tables[8].count = extensions.count;
-    tables[9].count = queries.count;
-    tables[10].count = diagnostics.count;
-    tables[11].count = associations.count;
+    totals.queues += queues.count;
+    totals.heaps += heaps.count;
+    totals.types += types.count;
+    totals.formats += formats.count;
+    device.extension_first = extensions.first;
+    device.extension_count = extensions.count;
+    schema::CDataValueView property;
+    if (!view.element(properties, 0u, property) || !scalar(view, property, "apiVersion", device.physical_api) ||
+        !finite_limits(view, property) || !audit_text(view, property, "deviceName", VK_MAX_PHYSICAL_DEVICE_NAME_SIZE, true))
+    {
+        return false;
+    }
+    for (std::uint32_t n = 0u; n < queues.count; ++n)
+    {
+        schema::CDataValueView queue;
+        std::uint32_t count{}, bits{};
+        if (!view.element(queues, n, queue) || !scalar(view, queue, "queueCount", count) || !count ||
+            !scalar(view, queue, "timestampValidBits", bits) || (bits > 64u))
+        {
+            return false;
+        }
+    }
+    for (std::uint32_t n = 0u; n < types.count; ++n)
+    {
+        schema::CDataValueView memory;
+        std::uint32_t heap{};
+        if (!view.element(types, n, memory) || !scalar(view, memory, "heapIndex", heap) || (heap >= heaps.count))
+        {
+            return false;
+        }
+    }
+    for (std::uint32_t n = 0u; n < formats.count; ++n)
+    {
+        schema::CDataValueView format;
+        std::uint32_t value{};
+        if (!view.element(formats, n, format) || !scalar(view, format, "format", value) || (value != k_audit_formats[n]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataValueView& header,
+    const CAssociationReader& association_reader) noexcept
+{
+    constexpr std::uint32_t maximum_devices = 64u;
+    schema::SDataRangeView devices, layers, extensions, queries, diagnostics, associations;
+    if (!range(view, header, "devices", audit_collections::devices, devices) || devices.first || (devices.count > maximum_devices) ||
+        !range(view, header, "layers", audit_collections::layers, layers) || layers.first || (layers.count > 256u) ||
+        !range(view, header, "extensions", audit_collections::extensions, extensions) || extensions.first || (extensions.count > 65536u) ||
+        !range(view, header, "queries", audit_collections::queries, queries) || queries.first || !queries.count || (queries.count > 1024u) ||
+        !range(view, header, "diagnostics", audit_collections::diagnostics, diagnostics) || diagnostics.first || (diagnostics.count > 256u) ||
+        !range(view, header, "associations", audit_collections::associations, associations) || associations.first || (associations.count != devices.count))
+    {
+        return false;
+    }
     schema::CDataValueView bounds;
     SAuditLimits limits;
     std::uint32_t calls{}, instance_api{}, ceiling{}, instance_profile{}, validation{};
@@ -568,17 +633,26 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             return false;
         }
     }
+    SDeviceInput inputs[maximum_devices];
+    SOwnedCounts totals;
+    for (std::uint32_t i = 0u; i < devices.count; ++i)
+    {
+        if (!device_ranges(view, devices, i, limits, (complete != 0u), totals, inputs[i]))
+        {
+            return false;
+        }
+    }
     static constexpr const char* extension_names[]{ VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, VK_KHR_SWAPCHAIN_EXTENSION_NAME,
         VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME,
         VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
         VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
         VK_GOOGLE_HLSL_FUNCTIONALITY_1_EXTENSION_NAME, VK_GOOGLE_USER_TYPE_EXTENSION_NAME,
         VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, VK_KHR_SPIRV_1_4_EXTENSION_NAME, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME };
-    bool advertisements[65][13]{}, enabled_names[13]{};
+    bool advertisements[maximum_devices + 1u][13]{}, enabled_names[13]{};
     struct SName { std::uint32_t owner, source; CStringView text; };
     TPodVector<SName> names;
     if (!names.reserve(extensions.count)) return false;
-    std::uint32_t extension_counts[65]{}, instance_counts[2]{}, previous_owner{};
+    std::uint32_t extension_counts[maximum_devices + 1u]{}, instance_counts[2]{}, previous_owner{};
     for (std::uint32_t i = 0u; i < extensions.count; ++i)
     {
         schema::CDataValueView row, name;
@@ -647,20 +721,21 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
     {
         return false;
     }
-    std::uint8_t expected[65][16]{}, expected_paths[65][16]{};
+    std::uint8_t expected[maximum_devices + 1u][16]{}, expected_paths[maximum_devices + 1u][16]{};
     expected[0][1] = expected[0][2] = static_cast<std::uint8_t>(EQueryStatus::success);
     expected_paths[0][1] = static_cast<unsigned>(EQueryPath::observation);
     expected_paths[0][2] = static_cast<unsigned>(EQueryPath::legacy);
     for (std::uint32_t i = 0u; i < devices.count; ++i)
     {
-        schema::CDataValueView row, properties;
-        schema::SDataRangeView owned[7];
-        const char* const members[]{ "properties", "features", "queues", "memory_heaps", "memory_types", "formats", "extensions" };
-        const unsigned indices[]{ 1u, 2u, 3u, 4u, 5u, 6u, 8u };
-        std::uint32_t id{}, api{}, physical_api{};
+        const SDeviceInput& device = inputs[i];
+        const schema::CDataValueView& row = device.row;
+        const std::uint32_t id = i + 1u;
+        std::uint32_t api{};
         std::uint8_t baseline{}, identity{}, driver{}, maintenance{}, support{}, khr{}, ext{};
-        if (!view.element(devices, i, row) || !scalar(view, row, "id", id) || (id != (i + 1u)) ||
-            !scalar(view, row, "effective_api", api) || !scalar(view, row, "baseline", baseline) || (baseline != (api >= VK_API_VERSION_1_1)) ||
+        if ((device.extension_count != extension_counts[id]) ||
+            (device.extension_count && (device.extension_first != extension_first)) ||
+            !scalar(view, row, "effective_api", api) || (api != std::min(instance_api, device.physical_api)) ||
+            !scalar(view, row, "baseline", baseline) || (baseline != (api >= VK_API_VERSION_1_1)) ||
             !scalar(view, row, "identity_queried", identity) || (complete && (identity != baseline)) ||
             !scalar(view, row, "driver_queried", driver) || (driver && !baseline) ||
             !scalar(view, row, "maintenance_queried", maintenance) || !scalar(view, row, "maintenance", support) || (support && !maintenance) ||
@@ -669,32 +744,12 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         {
             return false;
         }
-        for (unsigned r = 0u; r < 7u; ++r)
-        {
-            STable& table = tables[indices[r]];
-            const std::uint32_t first = (r < 2u) ? i : ((r == 6u) ? extension_first : table.count);
-            if (!range(view, row, members[r], table.type, table.name, owned[r]) || (owned[r].count && (owned[r].first != first)))
-            {
-                return false;
-            }
-            if ((r >= 2u) && (r < 6u)) table.count += owned[r].count;
-        }
-        if ((owned[0].count != 1u) || (owned[1].count != 1u) || (owned[2].count > limits.queues) ||
-            (owned[3].count > VK_MAX_MEMORY_HEAPS) || (owned[4].count > VK_MAX_MEMORY_TYPES) ||
-            (owned[5].count > 11u) || (complete && (owned[5].count != 11u)) ||
-            (owned[6].count != extension_counts[id]) || (owned[6].count > limits.extensions) ||
-            !view.element(owned[0], 0u, properties) || !scalar(view, properties, "apiVersion", physical_api) ||
-            (api != std::min(instance_api, physical_api)))
-        {
-            return false;
-        }
         schema::CDataValueView native_identity, native_driver;
         SAuditDevice& associated = association_facts.devices[i];
         associated = {};
         associated.id = id;
         associated.identity_queried = identity != 0u;
-        if (!finite_limits(view, properties) || !audit_text(view, properties, "deviceName", VK_MAX_PHYSICAL_DEVICE_NAME_SIZE, true) ||
-            !view.member(row, CStringView{ "identity" }, native_identity) ||
+        if (!view.member(row, CStringView{ "identity" }, native_identity) ||
             !audit_bytes(view, native_identity, "deviceLUID", associated.identity.deviceLUID) ||
             !scalar(view, native_identity, "deviceNodeMask", associated.identity.deviceNodeMask) ||
             !view.member(row, CStringView{ "driver" }, native_driver) ||
@@ -730,35 +785,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
                 return false;
             }
         }
-        extension_first += owned[6].count;
-        for (std::uint32_t n = 0u; n < owned[2].count; ++n)
-        {
-            schema::CDataValueView queue;
-            std::uint32_t count{}, bits{};
-            if (!view.element(owned[2], n, queue) || !scalar(view, queue, "queueCount", count) || !count ||
-                !scalar(view, queue, "timestampValidBits", bits) || (bits > 64u))
-            {
-                return false;
-            }
-        }
-        for (std::uint32_t n = 0u; n < owned[4].count; ++n)
-        {
-            schema::CDataValueView memory;
-            std::uint32_t heap{};
-            if (!view.element(owned[4], n, memory) || !scalar(view, memory, "heapIndex", heap) || (heap >= owned[3].count))
-            {
-                return false;
-            }
-        }
-        for (std::uint32_t n = 0u; n < owned[5].count; ++n)
-        {
-            schema::CDataValueView format;
-            std::uint32_t value{};
-            if (!view.element(owned[5], n, format) || !scalar(view, format, "format", value) || (value != k_audit_formats[n]))
-            {
-                return false;
-            }
-        }
+        extension_first += device.extension_count;
         for (unsigned kind = 3u; kind <= 15u; ++kind) expected[id][kind] = static_cast<std::uint8_t>(EQueryStatus::success);
         expected[id][5] = static_cast<std::uint8_t>(identity ? EQueryStatus::success : EQueryStatus::unsupported);
         expected[id][6] = static_cast<std::uint8_t>(driver ? EQueryStatus::success : EQueryStatus::unsupported);
@@ -815,7 +842,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             return false;
         }
     }
-    std::uint8_t seen[65][16]{};
+    std::uint8_t seen[maximum_devices + 1u][16]{};
     for (std::uint32_t i = 0u; i < queries.count; ++i)
     {
         schema::CDataValueView row;
@@ -852,6 +879,21 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             }
         }
     }
+    struct STable { const schema::SCollectionName& collection; std::uint32_t count; };
+    const STable tables[]{
+        { audit_collections::devices, devices.count },
+        { audit_collections::properties, devices.count },
+        { audit_collections::features, devices.count },
+        { audit_collections::queues, totals.queues },
+        { audit_collections::heaps, totals.heaps },
+        { audit_collections::memory_types, totals.types },
+        { audit_collections::formats, totals.formats },
+        { audit_collections::layers, layers.count },
+        { audit_collections::extensions, extensions.count },
+        { audit_collections::queries, queries.count },
+        { audit_collections::diagnostics, diagnostics.count },
+        { audit_collections::associations, associations.count }
+    };
     std::uint32_t found{};
     for (std::uint32_t i = 0u; i < view.entry_count(schema::EDataEntryKind::collection); ++i)
     {
@@ -867,8 +909,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         bool matched{};
         for (const STable& table : tables)
         {
-            matched |= (info.type_name == CStringView{ table.type }) && (info.name == CStringView{ table.name }) &&
-                !info.parent && table.count && (info.count == table.count);
+            matched |= table.collection.matches(info) && !info.parent && table.count && (info.count == table.count);
         }
         if (!matched) return false;
         ++found;
@@ -984,31 +1025,6 @@ static bool validate_audit_body(const schema::CDataBlockView& view, const SAudit
     else if (view.types()->declaration_count() != canonical.declaration_count())
     {
         return false;
-    }
-    schema::SDataRangeView devices, queries;
-    if (!range(view, header, "devices", "VulkanAuditDevice", "vulkan_devices", devices) || devices.first || (devices.count > 64u) ||
-        !range(view, header, "queries", "VulkanAuditQuery", "vulkan_queries", queries) || queries.first || !queries.count)
-    {
-        return false;
-    }
-    for (std::uint32_t i = 0u; i < devices.count; ++i)
-    {
-        schema::CDataValueView device;
-        std::uint32_t id{};
-        schema::SDataRangeView properties, features, queues, heaps, types, extensions, formats;
-        if (!view.element(devices, i, device) || !scalar(view, device, "id", id) || (id != (i + 1u)) ||
-            !range(view, device, "properties", "VulkanAuditPhysicalDeviceProperties", "vulkan_properties", properties) ||
-            (properties.first != i) || (properties.count != 1u) ||
-            !range(view, device, "features", "VulkanAuditPhysicalDeviceFeatures", "vulkan_features", features) ||
-            (features.first != i) || (features.count != 1u) ||
-            !range(view, device, "queues", "VulkanAuditQueueFamilyProperties", "vulkan_queues", queues) || (queues.count > 256u) ||
-            !range(view, device, "memory_heaps", "VulkanAuditMemoryHeap", "vulkan_heaps", heaps) || (heaps.count > VK_MAX_MEMORY_HEAPS) ||
-            !range(view, device, "memory_types", "VulkanAuditMemoryType", "vulkan_memory_types", types) || (types.count > VK_MAX_MEMORY_TYPES) ||
-            !range(view, device, "extensions", "VulkanAuditExtension", "vulkan_extensions", extensions) || (extensions.count > 1024u) ||
-            !range(view, device, "formats", "VulkanAuditFormat", "vulkan_formats", formats) || (formats.count > 11u))
-        {
-            return false;
-        }
     }
     return audit_facts(view, header, readers.associations);
 }

@@ -1,0 +1,19 @@
+//  Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+//  License: MIT (see LICENSE file in repository root)
+//
+//  File:    report_collections.def
+//  Authors: Ritchie Brannan / OpenAI Codex
+//  Date:    13 Dec 26
+//
+//  Traversal order. Each row binds a candidate and validation table member
+//  to the generated record, logical collection name and lookup policy.
+
+MV_PLATFORM_COLLECTION(adapters,   PlatformAdapter,          "adapters",          fact_id)
+MV_PLATFORM_COLLECTION(sources,    PlatformDisplaySource,    "sources",           fact_id)
+MV_PLATFORM_COLLECTION(displays,   PlatformDisplay,          "displays",          fact_id)
+MV_PLATFORM_COLLECTION(paths,      PlatformDisplayPath,      "paths",             fact_id)
+MV_PLATFORM_COLLECTION(catalogues, PlatformModeCatalogue,    "mode_catalogues",   fact_id)
+MV_PLATFORM_COLLECTION(modes,      PlatformDisplayModeValue, "mode_values",       none)
+MV_PLATFORM_COLLECTION(identities, PlatformNativeIdentity,   "native_identities", fact_id)
+MV_PLATFORM_COLLECTION(bytes,      PlatformByte,             "identity_bytes",    none)
+MV_PLATFORM_COLLECTION(queries,    PlatformQueryResult,      "queries",           fact_id)

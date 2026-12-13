@@ -58,6 +58,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\threading\CThreadResources.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\window.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report.hpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_collections.def" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_types.inl" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_layout.inl" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\report_messages.hpp" />

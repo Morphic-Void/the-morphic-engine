@@ -11,9 +11,59 @@
 #pragma once
 
 #include "schema/resolved_types.hpp"
+#include "data_model/live_document.hpp"
+
+#include <type_traits>
 
 namespace schema
 {
+
+// Create one detached logical literal. The caller chooses the observation
+// and meters its children. The destination baker resolves names and IDs.
+enum class EReferenceMarker { absent, empty };
+
+[[nodiscard]] inline CNodeKey write_reference(CLiveDocument& document, const EReferenceMarker marker,
+    const CStringView& name = {}) noexcept
+{
+    const CNodeKey result = document.create_object(name);
+    if (!result) return {};
+    const CStringView key{ (marker == EReferenceMarker::absent) ? "absent" : "empty" };
+    const CNodeKey value = document.create_boolean(true, key);
+    return (value && document.append_child(result, value).succeeded()) ? result : CNodeKey{};
+}
+
+[[nodiscard]] inline CNodeKey write_reference(CLiveDocument& document, const CStringView& text,
+    const CStringView& name = {}) noexcept
+{
+    return document.create_string(text, name);
+}
+
+// Always emit the target, even for count zero. Both integer presentations
+// of first are accepted by reference_unsigned. Preserve the caller's choice.
+template<typename T>
+[[nodiscard]] inline CNodeKey write_reference(CLiveDocument& document, const CStringView& collection,
+    const T first, const std::uint32_t count, const CStringView& name = {}) noexcept
+{
+    static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>);
+    const CNodeKey result = document.create_object(name);
+    const auto append = [&](const CNodeKey child) noexcept
+    {
+        return child && document.append_child(result, child).succeeded();
+    };
+    if (!result || !append(document.create_string(collection, CStringView{ "collection" })))
+    {
+        return {};
+    }
+    const CStringView key{ "first" };
+    CNodeKey start;
+    if constexpr (std::is_signed_v<T>) start = document.create_signed_integer(first, key);
+    else start = document.create_unsigned_integer(first, key);
+    if (!append(start) || !append(document.create_unsigned_integer(count, CStringView{ "count" })))
+    {
+        return {};
+    }
+    return result;
+}
 
 namespace detail
 {

@@ -140,7 +140,8 @@ ordering are unchanged by this source-layout reconfiguration.
   resource ownership, scheduling and report representation.
 - [Platform and Vulkan report schemas](backlog/rendering_schema_consolidation.md)
   records the binding and typed reading changes, independent Platform snapshots
-  and the validation results for combined baked reports.
+  and the validation results for combined baked reports. The fifth work set
+  covers collection bindings, reference writing and Vulkan validation.
 - [Shader-system roadmap](backlog/shader_system_stages.md): Stage 1 is complete;
   explicit resource/structure binding, libraries, semantic/provider facilities
   and application-data integration remain separate future work.

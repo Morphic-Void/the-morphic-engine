@@ -16,6 +16,7 @@
 #include "schema/types/type_compatibility.hpp"
 #include "data_model/document_parser.hpp"
 #include "data_model/document_translation.hpp"
+#include "data_model/document_copy.hpp"
 #include "data_model/baked_document_format.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "tests/support/test_scopes.hpp"
@@ -1687,6 +1688,94 @@ static bool mutate_field(const schema::CDataBlockView& view, const char* const t
 
 static constexpr char k_device_type[] = "VulkanAuditDevice";
 
+// Keep expected spellings independent of both production inventories.
+static void collection_cases(tests::TTestContext& test, const CBaselineReport& report)
+{
+    static_assert(sizeof(platform_report_v1::PlatformAdapter) == sizeof(platform_report_v1::PlatformNativeIdentity));
+    const schema::CDataBlockView& view = report.view();
+    struct SExpected { const char* type; const char* name; };
+    constexpr SExpected expected[]{
+        { "PlatformAdapter", "adapters" }, { "PlatformDisplaySource", "sources" },
+        { "PlatformDisplay", "displays" }, { "PlatformDisplayPath", "paths" },
+        { "PlatformModeCatalogue", "mode_catalogues" }, { "PlatformDisplayModeValue", "mode_values" },
+        { "PlatformNativeIdentity", "native_identities" }, { "PlatformByte", "identity_bytes" },
+        { "PlatformQueryResult", "queries" },
+        { "VulkanAuditDevice", "vulkan_devices" }, { "VulkanAuditPhysicalDeviceProperties", "vulkan_properties" },
+        { "VulkanAuditPhysicalDeviceFeatures", "vulkan_features" }, { "VulkanAuditQueueFamilyProperties", "vulkan_queues" },
+        { "VulkanAuditMemoryHeap", "vulkan_heaps" }, { "VulkanAuditMemoryType", "vulkan_memory_types" },
+        { "VulkanAuditFormat", "vulkan_formats" }, { "VulkanAuditLayer", "vulkan_layers" },
+        { "VulkanAuditExtension", "vulkan_extensions" }, { "VulkanAuditQuery", "vulkan_queries" },
+        { "VulkanAuditDiagnostic", "vulkan_diagnostics" }, { "VulkanAuditAssociation", "vulkan_associations" }
+    };
+    TEST_EXPECT(test, (view.entry_count(schema::EDataEntryKind::collection) == std::extent_v<decltype(expected)>));
+    for (const SExpected& entry : expected)
+    {
+        schema::SDataEntryInfo info;
+        TEST_EXPECT(test, (view.entry(view.find_collection(CStringView{ entry.type }, CStringView{ entry.name }), info) &&
+            info.count && !info.parent));
+    }
+    schema::CDataValueView adapter, label, identities, identity, payload;
+    schema::SDataTextView text;
+    schema::SDataRangeView rows, bytes;
+    TEST_EXPECT(test, (view.value(view.find_collection(CStringView{ "PlatformAdapter" }, CStringView{ "adapters" }), 0u, adapter) &&
+        view.member(adapter, CStringView{ "label" }, label) && view.text(label, text) &&
+        (text.stored_text == CStringView{ "Observed label" }) &&
+        view.member(adapter, CStringView{ "identities" }, identities) && view.span(identities, rows) && (rows.count == 2u) &&
+        view.element(rows, 0u, identity) && view.member(identity, CStringView{ "bytes" }, payload) &&
+        view.span(payload, bytes) && (bytes.count == 8u)));
+}
+
+static void collection_rejections(tests::TTestContext& test, const CBakedDocument& exported)
+{
+    enum class EChange { missing, wrong_type, extra, redirected };
+    for (const EChange change : { EChange::missing, EChange::wrong_type, EChange::extra, EChange::redirected })
+    {
+        CLiveDocument document;
+        TEST_EXPECT(test, document_translation::promote(exported, document));
+        const CNodeKey data = document.object_child(document.root(), CStringView{ "data" });
+        const CNodeKey group = document.object_child(data, CStringView{ "VulkanAuditLayer" });
+        const CNodeKey layers = document.first_child(group);
+        if (change == EChange::redirected)
+        {
+            CNodeKey target = document.root();
+            for (const char* const name : { "instances", "RenderingAuditHeader", "rendering_audit", "declaration", "layers", "collection" })
+            {
+                target = document.object_child(target, CStringView{ name });
+            }
+            const CStringView alias{ "redirected" };
+            TEST_EXPECT(test, (document.set_name(layers, alias) && document.erase_payload(target) &&
+                document.attach_payload(target, document.create_string(alias)).is_valid()));
+        }
+        else if (change == EChange::extra)
+        {
+            const CNodeKey extra = document_translation::copy_subtree(document, document, layers, CStringView{ "extra" });
+            TEST_EXPECT(test, document.append_child(group, extra).succeeded());
+        }
+        else
+        {
+            TEST_EXPECT(test, document.erase(group));
+            if (change == EChange::wrong_type)
+            {
+                const CNodeKey other = document.object_child(data, CStringView{ "VulkanAuditDiagnostic" });
+                const CNodeKey wrong = document_translation::copy_subtree(document, document, document.first_child(other),
+                    CStringView{ "vulkan_layers" });
+                TEST_EXPECT(test, document.append_child(other, wrong).succeeded());
+            }
+        }
+        const schema::SSchemaAssemblyPlan plan{ schema::ESchemaAssembly::existing, schema::ESchemaOutput::runtime_data_block, 1u };
+        const schema::SSchemaProcessSource inputs[3]{ { &document } };
+        schema::SSchemaProcessingDiagnostic error;
+        CBakedDocumentBlock changed;
+        const bool baked = schema::process_schema(plan, inputs, {}, changed, error);
+        TEST_EXPECT(test, (baked == ((change == EChange::extra) || (change == EChange::redirected))));
+        if (!baked) continue;
+        CBaselineReport checked;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, ((checked.open(changed.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::rejected) &&
+            checked.view().is_ready() && (diagnostic.reason == schema::EDataOperationReason::invalid_input)));
+    }
+}
+
 static void declaration_cases(tests::TTestContext& test, const CBaselineReport& report)
 {
     schema::SDataOperationDiagnostic diagnostic;
@@ -1694,9 +1783,10 @@ static void declaration_cases(tests::TTestContext& test, const CBaselineReport& 
     CLiveDocument document;
     TEST_EXPECT(test, (schema::export_data(report.view(), {}, exported, diagnostic) &&
         document_translation::promote(exported.document(), document)));
+    collection_rejections(test, exported.document());
     const CNodeKey types = document.object_child(document.root(), CStringView{ "types" });
     const CNodeKey structures = document.object_child(types, CStringView{ "structures" });
-    const CNodeKey association = document.object_child(structures, CStringView{ k_association_type });
+    const CNodeKey association = document.object_child(structures, CStringView{ "VulkanAuditAssociation" });
     // Changing the declaration ordinal is harmless. Swapping the first two
     // u32 members changes the definition even though both values are one.
     TEST_EXPECT(test, (document.detach(association) && document.insert_child_at(structures, association, 0u).succeeded()));
@@ -1719,7 +1809,7 @@ static void declaration_cases(tests::TTestContext& test, const CBaselineReport& 
         TEST_EXPECT(test, checked.view().is_ready());
         if (!swap && checked.ready())
         {
-            const CStringView name{ k_association_type };
+            const CStringView name{ "VulkanAuditAssociation" };
             TEST_EXPECT(test, (checked.view().types()->find_type(name) != report.view().types()->find_type(name)));
             SBaselineComparison comparison;
             compare(test, report, checked, comparison);
@@ -1744,7 +1834,7 @@ static void record_cases(tests::TTestContext& test, const CByteConstView bytes, 
     const schema::CDataBlockView& view = report.view();
     const auto association = [](const schema::CDataBlockView& source, schema::CDataValueView& value)
     {
-        return source.value(source.find_collection(CStringView{ k_association_type }, CStringView{ "vulkan_associations" }), 0u, value);
+        return source.value(source.find_collection(CStringView{ "VulkanAuditAssociation" }, CStringView{ "vulkan_associations" }), 0u, value);
     };
     schema::CDataValueView row, foreign, queue, mode;
     TEST_EXPECT(test, (association(view, row) && association(other.view(), foreign)));
@@ -1794,6 +1884,7 @@ static void record_cases(tests::TTestContext& test, const CByteConstView bytes, 
     schema::TDataRecordReader<VulkanAuditDevice, k_device_type> device;
     TEST_EXPECT(test, (match.compare_named(other.view().types()->find_declaration(CStringView{ k_device_type }),
         view, device) == schema::ETypeMatchResult::mismatch));
+    collection_cases(test, report);
     declaration_cases(test, report);
 
     // Alter the last LUID byte alone. Independent recomputation must catch it.
@@ -1812,8 +1903,131 @@ static void record_cases(tests::TTestContext& test, const CByteConstView bytes, 
     TEST_EXPECT(test, forged.view().is_ready());
 }
 
+static void device_range_cases(tests::TTestContext& test)
+{
+    const SAccess access = controlled_inventory(2u);
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step)
+    {
+        TEST_EXPECT(test, query.advance(access));
+    }
+    SAuditFacts& facts = query.facts();
+    TEST_EXPECT(test, (facts.complete && (facts.devices.size() == 2u) && (facts.queues.size() == 2u)));
+    if ((facts.devices.size() != 2u) || (facts.queues.size() != 2u))
+    {
+        return;
+    }
+    // Two equal-length queue slices make both a gap and an overlap representable.
+    const SAuditQueue second_queue = facts.queues[1];
+    facts.queues[1] = { 1u, 1u, facts.queues[0].value };
+    TEST_EXPECT(test, (facts.queues.push_back(second_queue) && facts.queues.push_back({ 2u, 1u, second_queue.value })));
+    facts.devices[1].queue_first = 2u;
+    facts.devices[0].queue_count = facts.devices[1].queue_count = 2u;
+    constexpr SAuditProvenance provenance{ 71u, 1u };
+    CBakedDocumentBlock original;
+    schema::CBakedDataBlock block;
+    schema::SDataBlockDiagnostic storage;
+    schema::CDataBlockView view;
+    schema::SDataOperationDiagnostic diagnostic;
+    TEST_EXPECT(test, (compose_baseline(facts, provenance, original) && block.adopt_local(std::move(original), storage) &&
+        view.bind(block, {}, diagnostic) && validate_audit(view, provenance)));
+    if (!view.is_ready()) return;
+
+    // Change only a private copy. Every mutation must pass generic binding,
+    // then fail domain validation with an input diagnostic.
+    const auto reject = [&](const schema::CDataValueView& field, const auto replacement)
+    {
+        CByteConstView bytes;
+        CBakedDocumentBlock copy;
+        const bool ready = view.bytes(field, bytes) && (bytes.size() == sizeof(replacement)) &&
+            copy_audit_block(view.file_bytes(), copy, diagnostic);
+        TEST_EXPECT(test, ready);
+        if (!ready) return;
+        const std::size_t offset = static_cast<std::size_t>(bytes.data() - view.file_bytes().data());
+        std::memcpy((copy.buffer_bytes().data() + offset), &replacement, sizeof(replacement));
+        schema::CBakedDataBlock altered;
+        schema::CDataBlockView checked;
+        SAuditReaders readers;
+        TEST_EXPECT(test, (altered.adopt_local(std::move(copy), storage) && checked.bind(altered, {}, diagnostic) &&
+            !validate_audit(checked, provenance, {}, diagnostic, readers) &&
+            (diagnostic.reason == schema::EDataOperationReason::invalid_input)));
+    };
+    const auto member = [&](const schema::CDataValueView& row, const char* const name)
+    {
+        schema::CDataValueView field;
+        TEST_EXPECT(test, view.member(row, CStringView{ name }, field));
+        return field;
+    };
+    const auto span = [&](const schema::CDataValueView& row, const char* const name,
+        const std::int32_t first, const std::uint32_t count)
+    {
+        const schema::CDataValueView field = member(row, name);
+        CByteConstView bytes;
+        schema::SSpanReference range;
+        TEST_EXPECT(test, (view.bytes(field, bytes) && (bytes.size() == sizeof(range))));
+        if (bytes.size() != sizeof(range)) return;
+        std::memcpy(&range, bytes.data(), sizeof(range));
+        range.first = first;
+        range.count = count;
+        reject(field, range);
+    };
+    schema::CDataValueView first, second, extension, header;
+    const schema::CDataEntryHandle devices = view.find_collection(CStringView{ "VulkanAuditDevice" }, CStringView{ "vulkan_devices" });
+    TEST_EXPECT(test, (view.value(devices, 0u, first) && view.value(devices, 1u, second) &&
+        view.value(view.find_collection(CStringView{ "VulkanAuditExtension" }, CStringView{ "vulkan_extensions" }), 0u, extension) &&
+        view.value(view.find_instance(CStringView{ "RenderingAuditHeader" }, CStringView{ "rendering_audit" }), 0u, header)));
+    reject(member(second, "id"), 1u);
+    reject(member(extension, "device"), 2u);
+    reject(member(extension, "device"), 3u);
+    span(second, "properties", 0, 1u);
+    span(first, "features", 0, 2u);
+    span(second, "queues", 1, 2u);
+    span(second, "queues", 3, 1u);
+    span(second, "queues", 2, 1u); // Unclaimed tail.
+    span(second, "memory_heaps", 0, 1u);
+    span(second, "memory_types", 0, 1u);
+    span(first, "formats", 0, 12u);
+    span(second, "extensions", 0, facts.devices[1].extension_count);
+    const schema::CDataValueView bounds = member(header, "bounds");
+    reject(member(bounds, "devices"), 1u);
+    reject(member(bounds, "queues"), 1u);
+    reject(member(bounds, "extensions"), 3u);
+    reject(member(bounds, "aggregate_extensions"), 7u);
+    reject(member(bounds, "queues"), 257u);
+    reject(member(bounds, "extensions"), 1025u);
+
+    // The final allocations stage extension names and association inputs.
+    // An allocation failure here cannot authorise replacement of a saved file.
+    SAuditReaders readers;
+    tests::TAllocationFailureFixture requests;
+    memory::CMemoryAllocator allocator{ &requests, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext memory{ allocator };
+    {
+        tests::TMemoryContextScope scope{ &memory };
+        TEST_EXPECT(test, validate_audit(view, provenance, {}, diagnostic, readers));
+        const std::size_t attempts = requests.attempts;
+        TEST_EXPECT(test, (attempts >= 2u));
+        for (std::size_t offset = 1u; (offset <= 2u) && (offset <= attempts); ++offset)
+        {
+            requests = {};
+            requests.fail_on = attempts - offset;
+            TEST_EXPECT(test, (!validate_audit(view, provenance, {}, diagnostic, readers) && requests.failed &&
+                (diagnostic.reason == schema::EDataOperationReason::allocation_failed)));
+        }
+    }
+    TEST_EXPECT(test, memory.is_attribution_empty());
+    schema::SDataOperationLimits limits;
+    limits.work_credits = 1u;
+    TEST_EXPECT(test, (!validate_audit(view, provenance, limits, diagnostic, readers) &&
+        (diagnostic.reason == schema::EDataOperationReason::limit_exceeded) &&
+        (diagnostic.limit == schema::EDataOperationLimit::work_credits)));
+    TEST_EXPECT(test, validate_audit(view, provenance));
+}
+
 void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
 {
+    if (group == 2u) device_range_cases(test);
     const SAccess access = controlled_access();
     CAuditQuery query;
     TEST_EXPECT(test, query.begin(access));
@@ -1822,6 +2036,10 @@ void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
     TEST_EXPECT(test, baseline_platform(native));
     if (!group)
     {
+        VkLayerProperties layer{};
+        std::memcpy(layer.layerName, "Controlled", sizeof("Controlled"));
+        TEST_EXPECT(test, (query.facts().layers.push_back(layer) && query.facts().diagnostics.records.push_back(SDiagnostic{})));
+        query.facts().diagnostics.total = 1u;
         SAuditDevice& device = query.facts().devices[0];
         device.identity.deviceNodeMask = 19u;
         for (unsigned i = 0u; i < VK_LUID_SIZE; ++i)

@@ -573,7 +573,22 @@ On success, the acquisition and complete immutable byte view arrive together. Fo
 
 ### Format and provenance
 
-`framework/platform/report_types.inl` is the schema source. `MorphicSchemaFixture platform-layout <output.inl>` resolves it using the shared schema generator and emits the layout and ABI assertions. `framework/platform/report.hpp` declares the version-1 limits and collection names. The typed `PlatformReportHeader` instance is named `report`. Positive ranges identify records within named collections. Present-empty and absent have distinct meanings. Use the collection/query associations when interpreting labels, tagged identity payloads, catalogue filters, known-field masks and refresh precision.
+`framework/platform/report_types.inl` is the schema source. `MorphicSchemaFixture platform-layout <output.inl>` resolves it using the shared schema generator and emits the layout and ABI assertions. `framework/platform/report.hpp` declares the version-1 limits and exposes the collection descriptions. The typed `PlatformReportHeader` instance is named `report`. Positive ranges identify records within named collections. Present-empty and absent have distinct meanings. Use the collection/query associations when interpreting labels, tagged identity payloads, catalogue filters, known-field masks and refresh precision.
+
+[The collection list](../../framework/platform/report_collections.def) binds each
+candidate vector and Framework table by member name to a generated record,
+collection name and ID policy. Its order controls traversal. The writer requires
+the vector element and collection record to agree at compile time, then checks
+the resolved stride before writing up to eight rows per batch. The validator
+checks the declaration and inventory independently of the candidate. It indexes
+nonzero fact IDs in batches of 64 and uses ranges alone for mode values and
+identity bytes. An indexed record starts with its unsigned 32-bit ID.
+
+When adding a collection, add its candidate vector and validation table, declare
+the binding and check its ownership, coverage and limits in the validator.
+Keep the expected inventory in the tests independent. Capture-local string IDs
+and zero-count sentinels are interpreted before
+[logical reference writing](../schema/text-and-spans.md).
 
 The Windows provider observes the calling session with CCD, GDI and DXGI. Modes belong to individual query catalogues. Active paths connect a source to a display. An available inactive target can be visible without an active path. A documented denial or unsupported CCD inventory can publish its limitation and absent topology. An unsupported native backend reports capture failure. Discovery does not require a window or a rendering device.
 

@@ -9,6 +9,7 @@
 //  Authors typed report values and passes logical text and named spans to the schema baker.
 
 #include "runtime/report_candidate.hpp"
+#include "schema/values/reference_value.hpp"
 #include <algorithm>
 
 #include <cstring>
@@ -118,42 +119,35 @@ static CNodeKey logical_value(CLiveDocument& doc, const schema::CResolvedTypes& 
             const std::int32_t id = read_scalar<schema::STextReference>(bytes).string_value_id;
             if (id < 0)
             {
-                const CNodeKey value = doc.create_object(name);
-                return child(doc, value, doc.create_boolean(true, CStringView{ "absent" })).is_valid() ? value : CNodeKey{};
+                return schema::write_reference(doc, schema::EReferenceMarker::absent, name);
             }
             if (id && !text.is_valid_id(id))
             {
                 return {};
             }
-            return doc.create_string(id ? text.view(id) : CStringView{ "" }, name);
+            return schema::write_reference(doc, (id ? text.view(id) : CStringView{ "" }), name);
         }
         case schema::ECategory::span:
         {
             const schema::SSpanReference range = read_scalar<schema::SSpanReference>(bytes);
-            const CNodeKey value = doc.create_object(name);
             if (!range.count)
             {
-                const CStringView marker{ (range.collection_id < 0) ? "absent" : "empty" };
-                return child(doc, value, doc.create_boolean(true, marker)).is_valid() ? value : CNodeKey{};
+                const schema::EReferenceMarker marker = (range.collection_id < 0) ?
+                    schema::EReferenceMarker::absent : schema::EReferenceMarker::empty;
+                return schema::write_reference(doc, marker, name);
             }
             schema::SType element;
             if (!types.type(layout.element_or_storage, element))
             {
                 return {};
             }
-            for (const reports::SCollectionName& collection : k_collections)
+            for (const reports::SCollection& collection : k_collections)
             {
                 if (!(types.name(element.name) == CStringView{ collection.type }))
                 {
                     continue;
                 }
-                if (!child(doc, value, doc.create_string(CStringView{ collection.name }, CStringView{ "collection" })).is_valid() ||
-                    !child(doc, value, doc.create_signed_integer(range.first, CStringView{ "first" })).is_valid() ||
-                    !child(doc, value, doc.create_unsigned_integer(range.count, CStringView{ "count" })).is_valid())
-                {
-                    return {};
-                }
-                return value;
+                return schema::write_reference(doc, CStringView{ collection.name }, range.first, range.count, name);
             }
             return {};
         }
@@ -167,9 +161,11 @@ static CNodeKey logical_value(CLiveDocument& doc, const schema::CResolvedTypes& 
 struct SRows
 {
     template<typename T>
-    explicit SRows(const TPodVector<T>& rows) noexcept :
-        bytes{ reinterpret_cast<const std::uint8_t*>(rows.data()) }, count{ rows.size() }, stride{ sizeof(T) } {}
+    SRows(const reports::TCollection<T>& target, const TPodVector<T>& rows) noexcept :
+        collection{ target }, bytes{ reinterpret_cast<const std::uint8_t*>(rows.data()) },
+        count{ rows.size() }, stride{ sizeof(T) } {}
 
+    const reports::SCollection& collection;
     const std::uint8_t* bytes;
     std::size_t count, stride;
 };
@@ -224,15 +220,16 @@ bool CReportAuthor::begin(const SReportCandidate& candidate, const schema::CReso
 
 bool CReportAuthor::append_batch(const SReportCandidate& candidate, const schema::CResolvedTypes& types) noexcept
 {
-    const SRows tables[]{ SRows{ candidate.adapters }, SRows{ candidate.sources }, SRows{ candidate.displays },
-        SRows{ candidate.paths }, SRows{ candidate.catalogues }, SRows{ candidate.modes }, SRows{ candidate.identities },
-        SRows{ candidate.bytes }, SRows{ candidate.queries } };
-    static_assert(std::extent_v<decltype(tables)> == std::extent_v<decltype(k_collections)>);
+    const SRows tables[]{
+#define MV_PLATFORM_COLLECTION(field, record, name, policy) { reports::collections::field, candidate.field },
+#include "framework/platform/report_collections.def"
+#undef MV_PLATFORM_COLLECTION
+    };
     if (finished()) return true;
     const SRows& rows = tables[m_table];
     if (rows.count)
     {
-        const auto type = types.find_type(CStringView{ k_collections[m_table].type });
+        const schema::CTypesIndex type = types.find_type(CStringView{ rows.collection.type });
         if (!m_ordinal)
         {
             schema::SType layout;
@@ -240,8 +237,8 @@ bool CReportAuthor::append_batch(const SReportCandidate& candidate, const schema
             {
                 return false;
             }
-            const CNodeKey group = object(m_document, m_data, k_collections[m_table].type);
-            const CNodeKey entry = object(m_document, group, k_collections[m_table].name);
+            const CNodeKey group = object(m_document, m_data, rows.collection.type);
+            const CNodeKey entry = object(m_document, group, rows.collection.name);
             m_array = child(m_document, entry, m_document.create_array(CStringView{ "data" }));
             if (!m_array.is_valid()) return false;
         }

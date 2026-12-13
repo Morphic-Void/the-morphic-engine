@@ -131,6 +131,24 @@ private:
     std::uint64_t m_generation{};
 };
 
+// A logical collection is identified by both names, independently of its
+// directory ordinal or the collection ID assigned by a particular bake.
+struct SCollectionName
+{
+    const char* type;
+    const char* name;
+
+    [[nodiscard]] CDataEntryHandle find(const CDataBlockView& view) const noexcept
+    {
+        return view.find_collection(CStringView{ type }, CStringView{ name });
+    }
+
+    [[nodiscard]] bool matches(const SDataEntryInfo& entry) const noexcept
+    {
+        return (entry.type_name == CStringView{ type }) && (entry.name == CStringView{ name });
+    }
+};
+
 // Pair a generated record with its canonical declaration name. The caller
 // supplies the corresponding generated layout and canonical schema. Only a
 // definition match can install the actual type index for this view generation.

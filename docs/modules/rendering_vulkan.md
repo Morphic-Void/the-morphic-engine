@@ -107,6 +107,25 @@ can still invalidate its device handles. [Capture results](../../rendering/runti
 keep Platform preparation and local failure stages and diagnostics separate
 from Host schema status. A successful Host result alone cannot publish a report.
 
+[Audit collection descriptions](../../rendering/runtime/vulkan_audit_report.hpp)
+pair the twelve record types with their logical names. The author, span checks
+and final inventory use the same pairs. Baseline comparison explicitly binds
+its device and Platform tables to the descriptions it needs. A new collection
+still needs an author, ownership and count rules, a coverage check and an
+independent test expectation. A new field still needs a declaration, projection,
+validation and baseline classification.
+
+[Audit admission](../../rendering/runtime/vulkan_audit_report.cpp) first checks
+declarations, provenance and any Platform section. It bounds the header ranges
+and validates the recorded limits before reading device ordinals and their seven
+ranges. Properties and features have one row per device. Queue, heap, memory
+type and format ranges must cover consecutive rows. A fixed array for up to
+64 devices retains the checked row views, physical API versions and extension
+slices across the extension scan. The scan verifies owner order and counts,
+including the instance prefix. Each device slice must then agree with its owner.
+Admission also recomputes associations and verifies the exact collection
+inventory. Resource exhaustion leaves historical input unresolved.
+
 ### Capture limits and storage
 
 One combined request uses at most twelve separately bounded operations.
