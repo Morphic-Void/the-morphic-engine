@@ -12,6 +12,8 @@
 #pragma once
 
 #include "host/runtime/services/service_router.hpp"
+#include <cstdlib>
+#include <iostream>
 #include <vector>
 
 namespace tests
@@ -53,11 +55,20 @@ struct SCommonEndpointFixture : host::SClientRecord
         const std::uint32_t fallback_limit = host::k_module_fifo_limit) noexcept
         : SClientRecord{ module, identity, nullptr, { identity + UINT64_C(0x100000000) } }, inbox{ *this }
     {
-        const bool waiting = m_wake.initialise().code == platform::threading::EWaitError::none;
+        const platform::threading::WaitError wake = m_wake.initialise();
+        if (wake.code != platform::threading::EWaitError::none)
+        {
+            std::cerr << "SCommonEndpointFixture: owner wake initialisation failed for identity " << identity
+                << " (native error " << wake.native_error << ')' << std::endl;
+            std::_Exit(EXIT_FAILURE);
+        }
         owner_wake = m_wake.endpoint();
-        const bool initialised = waiting && initialise_execution(m_binding, {}, nullptr, capacity, fallback_limit);
-        MV_ASSERT(initialised);
-        (void)initialised;
+        if (!initialise_execution(m_binding, {}, nullptr, capacity, fallback_limit))
+        {
+            std::cerr << "SCommonEndpointFixture: execution initialisation failed for identity " << identity
+                << " (capacity " << capacity << ", fallback limit " << fallback_limit << ')' << std::endl;
+            std::_Exit(EXIT_FAILURE);
+        }
     }
     [[nodiscard]] std::uint32_t pending() const { return inbox.pending(); }
     [[nodiscard]] const threading::CErasedPodMsg& received(const std::uint32_t index) const { return inbox.received(index); }

@@ -46,6 +46,7 @@ int run_host_control_pressure_focused();
 int run_host_binding_failure_focused();
 int run_host_observation_focused();
 int run_platform_execution_focused();
+int run_endpoint_fixture_fatal();
 int run_host_services_focused();
 int run_host_maintenance_focused();
 int run_bundle_request_focused();
@@ -219,6 +220,10 @@ int main(const int argc, char** const argv)
         if (std::strcmp(argv[i], "--host-endpoints") == 0)
         {
             return run_host_pump_tests();
+        }
+        if (std::strcmp(argv[i], "--endpoint-fixture-fatal") == 0)
+        {
+            return run_endpoint_fixture_fatal();
         }
         if (std::strcmp(argv[i], "--host-services") == 0)
         {

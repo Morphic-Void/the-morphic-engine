@@ -397,6 +397,13 @@ static void run_service_router_tests(TTestContext& ctx)
     provider_availability(ctx);
 }
 
+int run_endpoint_fixture_fatal()
+{
+    // Subprocess only. The ordinary POD pipe rejects zero capacity.
+    tests::SCommonEndpointFixture client{ module_ids::executive, 1u, 0u };
+    return 4;  // Construction must never return.
+}
+
 int run_host_services_focused()
 {
     TTestContext ctx;

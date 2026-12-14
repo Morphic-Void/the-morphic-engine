@@ -236,6 +236,10 @@ add_test(NAME MorphicReflectionArenaFatal COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tools/tests/test_reflection_arena_fatal.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/reflection-arena-fatal")
 set_tests_properties(MorphicReflectionArenaFatal PROPERTIES TIMEOUT 120)
+add_test(NAME MorphicEndpointFixtureFatal COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/tools/tests/test_endpoint_fixture_fatal.py" --binary "$<TARGET_FILE:MorphicTests>"
+    "--output-directory=${CMAKE_BINARY_DIR}/endpoint-fixture-fatal")
+set_tests_properties(MorphicEndpointFixtureFatal PROPERTIES TIMEOUT 30)
 foreach(workers IN ITEMS 1 2)
     foreach(input_case IN ITEMS lifecycle pressure transitions history-freshness work-pressure second-consumer shutdown-blocked ingress-loss acquisition-cleanup source-cleanup load-smoke)
         add_test(NAME MorphicInputHost-${input_case}-${workers}Worker COMMAND "${Python3_EXECUTABLE}"
