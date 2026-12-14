@@ -18,9 +18,13 @@ namespace platform::runtime
 //  These values follow configuration schema v1. Action/profile encodings differ
 //  from the public input record kinds and connection kinds.
 enum class EInputAction : std::uint32_t { digital = 0u, pulse = 1u, scalar = 2u, vector = 3u, delta = 4u };
+
 enum class EInputProfileKind : std::uint32_t { desktop = 0u, controller = 1u };
+
 enum class EInputSource : std::uint32_t { key = 0u, button = 1u, position = 2u, wheel = 3u, pad_button = 4u, stick = 5u, trigger = 6u };
+
 enum class EInputActivation : std::uint32_t { regular = 0u, start = 1u, release = 2u, direct = 3u, threshold = 4u, chord = 5u };
+
 enum class EInputDirection : std::uint32_t { whole = 0u, positive_x = 1u, negative_x = 2u, positive_y = 3u, negative_y = 4u };
 
 namespace input_control

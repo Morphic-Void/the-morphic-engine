@@ -22,6 +22,7 @@
 namespace connection_request_types
 {
 struct SUnknownLocal { std::uint32_t value; };
+
 struct SUnknownSystem { std::uint32_t value; };
 }
 MV_REGISTER_LOCAL_TYPE(connection_request_types::SUnknownLocal,
@@ -109,7 +110,6 @@ struct SAllocations
         return true;
     }
 };
-
 
 struct SConnection
 {
@@ -319,7 +319,6 @@ struct SModule
         return modules::EExecutionStatus::success;
     }
 };
-
 
 struct SFixture
 {

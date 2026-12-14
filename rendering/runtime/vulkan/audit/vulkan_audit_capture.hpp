@@ -20,9 +20,13 @@ namespace rendering::vulkan
 
 class CPrepPeer;
 class CBaseline;
+
 enum class EDisplayMode : std::uint8_t { none, current, refresh };
+
 enum class EAuditOutcome : std::uint8_t { success, busy, cancelled, not_pending, failed, exhausted };
+
 struct SAuditRequest { std::uint64_t correlation{}; SConfig config; EDisplayMode display{ EDisplayMode::current }; SAuditLimits limits; };
+
 struct SAuditNativeFailure
 {
     std::uint32_t subject{};
@@ -34,15 +38,18 @@ struct SAuditNativeFailure
     std::uint64_t requested{}, allowed{};
     char diagnostic[256]{};
 };
+
 enum class EAuditStage : std::uint8_t
 {
     none, platform, association, snapshot, rebind, author, submit, host_block, compose, admission, transfer, publication
 };
+
 struct SAuditFailure
 {
     EAuditStage stage{};
     schema::SDataOperationDiagnostic diagnostic;
 };
+
 struct SAuditResult
 {
     std::uint64_t correlation{}, generation{};
@@ -57,6 +64,7 @@ struct SAuditResult
     // A recoverable Platform failure can precede a separate local or Host failure.
     SAuditFailure platform_failure, local_failure;
 };
+
 struct SLiveDeviceReference { std::uint64_t capture{}; std::uint32_t device{}; };
 
 class CAuditCapture final

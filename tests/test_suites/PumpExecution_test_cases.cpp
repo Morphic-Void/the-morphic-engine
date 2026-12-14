@@ -34,6 +34,7 @@ struct SReportExecutionTestAccess
             (execution.m_poll_due.set_after_milliseconds(0u).code == platform::threading::EWaitError::none);
     }
 };
+
 struct SModalExecutionTestAccess
 {
     static bool expire_hold(CModalExecution& execution) noexcept
@@ -42,6 +43,7 @@ struct SModalExecutionTestAccess
             (execution.m_hold.set_after_milliseconds(0u).code == platform::threading::EWaitError::none);
     }
 };
+
 struct SExecutiveExecutionTestAccess
 {
     static bool delayed(CExecutiveExecution& execution) noexcept

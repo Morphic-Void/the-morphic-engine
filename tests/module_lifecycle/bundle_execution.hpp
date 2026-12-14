@@ -352,8 +352,11 @@ public:
 
 private:
     enum class EScenario { workflow, rendering, rendering_client, late_reference, replace, resume, shutdown, failures };
+
     enum class EReply { none, asset, disposal, refresh, notification, parsed, batch, module };
+
     struct SHandoff { CAssetId original, file; };
+
     struct SBatchRead
     {
         CByteConstView bytes;

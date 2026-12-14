@@ -25,6 +25,7 @@ namespace threading
 {
 
 enum class EEndpointPost : std::uint32_t { queued, busy, invalid, transport_failed };
+
 struct SEndpointPost
 {
     EEndpointPost status{ EEndpointPost::invalid };

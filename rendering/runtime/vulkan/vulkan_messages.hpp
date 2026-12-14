@@ -18,12 +18,15 @@ namespace rendering::vulkan
 {
 
 enum class EProfile : std::uint8_t { core, presentation };
+
 enum class EDiagnostics : std::uint8_t { off, required, synchronisation };
+
 struct SConfig
 {
     EProfile profile{};
     EDiagnostics diagnostics{};
 };
+
 enum class EOutcome : std::uint8_t
 {
     success, busy, cancelled, stale_generation, transition_required, invalid_configuration, unavailable_runtime,
@@ -32,8 +35,11 @@ enum class EOutcome : std::uint8_t
 };
 
 enum class EControl : std::uint8_t { ensure, transition, retire, status };
+
 enum class EMessage : std::uint8_t { control, result, access, grant, closing, returned, cancel };
+
 struct SAccess;
+
 struct SMessage
 {
     EMessage kind{};
@@ -52,6 +58,7 @@ struct SMessage
 };
 
 enum class EDeviceMessage : std::uint8_t { control, result, result_returned, cancel, access, grant, closing, returned };
+
 struct alignas(8) SDeviceMessage
 {
     std::uint16_t size{ sizeof(SDeviceMessage) }, version{ 1u };
@@ -85,11 +92,14 @@ enum class EPipelineOutcome : std::uint32_t
     physical_mismatch, limit, allocation_failed, missing_entry, native_failed, cancelled,
     rejected, batch_rejected, batch_discarded, exhausted, cleanup_pending, not_pending
 };
+
 enum class EPipelineMessage : std::uint8_t
 {
     offer, accepted, rejected, withdraw, retired
 };
+
 struct SPipelineDescriptor;
+
 struct alignas(8) SPipelineMessage
 {
     std::uint16_t size{ sizeof(SPipelineMessage) }, version{ 1u };
@@ -123,12 +133,14 @@ static_assert(offsetof(SPipelineMessage, pointer_padding) == 44u);
 static_assert(std::is_trivially_copyable_v<SPipelineMessage>);
 
 enum class ESessionMessage : std::uint8_t { start, stop, cancel, result, result_returned };
+
 enum class ESessionOutcome : std::uint32_t
 {
     success, busy, cancelled, closing, stale, invalid_request, needs_setup, needs_prepare,
     inhibited, invalidated, limit, exhausted, missing_entry, native_failed, surface_lost,
     device_lost, retained, not_pending
 };
+
 struct alignas(8) SSessionMessage
 {
     std::uint16_t size{ sizeof(SSessionMessage) }, version{ 1u };
@@ -145,12 +157,14 @@ struct alignas(8) SSessionMessage
 };
 
 enum class EComputeMessage : std::uint8_t { start, cancel, result, result_returned };
+
 enum class EComputeOutcome : std::uint32_t
 {
     success, busy, cancelled, closing, stale, invalid_request, needs_setup, needs_prepare,
     inhibited, invalidated, unsupported, limit, exhausted, allocation_failed, missing_entry,
     native_failed, device_lost, retained, verification_failed, not_pending
 };
+
 enum class EComputeCall : std::uint32_t
 {
     none, resolve, descriptor_pool, descriptor_allocate, descriptor_write, command_pool,
@@ -158,6 +172,7 @@ enum class EComputeCall : std::uint32_t
     bind_descriptor, dispatch, host_read_barrier, command_end, submit, fence_status,
     command_destroy, descriptor_destroy, fence_destroy
 };
+
 struct alignas(8) SComputeMessage
 {
     std::uint16_t size{ sizeof(SComputeMessage) }, version{ 1u };

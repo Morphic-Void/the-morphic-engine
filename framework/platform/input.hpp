@@ -22,7 +22,9 @@ namespace platform::input
 inline constexpr services::SServiceContract k_input_contract{ 2u, 4u };
 inline constexpr std::uint32_t k_action_capacity = 256u, k_text_capacity = 64u;
 enum class EConnection : std::uint32_t { desktop = 1u, controller = 2u };
+
 enum class EClock : std::uint32_t { awake_nanoseconds = 1u, source_nanoseconds = 2u };
+
 enum class ECommand : std::uint16_t
 {
     install_configuration = 1u, retire_configuration = 2u,
@@ -31,18 +33,24 @@ enum class ECommand : std::uint16_t
     set_capture = 41u, release_capture = 42u, acquire_catalogue = 46u, catalogue_ready = 47u,
     enumerate_device = 48u, assign_device = 49u, device_metadata = 50u
 };
+
 struct SConnectionToken { std::uint64_t value{ 0u }; };
+
 struct SInstallationToken { std::uint64_t value{ 0u }; };
+
 struct SInstallConfiguration
 {
     CAssetId source_asset;
     std::uint32_t format_version{ 1u }, reserved{};
 };
+
 struct SRetireConfiguration { SInstallationToken installation; };
+
 enum class EConfigurationError : std::uint16_t
 {
     none = 0u, schema, layout, version, limit, duplicate, reference, value, combination, allocation
 };
+
 struct SInstallationResult
 {
     SInstallationToken installation;
@@ -51,34 +59,40 @@ struct SInstallationResult
     std::uint32_t definition{}, field{}, reserved{};
 };
 static_assert(sizeof(SInstallationResult) == 24u);
+
 struct SAcquireDesktop
 {
     windows::SWindowToken window;
     SInstallationToken installation;
     std::uint32_t profile{ 0u }, context{ 0u };
 };
+
 struct SAcquireController
 {
     SInstallationToken installation;
     std::uint64_t device{ 0u }; //  Zero selects the first eligible unclaimed device.
     std::uint32_t profile{ 0u }, context{ 0u };
 };
+
 struct SInputReady
 {
     SConnectionToken connection;
     services::SNotificationRegistration registration;
     services::SServiceRequestId acquisition;
 };
+
 struct SBoundaryReady
 {
     SConnectionToken connection;
     std::uint64_t action_generation{ 0u }, text_generation{ 0u };
 };
+
 struct SSelectContext
 {
     SConnectionToken connection;
     std::uint32_t context{ 0u }, reserved{ 0u };
 };
+
 struct STextTarget
 {
     SConnectionToken connection;
@@ -90,6 +104,7 @@ struct SSetCapture
     SConnectionToken connection;
     std::uint64_t transition{}, action_generation{};
 };
+
 struct SReleaseCapture
 {
     SConnectionToken connection;
@@ -101,14 +116,19 @@ enum class EActionKind : std::uint16_t
     digital = 0u, scalar = 1u, vector = 2u, delta = 3u, pulse = 4u,
     pointer = 5u, button = 6u, wheel = 7u, modifiers = 8u, boundary = 9u
 };
+
 enum class ETextKind : std::uint16_t { scalar, boundary };
 //  Contract 4 uses these payloads with the unchanged V1 record framing. Unused
 //  payload bytes are zero. Cancellation is an inactive/zero state, never a pulse.
 inline constexpr std::uint16_t k_action_cancelled = 1u, k_no_source_time = 2u;
 struct SDigitalAction { std::uint32_t active{}; };
+
 struct SScalarAction { float value{}; };
+
 struct SVectorAction { float x{}, y{}; };
+
 struct SDeltaAction { float x{}, y{}; };
+
 struct SPulseAction { std::uint32_t binding{}; };
 static_assert((sizeof(SDigitalAction) == 4u) && (sizeof(SScalarAction) == 4u) &&
     (sizeof(SVectorAction) == 8u) && (sizeof(SDeltaAction) == 8u) && (sizeof(SPulseAction) == 4u));
@@ -122,9 +142,13 @@ struct SDesktopState
     std::uint8_t buttons{}, buttons_known{};
     std::uint16_t reserved{};
 };
+
 struct SPointerInput { float x{}, y{}; SDesktopState state; };
+
 struct SButtonInput { float x{}, y{}; SDesktopState state; };
+
 struct SWheelInput { float x{}, y{}, horizontal{}, vertical{}; SDesktopState state; };
+
 struct SModifierInput { SDesktopState state; };
 static_assert((sizeof(SDesktopState) == 8u) && (sizeof(SWheelInput) == 24u));
 static_assert((sizeof(SSetCapture) == 24u) && (sizeof(SReleaseCapture) == 24u));
@@ -134,7 +158,9 @@ struct SActionBoundary
     std::uint64_t generation{ 0u }, transition{ 0u };
     std::uint32_t context{ 0u }, reasons{ 0u };
 };
+
 struct STextBoundary { std::uint64_t generation{ 0u }, transition{ 0u }; };
+
 struct alignas(8) SActionInputV1
 {
     std::uint64_t sequence{ 0u }, time_ns{ 0u };
@@ -143,6 +169,7 @@ struct alignas(8) SActionInputV1
     std::uint16_t flags{ 0u };
     unsigned char payload[24]{};
 };
+
 struct alignas(8) STextInputV1
 {
     std::uint64_t sequence{ 0u }, time_ns{ 0u };

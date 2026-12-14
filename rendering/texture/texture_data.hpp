@@ -30,10 +30,15 @@ namespace image::texture
 {
 
 enum class EInputFormat : std::uint8_t { gray8 = 0, rgba8, rgba16f, rgba32f };
+
 enum class EContainer : std::uint8_t { ktx2 = 0 };
+
 enum class EEncoding : std::uint8_t { uastc_ldr_4x4 = 0, uastc_hdr_4x4 };
+
 enum class EStorageFormat : std::uint8_t { rgba8 = 0, rgba16f, bc7_unorm, bc7_srgb, bc6h_ufloat };
+
 enum class ETransfer : std::uint8_t { linear = 0, srgb };
+
 enum class EEncodeProfile : std::uint8_t { runtime_fast = 0, build_quality };
 
 struct CInputView

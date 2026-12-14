@@ -19,7 +19,9 @@ namespace services
 {
 
 struct SClientToken { std::uint64_t value{ 0u }; };
+
 struct SServiceRoute { std::uint64_t value{ 0u }; };
+
 struct SServiceRequestId { std::uint64_t value{ 0u }; };
 
 enum class EServiceStatus : std::uint16_t
@@ -28,6 +30,7 @@ enum class EServiceStatus : std::uint16_t
     already_connected, closing, stale, timed_out, cancelled, allocation_failed,
     native_failure, protocol_failure, delivery_failed, not_ready, foreign, unsuitable_asset, revision_conflict
 };
+
 enum class EServiceNotice : std::uint16_t { acknowledged = 0u, prepared, completed, event };
 
 struct SServiceContract

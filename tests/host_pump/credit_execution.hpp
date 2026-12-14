@@ -254,6 +254,7 @@ public:
 private:
     static constexpr unsigned k_count = 600u;
     enum class EPhase : unsigned { transfer, acquire, dispose, marker, release, settle };
+
     struct SItem
     {
         CAssetId asset;

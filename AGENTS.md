@@ -97,6 +97,34 @@ column. Implementation/review credit lines do not determine that column.
 for a particularly significant content revision, not as a last-modified timestamp.
 Use `DD Mon YY` for new dates; existing dates need not be reformatted.
 
+## Type definitions and grouping
+
+Leave exactly one blank line between consecutive class, struct and enum
+definitions, even when closely related or written on one line each. Apply this
+to nested and function-local types as well as namespace scope, including tests
+and tools. Consecutive forward declarations may stay together. Separate that
+group from adjacent definitions with one blank line.
+
+Keep a type's introductory comments, template declaration and attributes with
+the definition. Keep associated `static_assert` checks directly after the
+definition and put the separating blank line after the checks. Checks covering
+several types may form a separate block after the group.
+
+Use the existing banner style to introduce a significant group of related
+definitions. Name the shared responsibility and add a brief explanation only
+when it clarifies a common constraint or relationship.
+
+```cpp
+//==============================================================================
+//  Pointer-bearing transport views
+//==============================================================================
+```
+
+Use banners sparingly inside classes and functions. A short local comment or
+the spacing alone will usually suffice. Avoid a banner for every type.
+Leave third-party sources alone and follow the generator's formatting rules
+for generated code.
+
 ## Parameter const qualification
 
 Aggressively apply `const` wherever a parameter is not mutated: the value,

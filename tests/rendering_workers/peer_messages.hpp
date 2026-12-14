@@ -17,7 +17,9 @@ namespace render_worker_tests
 {
 
 enum class EWorkStatus : std::uint32_t { success, cancelled, failed };
+
 struct PeerWorkRequest { std::uint32_t value{}; };
+
 struct PeerWorkResult { std::uint32_t value{}; EWorkStatus status{}; };
 
 }   //  namespace render_worker_tests

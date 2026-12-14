@@ -23,12 +23,15 @@ struct SAuditLimits
 };
 
 enum class EQueryStatus : std::uint32_t { success = 1u, unsupported, unavailable, not_requested, failed, limited };
+
 enum class EQueryKind : std::uint32_t
 {
     bootstrap = 1u, devices, properties, features, identity, driver, maintenance,
     queues, memory, extensions, formats, shaders, surface, image, budget
 };
+
 enum class EQueryPath : std::uint32_t { none, legacy, core11, core12, core13, khr, ext, observation };
+
 enum class EAuditLimit : std::uint32_t { none, attempts, devices, queues, layers, extensions, aggregate_extensions, calls, native };
 
 struct SAuditQuery
@@ -50,9 +53,13 @@ struct SAuditExtension
     VkExtensionProperties value{};
     bool enabled{};
 };
+
 struct SAuditQueue { std::uint32_t device{}, index{}; VkQueueFamilyProperties value{}; };
+
 struct SAuditFormat { std::uint32_t device{}; VkFormat format{}; VkFormatProperties value{}; };
+
 enum class EAssociation : std::uint32_t { unavailable = 1u, matched, absent, ambiguous };
+
 struct SAuditAssociation
 {
     std::uint32_t device{}, adapter{};

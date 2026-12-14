@@ -276,6 +276,7 @@ private:
             return (id < other.id) ? -1 : ((id > other.id) ? 1 : 0);
         }
     };
+
     template<class TId>
     struct SStringMap
     {

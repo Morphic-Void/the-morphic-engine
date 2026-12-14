@@ -168,6 +168,7 @@ private:
 //  Remapping retains default/internal checks but ignores decorations.
 //  Representation ignores all three.
 enum class ETypeMatch : std::uint8_t { representation = 0, definition, remapping };
+
 enum class ETypeMatchResult : std::uint8_t { match = 0, mismatch, invalid_input, allocation_failed };
 
 enum class EDeclarationMatch : std::uint8_t { compatibility = 0, definition };

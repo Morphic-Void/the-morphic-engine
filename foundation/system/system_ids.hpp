@@ -189,13 +189,21 @@ struct TEvenMask
 };
 
 struct CSystemTypeIdTag {};
+
 struct CLocalTypeIdTag {};
+
 struct CMountPointIdTag {};
+
 struct CMountPointIndexTag {};
+
 struct CModuleIdTag {};
+
 struct CModuleIndexTag {};
+
 struct CThreadIdTag {};
+
 struct CThreadIndexTag {};
+
 struct CSystemIdTag {};
 
 }   //  namespace system_id_util

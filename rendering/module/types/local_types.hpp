@@ -19,6 +19,7 @@ namespace rendering
 {
 
 struct CRenderingModuleTag {};
+
 struct RequestsClosed {};
 
 }   //  namespace rendering

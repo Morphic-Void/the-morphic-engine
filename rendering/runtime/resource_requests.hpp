@@ -64,6 +64,7 @@ public:
 
 private:
     enum class EPhase : std::uint8_t { acquire_pending, acquiring, running, release_pending, releasing, ready };
+
     struct SOperation
     {
         TextureEncodeRequest encode;

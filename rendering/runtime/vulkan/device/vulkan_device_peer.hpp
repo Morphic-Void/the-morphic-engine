@@ -20,6 +20,7 @@ namespace rendering::vulkan
 
 class COwnerPeer;
 class CPrepPeer;
+
 // Discovery backing is immutable until the matching control result or link retirement.
 struct SDeviceControl
 {
@@ -128,6 +129,7 @@ private:
     friend class CPrepPeer; // Explicit native qualification inspects its own local access phase.
     friend struct SDevicePeerTestAccess;
     enum class EControlPhase { idle, instance_access, acquiring, discover, discovering, send, waiting, result, local_result };
+
     enum class EAccessPhase { idle, send, waiting, held, returning };
     void finish(const EDeviceOutcome outcome) noexcept;
     static bool discover(void* const self, const SAccess& access) noexcept;

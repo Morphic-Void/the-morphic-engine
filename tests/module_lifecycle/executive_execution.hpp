@@ -275,6 +275,7 @@ public:
 
 private:
     enum class EOperation { none, module, transfer, dispose, self, batch, connect, test, retire, conversation, saves, bundle, worker_gate };
+
     struct SBatchItem
     {
         std::uint32_t value{ 0u };

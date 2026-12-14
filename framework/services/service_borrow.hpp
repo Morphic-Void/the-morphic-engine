@@ -41,6 +41,7 @@ struct SPreparedServiceBorrow
 };
 
 enum class EServiceBorrowControl : std::uint32_t { closing = 0u, consumer_quiescent, retired };
+
 enum class EServiceQuiescence : std::uint32_t
 {
     none = 0u, never_published, relinquished, execution_ended
@@ -49,7 +50,9 @@ enum class EServiceQuiescence : std::uint32_t
 //  No immediate reply credit is required by these idempotent cleanup messages.
 //  Submission success means queued, not that provider retirement has completed.
 struct ReleaseServiceBorrow { SServiceRoute route; SServiceBorrow borrow; };
+
 struct ServiceBorrowQuiescent { SServiceRoute route; SServiceBorrow borrow; };
+
 //  Sent only after receipt acknowledgment. Before that, the request may still
 //  be in an ordinary outbound queue that cleanup admission can overtake.
 struct CancelServiceRequest { SServiceRoute route; SServiceRequestId request; };

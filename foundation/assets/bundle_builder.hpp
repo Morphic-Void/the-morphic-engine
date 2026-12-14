@@ -26,7 +26,6 @@ struct alignas(16) SBuildSource
     CNodeKey entry;
     const char* physical_path{ nullptr };
 };
-
 static_assert(alignof(SBuildSource) >= TPodConstView<SBuildSource>::k_align);
 
 enum class EBuildStatus : std::uint8_t

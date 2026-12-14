@@ -86,6 +86,7 @@ private:
         CPropertyNameId name;
         bool consumed{};
     };
+
     struct SWork
     {
         SOccurrence first, second;

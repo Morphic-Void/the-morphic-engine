@@ -18,7 +18,9 @@ namespace platform::windows
 {
 
 enum class EWindowPhase : std::uint32_t { open, close_pending, closing };
+
 enum class EWindowRead : std::uint32_t { success, retry, failed };
+
 struct SWindowSnapshot
 {
     std::uint32_t revision{ 0u };
@@ -91,6 +93,7 @@ inline EWindowRead CWindowPublication::read(SWindowSnapshot& snapshot) const noe
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
 enum class EWindowAvailability : std::uint32_t { no_window, preparing, ready, closing, unavailable };
+
 struct SWindowAvailabilitySnapshot
 {
     std::uint64_t revision{}, provider{}, window{};

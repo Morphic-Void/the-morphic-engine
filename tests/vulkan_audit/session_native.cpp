@@ -95,6 +95,7 @@ static void delay(tests::TTestContext& test, const std::uint64_t milliseconds)
     TEST_EXPECT(test, (waited.status == platform::threading::EWaitStatus::timed_out));
 }
 enum class EHandle { none, swapchain, pool, semaphore, fence, view, framebuffer };
+
 struct SDriver
 {
     tests::TTestContext* test{};

@@ -35,6 +35,7 @@ struct SGameInput
             return (value < other.value) ? -1 : ((value > other.value) ? 1 : 0);
         }
     };
+
     struct SDevice
     {
         SDevice() noexcept = default;
@@ -52,6 +53,7 @@ struct SGameInput
         std::uint64_t fresh_after{}; //  Native microseconds in info.clock_epoch.
         bool freshness_pending{};
     };
+
     struct SEvent
     {
         GameInput::v4::IGameInputDevice* device{};

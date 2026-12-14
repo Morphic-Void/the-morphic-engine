@@ -57,7 +57,6 @@ private:
         std::uint32_t tag{ 0u };
         std::uint64_t reserved{ 0u };
     };
-
     static_assert((sizeof(SHeader) == 16u), "TErasedPod header must occupy 16 bytes.");
 
 public:

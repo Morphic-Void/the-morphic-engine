@@ -43,6 +43,7 @@ private:
         std::uint32_t remaining{ 0u };
         std::uint64_t retained_bytes{ 0u };
     };
+
     struct SJob
     {
         TInstance<shader_compiler::CCompileJob> work;

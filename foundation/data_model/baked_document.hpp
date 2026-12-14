@@ -153,7 +153,6 @@ private:
 
     memory::CMemoryConstView m_bytes;
 };
-
 static_assert(std::is_nothrow_copy_constructible_v<CBakedDocument>);
 static_assert(std::is_nothrow_copy_assignable_v<CBakedDocument>);
 static_assert(std::is_trivially_copyable_v<CBakedDocument>);
@@ -200,7 +199,6 @@ private:
 
     CBakedDocument m_baked;
 };
-
 static_assert(std::is_nothrow_copy_constructible_v<CMutableBakedDocument>);
 static_assert(std::is_nothrow_copy_assignable_v<CMutableBakedDocument>);
 
@@ -271,7 +269,6 @@ private:
     [[nodiscard]] bool adopt_storage(CByteBuffer&& source, const bool preserve_buffer) noexcept;
     CByteBuffer m_bytes;
 };
-
 static_assert(std::is_nothrow_move_constructible_v<CBakedDocumentBlock>);
 static_assert(std::is_nothrow_move_assignable_v<CBakedDocumentBlock>);
 static_assert(!std::is_copy_constructible_v<CBakedDocumentBlock>);

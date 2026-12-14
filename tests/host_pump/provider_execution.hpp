@@ -244,6 +244,7 @@ private:
         platform::threading::CThread publisher;
         std::atomic<bool> finish{ false }, done{ false }, failed{ false };
     };
+
     struct SExtra
     {
         bool facility{};
@@ -253,6 +254,7 @@ private:
         unsigned destroyed{ 0u };
         bool outcome{ false }, created{ false }, ready{ false }, ended{ false }, retired{ false }, stop_sent{ false }, stopping{ false };
     };
+
     struct SForeignCall
     {
         const modules::SHostExecutionContext* execution;

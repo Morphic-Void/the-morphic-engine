@@ -19,6 +19,7 @@ namespace rendering::vulkan
 {
 
 enum class EFieldRole : std::uint8_t { value, observation, identity, collection };
+
 struct SFieldRule { const char* type; const char* name; EFieldRole role; };
 static constexpr SFieldRule k_fields[]{
     { "", "", EFieldRole::observation },
@@ -132,7 +133,9 @@ struct SAtom
     double real{};
     CStringView text;
 };
+
 struct SAtoms { std::uint32_t first{}, count{}; };
+
 struct SEntity
 {
     EBaselineSubject subject{};
@@ -142,7 +145,9 @@ struct SEntity
     CStringView native_paths[3];
     bool valid{}, ambiguous{};
 };
+
 enum class EGlobalScope : std::uint8_t { none, layers, instance_extensions, validation_extensions };
+
 struct SRecord
 {
     EBaselineSubject subject{};
@@ -153,13 +158,17 @@ struct SRecord
     bool known{ true }, coverage{}, absent_known{}, unresolved{};
     bool masked{}, present{};
 };
+
 struct STable
 {
     schema::CDataEntryHandle handle;
     std::uint32_t count{};
 };
+
 enum class ETable : std::uint8_t { devices, adapters, sources, displays, paths, catalogues, identities, queries, count };
+
 struct SId { std::uint32_t id{}, ordinal{}; };
+
 struct SSnapshot
 {
     explicit SSnapshot(memory::CMemoryContext& memory) noexcept : atoms{ memory }, entities{ memory }, records{ memory },

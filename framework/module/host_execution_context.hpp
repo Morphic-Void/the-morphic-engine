@@ -33,6 +33,7 @@ struct SHostStopEndpoint
 };
 
 enum class EMaintenanceStatus : std::uint32_t { success, invalid_context, reentrant, failed };
+
 struct SHostMaintenanceResult
 {
     EMaintenanceStatus status{ EMaintenanceStatus::invalid_context };
@@ -42,7 +43,6 @@ struct SHostMaintenanceResult
     std::uint32_t shutdown_requested{ 0u };
     std::uint32_t cancel_native{ 0u };
 };
-
 
 struct SHostExecutionContext
 {

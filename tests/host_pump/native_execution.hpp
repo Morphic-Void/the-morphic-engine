@@ -385,6 +385,7 @@ private:
     static constexpr std::uint16_t create_opcode = static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window);
     static constexpr std::uint16_t ready_opcode = static_cast<std::uint16_t>(platform::windows::EWindowCommand::window_ready);
     enum class EPost : unsigned { none, create, registration, ready, deferred, cancel, release, quiesce };
+
     enum class EPhase : unsigned { ready, report, modal_start, modal_observe, hold, moving, drain };
     const modules::CCommunication& m_communication;
     const modules::SHostExecutionContext* const m_execution;

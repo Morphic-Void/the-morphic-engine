@@ -107,6 +107,7 @@ public:
 
 private:
     enum class EPhase { empty, consent, offered, active, closing, quiescent };
+
     struct SLink
     {
         connections::SToken token;

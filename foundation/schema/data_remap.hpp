@@ -88,10 +88,12 @@ private:
         contiguous_destination,
         strided
     };
+
     struct SLayout
     {
         std::uint32_t size{}, stride{}, alignment{};
     };
+
     struct SRange
     {
         std::size_t source{};

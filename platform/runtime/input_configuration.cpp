@@ -20,6 +20,7 @@ using input::EConfigurationError;
 using Table = EConfigurationTable;
 
 struct SFieldContract { const char* name; const char* type; std::uint32_t offset; };
+
 struct STableContract
 {
     const char* name;
@@ -101,6 +102,7 @@ struct SProfileDefinition
 };
 
 enum class EShortcutOperation : std::uint32_t { toggle_windowed = 0u, toggle_exclusive = 1u };
+
 struct SShortcutDefinition
 {
     explicit SShortcutDefinition(const SConfigurationRow& row) noexcept :

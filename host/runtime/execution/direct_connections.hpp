@@ -49,6 +49,7 @@ public:
 
 private:
     enum class EPhase : std::uint8_t { offered, installing, activating, active, closing };
+
     struct SSide
     {
         SClientRecord* client{ nullptr };
@@ -59,6 +60,7 @@ private:
         threading::CNotification notification;
         SDirectEndpointDescriptor descriptor;
     };
+
     struct SRecord
     {
         SRecord(SClientRecord& first, SClientRecord& second, const std::uint32_t version,
@@ -77,6 +79,7 @@ private:
         threading::transports::CBulkBufferConsumerEndpoint bulk_consumer{ bulk };
         modules::CHostEligibleBudget budget;
     };
+
     //  These records hold only requester authority and copied identities. They
     //  survive transport retirement without retaining participant pointers.
     struct SRequest

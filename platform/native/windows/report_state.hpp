@@ -68,6 +68,7 @@ struct SHeapCursor
 };
 
 struct SWindowsReportApi;
+
 struct SWindowsReport
 {
     ~SWindowsReport() noexcept;

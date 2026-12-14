@@ -39,9 +39,11 @@ struct FileLoadRequest
     EAssetReadPolicy read_policy{ EAssetReadPolicy::default_policy };
 };
 static_assert(sizeof(FileLoadRequest) <= 48u);
+
 struct FileSaveRequest { const char* file; CByteConstView view; };
 
 struct FileLoadResult {};
+
 struct FileSaveResult { bool success; };
 
 //==============================================================================
@@ -49,6 +51,7 @@ struct FileSaveResult { bool success; };
 //==============================================================================
 
 struct BakedDocumentAsset { CBakedDocumentBlock block; };
+
 struct LiveDocumentAsset { CLiveDocument document; };
 
 //  Nominated schema conditioning and retirement use only Host-owned state.
@@ -59,7 +62,9 @@ struct SchemaConditioning
     CByteConstView source;
     schema::SPreparationDiagnostic diagnostic;
 };
+
 struct SchemaConditionWork { SchemaConditioning* state{ nullptr }; bool retire{ false }; };
+
 struct SchemaConditionResult { bool retire{ false }; };
 
 struct SchemaOutputAsset
@@ -94,10 +99,12 @@ struct SchemaProcessWork
     host::SchemaProcessConditioning* process{};
     CBakedDocumentBlock* reclaim{};
 };
+
 struct SchemaProcessDone { bool reclaimed{}; };
 
 //  The worker borrows a private Host capture; the completion owns full storage.
 struct BundleBuildWork { const filesystem_image::CBakeInput* input{ nullptr }; };
+
 struct BundleBuildResult
 {
     CBakedDocumentBlock block;
@@ -114,7 +121,9 @@ struct BundlePreparation
     bundle::CBundleView view;
     filesystem_image::CBundleDirectory directory;
 };
+
 struct BundlePrepareWork { BundlePreparation* preparation{ nullptr }; };
+
 struct BundlePrepareResult { EAssetStatus status{ EAssetStatus::conditioning_failed }; };
 
 //  Only the Host creates these carriers, with a backing lease on their record.
@@ -202,6 +211,7 @@ namespace host { struct SModuleWork; }
 //  The Host keeps the record and inputs stable until completion. Only the worker
 //  mutates the job while it is borrowed; no client supplies this pointer.
 struct ModuleWorkRequest { host::SModuleWork* work{ nullptr }; };
+
 struct ModuleWorkResult { modules::EModuleStatus status{ modules::EModuleStatus::invalid_request }; };
 
 namespace host { class CModuleInventory; }
@@ -211,9 +221,11 @@ struct InventoryReadRequest
     const filesystem_image::CImage* image{};
     host::CModuleInventory* inventory{};
 };
+
 struct InventoryReadResult { bool valid{}; };
 
 struct FilesystemScanRequest { const filesystem_image::SRootScan* root{ nullptr }; };
+
 struct FilesystemScanResult
 {
     CLiveDocument document;

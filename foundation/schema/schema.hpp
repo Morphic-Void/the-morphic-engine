@@ -112,7 +112,9 @@ private:
 };
 
 enum class ESchemaStage : std::uint8_t { none = 0u, structure, types, instances, bulk_data, copying, saving, merging, materialisation };
+
 enum class ESchemaSource : std::uint8_t { none = 0u, types, instances, bulk_data };
+
 enum class ESchemaReason : std::uint8_t
 {
     none = 0u,

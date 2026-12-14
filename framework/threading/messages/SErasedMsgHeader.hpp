@@ -28,7 +28,6 @@ struct alignas(16) SErasedMsgHeader
     std::int32_t async_slot{ 0 };
     std::uint64_t reserved{ 0u };
 };
-
 static_assert((offsetof(SErasedMsgHeader, message_type_id) == 0u), "Erased message type id must be the first header field.");
 static_assert((offsetof(SErasedMsgHeader, async_slot) == 4u), "Erased message async slot must follow the type id.");
 static_assert((offsetof(SErasedMsgHeader, reserved) == 8u), "Erased message reserved field must complete the 16-byte header.");

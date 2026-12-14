@@ -38,7 +38,9 @@
 //==============================================================================
 
 enum class EAssetFileFormat : std::uint8_t { raw = 0, baked, json, tga };
+
 enum class EAssetRetention : std::uint8_t { discard = 0, source, baked };
+
 enum class EAssetReadPolicy : std::uint8_t { default_policy = 0, backing_file };
 
 enum class EAssetStatus : std::uint8_t
@@ -119,7 +121,6 @@ struct AssetLoadRequest
     EAssetReadPolicy read_policy{ EAssetReadPolicy::default_policy };
     std::uint64_t maximum_input_bytes{ 0u };
 };
-
 static_assert(std::is_standard_layout_v<AssetLoadRequest>);
 static_assert(offsetof(AssetLoadRequest, size) == 0u);
 static_assert(offsetof(AssetLoadRequest, version) == 4u);
@@ -172,7 +173,9 @@ struct BundleBakePaths
 };
 
 struct BundleLoadRequest { BundleLoadPaths paths; };
+
 struct BundleBakeRequest { BundleBakePaths paths; };
+
 struct BundleReferenceRequest { CAssetId source{}; };
 
 //  Host-issued acquisition identities are distinct from asset identities and
@@ -196,7 +199,9 @@ private:
 };
 
 enum class EAssetAcquireView : std::uint8_t { bytes = 0, bundle };
+
 struct AssetAcquireRequest { CAssetId source{}; EAssetAcquireView view{ EAssetAcquireView::bytes }; };
+
 struct AssetReleaseRequest { CAssetAcquisitionId acquisition{}; };
 
 union AssetAcquiredViews

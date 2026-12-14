@@ -29,6 +29,7 @@ struct SDataOperationLimits
 };
 
 enum class ESchemaAssembly : std::uint8_t { existing, compose_roles, merge_two };
+
 enum class ESchemaOutput : std::uint8_t { none, schema_document, runtime_data_block };
 
 enum class EDataOperationStage : std::uint8_t

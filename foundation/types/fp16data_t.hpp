@@ -109,7 +109,6 @@ public:
 private:
 	std::uint16_t	m_bits;
 };
-
 static_assert(std::numeric_limits<float>::is_iec559, "fp16data_t requires IEEE-754 float");
 static_assert(std::numeric_limits<double>::is_iec559, "fp16data_t requires IEEE-754 double");
 static_assert(sizeof(fp16data_t) == sizeof(std::uint16_t), "fp16data_t must be 16 bits");

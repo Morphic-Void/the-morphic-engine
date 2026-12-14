@@ -42,7 +42,6 @@ struct TTrackedKey
         return (value < other.value) ? -1 : ((value > other.value) ? 1 : 0);
     }
 };
-
 static_assert(std::is_trivially_copyable_v<TTrackedKey>);
 
 struct TTrackedValue

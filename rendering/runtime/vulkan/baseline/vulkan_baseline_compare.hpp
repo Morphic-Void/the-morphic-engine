@@ -20,12 +20,16 @@ enum class EBaselineSubject : std::uint8_t
 {
     report, device, adapter, source, display, path, catalogue, query, environment, attachment_format
 };
+
 enum class EBaselineChange : std::uint8_t { added, removed, modified, coverage, unresolved };
+
 enum class EBaselineImpact : std::uint8_t
 {
     informational, invalidate_prior_environment, surface_configuration, attachment_format, new_use_not_authorised
 };
+
 enum class EBaselineValue : std::uint8_t { unsigned_integer, signed_integer, floating, text, absent, unknown, structure, array };
+
 struct SBaselineValue
 {
     EBaselineValue kind{};
@@ -35,6 +39,7 @@ struct SBaselineValue
     double floating_value{};
     std::uint32_t text_first{}, text_count{};
 };
+
 struct SBaselineDifference
 {
     EBaselineSubject subject{};
@@ -42,12 +47,14 @@ struct SBaselineDifference
     std::uint32_t previous{}, candidate{}, field{};
     std::uint32_t previous_first{}, previous_count{}, candidate_first{}, candidate_count{};
 };
+
 struct SBaselineImpact
 {
     EBaselineSubject subject{};
     EBaselineImpact reason{};
     std::uint32_t previous{}, candidate{}, difference{};
 };
+
 struct SBaselineComparison
 {
     bool complete{}, has_changes{}, has_unresolved{}, no_baseline{};

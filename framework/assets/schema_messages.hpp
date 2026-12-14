@@ -38,6 +38,7 @@ MV_REGISTER_SYSTEM_TYPE(SchemaPrepareRequest, system_type_ids::schema_prepare_re
 MV_REGISTER_SYSTEM_TYPE(SchemaPrepareResult, system_type_ids::schema_prepare_result);
 
 struct SSchemaRequestId { std::uint64_t value{}; };
+
 enum class ESchemaInput : std::uint8_t { none, owned_document, retained_document };
 
 struct SSchemaProcessInput
@@ -85,6 +86,7 @@ struct SchemaProcessRequest
 };
 
 struct SchemaProcessAccepted { SSchemaRequestId request_id; std::uint32_t contract_version{ 1u }; };
+
 struct SchemaProcessCancel { SSchemaRequestId request_id; std::uint32_t contract_version{ 1u }; };
 
 enum class ESchemaProcessStatus : std::uint8_t
@@ -94,6 +96,7 @@ enum class ESchemaProcessStatus : std::uint8_t
 };
 
 enum class ESchemaProcessStage : std::uint8_t { admission, assembly, encoding, baking, publication };
+
 enum class ESchemaLocation : std::uint8_t { none, line_column, record_member };
 
 // At admission, reason identifies the failed envelope check. During conditioning

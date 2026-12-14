@@ -68,7 +68,6 @@ private:
         SErasedMsgHeader header{};
         alignas(k_payload_align) unsigned char payload[k_payload_size]{};
     };
-
     static_assert((offsetof(SStorage, header) == 0u), "CErasedPodMsg header must be first.");
     static_assert((offsetof(SStorage, payload) == 16u), "CErasedPodMsg payload must follow the header.");
     static_assert((sizeof(SStorage) == 64u), "CErasedPodMsg storage must occupy exactly 64 bytes.");

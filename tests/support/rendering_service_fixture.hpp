@@ -53,6 +53,7 @@ struct SLocalOwner
     template<typename T> const T* payload() const noexcept { return const_cast<SLocalOwner*>(this)->payload<T>(); }
 
 };
+
 struct SLocalReply
 {
     SLocalOwner storage;
@@ -62,6 +63,7 @@ struct SLocalReply
     SLocalOwner take_owner() noexcept { return std::move(storage); }
     template<typename T> bool is_message_a() const noexcept { return storage.payload<T>() != nullptr; }
 };
+
 struct SLocalWork
 {
     TextureEncodeWork encode;
@@ -78,6 +80,7 @@ struct SLocalWork
     }
 
 };
+
 struct SLocalPackage
 {
     threading::CThreadControlState control;
@@ -212,5 +215,6 @@ struct SFixture
         return reply.take_owner();
     }
 };
+
 struct SStopRendering { SFixture& fixture; ~SStopRendering() noexcept { fixture.stop(); } };
 }

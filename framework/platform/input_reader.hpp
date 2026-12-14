@@ -18,7 +18,9 @@ namespace platform::input
 {
 
 enum class EInputRead { record, boundary, cancelled, empty, retry, progress, closing, failed };
+
 enum class EInputValidation { current, stale, retry };
+
 struct SInputEvent
 {
     SConnectionToken connection;

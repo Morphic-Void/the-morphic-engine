@@ -18,8 +18,11 @@ namespace modules
 {
 
 struct SRestrictionReason { std::uint32_t value{ 0u }; };
+
 struct SRestrictionScope { std::uint64_t value{ 0u }; };
+
 enum class ERestrictionStatus : std::uint32_t { success, invalid_context, invalid_scope, busy, closing, failed };
+
 struct SRestrictionEnterResult
 {
     ERestrictionStatus status{ ERestrictionStatus::invalid_context };
@@ -42,6 +45,7 @@ struct SHostRestrictionSnapshot
 };
 
 enum class ERestrictionRead : std::uint32_t { success, retry, failed };
+
 class CHostRestrictionPublication;
 
 struct SHostRestrictionReader

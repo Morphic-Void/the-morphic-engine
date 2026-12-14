@@ -206,6 +206,7 @@ private:
         notification_start, notification, modal_start, modal, schema_start, schema, shell_first, shell_second, shell_final,
         report_start, report, native_start, native, facility_reads, facility_releases, delayed_ready
     };
+
     enum class EOperation : unsigned { none, module, open, service, close, self };
     modules::CCommunication m_communication;
     modules::SModuleInstance m_own_instance, m_provider_instance;

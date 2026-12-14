@@ -99,6 +99,7 @@ private:
         modules::ModuleStateResult state;
         std::uint32_t cursor{};
     };
+
     struct SEdge
     {
         SWaiter primary;

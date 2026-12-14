@@ -41,6 +41,7 @@ class CTimingAvailability
 {
 public:
     enum class EEvent { none, warning, recovery, failure };
+
     struct SObservation
     {
         EEvent event{ EEvent::none };

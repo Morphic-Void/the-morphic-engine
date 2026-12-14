@@ -21,7 +21,9 @@ namespace filesystem
 //  Executive refreshes name one logical root, e.g. "dev-source:". Completion
 //  follows Host integration, not merely worker enumeration.
 enum class EFilesystemStatus : std::uint8_t { success = 0, invalid_root, queue_full, scan_failed, integration_failed, delivery_failed };
+
 struct FilesystemRefreshRequest { CSimpleString root; };
+
 struct FilesystemRefreshResult { EFilesystemStatus status{ EFilesystemStatus::scan_failed }; };
 
 }   //  namespace filesystem

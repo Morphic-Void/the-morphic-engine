@@ -27,8 +27,11 @@ namespace modules
 {
 
 enum class EExecutionStatus : std::uint32_t { success, invalid_argument, unsupported_version, failed };
+
 enum class EExecutionStop : std::uint32_t { requested, replacement, shutdown, creation_failure, execution_failure };
+
 enum class EPreparationScope : std::uint32_t { execution, module, global };
+
 enum class EPreparationDisposition : std::uint32_t { no_special_handling, pending, complete };
 
 enum class ESubmission : std::uint32_t
@@ -50,6 +53,7 @@ struct SDestination
 };
 
 struct SExecutionV1;
+
 struct SChildExecution
 {
     //  Descriptor and context remain live through the correlated creation outcome.

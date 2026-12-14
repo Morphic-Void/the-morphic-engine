@@ -20,11 +20,17 @@ struct ServiceCommand
     std::uint64_t operation{ 0u };
     const SDispatchedCommand* descriptor{ nullptr };
 };
+
 struct CompleteServiceRequest { ServiceReply reply; };
+
 struct CommitServiceResource { ServiceReply reply; };
+
 struct PrepareServiceBorrow { SServiceBorrowOffer offer; };
+
 struct BeginServiceBorrowRetirement { SServiceBorrow borrow; };
+
 struct FinishServiceBorrowRetirement { SServiceBorrow borrow; };
+
 struct BindServiceNotification { SServiceBorrow borrow; SNotificationRegistration registration; };
 
 //  The envelope slot correlates each operation, including complete/commit.

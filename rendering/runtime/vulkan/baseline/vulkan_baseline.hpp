@@ -17,7 +17,9 @@ namespace rendering::vulkan
 {
 
 enum class EBaselineLoad : std::uint8_t { not_attempted, valid, missing, rejected, too_large, unresolved };
+
 enum class EBaselineSave : std::uint8_t { not_requested, saved, saved_equivalent, unsaved, inhibited, failed, cancelled, outcome_unknown };
+
 struct SBaselineStatus
 {
     std::uint64_t revision{}, saved_revision{}, last_correlation{};
@@ -30,6 +32,7 @@ struct SBaselineStatus
     schema::SDataOperationDiagnostic validation;
     bool ready{}, usable{}, saved_equivalent{}, busy{}, closed{};
 };
+
 struct SBaselineResult
 {
     std::uint64_t correlation{}, adoption_revision{}, save_revision{};

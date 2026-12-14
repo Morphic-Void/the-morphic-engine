@@ -34,6 +34,7 @@ struct SDevice
     std::uint64_t instance{}, ordinal{}, last_observation{}, seen_loss{};
     bool lost{};
 };
+
 struct SState
 {
     explicit SState(const modules::SExecutionContext& source) noexcept : context{ source }, communication{ *source.communication } {}

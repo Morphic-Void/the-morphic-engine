@@ -17,6 +17,7 @@ namespace connections
 {
 
 struct SToken { std::uint64_t value{ 0u }; };
+
 enum class EPodAdmission : std::uint32_t { registered_system = 0u, same_module_structural };
 
 enum class EStatus : std::uint32_t

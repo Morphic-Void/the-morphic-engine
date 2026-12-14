@@ -95,6 +95,7 @@ private:
         std::uint64_t last_request{ 0u };
         bool closing{ false };
     };
+
     struct SOperation
     {
         SRoute* route{ nullptr };

@@ -188,6 +188,7 @@ private:
         std::int32_t retirement{ -1 };
         bool retiring{ false };
     };
+
     struct SPreparation
     {
         explicit SPreparation(const platform::threading::SAwakeClock clock = {}) noexcept : budget{ clock } {}

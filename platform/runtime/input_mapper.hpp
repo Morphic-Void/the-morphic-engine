@@ -22,6 +22,7 @@ struct SInputInstallation;
 
 inline constexpr std::uint32_t k_input_controls = input_control::k_storage_count;
 enum class EObservationKind { transition, snapshot, text };
+
 enum class EInputAdmission { accepted, busy, invalid, stale, baseline_required, closed };
 
 struct SInputControl
@@ -79,11 +80,13 @@ public:
 private:
     friend struct SInputAcceptanceAccess;
     enum class EStage { idle, copy, apply, raw, binding, modifiers, evaluate, output, finish };
+
     struct SPhysical
     {
         float x{}, y{};
         bool valid{}, changed{}, repeat{};
     };
+
     struct SBindingState
     {
         std::uint64_t generation{};

@@ -108,7 +108,6 @@ private:
     type_id              m_type_id{ type_ids::undefined };
     std::uint32_t        m_hazards{ 0u };
 };
-
 static_assert(((sizeof(void*) != 8u) || (sizeof(CErasedOwner) == 32u)), "CErasedOwner must occupy 32 bytes on a 64-bit target");
 static_assert(((sizeof(void*) != 4u) || (sizeof(CErasedOwner) == 24u)), "CErasedOwner must occupy 24 bytes on a 32-bit target");
 

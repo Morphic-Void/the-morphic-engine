@@ -19,6 +19,7 @@ namespace services
 {
 
 struct SFacilityRegistration { std::uint64_t value{}; };
+
 struct SFacilityStatus
 {
     std::uint8_t count{};
@@ -78,6 +79,7 @@ struct FacilityPublishRequest
 };
 
 enum class EFacilityCompletion : std::uint8_t { none, committed, abandoned };
+
 struct FacilityPublishResult
 {
     SServiceRequestId request;
@@ -122,6 +124,7 @@ struct FacilityWithdrawResult
 };
 
 enum class EFacilityRead : std::uint8_t { status_only, current_data };
+
 struct FacilityReadRequest
 {
     SServiceRequestId request;

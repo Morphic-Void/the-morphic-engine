@@ -63,6 +63,7 @@ private:
     static constexpr std::uint32_t k_control_budget = 64u;
 
     enum class EConnectionPhase : std::uint8_t { empty, offered, accepted, installed, active, closing };
+
     struct SConnection
     {
         modules::SExecutionNotification notification;
@@ -74,6 +75,7 @@ private:
         bool decision_pending{ false }, installed_pending{ false }, activated_pending{ false }, close_pending{ false };
         bool closing_seen{ false }, module_quiescent{ false }, quiescence_pending{ false }, quiescence_sent{ false }, output_interest{ false };
     };
+
     struct SRequest
     {
         modules::SExecutionIntent::EKind kind{ modules::SExecutionIntent::EKind::connect };

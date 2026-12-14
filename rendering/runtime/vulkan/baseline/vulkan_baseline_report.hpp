@@ -17,6 +17,7 @@ namespace rendering::vulkan
 {
 
 enum class EBaselineValidation : std::uint8_t { valid, rejected, unresolved };
+
 struct SBaselineUsability
 {
     bool usable{}, vulkan_complete{}, platform_complete{}, topology_known{};

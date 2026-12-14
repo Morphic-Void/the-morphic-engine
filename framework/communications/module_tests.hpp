@@ -19,7 +19,9 @@ namespace modules
 //  Completion follows all accepted work and fixture cleanup. Closing cancels
 //  the conversation locally; no terminal data reply is required after closing.
 enum class ETestRunStatus : std::uint8_t { success = 0, failed, busy, unavailable, invalid_request, cancelled, delivery_failed };
+
 struct RunTestsRequest { module_ids::id_type module{}; };
+
 struct RunTestsResult
 {
     module_ids::id_type module{};

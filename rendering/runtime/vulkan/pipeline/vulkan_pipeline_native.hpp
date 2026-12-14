@@ -37,10 +37,12 @@ struct SPipelineRecipe
 };
 
 enum class EPipelineNative : std::uint32_t { not_executed, success, invalid_input, missing_entry, creation_failed };
+
 enum class EPipelineCall : std::uint32_t
 {
     none, vertex_module, fragment_module, render_pass, layout, pipeline, descriptor_set_layout, compute_pipeline
 };
+
 struct SPipelineNativeResult
 {
     EPipelineNative outcome{ EPipelineNative::not_executed };
@@ -49,6 +51,7 @@ struct SPipelineNativeResult
     std::uint32_t calls{};
     bool has_result{};
 };
+
 struct SPipelineObjects
 {
     VkPipeline pipeline{};
@@ -61,6 +64,7 @@ struct SPipelineObjects
     PFN_vkDestroyPipeline destroy_pipeline{};
     void destroy(const VkDevice device) noexcept;
 };
+
 struct SPipelineHandles : SPipelineObjects
 {
     VkShaderModule modules[2]{};

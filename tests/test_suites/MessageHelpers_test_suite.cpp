@@ -57,6 +57,7 @@ static bool MV_STD_ABI_CALL release(void* const state, const std::size_t alignme
 
 template<typename T, typename = void>
 struct TCanInspect : std::false_type {};
+
 template<typename T>
 struct TCanInspect<T, std::void_t<decltype(inspect_owner_message<FileLoadResult>(std::declval<T>()))>> : std::true_type {};
 

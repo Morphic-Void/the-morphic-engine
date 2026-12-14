@@ -16,6 +16,7 @@ namespace modules
 {
 
 enum class EBudgetStatus : std::uint32_t { running, restricted, expired, retry, failed };
+
 struct SEligibleBudgetObservation
 {
     EBudgetStatus status{ EBudgetStatus::failed };

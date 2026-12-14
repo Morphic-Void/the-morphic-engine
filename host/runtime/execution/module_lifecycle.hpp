@@ -43,7 +43,6 @@ struct SLifecycleMessage
     const SDirectEndpointDescriptor* descriptor{ nullptr }; //  Retained Host storage only.
     SPublicationFrontier frontier;
 };
-
 static_assert(std::is_trivially_copyable_v<SLifecycleMessage>);
 
 struct SModuleLifecycle

@@ -36,6 +36,7 @@ struct SRootScan
 [[nodiscard]] EScanStatus scan_root(const SRootScan& request, CLiveDocument& result) noexcept;
 
 enum class ERootState : std::uint8_t { missing = 0, directory, reserved, prepared, open, closed };
+
 enum class EBackingFileResolution : std::uint8_t { resolved = 0, failed, bundle_target };
 
 //  Numeric bundle ranges do not borrow storage. The Host must protect the owner
@@ -131,6 +132,7 @@ private:
         std::uint32_t findings{ UINT32_MAX };
         std::uint64_t binding{ 0u };
     };
+
     struct SBinding
     {
         CSimpleString root;

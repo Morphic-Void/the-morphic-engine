@@ -68,7 +68,6 @@ struct SSystemRegistryView
     const SModuleRegistration* modules{ nullptr };
     std::uint32_t module_count{ 0u };
 };
-
 static_assert(std::is_standard_layout_v<SSystemRegistryView> && std::is_trivially_copyable_v<SSystemRegistryView>);
 static_assert(sizeof(SSystemRegistryView) == (sizeof(void*) * 8u));
 

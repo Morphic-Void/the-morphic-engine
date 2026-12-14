@@ -19,6 +19,7 @@ namespace rendering::vulkan
 
 class CPrepPeer;
 class CDeviceOwner;
+
 struct SPipelineDescriptor
 {
     std::uint32_t size{ sizeof(SPipelineDescriptor) }, version{ 1u };
@@ -134,6 +135,7 @@ public:
 private:
     friend struct SPipelineTestAccess;
     enum class EPhase { idle, ensure, ensuring, facts, access, acquiring, stages, native, offering, finish, result };
+
     struct SStage
     {
         shader_conditioning::CCompileReflectJob compile;
@@ -145,6 +147,7 @@ private:
         EPipelineArtifact outcome{ EPipelineArtifact::invalid_report };
         static void MV_STD_ABI_CALL execute(void* const object) noexcept;
     };
+
     struct SRecord
     {
         SPipelineDescriptor descriptor;

@@ -98,7 +98,6 @@ struct SAllocations
     }
 };
 
-
 struct SConnection
 {
     connections::SToken token;

@@ -35,7 +35,6 @@ struct SOwner
 
     TInstance<TTracked> object;
 };
-
 static_assert(sizeof(SOwner) == sizeof(TInstance<int>));
 
 struct alignas(128) TTracked

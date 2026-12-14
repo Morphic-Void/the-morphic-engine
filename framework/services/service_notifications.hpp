@@ -18,7 +18,9 @@ namespace services
 {
 
 struct SNotificationRegistration { std::uint64_t value{ 0u }; };
+
 struct RegisterServiceNotification { SServiceRoute route; SServiceBorrow borrow; };
+
 struct ServiceNotificationRegistered
 {
     SServiceRoute route;
@@ -27,7 +29,6 @@ struct ServiceNotificationRegistered
     threading::SNotificationReader reader;
     EServiceStatus status{ EServiceStatus::invalid_request };
 };
-
 static_assert(sizeof(ServiceNotificationRegistered) <= 48u);
 static_assert(std::is_trivially_copyable_v<ServiceNotificationRegistered>);
 

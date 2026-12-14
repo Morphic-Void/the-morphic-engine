@@ -18,13 +18,17 @@ namespace platform::input
 
 inline constexpr std::uint32_t k_actions = 1u, k_text = 2u, k_desktop = 3u;
 enum class EPhase : std::uint32_t { reserved, active, closing };
+
 enum class EStateRead : std::uint32_t { success, retry, failed };
+
 enum class EReason : std::uint32_t
 {
     initial = 1u, context = 2u, overflow = 4u, text_target = 8u, suppressed = 16u,
     capture_lost = 32u, native_history = 64u, assignment = 128u, disconnected = 256u, source_clock = 512u
 };
+
 enum class ECaptureReason : std::uint32_t { none, released, lost, invalidated, closing };
+
 enum class EControllerState : std::uint32_t { unassigned, assigned, disconnected, unavailable, invalid_sample };
 
 struct SInputSnapshot

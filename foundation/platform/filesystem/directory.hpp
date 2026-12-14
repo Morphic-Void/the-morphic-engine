@@ -19,6 +19,7 @@ namespace platform::filesystem
 {
 
 enum class EDirectoryEntry : std::uint8_t { file = 0, directory, other };
+
 enum class EDirectoryQuery : std::uint8_t { complete = 0, open_failed, read_failed, visitor_failed };
 
 //  Enumerates one directory, excluding . and ... The name is borrowed only for

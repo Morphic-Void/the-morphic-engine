@@ -166,6 +166,7 @@ public:
 
 private:
     enum class EAsset { empty, transfer_pending, transfer_wait, acquire_pending, acquire_wait, held, release_wait };
+
     enum class ETest { none, first_pending, first_wait, assets, second_pending, second_wait, closing, done };
     modules::CCommunication m_communication;
     const EAcquisitionScenario m_scenario;

@@ -235,7 +235,6 @@ struct TGAHeader
     std::uint8_t pixel_depth_bits;          // offset: 16
     std::uint8_t image_descriptor;          // offset: 17
 };
-
 static_assert((sizeof(TGAHeader) == 18u), "TGAHeader must be 18 bytes");
 
 static std::uint16_t read_le_u16(const std::uint8_t* const bytes) noexcept

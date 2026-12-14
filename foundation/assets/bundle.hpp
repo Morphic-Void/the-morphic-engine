@@ -75,7 +75,6 @@ private:
     CBakedDocument m_document;
     memory::CMemoryConstView m_bytes;
 };
-
 static_assert(std::is_trivially_copyable_v<CBundleView>);
 static_assert(std::is_standard_layout_v<CBundleView>);
 static_assert(sizeof(CBundleView) == sizeof(CBakedDocument) + sizeof(memory::CMemoryConstView));

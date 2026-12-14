@@ -45,6 +45,7 @@ private:
         std::uint64_t provider{}, connection{}, generation{}, sequence{}, read{}, applied{};
         std::uint32_t stream{}, outcome{};
     };
+
     struct SPipe
     {
         TInstance<platform::input::CInputReader> reader;
@@ -57,6 +58,7 @@ private:
         float values[256][2]{};
         bool has_retained{}, drained{}, boundary_prepared{}, boundary_acknowledged{};
     };
+
     struct SWindow
     {
         std::uint64_t begin{}, end{}, offered{}, admitted{}, late_max{};
@@ -64,7 +66,9 @@ private:
         std::uint32_t rate{}, controllers{};
         std::uint64_t expected[k_pipe_count]{}, awake_begin{}, awake_end{};
     };
+
     enum class EStage { setup, exercise, scenario, freeze, report, cleanup, secondary_notify, secondary_wait, self_stop, done };
+
     enum class ESetup
     {
         load, input_route, window_route, control_route, control_acquire, desktop_install, controller_install,
@@ -72,8 +76,11 @@ private:
         catalogue_ready, pipe_acquire, pipe_notification, pipe_ready, active,
         availability_rendering, availability_window
     };
+
     enum class ECleanup { pipes, source, secondary_barrier, configurations, borrows, routes, unload, finished };
+
     enum class EOperation { none, module, open, command, close, self_stop };
+
     struct SOperation
     {
         EOperation kind{ EOperation::none };

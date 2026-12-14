@@ -105,6 +105,7 @@ struct SWindowTestAccess
 {
     static void retry(CWindowPublication& publication) noexcept { publication.m_revision.fetch_xor(1u); }
 };
+
 struct SWindowAvailabilityTestAccess
 {
     static void exhaust(CWindowAvailabilityPublication& publication) noexcept

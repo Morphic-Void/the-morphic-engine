@@ -21,6 +21,7 @@ namespace rendering::vulkan
 inline constexpr std::uint32_t k_purpose_compute = 1u, k_purpose_graphics = 2u, k_purpose_presentation = 4u;
 inline constexpr std::uint32_t k_purpose_mask = 7u, k_no_queue = UINT32_MAX;
 enum class EMaintenance : std::uint32_t { none, khr, ext };
+
 enum class EDeviceOutcome : std::uint32_t
 {
     success, busy, cancelled, stale, invalid_request, unsupported, unresolved, ambiguous,
@@ -28,12 +29,15 @@ enum class EDeviceOutcome : std::uint32_t
     allocation_failed, limit, query_failed, surface_lost, creation_failed, dispatch_failed,
     cleanup_pending, cleanup_failed, exhausted
 };
+
 enum class EDeviceSelection : std::uint32_t { automatic, uuid, current };
+
 struct SDeviceLimits
 {
     std::uint32_t attempts{ 3u }, devices{ 64u }, queues{ 256u }, formats{ 256u }, modes{ 64u }, calls{ 8192u };
     [[nodiscard]] bool valid() const noexcept;
 };
+
 struct SDeviceRequest
 {
     std::uint32_t size{ sizeof(SDeviceRequest) }, version{ 1u };
@@ -45,6 +49,7 @@ struct SDeviceRequest
     SDeviceLimits limits;
     [[nodiscard]] bool valid() const noexcept;
 };
+
 struct SSelectionView
 {
     std::uint32_t size{ sizeof(SSelectionView) }, version{ 1u };
@@ -54,11 +59,13 @@ struct SSelectionView
     const VkPhysicalDevice* devices{};
     std::uint32_t count{}, reserved{};
 };
+
 struct SDeviceQueues
 {
     std::uint32_t graphics{ k_no_queue }, present{ k_no_queue }, compute{ k_no_queue };
     std::uint32_t count{}, families[3]{ k_no_queue, k_no_queue, k_no_queue };
 };
+
 struct SEnabledDeviceProfile
 {
     // Immutable creation-time native enablement and purpose/role provenance.
@@ -69,6 +76,7 @@ struct SEnabledDeviceProfile
     std::uint32_t swapchain_maintenance{};
     SDeviceQueues queues;
 };
+
 struct SSurfaceConfiguration
 {
     VkSurfaceFormatKHR format{};
@@ -80,10 +88,12 @@ struct SSurfaceConfiguration
     VkCompositeAlphaFlagBitsKHR alpha{};
     std::uint32_t drawable_pending{};
 };
+
 struct SSurfaceBinding
 {
     std::uint64_t provider{}, window{}, surface{}, revision{};
 };
+
 struct SSurfaceEvidence
 {
     SSurfaceBinding binding;
@@ -93,6 +103,7 @@ struct SSurfaceEvidence
     TPodVector<VkPresentModeKHR> modes;
     bool complete{};
 };
+
 struct SDevicePlan
 {
     VkPhysicalDevice physical{};
@@ -103,6 +114,7 @@ struct SDevicePlan
     SSurfaceConfiguration surface;
     SSurfaceBinding binding;
 };
+
 struct SDeviceAccess
 {
     std::uint32_t size{ sizeof(SDeviceAccess) }, version{ 1u };
@@ -121,6 +133,7 @@ struct SDeviceAccess
             (enabled.maintenance == other.enabled.maintenance);
     }
 };
+
 struct SDeviceFailure
 {
     EDeviceOutcome outcome{ EDeviceOutcome::success };
@@ -132,6 +145,7 @@ struct SDeviceFailure
     std::uint32_t pointer_padding{};
 #endif
 };
+
 struct SDeviceResult
 {
     std::uint32_t size{ sizeof(SDeviceResult) }, version{ 1u };

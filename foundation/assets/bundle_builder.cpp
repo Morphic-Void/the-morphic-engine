@@ -33,6 +33,7 @@ struct SEntry
 };
 
 struct SFrame { CNodeKey next; CNodeKey content; };
+
 struct SRead { CNodeKey source; const char* path; std::size_t offset; std::size_t size; };
 
 template<class TDocument, class TKey>

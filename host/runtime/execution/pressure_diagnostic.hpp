@@ -23,6 +23,7 @@ public:
     static constexpr std::uint64_t k_threshold_ns = 1000000000u;
     static constexpr std::uint64_t k_repeat_ns = 5000000000u;
     enum class EReport { none, warning, recovery };
+
     struct SReport
     {
         EReport kind{ EReport::none };

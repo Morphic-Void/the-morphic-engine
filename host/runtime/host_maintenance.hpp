@@ -17,6 +17,7 @@ namespace host
 {
 
 class CHost;
+
 class CHostMaintenance
 {
 public:
@@ -39,7 +40,9 @@ private:
         threading::CThreadPackage* package{ nullptr };
         std::uint64_t sequence{ 0u };
     };
+
     struct SPod { SSource source; threading::CErasedPodMsg message; };
+
     struct SOwner { SSource source; threading::CErasedOwnerMsg message; };
     [[nodiscard]] bool capture_pod(const bool worker) noexcept;
     [[nodiscard]] bool capture_owner(const bool worker) noexcept;

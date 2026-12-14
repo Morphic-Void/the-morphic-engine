@@ -62,7 +62,6 @@ private:
     SErasedMsgHeader m_header{};
     CErasedOwner m_owner;
 };
-
 static_assert(std::is_nothrow_default_constructible_v<CErasedOwnerMsg>);
 static_assert(std::is_nothrow_move_constructible_v<CErasedOwnerMsg>);
 static_assert(std::is_nothrow_move_assignable_v<CErasedOwnerMsg>);

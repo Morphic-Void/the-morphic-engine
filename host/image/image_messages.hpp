@@ -36,6 +36,7 @@ struct TgaEncodeRequest
 struct TgaDecodeRequest { CByteConstView view; bool decode_top_down; };
 
 struct TgaEncodeResult {};
+
 struct TgaDecodeResult {};
 
 struct DecodedTga
@@ -52,6 +53,7 @@ namespace threading
 {
 
 template<> struct TMessagePayload<TgaEncodeResult> { using type = ByteStorage; };
+
 template<> struct TMessagePayload<TgaDecodeResult> { using type = DecodedTga; };
 
 }   //  namespace threading

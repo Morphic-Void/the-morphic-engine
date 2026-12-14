@@ -21,9 +21,13 @@ struct SModalData
 {
     std::atomic<unsigned> ready{ 0u }, entered{ 0u }, leave{ 0u }, passes{ 0u }, pressure{ 0u };
 };
+
 struct SModalDescriptor { SModalData* state{ nullptr }; };
+
 struct SNotificationData { std::atomic<unsigned> value{ 0u }; };
+
 struct SNotificationReady { services::SServiceBorrow borrow; services::SNotificationRegistration registration; };
+
 struct SSequenceProbe
 {
     std::atomic<std::uint64_t>* counter{ nullptr };

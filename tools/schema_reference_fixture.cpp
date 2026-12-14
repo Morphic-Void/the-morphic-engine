@@ -33,6 +33,7 @@ static_assert(alignof(schema::SSpanReference) == 4u);
 static_assert(std::is_same_v<decltype(schema::SSpanReference::count), std::uint32_t>);
 
 struct SAllocationCounts { std::size_t current{}, peak{}, allocations{}; };
+
 struct SAllocationHeader { std::size_t bytes{}, prefix{}, alignment{}; };
 
 static void* MV_STD_ABI_CALL allocate(void* const context, const std::size_t alignment, const std::size_t bytes) noexcept

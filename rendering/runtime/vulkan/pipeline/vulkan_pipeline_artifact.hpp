@@ -21,11 +21,13 @@ enum class EPipelineArtifact : std::uint32_t
 {
     success, invalid_report, physical_mismatch, malformed, unsupported, limit, allocation_failed, reflection_failed
 };
+
 struct SPipelineArtifactDiagnostic
 {
     EPipelineArtifact outcome{ EPipelineArtifact::success };
     std::uint32_t stage{}, group{}, member{}, word{}, field{}, expected{}, actual{};
 };
+
 struct SPipelinePhysical
 {
     std::uint32_t stage{}, inputs{}, outputs{}, vertex_signed{}, position_invariant{};
@@ -33,6 +35,7 @@ struct SPipelinePhysical
     std::uint32_t local_x{}, local_y{}, local_z{};
     bool operator==(const SPipelinePhysical& other) const noexcept;
 };
+
 struct SPipelineDerivation
 {
     std::uint64_t original_hash{}, runtime_hash{};

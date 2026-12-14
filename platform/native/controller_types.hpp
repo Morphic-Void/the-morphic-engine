@@ -25,6 +25,7 @@ struct SControllerInfo
     bool eligible{ true };
     char name[64]{};
 };
+
 struct SControllerReading
 {
 #if defined(MV_INPUT_ACCEPTANCE)
@@ -35,6 +36,7 @@ struct SControllerReading
     float left_x{}, left_y{}, right_x{}, right_y{}, left_trigger{}, right_trigger{};
     bool time_valid{ true };
 };
+
 enum class EControllerRead { empty, reading, history_lost, disconnected, failed };
 
 }   //  namespace platform::native

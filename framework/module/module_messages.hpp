@@ -24,6 +24,7 @@ namespace modules
 //==============================================================================
 
 enum class EModuleAction : std::uint8_t { ensure = 0, unload, replace, acquire };
+
 enum class EModuleNotice : std::uint8_t { acknowledged = 0, completed };
 
 enum class EModuleStatus : std::uint8_t
@@ -46,8 +47,11 @@ enum class EModuleStatus : std::uint8_t
 };
 
 struct EnsureModuleRequest { SModuleSelector selector; };
+
 struct AcquireModuleDependencyRequest { SModuleSelector selector; };
+
 struct UnloadModuleRequest { module_ids::id_type module{}; SModuleInstance expected; };
+
 struct ReplaceModuleRequest { module_ids::id_type module{}; SModuleInstance expected; SModuleSelector selector; };
 
 // Host-owned transition value after decoding. Never submitted as a transport payload.
@@ -77,9 +81,13 @@ enum class EModulePhase : std::uint32_t
 };
 
 struct SubscribeModuleState {};
+
 struct ReadModuleState { std::uint64_t subscription{}, consumed_notice{}; };
+
 struct UnsubscribeModuleState { std::uint64_t subscription{}; };
+
 struct ModuleStateChanged { std::uint64_t subscription{}, revision{}; };
+
 struct ModuleStateRow
 {
     module_ids::id_type module{};
@@ -89,6 +97,7 @@ struct ModuleStateRow
     EModulePhase phase{};
     EModuleStatus failure{};
 };
+
 struct ModuleStateResult
 {
     std::uint64_t subscription{}, revision{};

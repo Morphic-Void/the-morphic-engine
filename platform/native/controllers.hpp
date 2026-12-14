@@ -33,6 +33,7 @@ struct SControllers
     std::uint32_t error{};
     bool work_pending{};
 };
+
 struct SControllerAdapter
 {
     bool (*initialise)(SControllers&) noexcept{};

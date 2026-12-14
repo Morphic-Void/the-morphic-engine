@@ -155,6 +155,7 @@ private:
     CComputePrep m_compute{ *this };
     std::uint64_t m_invocation_deadline{ UINT64_MAX };
     enum class EControlPhase { idle, send, waiting, result };
+
     enum class EAccessPhase { idle, send, waiting, held, returning };
     bool advance_test(bool& continuation) noexcept;
     const modules::CCommunication m_communication;

@@ -38,6 +38,7 @@ public:
 
 private:
     enum class EControl { idle, submitted, settled };
+
     struct SChild
     {
         SWorkerConfiguration configuration;

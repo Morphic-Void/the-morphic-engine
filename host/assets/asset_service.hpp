@@ -136,6 +136,7 @@ public:
 
 private:
     enum class EProcessPhase { accepting, dispatch, executing, publishing, retiring };
+
     struct SProcess
     {
         SchemaProcessConditioning work;
@@ -151,6 +152,7 @@ private:
         EProcessPhase phase{ EProcessPhase::accepting };
         ESchemaProcessStatus outcome{ ESchemaProcessStatus::success };
     };
+
     struct SOutputBacking
     {
         SAssetBackingState references;
@@ -172,6 +174,7 @@ private:
     [[nodiscard]] bool observe_process(SProcess& process) noexcept;
 
     enum class ESchemaPhase { preparing, publishing, acquired, retiring, reclaiming };
+
     struct SSchemaOperation
     {
         CAssetBackingLease backing;

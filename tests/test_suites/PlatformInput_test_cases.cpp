@@ -136,6 +136,7 @@ struct SInputPublicationTestAccess
         publication.m_revision.store(revision);
     }
 };
+
 struct SInputReaderTestAccess
 {
     static void copy_action(CInputReader& reader) noexcept

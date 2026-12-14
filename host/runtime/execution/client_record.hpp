@@ -20,7 +20,9 @@ namespace host
 {
 
 enum class EClientPhase : std::uint8_t { starting, ready, stopping, stopped, retired };
+
 enum class EDirectConnectionState : std::uint8_t { unregistered, available, closing };
+
 enum class EReplyPublication : std::uint8_t { queued, cancelled, busy };
 
 [[nodiscard]] std::uint32_t client_reply_count(const threading::CErasedPodMsg& message) noexcept;

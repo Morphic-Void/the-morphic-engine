@@ -469,6 +469,7 @@ private:
         before_load, load, initial, refresh, unload, unavailable, reload, current,
         release_all, final_unload, departure_update, departure_admission, self_stop, waiting, foreign, failed_update, retained, overlap
     };
+
     enum class EOperation : unsigned { none, module, report, release, departure, self, foreign, close };
     const modules::CCommunication& m_communication;
     modules::SModuleInstance m_own_instance;

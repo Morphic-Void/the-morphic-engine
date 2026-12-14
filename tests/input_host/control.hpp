@@ -28,6 +28,7 @@ inline constexpr std::uint32_t k_history_mask = k_history_capacity - 1u;
 inline constexpr std::uint32_t k_trace_capacity = 1u << 19u;
 inline constexpr std::uint32_t k_pipe_count = 5u;
 enum class EFeed : std::uint32_t { controller, key, text, focus, modal, arrival, history_loss, freeze };
+
 struct SFeed
 {
     std::uint64_t session{}, instance{}, observation{}, offered{};
@@ -35,13 +36,16 @@ struct SFeed
     std::uint32_t device{}, value{}, repeats{ 1u };
     float left_x{}, left_y{}, right_x{}, right_y{}, left_trigger{}, right_trigger{};
 };
+
 struct STrace
 {
     std::uint64_t provider{}, connection{}, generation{}, sequence{};
     std::uint64_t observation{}, offered{}, ingress{}, publication{};
     std::uint32_t stream{}, occupancy{}, boundary{}, reserved{};
 };
+
 struct SPumpTrace { std::uint64_t begin{}, end{}; };
+
 struct SLatest
 {
     std::atomic<std::uint64_t> revision{}, instance{}, observation{}, offered{}, loss{};
@@ -89,6 +93,7 @@ struct SLatest
         return false;
     }
 };
+
 struct SFreezeProgress
 {
     std::atomic<bool> requested{};
@@ -97,6 +102,7 @@ struct SFreezeProgress
     std::atomic<std::uint32_t> eligible{}, cutover{}, desktop_queued{}, desktop_baseline{}, desktop_loss{}, desktop_runnable{};
     std::atomic<std::uint32_t> mappers{}, baselines{}, boundaries{}, ingress{}, actions{}, text{};
 };
+
 struct SShared
 {
     ::threading::transports::TRing<SFeed> feed;
@@ -121,6 +127,7 @@ struct SShared
     std::uint32_t trace_count{}, pump_count{}, trace_overflow{}, pump_overflow{};
     bool tracing{};
 };
+
 struct SView
 {
     modules::SModuleInstance provider, consumer;

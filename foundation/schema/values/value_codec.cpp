@@ -1140,7 +1140,6 @@ struct SDeclarationFrame
     ECategory category{};
     bool singleton{};
 };
-
 static_assert(sizeof(SDeclarationFrame) <= 80u);
 
 [[nodiscard]] static bool enter_declaration(const CResolvedTypes& schema, const CDocumentRead& document,

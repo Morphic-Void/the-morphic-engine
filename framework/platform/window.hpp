@@ -24,26 +24,32 @@ enum class EWindowCommand : std::uint16_t
     answer_close = 20u, window_ready = 22u,
     acquire_availability = 23u, availability_ready = 24u
 };
+
 struct SWindowToken { std::uint64_t value{ 0u }; };
+
 struct SWindowRequest { SWindowToken window; };
+
 struct SAnswerClose
 {
     SWindowToken window;
     std::uint64_t close_request{ 0u };
     std::uint32_t accept{ 0u }, reserved{ 0u };
 };
+
 struct SWindowReady
 {
     SWindowToken window;
     services::SServiceBorrow borrow;
     services::SNotificationRegistration registration;
 };
+
 struct SWindowAvailabilityReady
 {
     services::SServiceBorrow borrow;
     services::SNotificationRegistration registration;
     services::SServiceRequestId acquisition;
 };
+
 struct SWindowAvailabilityViewV1
 {
     std::uint32_t size{ sizeof(SWindowAvailabilityViewV1) }, version{ 1u };
@@ -63,7 +69,9 @@ struct SWindowAvailabilityViewV1
             ;
     }
 };
+
 enum class ENativeWindow : std::uint32_t { windows = 1u };
+
 struct SWindowViewV1
 {
     [[nodiscard]] bool is_valid() const noexcept;

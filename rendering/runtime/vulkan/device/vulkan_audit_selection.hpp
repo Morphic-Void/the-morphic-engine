@@ -17,13 +17,18 @@ namespace rendering::vulkan
 {
 
 enum class EEligibility : std::uint8_t { eligible, ineligible, unresolved };
+
 enum class EEligibilityReason : std::uint8_t
 {
     none, missing_queries, api, invalid_ranges, queue, memory, limits, shader, surface, colour, maintenance
 };
+
 struct SEligibility { EEligibility status; EEligibilityReason reason; };
+
 enum class ESelection : std::uint8_t { selected, absent, ineligible, unresolved, ambiguous, explicit_required };
+
 struct SSelection { ESelection status{ ESelection::absent }; std::uint32_t device{}; };
+
 struct SComputeRequirements
 {
     std::uint32_t api{ VK_API_VERSION_1_1 }, local[3]{ 1u, 1u, 1u }, groups[3]{ 1u, 1u, 1u };

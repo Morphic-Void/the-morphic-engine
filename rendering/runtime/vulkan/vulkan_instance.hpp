@@ -30,6 +30,7 @@ struct SLibrary
     PFN_vkDestroyInstance emergency_destroy{};
     char requested[32]{}, resolved[1024]{}, error[1024]{};
 };
+
 struct SLoader
 {
     EOutcome (*open)(SLibrary&) noexcept;

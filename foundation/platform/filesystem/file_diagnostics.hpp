@@ -18,6 +18,7 @@ namespace platform::filesystem
 {
 
 enum class EFileErrorDomain : std::uint8_t { none = 0, errno_value, win32 };
+
 enum class EFileOperation : std::uint8_t { none = 0, resolve, open, size, read, close, allocate, length_check };
 inline constexpr std::uint8_t k_file_observed_known = 1u;
 inline constexpr std::uint8_t k_file_allowed_known = 2u;
@@ -56,12 +57,14 @@ struct SFileReadResult
 };
 
 enum class EFileSaveOperation : std::uint8_t { none = 0, path, open, write, flush, close, replace, remove };
+
 struct SFileSaveFailure
 {
     std::uint32_t native_error{};
     EFileErrorDomain domain{};
     EFileSaveOperation operation{};
 };
+
 struct SFileSaveDiagnostic
 {
     SFileSaveFailure primary;

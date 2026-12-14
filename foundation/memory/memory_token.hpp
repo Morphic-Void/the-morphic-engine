@@ -147,7 +147,6 @@ private:
     std::uint16_t   m_stride{ 0u };
     std::uint16_t   m_control{ 0u };
 };
-
 static_assert(sizeof(void*) != 8u || sizeof(CMemoryToken) == 24u,
     "CMemoryToken must occupy 24 bytes on a 64-bit target");
 static_assert(sizeof(void*) != 4u || sizeof(CMemoryToken) == 16u,

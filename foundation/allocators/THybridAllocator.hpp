@@ -31,6 +31,7 @@ class THybridAllocator
 {
 public:
     enum class EFreeResult { released, no_action, invalid_allocation };
+
     enum class EAllocationKind { none, buddy, tracked };
 
     THybridAllocator() noexcept = default;

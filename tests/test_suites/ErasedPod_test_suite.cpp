@@ -36,6 +36,7 @@
 namespace erased_pod_test_types
 {
 struct SLocalPod { std::uint32_t value; };
+
 struct SUnregisteredSystemPod { std::uint32_t value; };
 }
 

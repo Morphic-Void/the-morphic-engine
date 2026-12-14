@@ -21,13 +21,17 @@ enum class EStatus : std::uint8_t
     success, unavailable, not_ready, update_in_progress, invalid_request, failed,
     allocation_failed, interrupted, delivery_failed
 };
+
 enum class ELastUpdate : std::uint8_t { none, succeeded, failed, cancelled };
+
 enum class EStage : std::uint8_t { none, capture, validation, schema, publication, lifecycle, authoring };
+
 enum class EReason : std::uint8_t
 {
     none, native_failure, invalid_data, retry_exhausted, limit_exceeded, deadline_exceeded,
     allocation_failed, transport_failed, closing, clock_failed, unsupported_backend
 };
+
 enum class EErrorDomain : std::uint8_t { none, win32, hresult };
 
 struct SFailure

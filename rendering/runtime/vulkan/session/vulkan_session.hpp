@@ -23,6 +23,7 @@ struct SSessionStart
     std::uint64_t owner{}, capture{};
     std::uint32_t local{}, reserved{};
 };
+
 enum class ESessionCall : std::uint32_t
 {
     none, swapchain, images, pool, command_buffer, acquire_semaphore, graphics_fence,
@@ -30,11 +31,13 @@ enum class ESessionCall : std::uint32_t
     begin_commands, end_commands, reset_graphics, submit, reset_present, present,
     graphics_status, present_status, release_image, cleanup_submit
 };
+
 struct SSessionFailure
 {
     ESessionCall operation{};
     VkResult native{ VK_SUCCESS };
 };
+
 struct SSessionResult
 {
     std::uint32_t size{ sizeof(SSessionResult) }, version{ 1u };
@@ -50,6 +53,7 @@ struct SSessionResult
     std::uint32_t session_cleanup_complete{}, reserved{};
     std::uint64_t acquired{}, submitted{}, accepted_presents{}, graphics_completed{}, presentation_released{}, rebuilds{}, swapchain_generation{};
 };
+
 struct SSessionStatus
 {
     bool pending{}, closing{}, result_ready{};
@@ -136,6 +140,7 @@ private:
         destroy_render_semaphore, destroy_present_fence, destroy_acquire_semaphore, destroy_graphics_fence,
         destroy_swapchain, done
     };
+
     struct SImage
     {
         VkImage image{};
@@ -145,6 +150,7 @@ private:
         VkFence presented{};
         bool presentation_pending{};
     };
+
     struct SStepTiming;
     bool failure(const VkResult value, const ESessionCall call, const bool cleanup = false) noexcept;
     void defer(const std::uint64_t now) noexcept;

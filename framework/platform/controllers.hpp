@@ -78,29 +78,34 @@ struct SControllerCatalogueV1
     const CControllerPublication* state{};
     std::uint32_t pipe_capacity{ k_controller_capacity }, device_capacity{ k_device_capacity };
 };
+
 struct SCatalogueReady
 {
     services::SServiceBorrow borrow;
     services::SNotificationRegistration registration;
     services::SServiceRequestId acquisition;
 };
+
 struct SEnumerateDevice
 {
     services::SServiceBorrow borrow;
     std::uint64_t revision{};
     std::uint32_t cursor{}, reserved{};
 };
+
 struct SDeviceResult
 {
     std::uint64_t revision{}, device{};
     std::uint32_t next_cursor{}, flags{};
 };
+
 struct SDeviceMetadata
 {
     services::SServiceBorrow borrow;
     std::uint64_t device{};
     std::uint32_t page{}, reserved{};
 };
+
 struct SDeviceMetadataResult
 {
     std::uint64_t device{};
@@ -108,6 +113,7 @@ struct SDeviceMetadataResult
     std::uint32_t page{};
     char name[8]{};
 };
+
 //  The expected action generation covers both context and assignment changes.
 struct SAssignDevice
 {

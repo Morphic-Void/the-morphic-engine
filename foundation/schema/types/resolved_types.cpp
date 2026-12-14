@@ -837,6 +837,7 @@ private:
     //  scratch; the native call chain and per-step layout/conversion scratch do
     //  not grow when a dependency suspends its parent.
     enum class EReferencePhase : std::uint8_t { descend, descriptor, arrays };
+
     struct SReferenceFrame
     {
         CTypesHandle origin, current;
@@ -845,7 +846,9 @@ private:
         EReferencePhase phase{};
         bool span{}, nullable{};
     };
+
     enum class ETypePhase : std::uint8_t { enter, member, reference, finish_member };
+
     struct STypeFrame
     {
         TTypeRecord record;
@@ -859,7 +862,9 @@ private:
         bool explicit_offsets{}, has_storage{};
     };
     static_assert(sizeof(STypeFrame) <= 160u);
+
     enum class EDeclarationPhase : std::uint8_t { enter, member, finish_member, complete };
+
     struct SDeclarationFrame
     {
         CResolvedTypes::SNonStorageRecord record;
@@ -869,6 +874,7 @@ private:
         unsigned depth{};
         EDeclarationPhase phase{};
     };
+
     struct SDefaultFrame
     {
         CTypesIndex type, element;
