@@ -9,7 +9,7 @@
 //
 //  Installed-driver creation and controlled partial native-child cleanup.
 
-#include "rendering/runtime/vulkan_pipeline_native.hpp"
+#include "rendering/runtime/vulkan/pipeline/vulkan_pipeline_native.hpp"
 #include "tests/support/test_context.hpp"
 #include <algorithm>
 #include <cstdio>

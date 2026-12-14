@@ -14,7 +14,7 @@
 #include "framework/system/system_ids.hpp"
 #include <vector>
 #include "rendering/runtime/resource_requests.hpp"
-#include "rendering/runtime/basis_codec.hpp"
+#include "rendering/runtime/texture/basis_codec.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/thread_helpers.hpp"
 #include "tests/environment/test_environment.hpp"

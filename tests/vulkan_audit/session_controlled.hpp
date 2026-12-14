@@ -11,7 +11,7 @@
 
 #pragma once
 
-#include "rendering/runtime/vulkan_session.hpp"
+#include "rendering/runtime/vulkan/session/vulkan_session.hpp"
 #include "tests/support/test_context.hpp"
 #include "containers/TInstance.hpp"
 #include "debug/service.hpp"

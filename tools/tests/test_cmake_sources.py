@@ -130,11 +130,11 @@ class SourceManifestTests(unittest.TestCase):
             collect_sources(project, self.root)
 
     def test_reviewed_dxc_boundary_metadata(self):
-        source = self.root / "rendering/runtime/shader_compiler.cpp"
+        source = self.root / "rendering/runtime/shader/shader_compiler.cpp"
         source.parent.mkdir(parents=True)
         source.touch()
         body = (
-            '<ItemGroup><ClCompile Include="..\\rendering\\runtime\\shader_compiler.cpp">'
+            '<ItemGroup><ClCompile Include="..\\rendering\\runtime\\shader\\shader_compiler.cpp">'
             '<AdditionalIncludeDirectories>$(ProjectDir)..\\build\\dependencies\\dxc\\inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>'
             '</ClCompile></ItemGroup>'
         )
@@ -146,11 +146,11 @@ class SourceManifestTests(unittest.TestCase):
                 collect_sources(self.project(changed, "visual_studio/MorphicRendering.vcxproj"), self.root)
 
     def test_reflection_exception_metadata_is_rejected(self):
-        source = self.root / "rendering/runtime/spirv_reflect_adapter.cpp"
+        source = self.root / "rendering/runtime/shader/spirv_reflect_adapter.cpp"
         source.parent.mkdir(parents=True)
         source.touch()
         body = (
-            '<ItemGroup><ClCompile Include="..\\rendering\\runtime\\spirv_reflect_adapter.cpp">'
+            '<ItemGroup><ClCompile Include="..\\rendering\\runtime\\shader\\spirv_reflect_adapter.cpp">'
             '<ExceptionHandling>false</ExceptionHandling>'
             '<AdditionalOptions>/EHs /EHc- %(AdditionalOptions)</AdditionalOptions>'
             '</ClCompile></ItemGroup>'

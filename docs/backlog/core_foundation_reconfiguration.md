@@ -719,8 +719,8 @@ cannot be missed.
 | [audio/runtime/audio_thread.hpp](D:/TheMorphicEngine/audio/runtime/audio_thread.hpp) | Remove dependency on Host package declaration; use shared worker-facing types. |
 | [audio/runtime/audio_thread.cpp](D:/TheMorphicEngine/audio/runtime/audio_thread.cpp) | Update worker context access while preserving module lifecycle. |
 | [rendering/runtime/rendering_thread.cpp](D:/TheMorphicEngine/rendering/runtime/rendering_thread.cpp) | Use Framework context and state-preserving wait for exit/drain paths. |
-| [rendering/runtime/shader_requests.hpp](D:/TheMorphicEngine/rendering/runtime/shader_requests.hpp) | Use shared worker participation declarations. |
-| [rendering/runtime/texture_flow_tests.hpp](D:/TheMorphicEngine/rendering/runtime/texture_flow_tests.hpp) | Update worker-resource/context access. |
+| [rendering/runtime/shader/shader_requests.hpp](D:/TheMorphicEngine/rendering/runtime/shader/shader_requests.hpp) | Use shared worker participation declarations. |
+| [rendering/runtime/texture/texture_flow_tests.hpp](D:/TheMorphicEngine/rendering/runtime/texture/texture_flow_tests.hpp) | Update worker-resource/context access. |
 | [rendering/shader/shader_requests.hpp](D:/TheMorphicEngine/rendering/shader/shader_requests.hpp) | Narrow debug dependencies where appropriate. |
 | [rendering/texture/texture_requests.hpp](D:/TheMorphicEngine/rendering/texture/texture_requests.hpp) | Narrow debug dependencies where appropriate. |
 | [tests/environment/test_environment.cpp](D:/TheMorphicEngine/tests/environment/test_environment.cpp) | Install test registry, debug configuration and per-binary operations using the same boundaries. |

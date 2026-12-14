@@ -352,7 +352,7 @@ static bool write_report_layout(const std::filesystem::path& output, const bool 
 #include "../framework/platform/report_types.inl"
     ;
     static constexpr char audit_declarations[] =
-#include "../rendering/runtime/vulkan_audit_types.inl"
+#include "../rendering/runtime/vulkan/audit/vulkan_audit_types.inl"
     ;
     CLiveDocument document;
     schema::CResolvedTypes types;

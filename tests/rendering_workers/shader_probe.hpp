@@ -12,7 +12,7 @@
 #pragma once
 
 #include "assets/internal/bundle_builder_io.hpp"
-#include "rendering/runtime/shader_compiler.hpp"
+#include "rendering/runtime/shader/shader_compiler.hpp"
 #include "debug/macros.hpp"
 
 #include <cstring>

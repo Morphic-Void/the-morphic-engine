@@ -9,7 +9,7 @@
 //  RenderPrep services admitted resources and test conversations through closure.
 
 #include "runtime/render_prep.hpp"
-#include "runtime/basis_codec.hpp"
+#include "runtime/texture/basis_codec.hpp"
 #include "debug/macros.hpp"
 
 namespace rendering

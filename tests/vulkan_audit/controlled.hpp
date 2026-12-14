@@ -11,7 +11,7 @@
 
 #pragma once
 
-#include "rendering/runtime/vulkan_peer.hpp"
+#include "rendering/runtime/vulkan/vulkan_peer.hpp"
 #include "tests/support/test_context.hpp"
 
 namespace vulkan_tests

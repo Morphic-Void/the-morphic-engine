@@ -10,7 +10,7 @@
 //  Controlled native operation outcomes, semaphore ownership and delayed cleanup.
 
 #include "framework/system/system_ids.hpp"
-#include "rendering/runtime/vulkan_session.hpp"
+#include "rendering/runtime/vulkan/session/vulkan_session.hpp"
 #include "tests/vulkan_audit/session_controlled.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/environment/local_type_ids.hpp"

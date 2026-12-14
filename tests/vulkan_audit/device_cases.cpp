@@ -9,7 +9,7 @@
 //
 //  Controlled queue, surface-query and exact device-creation/rollback checks.
 
-#include "rendering/runtime/vulkan_device.hpp"
+#include "rendering/runtime/vulkan/device/vulkan_device.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "tests/support/test_scopes.hpp"

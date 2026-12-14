@@ -26,7 +26,7 @@
 #include "host/module/bound_module.hpp"
 #include "platform/path/native_path.hpp"
 #include "platform/threading/processor_relax.hpp"
-#include "rendering/runtime/texture_jobs.hpp"
+#include "rendering/runtime/texture/texture_jobs.hpp"
 #include "framework/assets/asset_messages.hpp"
 #include "rendering/texture/texture_requests.hpp"
 #include "framework/threading/messages/message_helpers.hpp"

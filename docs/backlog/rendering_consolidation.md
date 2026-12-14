@@ -75,17 +75,17 @@ Source links point to the corresponding files in the working tree.
    Vulkan setup remains lazy. Rendering loads the runtime and owns the instance,
    device, surface and queues.
 2. RenderPrep obtains instance access, discovers typed Vulkan facts and produces
-   a schema report through Host. [Audit publication](../../rendering/runtime/vulkan_audit_capture.cpp)
+   a schema report through Host. [Audit publication](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp)
    installs the report, provenance, facts and physical-device handle map together.
-   Rendering borrows a [selection view](../../rendering/runtime/vulkan_selection_peer.cpp)
+   Rendering borrows a [selection view](../../rendering/runtime/vulkan/device/vulkan_selection_peer.cpp)
    back from Prep to select, create or reuse a device.
-3. [Pipeline preparation](../../rendering/runtime/vulkan_pipeline_prep.cpp)
+3. [Pipeline preparation](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_prep.cpp)
    obtains protected device access and opens a child scope. Prep arranges
    compilation, reflection and native creation, then offers an immutable
    descriptor. Prep retains the native children. Rendering accepts and pins
    the resource for use.
-4. [Graphics start](../../rendering/runtime/vulkan_session_prep.cpp) and
-   [each compute operation](../../rendering/runtime/vulkan_compute_prep.cpp)
+4. [Graphics start](../../rendering/runtime/vulkan/session/vulkan_session_prep.cpp) and
+   [each compute operation](../../rendering/runtime/vulkan/compute/vulkan_compute_prep.cpp)
    reject current-selection replay and run a fresh ensure. Graphics pays this
    cost once per session, regardless of frame count. Compute also holds the
    pipeline across the prerequisite. Rendering records, submits and tracks
@@ -119,11 +119,11 @@ time spent in each phase and missed service opportunities under real work.
 
 | Relationship | Stage 1 consequence |
 | --- | --- |
-| Independent host operations | Prep or its job can create a new pipeline or buffer on a stable device while Rendering uses unrelated objects. [Both pipeline calls](../../rendering/runtime/vulkan_pipeline_native.cpp) use a null pipeline cache and default allocation callbacks. There is no shared application cache to lock here. |
+| Independent host operations | Prep or its job can create a new pipeline or buffer on a stable device while Rendering uses unrelated objects. [Both pipeline calls](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_native.cpp) use a null pipeline cache and default allocation callbacks. There is no shared application cache to lock here. |
 | Ordering dependency | Finish creation and publish a complete candidate before first use. Finish host writes and any required flush before device consumption. No general device mutex follows from this ordering. |
-| Conflicting host access | [Queue roles](../../rendering/runtime/vulkan_device.cpp) can resolve to the same family and queue index zero. Keep submission and presentation on Rendering, along with command pools, command buffers, descriptor allocation and updates. This gives operations requiring external synchronisation one serial owner. |
+| Conflicting host access | [Queue roles](../../rendering/runtime/vulkan/device/vulkan_device.cpp) can resolve to the same family and queue index zero. Keep submission and presentation on Rendering, along with command pools, command buffers, descriptor allocation and updates. This gives operations requiring external synchronisation one serial owner. |
 | Retirement dependency | Close new use, settle CPU readers and jobs, prove GPU and presentation completion where applicable, destroy children and only then their parents. A readiness flag cannot prove retirement. |
-| Scheduling policy | The [single workload reservation](../../rendering/runtime/vulkan_device_owner.cpp) excludes compute even during paused graphics and reserves compute before submission. Keep that simple restriction initially. Vulkan does not require this whole-session exclusion. |
+| Scheduling policy | The [single workload reservation](../../rendering/runtime/vulkan/device/vulkan_device_owner.cpp) excludes compute even during paused graphics and reserves compute before submission. Keep that simple restriction initially. Vulkan does not require this whole-session exclusion. |
 
 The relevant Vulkan rules are [host threading behaviour](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-threadingbehavior),
 [graphics](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateGraphicsPipelines.html)
@@ -147,7 +147,7 @@ swapchain and operation state outside the shared data. A few single-writer
 indicators with ordered publication and reliable wake-up can communicate readiness
 and stop. Keep messages for requests, payload transfer and terminal outcomes.
 
-This removes repeated [access and return negotiation](../../rendering/runtime/vulkan_device_peer.hpp),
+This removes repeated [access and return negotiation](../../rendering/runtime/vulkan/device/vulkan_device_peer.hpp),
 close-versus-grant races and child-scope handshakes whose sole purpose is to
 keep a replaceable parent alive. Keep identities where asynchronous work or
 external observations could outlive their source. A job still needs its inputs,
@@ -168,14 +168,14 @@ is insufficient. Check held native calls, late jobs and failed cleanup against
 
 On ordinary window close, retire presentation and retain a healthy device
 until explicit shutdown or coordinated replacement. This removes the
-[record of prior independent admission](../../rendering/runtime/vulkan_device_owner.cpp)
+[record of prior independent admission](../../rendering/runtime/vulkan/device/vulkan_device_owner.cpp)
 at the cost of holding resources longer for a presentation-only user. Check
 that closing the only window drains presentation even when the device stays
 alive and that a new window requires fresh surface observations.
 
 ### 2. Separate operational selection from reports and baseline adoption
 
-[Device ensure](../../rendering/runtime/vulkan_device_prep.cpp) requests a
+[Device ensure](../../rendering/runtime/vulkan/device/vulkan_device_prep.cpp) requests a
 fresh Vulkan audit with `EDisplayMode::none`. This skips the Platform report
 request but still requires Vulkan authoring, schema processing, validation,
 publication and cleanup. A report allocation or schema failure can therefore
@@ -201,8 +201,8 @@ through coordinated reconfiguration after affected work has settled. Preserve
 known changes and uncertainty in the comparison, unknown disk state, rejection
 evidence and the distinction between adoption and a confirmed save.
 
-Remove [adoption's dependency on live admission closure](../../rendering/runtime/vulkan_baseline.cpp).
-Retire the [published and pending gates](../../rendering/runtime/vulkan_session_prep.cpp),
+Remove [adoption's dependency on live admission closure](../../rendering/runtime/vulkan/baseline/vulkan_baseline.cpp).
+Retire the [published and pending gates](../../rendering/runtime/vulkan/session/vulkan_session_prep.cpp),
 scope merging, epoch catch-up, acknowledgement handling and geometry exceptions
 where they exist solely for those effects. Keep the checks and retirement paths
 needed for real native changes, cancellation, shutdown and outstanding uses.
@@ -215,8 +215,8 @@ profiles, stale windows, failed refresh and
 
 ### 3. Give each native resource one responsible owner at each phase
 
-The [peer records](../../rendering/runtime/vulkan_pipeline_peer.hpp) and
-[consumer](../../rendering/runtime/vulkan_pipeline_consumer.cpp) track both
+The [peer records](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_peer.hpp) and
+[consumer](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_consumer.cpp) track both
 sides of offer, acceptance, withdrawal, closure, return and retirement. This
 makes sense while Prep destroys objects that Rendering may still be using.
 It also requires each side to reconstruct how far the other has progressed.
@@ -239,10 +239,10 @@ custody under the [transport contract](../modules/direct_pod_connections.md).
 **Compute** — Use one operation record with exclusive access by phase. Retain
 the existing useful separation of work.
 
-1. [Prep](../../rendering/runtime/vulkan_compute_buffer.cpp) allocates, maps,
+1. [Prep](../../rendering/runtime/vulkan/compute/vulkan_compute_buffer.cpp) allocates, maps,
    initialises and, if required, flushes a fresh buffer. The mapped pointer
    stays local.
-2. [Rendering](../../rendering/runtime/vulkan_compute_native.cpp) binds the
+2. [Rendering](../../rendering/runtime/vulkan/compute/vulkan_compute_native.cpp) binds the
    buffer, records both memory dependencies, submits and proves completion.
    It releases its execution children before handing the buffer back.
 3. Prep invalidates noncoherent memory as needed, copies and checks all 256
@@ -282,7 +282,7 @@ slice to the smaller of the supplied budget and 0.5 ms. The
 checks elapsed time inside loops and resumes heap sorting. Elsewhere,
 [candidate construction](../../platform/runtime/report_candidate.cpp) sorts
 a mode list synchronously and authors eight rows at a time. Likewise, Vulkan
-[discovery](../../rendering/runtime/vulkan_audit_query.cpp) advances in small
+[discovery](../../rendering/runtime/vulkan/audit/vulkan_audit_query.cpp) advances in small
 steps while export, authoring and validation include synchronous work. The
 smallest step says little about the longest interval before control returns.
 
@@ -291,7 +291,7 @@ bounded batch boundaries, with finer checks only where measured service delays
 justify them. Try simpler sorting where the supported input and measured delay
 allow it. Resolve device entry points once per enabled profile and context,
 leaving optional presentation dependencies conditional. Group short command
-recording operations in [graphics](../../rendering/runtime/vulkan_session.hpp)
+recording operations in [graphics](../../rendering/runtime/vulkan/session/vulkan_session.hpp)
 and compute. Keep explicit points before submission, at cancellation, around
 expensive calls and while awaiting external progress. Retain partial-failure
 cleanup information even if individual call states disappear.
@@ -311,13 +311,13 @@ Follow the data before designing general schema support.
    [Capture](../../platform/runtime/report_capture.cpp) requests Host
    `compose_roles` with retained declarations and a baked result. Platform
    validates under acquisition before publication.
-2. For a combined report, [Rendering](../../rendering/runtime/vulkan_audit_capture.cpp)
+2. For a combined report, [Rendering](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp)
    acquires the Platform snapshot, copies and validates it, exports and promotes
    it, and rewrites mode data for composition. It
-   [authors the Vulkan document](../../rendering/runtime/vulkan_audit_report.cpp)
+   [authors the Vulkan document](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp)
    and requests Host `merge_two`. Vulkan-only capture uses `existing`.
 3. Rendering validates and repacks the result. `CAuditCapture::publish` makes
-   independent current storage as well. [Baseline inspection](../../rendering/runtime/vulkan_baseline_report.cpp)
+   independent current storage as well. [Baseline inspection](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp)
    reopens and validates report data, including copied storage.
 
 [Recorded Platform refresh measurements](../modules/platform_report_validation.md)
@@ -348,7 +348,7 @@ logical results, including unknown fields and mode associations, on 32- and
 
 Keep independent reflection of original and transformed shader artifacts and
 the bounded SPIR-V checks. They protect actual shader and device compatibility.
-Keep [session retirement](../../rendering/runtime/vulkan_session_native.cpp)
+Keep [session retirement](../../rendering/runtime/vulkan/session/vulkan_session_native.cpp)
 through minimisation, retry and stop, including acquired-image cleanup.
 Graphics completion and [presentation completion](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html)
 are separate. Keep the maintenance fence per image. An accepted present counts
@@ -370,12 +370,12 @@ passed with [snapshot composition](rendering_schema_consolidation.md#fourth-set-
    scheduling granularity. Review any shared schema facility against both
    actual producers.
 
-Later consolidation can compare [Vulkan loading](../../rendering/runtime/vulkan_loader.cpp),
-[DXC loading](../../rendering/runtime/shader_compiler.cpp) and
+Later consolidation can compare [Vulkan loading](../../rendering/runtime/vulkan/vulkan_loader.cpp),
+[DXC loading](../../rendering/runtime/shader/shader_compiler.cpp) and
 [module binding](../../foundation/platform/module/binding.cpp) while preserving
 their different search and unload rules. Check [TInstance](../../foundation/containers/TInstance.hpp)
 against the manually placed pipeline `SStage` once job lifetime is clear.
 Audio remains deferred. Organise source directories around the responsibilities
 that survive, including separating test orchestration from
-[Prep](../../rendering/runtime/vulkan_prep.cpp). Definition spacing and grouping
+[Prep](../../rendering/runtime/vulkan/vulkan_prep.cpp). Definition spacing and grouping
 can follow as a separate global style discussion.

@@ -15,8 +15,8 @@
 #include "framework/module/module_execution.hpp"
 
 #include "framework/assets/asset_messages.hpp"
-#include "runtime/texture_requests.hpp"
-#include "runtime/shader_requests.hpp"
+#include "runtime/texture/texture_requests.hpp"
+#include "runtime/shader/shader_requests.hpp"
 
 namespace rendering
 {

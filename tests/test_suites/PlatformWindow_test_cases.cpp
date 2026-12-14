@@ -22,7 +22,7 @@
 #include "tests/support/test_scopes.hpp"
 #include "tests/environment/test_environment.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
-#include "rendering/runtime/vulkan_window.hpp"
+#include "rendering/runtime/vulkan/device/vulkan_window.hpp"
 #include "framework/platform/input_reader.hpp"
 #include "tests/vulkan_audit/controlled.hpp"
 #include "containers/TInstance.hpp"

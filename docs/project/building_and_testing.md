@@ -214,7 +214,7 @@ not contain Host-private implementation or Basis Universal.
 `BasisUniversal` is a separate static library containing the 32 vendor encoder,
 transcoder and Zstd source files. Rendering and MorphicTests link the same archive
 per architecture/configuration; each retains its own linked vendor state and its
-own `rendering/runtime/basis_codec.cpp` adapter. The library does not depend on Core.
+own `rendering/runtime/texture/basis_codec.cpp` adapter. The library does not depend on Core.
 `visual_studio/BasisUniversalSettings.props` supplies the archive and both consumers
 with the same include path and SSE/OpenCL-disabled, KTX2-Zstd-enabled feature
 switches. CMake publishes the equivalent requirements from `BasisUniversal` and

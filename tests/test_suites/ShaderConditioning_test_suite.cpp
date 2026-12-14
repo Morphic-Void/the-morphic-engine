@@ -17,7 +17,7 @@
 #include "tests/support/thread_helpers.hpp"
 #include "assets/internal/bundle_builder_io.hpp"
 #include "containers/TInstance.hpp"
-#include "rendering/runtime/shader_conditioning.hpp"
+#include "rendering/runtime/shader/shader_conditioning.hpp"
 #include "framework/threading/CBatchWork.hpp"
 #include "platform/threading/thread_lifetime.hpp"
 #include <atomic>

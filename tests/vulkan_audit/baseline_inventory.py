@@ -10,8 +10,8 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMAS = (ROOT / "rendering/runtime/vulkan_audit_types.inl", ROOT / "framework/platform/report_types.inl")
-TABLE = ROOT / "rendering/runtime/vulkan_baseline_fields.def"
+SCHEMAS = (ROOT / "rendering/runtime/vulkan/audit/vulkan_audit_types.inl", ROOT / "framework/platform/report_types.inl")
+TABLE = ROOT / "rendering/runtime/vulkan/baseline/vulkan_baseline_fields.def"
 
 
 def definitions():

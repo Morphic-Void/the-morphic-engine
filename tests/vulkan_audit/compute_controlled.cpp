@@ -9,8 +9,8 @@
 //
 //  Controlled dedicated compute memory and one-shot execution outcomes.
 
-#include "rendering/runtime/vulkan_compute_buffer.hpp"
-#include "rendering/runtime/vulkan_compute_native.hpp"
+#include "rendering/runtime/vulkan/compute/vulkan_compute_buffer.hpp"
+#include "rendering/runtime/vulkan/compute/vulkan_compute_native.hpp"
 #include "tests/vulkan_audit/session_controlled.hpp"
 #include "tests/support/test_context.hpp"
 #include "platform/threading/awake_clock.hpp"

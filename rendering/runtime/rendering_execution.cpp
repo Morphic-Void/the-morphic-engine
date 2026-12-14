@@ -12,7 +12,7 @@
 #include "module/types/local_type_ids.hpp"
 #include "runtime/render_worker.hpp"
 #include "runtime/render_prep.hpp"
-#include "runtime/vulkan_peer.hpp"
+#include "runtime/vulkan/vulkan_peer.hpp"
 
 namespace rendering
 {

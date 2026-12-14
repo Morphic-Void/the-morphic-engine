@@ -59,6 +59,15 @@
     <Filter Include="Rendering\src"><UniqueIdentifier>{6bdf0fa0-a54e-58c2-843b-12e059288f4f}</UniqueIdentifier></Filter>
     <Filter Include="Rendering\src\runtime"><UniqueIdentifier>{05ebced9-6d16-5406-b470-4aadbc96ae9b}</UniqueIdentifier></Filter>
     <Filter Include="Tests\input_host"><UniqueIdentifier>{58724346-34f5-58c1-a6bf-66ed5e97403b}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\shader"><UniqueIdentifier>{c13cd721-26dc-52fd-833d-f73fcdd7a458}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\texture"><UniqueIdentifier>{072439c2-436b-52fd-8d75-6c9f501cc2d1}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan"><UniqueIdentifier>{c452a649-b7e5-5820-91eb-669fa0cf8433}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan\audit"><UniqueIdentifier>{c1f106fd-95b5-52ae-af60-11ed5a953825}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan\baseline"><UniqueIdentifier>{ccf03a9b-0269-508b-83e9-5dad08867a6f}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan\compute"><UniqueIdentifier>{7cfc14d4-bdd7-5ff5-990e-204175332352}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan\device"><UniqueIdentifier>{4fe2df9b-f17c-5784-8e6a-743814c7671d}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan\pipeline"><UniqueIdentifier>{9982cef3-c34c-5317-92bd-4f0ffd0b8a56}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\vulkan\session"><UniqueIdentifier>{1478e5de-d9c7-514d-b63d-128f73c14328}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\tests\test_suites\SchemaTraversal_test_cases.cpp">
@@ -127,11 +136,11 @@
     <ClCompile Include="..\tests\test_suites\BundleService_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\TextureService_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\ShaderReflection_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_reflection.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_conditioning.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_reflection.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_conditioning.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\ShaderConditioning_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\spirv_reflect_adapter.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_compiler.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\spirv_reflect_adapter.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_compiler.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\TextureBatch_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\workers\host_worker_thread.cpp"><Filter>Host\src\runtime\workers</Filter></ClCompile>
     <ClCompile Include="..\host\runtime\execution\client_record.cpp"><Filter>Host\src\runtime\execution</Filter></ClCompile>
@@ -331,50 +340,44 @@
     <None Include="..\development\logical-roots\dev-source\test_input.tga"><Filter>Development\logical-roots\dev-source</Filter></None>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\rendering\runtime\texture_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\texture_requests.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\resource_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_loader.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_instance.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_device_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_device_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_window.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_device.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_artifact.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_compute_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_compute_buffer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_compute_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_compute_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_consumer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_pipeline_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\vulkan_messages.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_instance.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_device_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_window.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_device.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_pipeline_artifact.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_pipeline_native.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_compute.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_compute_native.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_compute_buffer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_compute_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_pipeline_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_peer.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan\vulkan_loader.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\vulkan_instance.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device_prep.cpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_selection_peer.cpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device_owner.cpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_window.cpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device.cpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_artifact.cpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_native.cpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\compute\vulkan_compute_native.cpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\compute\vulkan_compute_buffer.cpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\compute\vulkan_compute_owner.cpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\compute\vulkan_compute_prep.cpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_consumer.cpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_prep.cpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\vulkan_prep.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\vulkan_owner.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan\vulkan_messages.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\vulkan_instance.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_device_peer.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\vulkan_peer.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_window.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_device.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_artifact.hpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_native.hpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\compute\vulkan_compute.hpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\compute\vulkan_compute_native.hpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\compute\vulkan_compute_buffer.hpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\compute\vulkan_compute_peer.hpp"><Filter>Rendering\src\runtime\vulkan\compute</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_peer.hpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\worker_link.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
     <ClCompile Include="..\rendering\runtime\render_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\texture_jobs.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\basis_codec.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\texture_flow_tests.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\texture_jobs.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\basis_codec.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_requests.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\tests\support\rendering_service_fixture.hpp"><Filter>Tests\support</Filter></ClInclude>
@@ -451,17 +454,17 @@
     <ClInclude Include="..\tests\rendering_workers\peer_operations.hpp"><Filter>Tests\rendering_workers</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\rendering\runtime\vulkan_audit_query.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_audit_report.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_audit_capture.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_query.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_report.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_capture.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_native_text.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_selection.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_members.def"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_types.inl"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\vulkan_audit_layout.inl"><Filter>Rendering\src\runtime</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan\audit\vulkan_audit_query.cpp"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\audit\vulkan_audit_report.cpp"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\audit\vulkan_audit_capture.cpp"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan\audit\vulkan_audit_query.hpp"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\audit\vulkan_audit_report.hpp"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\audit\vulkan_audit_capture.hpp"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\vulkan_native_text.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_audit_selection.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\audit\vulkan_audit_members.def"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\audit\vulkan_audit_types.inl"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\audit\vulkan_audit_layout.inl"><Filter>Rendering\src\runtime\vulkan\audit</Filter></ClInclude>
     <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\device_cases.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClCompile Include="..\tests\vulkan_audit\compute_controlled.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
@@ -471,20 +474,20 @@
     <ClCompile Include="..\tests\vulkan_audit\ownership.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\rendering\runtime\vulkan_baseline.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\vulkan_baseline.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClCompile Include="..\rendering\runtime\vulkan_baseline_report.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\vulkan_baseline_report.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <ClCompile Include="..\rendering\runtime\vulkan_baseline_compare.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\vulkan_baseline_compare.hpp"><Filter>Rendering\src\runtime</Filter></ClInclude>
-    <None Include="..\rendering\runtime\vulkan_baseline_fields.def"><Filter>Rendering\src\runtime</Filter></None>
+    <ClCompile Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline.cpp"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline.hpp"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline_report.cpp"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline_report.hpp"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline_compare.cpp"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline_compare.hpp"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></ClInclude>
+    <None Include="..\rendering\runtime\vulkan\baseline\vulkan_baseline_fields.def"><Filter>Rendering\src\runtime\vulkan\baseline</Filter></None>
     <ClCompile Include="..\tests\vulkan_audit\baseline.cpp"><Filter>Tests\vulkan_audit</Filter></ClCompile>
     <ClInclude Include="..\tests\vulkan_audit\baseline_platform.hpp"><Filter>Tests\vulkan_audit</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\rendering\runtime\vulkan_session_native.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_session_owner.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\vulkan_session_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\vulkan_session.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClCompile Include="..\rendering\runtime\vulkan\session\vulkan_session_native.cpp"><Filter>Rendering\src\runtime\vulkan\session</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\session\vulkan_session_owner.cpp"><Filter>Rendering\src\runtime\vulkan\session</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\session\vulkan_session_prep.cpp"><Filter>Rendering\src\runtime\vulkan\session</Filter></ClCompile>
+    <ClInclude Include="..\rendering\runtime\vulkan\session\vulkan_session.hpp"><Filter>Rendering\src\runtime\vulkan\session</Filter></ClInclude>
   </ItemGroup>
 </Project>

@@ -32,8 +32,8 @@ evaluations. The original briefs and early findings below are historical.
 | --- | --- |
 | `dc3ba04e`, separate Host test fix | The low-word complement is explicitly 32 bits. Host runtime behaviour is unchanged. |
 | `0db93391`, set 1 | [Strict Platform validation](../../framework/platform/report_validation.cpp) borrows an already bound view. [Typed reads](../../foundation/schema/data_block_view.hpp) require the admitted definition, actual type, owner and view generation for mode and association records. |
-| `002348a4`, set 4 | [Capture](../../rendering/runtime/vulkan_audit_capture.cpp) releases the Platform grant after an aligned snapshot. Host bakes only Vulkan. [Multi-source repacking](../../foundation/schema/blocks/data_copy.cpp) preserves all roots and relocates references. Check [payload placement](../../foundation/schema/blocks/data_candidate.cpp) when sources revisit a type. |
-| `eacdaff2`, set 5 | [Platform bindings](../../framework/platform/report_collections.def) prevent same-size vector swaps. [Logical reference writing](../../foundation/schema/values/reference_value.hpp) retains absent, empty and targeted values. [Vulkan admission](../../rendering/runtime/vulkan_audit_report.cpp) verifies ranges once and checks ownership and exact coverage. |
+| `002348a4`, set 4 | [Capture](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp) releases the Platform grant after an aligned snapshot. Host bakes only Vulkan. [Multi-source repacking](../../foundation/schema/blocks/data_copy.cpp) preserves all roots and relocates references. Check [payload placement](../../foundation/schema/blocks/data_candidate.cpp) when sources revisit a type. |
+| `eacdaff2`, set 5 | [Platform bindings](../../framework/platform/report_collections.def) prevent same-size vector swaps. [Logical reference writing](../../foundation/schema/values/reference_value.hpp) retains absent, empty and targeted values. [Vulkan admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp) verifies ranges once and checks ownership and exact coverage. |
 | Set 7, this commit | [Complete-value construction](../../foundation/schema/document/data_reconstruction.cpp) serves bulk import and [Platform authoring](../../platform/runtime/report_candidate.cpp). Vulkan keeps positional writing with explicit enum mappings. Independent tests check field meanings and failure paths. |
 
 **Publication and failure boundaries.** Validate the exact Platform grant
@@ -73,7 +73,7 @@ source. No additional implementation is commissioned by this handoff.
    `copy_data` with explicit roots. Expose complete multi-source repacking
    so each producer can evolve its own authoring independently.
 
-Keep [operational discovery](../../rendering/runtime/vulkan_selection_peer.cpp)
+Keep [operational discovery](../../rendering/runtime/vulkan/device/vulkan_selection_peer.cpp)
 independent of report construction, publication, comparison and storage.
 Explicit selection from a current audit can still pin its typed facts and
 device map. Baseline adoption leaves running resources in place.
@@ -113,7 +113,7 @@ corrections. Keep the two changes independently reviewable. Use the existing
 writers and fixtures as a stable source of observations throughout this set.
 
 1. **Reuse the Platform binding during combined capture.** In
-   [`CAuditCapture::progress`](../../rendering/runtime/vulkan_audit_capture.cpp),
+   [`CAuditCapture::progress`](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp),
    pass the already bound view to full-report validation. Share the existing
    traversal with the entry point that binds its own view. Retain standalone declaration,
    root and collection rules. Calling `begin_section` would admit extra content.
@@ -290,7 +290,7 @@ Shutdown took 26.4 and 33.2 ms respectively. These samples give no upper bound.
 Reports are infrequent, typically at startup, recovery, substantial change
 or requested re-audit. Ritchie accepted the small-report cost in return for
 simpler ownership and the gains on representative inputs. The
-[Rendering session](../../rendering/runtime/vulkan_session_owner.cpp) can
+[Rendering session](../../rendering/runtime/vulkan/session/vulkan_session_owner.cpp) can
 advance frames using installed resources without per-frame Prep replies.
 New resources, control and completion handling on Prep may wait. Batch
 submission can run inline and would need completion routing. Extending Host
@@ -363,10 +363,10 @@ and Debug results are local to `build/schema-composition-set4/`.
    root selection available through `copy_data`. Test repeated backing,
    distinct sources with conflicting names, compatible and conflicting types,
    empty domains, shared dependencies and failure with an empty destination.
-2. In [`CAuditCapture`](../../rendering/runtime/vulkan_audit_capture.cpp),
+2. In [`CAuditCapture`](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp),
    strictly validate the exact Platform grant and compute associations under
    protection. Take an aligned owned snapshot using
-   [`copy_audit_block`](../../rendering/runtime/vulkan_baseline_report.cpp).
+   [`copy_audit_block`](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp).
    Clear validation and borrowed views before release. Settle release and
    route closure, including retries, then bind the snapshot before authoring.
 3. Send only the owned Vulkan document through the existing
@@ -414,7 +414,7 @@ and the combined `merge_two` branch in Rendering. Update the
 [baseline fixture](../../tests/vulkan_audit/baseline.cpp) and replace
 [rewrite tests](../../tests/vulkan_audit/ownership.cpp) with composition and
 ownership coverage. Preserve independent logical inspection, including the
-[test fixture's Platform export](../../rendering/runtime/vulkan_prep.cpp)
+[test fixture's Platform export](../../rendering/runtime/vulkan/vulkan_prep.cpp)
 while the grant is protected.
 
 Check current and refresh provenance, semantic rejection, shared ranges,
@@ -441,14 +441,14 @@ boundaries established through `002348a4`.
 - The [Platform list](../../framework/platform/report_collections.def) binds
   all nine candidate vectors and validation tables by member, record, logical
   name and ID policy. Compilation rejected both exchanges of the 28-byte
-  adapter and identity vectors. Vulkan uses [twelve descriptions](../../rendering/runtime/vulkan_audit_report.hpp)
+  adapter and identity vectors. Vulkan uses [twelve descriptions](../../rendering/runtime/vulkan/audit/vulkan_audit_report.hpp)
   throughout authoring and admission. Baseline comparison binds its eight
   tables explicitly. Tests retain independent expectations for all 21 pairs.
 - [Foundation](../../foundation/schema/values/reference_value.hpp) constructs
   the reference literals. Producers still interpret local IDs and sentinel
   states. Export retains its metering, unsigned `first` and re-encoding check.
   A targeted zero count still reaches the baker with its target and offset.
-- [Vulkan admission](../../rendering/runtime/vulkan_audit_report.cpp) checks
+- [Vulkan admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp) checks
   each device ordinal and its seven ranges once. Absolute and recorded bounds
   precede use. Up to 64 checked row views, physical API versions and extension
   slices remain on the stack for the owner checks after the extension scan.
@@ -514,10 +514,10 @@ type where unambiguous. Make the validator's destination and ID policy
 explicit. Preserve the order required for traversal, batching and output
 without making position determine identity.
 
-In [Vulkan audit](../../rendering/runtime/vulkan_audit_report.cpp), reuse
+In [Vulkan audit](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp), reuse
 the twelve collection descriptions for authoring, span targets, range
 checks and inventory validation. Reuse the appropriate subset in
-[baseline comparison](../../rendering/runtime/vulkan_baseline_compare.cpp).
+[baseline comparison](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp).
 Keep field names, ownership, cardinality and comparison policy with the
 modules. Share simple mechanics in Foundation where both producers benefit.
 Avoid additional per-row allocation, type resolution or a runtime registry.
@@ -646,7 +646,7 @@ handles Platform's generated header and nine collections and Foundation's
 bulk import. Positional output is independent of the reference decoder.
 Platform resolves local references synchronously and retains its eight-row
 batches. Bulk import retains its own diagnostics and per-record fidelity
-checks. The [Vulkan writer](../../rendering/runtime/vulkan_audit_report.cpp)
+checks. The [Vulkan writer](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp)
 maps the three Query enums explicitly and uses the same status mapping for
 the header. Unsupported values now fail authoring. The valid zero path
 remains `none`. Schema definitions, generated layouts, stored formats, work
@@ -733,7 +733,7 @@ Keep raw bulk reference restrictions, selection, export and metering intact.
 
 ### 2. Make Vulkan enum mapping explicit
 
-In [audit authoring](../../rendering/runtime/vulkan_audit_report.cpp), replace
+In [audit authoring](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp), replace
 unchecked numeric indexing for Query kind, status and path and the header's
 Platform status. Map supported operational enumerators explicitly to their
 schema labels. Reject unsupported values during authoring. Preserve the valid
@@ -805,9 +805,9 @@ catalogue sharing. Those checks remain independent of the author.
 
 ### Vulkan has two different mapping approaches
 
-[`CAuditQuery`](../../rendering/runtime/vulkan_audit_query.cpp) collects
-[`SAuditFacts`](../../rendering/runtime/vulkan_audit_query.hpp) separately
-from native device handles. The [reviewed mapping](../../rendering/runtime/vulkan_audit_members.def)
+[`CAuditQuery`](../../rendering/runtime/vulkan/audit/vulkan_audit_query.cpp) collects
+[`SAuditFacts`](../../rendering/runtime/vulkan/audit/vulkan_audit_query.hpp) separately
+from native device handles. The [reviewed mapping](../../rendering/runtime/vulkan/audit/vulkan_audit_members.def)
 covers 202 members in 12 native structures. It drives native checks, the
 `mapped` writers and the [schema generator](../../tools/generate_vulkan_audit_schema.py).
 Keep its explicit choices for `VkBool32` to `b8`, `size_t` to `u64`, finite
@@ -815,8 +815,8 @@ floats, fixed arrays and bounded character data. Exclude `sType` and `pNext`.
 Memory heaps and types use the reported counts and separate collections.
 
 The generator also declares engine-owned records. Despite the available
-[generated layout](../../rendering/runtime/vulkan_audit_layout.inl),
-[`author_audit`](../../rendering/runtime/vulkan_audit_report.cpp) repeats their
+[generated layout](../../rendering/runtime/vulkan/audit/vulkan_audit_layout.inl),
+[`author_audit`](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp) repeats their
 order in positional `CRow` calls. In the same file, `audit_facts` and
 `validate_audit_body` extract many fields by name. Collection names, target
 types and enum labels also recur across authoring and validation.
@@ -852,8 +852,8 @@ checks faithful reconstruction with `check_alternative`. Preserve those export
 guarantees and account for Platform's positional input and work budget.
 
 On ingestion, compare Framework's `read`, audit's `scalar`, baseline's
-[`row_value`](../../rendering/runtime/vulkan_baseline_report.cpp) and
-[`read_row`](../../rendering/runtime/vulkan_baseline_compare.cpp).
+[`row_value`](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp) and
+[`read_row`](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp).
 [`CDataBlockView`](../../foundation/schema/data_block_view.hpp) already checks
 owner and generation and exposes bounded bytes. After matching the expected
 definition, copying into a live, trivially copyable generated record is a
@@ -869,7 +869,7 @@ if repeated parsing proves material.
 
 ## Combined capture at `0db93391`
 
-[`CAuditCapture::progress`](../../rendering/runtime/vulkan_audit_capture.cpp)
+[`CAuditCapture::progress`](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp)
 checks the acquired provider, revision and capture. A current read may carry
 an older successful observation with status from a later failed attempt.
 A refresh grant must identify its successful completed capture. Rendering
@@ -912,13 +912,13 @@ Any later contract change follows the [pre-release policy](../../AGENTS.md),
 including final version 1 markers, removal of transitional paths, rebuilds,
 regeneration and validation. Reused version numbers cannot prove layout.
 
-**Persistence and comparison.** [Baseline loading](../../rendering/runtime/vulkan_baseline_report.cpp)
+**Persistence and comparison.** [Baseline loading](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp)
 owns disk bytes, binds them, checks status widths before narrowing and
 validates historical provenance. Its metered, aligned `copy_audit_block` is a
 candidate for a Foundation exact-copy helper. Preserve the
-[stable report slots and save protocol](../../rendering/runtime/vulkan_baseline.cpp),
+[stable report slots and save protocol](../../rendering/runtime/vulkan/baseline/vulkan_baseline.cpp),
 including unresolved reads, rejection evidence and uncertain saves. Allocation
-failure cannot establish corruption. Keep the [502 field classifications](../../rendering/runtime/vulkan_baseline_fields.def)
+failure cannot establish corruption. Keep the [502 field classifications](../../rendering/runtime/vulkan/baseline/vulkan_baseline_fields.def)
 and domain comparison rules. Compaction compares exact mode representations.
 Comparison can reduce equivalent rational refresh rates and must preserve
 unknown facts and ambiguous identities.
@@ -926,11 +926,11 @@ unknown facts and ambiguous identities.
 **Declaration ingestion and shaders.** The [native inventory](../../tests/vulkan_audit/field_inventory.py)
 already checks selected pinned header declarations independently. Revisit a
 general [source importer](schema_follow_on.md#earlier-source-ingestion-direction)
-when another consumer needs it. [Pipeline preparation](../../rendering/runtime/vulkan_pipeline_prep.cpp)
-uses source bundles and fixed recipes. [Shader reflection](../../rendering/runtime/shader_reflection.cpp)
+when another consumer needs it. [Pipeline preparation](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_prep.cpp)
+uses source bundles and fixed recipes. [Shader reflection](../../rendering/runtime/shader/shader_reflection.cpp)
 derives declarations from SPIR-V. Preserve independent original/runtime
-[physical checks](../../rendering/runtime/vulkan_pipeline_artifact.cpp).
-The [fixture bundle reads, artifact dumps and compute JSON](../../rendering/runtime/vulkan_prep.cpp)
+[physical checks](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_artifact.cpp).
+The [fixture bundle reads, artifact dumps and compute JSON](../../rendering/runtime/vulkan/vulkan_prep.cpp)
 serve test evidence. They do not establish a production persistence contract.
 
 ## Evidence for reassessment

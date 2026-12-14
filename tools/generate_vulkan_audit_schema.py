@@ -13,7 +13,7 @@ COUNTS = dict(VK_UUID_SIZE=16, VK_LUID_SIZE=8)
 
 def generate():
     structures = {}
-    for line in (ROOT / "rendering/runtime/vulkan_audit_members.def").read_text().splitlines():
+    for line in (ROOT / "rendering/runtime/vulkan/audit/vulkan_audit_members.def").read_text().splitlines():
         match = re.fullmatch(r"AUDIT_(\w+)\((.*)\)", line)
         if not match:
             continue
@@ -99,7 +99,7 @@ def generate():
     payload = json.dumps(value, indent=2) + '\n'
     # MSVC limits the length of one literal, independently of the final array.
     output += '\n'.join('R"schema(' + payload[i:i + 8000] + ')schema"' for i in range(0, len(payload), 8000)) + '\n'
-    (ROOT / "rendering/runtime/vulkan_audit_types.inl").write_text(output, encoding="utf-8", newline="\n")
+    (ROOT / "rendering/runtime/vulkan/audit/vulkan_audit_types.inl").write_text(output, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

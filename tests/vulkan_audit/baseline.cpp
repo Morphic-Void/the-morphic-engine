@@ -11,7 +11,7 @@
 
 #include "tests/vulkan_audit/controlled.hpp"
 #include "tests/vulkan_audit/baseline_platform.hpp"
-#include "rendering/runtime/vulkan_baseline_compare.hpp"
+#include "rendering/runtime/vulkan/baseline/vulkan_baseline_compare.hpp"
 #include "schema/schema.hpp"
 #include "schema/blocks/data_block_format.hpp"
 #include "schema/types/type_compatibility.hpp"

@@ -52,7 +52,7 @@ failures; these limits reduce exposure but cannot make OOM recoverable.
 
 ## Rendering batch jobs
 
-`rendering/runtime/texture_jobs.hpp` provides `CTextureEncodeJob` and
+`rendering/runtime/texture/texture_jobs.hpp` provides `CTextureEncodeJob` and
 `CTextureDecodeJob`. Each copies its input view and configuration and owns its
 output and codec status. Inputs remain borrowed and immutable until completion.
 The classes cannot be copied or moved while a batch callback may reference them.

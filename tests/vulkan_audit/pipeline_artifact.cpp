@@ -9,8 +9,8 @@
 //
 //  Exact authored compiler inputs, retained-word equality and rejecting derivation.
 
-#include "rendering/runtime/vulkan_pipeline_artifact.hpp"
-#include "rendering/runtime/shader_reflection_spirv.hpp"
+#include "rendering/runtime/vulkan/pipeline/vulkan_pipeline_artifact.hpp"
+#include "rendering/runtime/shader/shader_reflection_spirv.hpp"
 #include "assets/internal/bundle_builder_io.hpp"
 #include "tests/support/test_context.hpp"
 #include "tests/support/document_helpers.hpp"

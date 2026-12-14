@@ -101,7 +101,7 @@ alive cannot justify reusing its slot while another user reads the old publicati
 
 ### Initial adapter checkpoint
 
-The renderer-private API is `rendering/runtime/shader_reflection.hpp`.
+The renderer-private API is `rendering/runtime/shader/shader_reflection.hpp`.
 `SRequest` borrows an existing `CShaderCompileReport` and a nonempty opaque UTF-8
 component identity. `reflect` requires an empty `CResult`; an occupied result is
 preserved and the call returns `invalid_input`. Compilation status, artifact and
@@ -330,7 +330,7 @@ preflight storage and invalid root references are rejected before vendor entry.
 
 ### Renderer-local composed conditioning
 
-`rendering/runtime/shader_conditioning.hpp` provides the nonmovable
+`rendering/runtime/shader/shader_conditioning.hpp` provides the nonmovable
 `CCompileReflectJob` and move-only `CCompileReflectReport`. Requester-side
 preparation copies the bounded opaque identity and service policies, constructs
 the job's private reflection instance and initialises the DXC factory before

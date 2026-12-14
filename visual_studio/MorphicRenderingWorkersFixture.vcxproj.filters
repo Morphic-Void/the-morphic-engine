@@ -13,6 +13,10 @@
     <Filter Include="Rendering\src\runtime"><UniqueIdentifier>{fdf22805-900c-42b1-983c-a0eed76326dd}</UniqueIdentifier></Filter>
     <Filter Include="Rendering\include\shader"><UniqueIdentifier>{4186a63f-d289-55ea-8413-0c495a85b426}</UniqueIdentifier></Filter>
     <Filter Include="Rendering\include\texture"><UniqueIdentifier>{5e371933-b47a-5d93-8f1d-264604f02889}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\include\runtime\shader"><UniqueIdentifier>{67a7452a-99d4-5af7-bed3-ef3ab5258306}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\include\runtime\texture"><UniqueIdentifier>{140786c7-dea4-5e89-a8fa-c6a8ab6ba6b9}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\shader"><UniqueIdentifier>{58bfa1b3-d311-5045-ac1b-d6cd9d945ad9}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering\src\runtime\texture"><UniqueIdentifier>{03eb298d-c91f-5269-ac60-d3ce23e11b6e}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\rendering\module\types\erased_owner_payloads.def"><Filter>Rendering\include\module\types</Filter></ClInclude>
@@ -21,32 +25,32 @@
     <ClInclude Include="..\rendering\runtime\render_worker.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\render_prep.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\platform_dependency.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\texture_flow_tests.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\basis_codec.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\shader_reflection.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\shader_conditioning.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\shader_reflection_spirv.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\shader_compiler.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\shader_requests.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\rendering\runtime\texture_jobs.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\texture\texture_flow_tests.hpp"><Filter>Rendering\include\runtime\texture</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\texture\basis_codec.hpp"><Filter>Rendering\include\runtime\texture</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\shader\shader_reflection.hpp"><Filter>Rendering\include\runtime\shader</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\shader\shader_conditioning.hpp"><Filter>Rendering\include\runtime\shader</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\shader\shader_reflection_spirv.hpp"><Filter>Rendering\include\runtime\shader</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\shader\shader_compiler.hpp"><Filter>Rendering\include\runtime\shader</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\shader\shader_requests.hpp"><Filter>Rendering\include\runtime\shader</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\texture\texture_jobs.hpp"><Filter>Rendering\include\runtime\texture</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\rendering\module\binding\rendering_binding.cpp"><Filter>Rendering\src\module\binding</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\rendering_coordinator.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\render_prep.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\texture_flow_tests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\basis_codec.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_reflection.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_conditioning.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\spirv_reflect_adapter.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_compiler.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\shader_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\rendering\runtime\texture_jobs.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\texture_flow_tests.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\basis_codec.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_reflection.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_conditioning.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\spirv_reflect_adapter.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_compiler.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\shader\shader_requests.cpp"><Filter>Rendering\src\runtime\shader</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\texture_jobs.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\rendering\runtime\texture_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\texture\texture_requests.cpp"><Filter>Rendering\src\runtime\texture</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\resource_requests.cpp"><Filter>Rendering\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\rendering\runtime\texture_requests.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\texture\texture_requests.hpp"><Filter>Rendering\include\runtime\texture</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\resource_requests.hpp"><Filter>Rendering\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\rendering\texture\texture_data.hpp"><Filter>Rendering\include\texture</Filter></ClInclude>
     <ClInclude Include="..\rendering\texture\texture_requests.hpp"><Filter>Rendering\include\texture</Filter></ClInclude>

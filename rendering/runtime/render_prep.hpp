@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include "runtime/texture_flow_tests.hpp"
+#include "runtime/texture/texture_flow_tests.hpp"
 
 namespace rendering
 {

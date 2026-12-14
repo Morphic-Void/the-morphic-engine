@@ -104,9 +104,9 @@ def verify_mapper(mapping, inventory):
 def main():
     inventory = expected()
     memory = memory_inventory()
-    text = (ROOT / "rendering/runtime/vulkan_audit_types.inl").read_text(encoding="utf-8")
+    text = (ROOT / "rendering/runtime/vulkan/audit/vulkan_audit_types.inl").read_text(encoding="utf-8")
     schema = json.loads("".join(re.findall(r'R"schema\((.*?)\)schema"', text, re.S)))
-    mapping = (ROOT / "rendering/runtime/vulkan_audit_members.def").read_text(encoding="utf-8")
+    mapping = (ROOT / "rendering/runtime/vulkan/audit/vulkan_audit_members.def").read_text(encoding="utf-8")
     verify_schema(schema, inventory)
     verify_mapper(mapping, inventory)
     negatives = 0

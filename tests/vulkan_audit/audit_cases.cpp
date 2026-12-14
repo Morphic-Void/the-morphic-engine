@@ -13,8 +13,8 @@
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "tests/environment/test_environment.hpp"
-#include "rendering/runtime/vulkan_audit_report.hpp"
-#include "rendering/runtime/vulkan_audit_selection.hpp"
+#include "rendering/runtime/vulkan/audit/vulkan_audit_report.hpp"
+#include "rendering/runtime/vulkan/device/vulkan_audit_selection.hpp"
 #include "data_model/document_parser.hpp"
 #include "schema/schema.hpp"
 #include <string>

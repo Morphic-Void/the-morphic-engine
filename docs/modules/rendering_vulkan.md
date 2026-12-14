@@ -70,8 +70,8 @@ Saving uses Host's replacement protocol for the exact adopted revision, protecti
 the existing file through ordinary failed replacement. An ambiguous save outcome
 remains explicitly unknown. A failed or unconfirmed save cannot turn adopted
 in-memory state into confirmed saved state. The current interfaces and operation
-states are in [vulkan_baseline.hpp](../../rendering/runtime/vulkan_baseline.hpp) and
-[vulkan_baseline.cpp](../../rendering/runtime/vulkan_baseline.cpp).
+states are in [vulkan_baseline.hpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline.hpp) and
+[vulkan_baseline.cpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline.cpp).
 
 The loader and instance are acquired on explicit first use. Audit queries are
 bounded and reject malformed, unsupported or over-limit data. Vulkan facts and
@@ -81,7 +81,7 @@ after source acquisitions are returned.
 
 A current read can return the prior successful Platform capture with status
 from a later attempt. A refresh grant must identify the successful completed
-capture. [RenderPrep](../../rendering/runtime/vulkan_audit_capture.cpp)
+capture. [RenderPrep](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp)
 checks the exact provider, revision and identity, validates the standalone
 report and computes adapter associations under that acquisition. It takes an
 aligned byte snapshot, clears the borrowed views and settles both release and
@@ -103,11 +103,11 @@ declared references. Inspection exports logical values independently.
 A separate current copy must succeed before installing the report, provenance,
 generation, facts and device map together. Composition, admission or publication
 failure and cancellation preserve the prior report. Native access retirement
-can still invalidate its device handles. [Capture results](../../rendering/runtime/vulkan_audit_capture.hpp)
+can still invalidate its device handles. [Capture results](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.hpp)
 keep Platform preparation and local failure stages and diagnostics separate
 from Host schema status. A successful Host result alone cannot publish a report.
 
-[Audit collection descriptions](../../rendering/runtime/vulkan_audit_report.hpp)
+[Audit collection descriptions](../../rendering/runtime/vulkan/audit/vulkan_audit_report.hpp)
 pair the twelve record types with their logical names. The author, span checks
 and final inventory use the same pairs. Baseline comparison explicitly binds
 its device and Platform tables to the descriptions it needs. A new collection
@@ -115,14 +115,14 @@ still needs an author, ownership and count rules, a coverage check and an
 independent test expectation. A new field still needs a declaration, projection,
 validation and baseline classification.
 
-The [positional writer](../../rendering/runtime/vulkan_audit_report.cpp) explicitly
+The [positional writer](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp) explicitly
 maps Query kind, status and path to schema labels. The header uses the same status
 mapping for Platform. Unsupported values fail authoring, including zero kind or
 status. Path zero means `none`. The [controlled tests](../../tests/vulkan_audit/audit_cases.cpp)
 check exported labels and seven distinct Bounds values by name, since exchanging
 two valid limits can still pass semantic admission.
 
-[Audit admission](../../rendering/runtime/vulkan_audit_report.cpp) first checks
+[Audit admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp) first checks
 declarations, provenance and any Platform section. It bounds the header ranges
 and validates the recorded limits before reading device ordinals and their seven
 ranges. Properties and features have one row per device. Queue, heap, memory
@@ -159,7 +159,7 @@ all CPU work. Container checks charge the input size and meter scratch.
 There is one [standalone traversal](../../framework/platform/report_validation.cpp)
 in batches, one association pass over up to 64 devices and the validated
 adapter identities, and one Vulkan authoring pass bounded by the
-[query limits](../../rendering/runtime/vulkan_audit_query.hpp). Final admission
+[query limits](../../rendering/runtime/vulkan/audit/vulkan_audit_query.hpp). Final admission
 checks both sections and recomputes the matches. Busy delivery retains the
 same envelope or cleanup obligation. A terminal refusal can require another
 release, close or disposal request. Retries cannot repeat capture, authoring,
@@ -359,20 +359,30 @@ inventing successful cleanup.
 
 ## Source map
 
+The worker lanes and shared resource requests live in [rendering/runtime](../../rendering/runtime/).
+Its [shader](../../rendering/runtime/shader/) and [texture](../../rendering/runtime/texture/)
+directories hold the private implementations. The corresponding contracts remain
+in [rendering/shader](../../rendering/shader/) and [rendering/texture](../../rendering/texture/).
+
+The [Vulkan backend](../../rendering/runtime/vulkan/) keeps instance setup, loader
+access and the shared peer protocol at its root. Each subdirectory groups code
+by responsibility, so the RenderPrep and Rendering sides of a pipeline handoff
+both live in [pipeline](../../rendering/runtime/vulkan/pipeline/).
+
 Paths below are relative to the repository root. The headers are the authority
 for current message layouts, constants and checked versions.
 
 | Responsibility | Entry points |
 | --- | --- |
 | Coordinator and worker lanes | [rendering_coordinator.cpp](../../rendering/runtime/rendering_coordinator.cpp), [render_prep.cpp](../../rendering/runtime/render_prep.cpp), [rendering_execution.cpp](../../rendering/runtime/rendering_execution.cpp) |
-| Peer protocol and explicit fixture | [vulkan_peer.hpp](../../rendering/runtime/vulkan_peer.hpp), [vulkan_messages.hpp](../../rendering/runtime/vulkan_messages.hpp), [vulkan_prep.cpp](../../rendering/runtime/vulkan_prep.cpp), [vulkan_owner.cpp](../../rendering/runtime/vulkan_owner.cpp) |
-| Instance, audit and selection | [vulkan_instance.cpp](../../rendering/runtime/vulkan_instance.cpp), [vulkan_audit_capture.cpp](../../rendering/runtime/vulkan_audit_capture.cpp), [vulkan_selection_peer.cpp](../../rendering/runtime/vulkan_selection_peer.cpp), [vulkan_audit_selection.hpp](../../rendering/runtime/vulkan_audit_selection.hpp) |
-| Baseline and comparison | [vulkan_baseline.cpp](../../rendering/runtime/vulkan_baseline.cpp), [vulkan_baseline_compare.cpp](../../rendering/runtime/vulkan_baseline_compare.cpp) |
-| Device, window and grants | [vulkan_device.cpp](../../rendering/runtime/vulkan_device.cpp), [vulkan_device_owner.cpp](../../rendering/runtime/vulkan_device_owner.cpp), [vulkan_device_prep.cpp](../../rendering/runtime/vulkan_device_prep.cpp), [vulkan_window.cpp](../../rendering/runtime/vulkan_window.cpp) |
-| Artifacts and native pipelines | [vulkan_pipeline_artifact.cpp](../../rendering/runtime/vulkan_pipeline_artifact.cpp), [vulkan_pipeline_native.cpp](../../rendering/runtime/vulkan_pipeline_native.cpp), [vulkan_pipeline_peer.hpp](../../rendering/runtime/vulkan_pipeline_peer.hpp), [shader_reflection.cpp](../../rendering/runtime/shader_reflection.cpp) |
-| Pipeline custody and retirement | [vulkan_pipeline_prep.cpp](../../rendering/runtime/vulkan_pipeline_prep.cpp), [vulkan_pipeline_consumer.cpp](../../rendering/runtime/vulkan_pipeline_consumer.cpp) |
-| Graphics session | [vulkan_session.hpp](../../rendering/runtime/vulkan_session.hpp), [vulkan_session_owner.cpp](../../rendering/runtime/vulkan_session_owner.cpp), [vulkan_session_prep.cpp](../../rendering/runtime/vulkan_session_prep.cpp), [vulkan_session_native.cpp](../../rendering/runtime/vulkan_session_native.cpp) |
-| Compute and host readback | [vulkan_compute.hpp](../../rendering/runtime/vulkan_compute.hpp), [vulkan_compute_owner.cpp](../../rendering/runtime/vulkan_compute_owner.cpp), [vulkan_compute_prep.cpp](../../rendering/runtime/vulkan_compute_prep.cpp), [vulkan_compute_native.cpp](../../rendering/runtime/vulkan_compute_native.cpp), [vulkan_compute_buffer.cpp](../../rendering/runtime/vulkan_compute_buffer.cpp) |
+| Peer protocol and explicit fixture | [vulkan_peer.hpp](../../rendering/runtime/vulkan/vulkan_peer.hpp), [vulkan_messages.hpp](../../rendering/runtime/vulkan/vulkan_messages.hpp), [vulkan_prep.cpp](../../rendering/runtime/vulkan/vulkan_prep.cpp), [vulkan_owner.cpp](../../rendering/runtime/vulkan/vulkan_owner.cpp) |
+| Instance, audit and selection | [vulkan_instance.cpp](../../rendering/runtime/vulkan/vulkan_instance.cpp), [vulkan_audit_capture.cpp](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp), [vulkan_selection_peer.cpp](../../rendering/runtime/vulkan/device/vulkan_selection_peer.cpp), [vulkan_audit_selection.hpp](../../rendering/runtime/vulkan/device/vulkan_audit_selection.hpp) |
+| Baseline and comparison | [vulkan_baseline.cpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline.cpp), [vulkan_baseline_compare.cpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp) |
+| Device, window and grants | [vulkan_device.cpp](../../rendering/runtime/vulkan/device/vulkan_device.cpp), [vulkan_device_owner.cpp](../../rendering/runtime/vulkan/device/vulkan_device_owner.cpp), [vulkan_device_prep.cpp](../../rendering/runtime/vulkan/device/vulkan_device_prep.cpp), [vulkan_window.cpp](../../rendering/runtime/vulkan/device/vulkan_window.cpp) |
+| Artifacts and native pipelines | [vulkan_pipeline_artifact.cpp](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_artifact.cpp), [vulkan_pipeline_native.cpp](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_native.cpp), [vulkan_pipeline_peer.hpp](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_peer.hpp), [shader_reflection.cpp](../../rendering/runtime/shader/shader_reflection.cpp) |
+| Pipeline custody and retirement | [vulkan_pipeline_prep.cpp](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_prep.cpp), [vulkan_pipeline_consumer.cpp](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_consumer.cpp) |
+| Graphics session | [vulkan_session.hpp](../../rendering/runtime/vulkan/session/vulkan_session.hpp), [vulkan_session_owner.cpp](../../rendering/runtime/vulkan/session/vulkan_session_owner.cpp), [vulkan_session_prep.cpp](../../rendering/runtime/vulkan/session/vulkan_session_prep.cpp), [vulkan_session_native.cpp](../../rendering/runtime/vulkan/session/vulkan_session_native.cpp) |
+| Compute and host readback | [vulkan_compute.hpp](../../rendering/runtime/vulkan/compute/vulkan_compute.hpp), [vulkan_compute_owner.cpp](../../rendering/runtime/vulkan/compute/vulkan_compute_owner.cpp), [vulkan_compute_prep.cpp](../../rendering/runtime/vulkan/compute/vulkan_compute_prep.cpp), [vulkan_compute_native.cpp](../../rendering/runtime/vulkan/compute/vulkan_compute_native.cpp), [vulkan_compute_buffer.cpp](../../rendering/runtime/vulkan/compute/vulkan_compute_buffer.cpp) |
 
 ## Validation entry points and limits
 
