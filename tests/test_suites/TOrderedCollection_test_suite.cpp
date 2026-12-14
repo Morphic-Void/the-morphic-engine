@@ -33,6 +33,10 @@ namespace
 
 using TTestContext = tests::TTestContext;
 
+//==============================================================================
+//  Tracked keys and values
+//==============================================================================
+
 struct TTrackedKey
 {
     std::int32_t value{ 0 };
@@ -82,6 +86,10 @@ int TTrackedValue::construction_count = 0;
 int TTrackedValue::destruction_count = 0;
 
 using TCollection = TOrderedCollection<TTrackedValue, TTrackedKey>;
+
+//==============================================================================
+//  Read queries and concurrent access
+//==============================================================================
 
 struct TReadQueries : TPodOrderedSlots<int, TTrackedKey>
 {
@@ -213,6 +221,10 @@ void test_concurrent_queries(TTestContext& ctx)
     TEST_EXPECT(ctx, slots.check_integrity() && objects.check_integrity());
 }
 
+//==============================================================================
+//  Container memory attribution
+//==============================================================================
+
 template<bool Pod, bool Ordered>
 using TAttributionBase = std::conditional_t<Ordered,
     std::conditional_t<Pod, TPodOrderedSlots<int, TTrackedKey>, TOrderedCollection<int, TTrackedKey>>,
@@ -260,6 +272,10 @@ struct TAttributionContainer : TAttributionBase<Pod, Ordered>
         else return this->m_storage.context() == expected;
     }
 };
+
+//==============================================================================
+//  Allocation and ownership during moves
+//==============================================================================
 
 struct SMoveAllocator
 {

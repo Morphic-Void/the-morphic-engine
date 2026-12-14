@@ -38,6 +38,10 @@ void require(TTestContext& ctx, const bool condition, const char* const descript
     }
 }
 
+//==============================================================================
+//  Guard pages and allocation tracking
+//==============================================================================
+
 //  No production pointer is poisoned or retained after its lifetime. An ignored
 //  install must not read this test-owned inaccessible mapping, even speculatively
 //  in the C++ control flow. The separate guard-read control verifies protection.
@@ -125,6 +129,10 @@ struct SAllocations
         return count != 0u;
     }
 };
+
+//==============================================================================
+//  Module installation and retention
+//==============================================================================
 
 struct SModule
 {

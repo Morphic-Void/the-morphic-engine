@@ -17,6 +17,10 @@
 namespace services
 {
 
+//==============================================================================
+//  Service views and borrow offers
+//==============================================================================
+
 struct SServiceBorrow { std::uint64_t value{ 0u }; };
 
 struct SServiceView
@@ -39,6 +43,10 @@ struct SPreparedServiceBorrow
     SServiceBorrow borrow;
     SServiceView view;
 };
+
+//==============================================================================
+//  Borrow retirement and request cancellation
+//==============================================================================
 
 enum class EServiceBorrowControl : std::uint32_t { closing = 0u, consumer_quiescent, retired };
 

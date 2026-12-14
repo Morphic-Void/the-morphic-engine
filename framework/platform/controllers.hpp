@@ -15,6 +15,10 @@
 namespace platform::input
 {
 
+//==============================================================================
+//  Controller catalogue publication
+//==============================================================================
+
 inline constexpr std::uint32_t k_controller_capacity = 4u, k_device_capacity = 16u;
 inline constexpr std::uint64_t k_default_device = 0u, k_unassigned_device = UINT64_MAX;
 inline constexpr std::uint32_t k_device_eligible = 1u, k_device_claimed = 2u, k_device_end = 4u;
@@ -78,6 +82,10 @@ struct SControllerCatalogueV1
     const CControllerPublication* state{};
     std::uint32_t pipe_capacity{ k_controller_capacity }, device_capacity{ k_device_capacity };
 };
+
+//==============================================================================
+//  Catalogue access, device enumeration and assignment
+//==============================================================================
 
 struct SCatalogueReady
 {

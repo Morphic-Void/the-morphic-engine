@@ -81,6 +81,10 @@ static bool valid_identity(const CStringView value) noexcept
         (std::memchr(value.string(), 0xc0, value.length()) == nullptr);
 }
 
+//==============================================================================
+//  SPIR-V dependency graph and preflight checks
+//==============================================================================
+
 struct SNode
 {
     std::uint32_t offset;
@@ -742,6 +746,10 @@ EStatus CPreflight::index() noexcept
     return m_status;
 }
 
+//==============================================================================
+//  Reflection schema construction
+//==============================================================================
+
 class CBuilder final
 {
 
@@ -870,6 +878,10 @@ static void ordinal_name(char (&name)[32], const char prefix, const std::uint32_
     name[1u] = '_';
     (void)std::to_chars(name + 2u, name + sizeof(name) - 1u, ordinal);
 }
+
+//==============================================================================
+//  Physical layout and resource bindings
+//==============================================================================
 
 struct SPhysicalLayout
 {
@@ -1841,6 +1853,10 @@ EStatus CResources::run(const SpvReflectShaderModule& module) noexcept
     return EStatus::success;
 }
 
+//==============================================================================
+//  Shader stages and execution modes
+//==============================================================================
+
 static constexpr std::uint32_t k_vertex = 1u, k_hull = 2u, k_domain = 4u, k_geometry = 8u, k_fragment = 16u, k_compute = 32u;
 
 struct SExecutionMode
@@ -1977,6 +1993,10 @@ static EStatus execution_modes(CBuilder& builder, const CPreflight& index, const
     }
     return EStatus::success;
 }
+
+//==============================================================================
+//  Stage interface types and values
+//==============================================================================
 
 enum class EValueDomain : std::uint8_t
 {

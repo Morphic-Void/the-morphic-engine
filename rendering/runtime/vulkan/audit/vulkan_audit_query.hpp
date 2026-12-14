@@ -15,6 +15,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Query limits, paths and outcomes
+//==============================================================================
+
 struct SAuditLimits
 {
     std::uint32_t attempts{ 3u }, devices{ 64u }, queues{ 256u }, layers{ 256u };
@@ -46,6 +50,10 @@ struct SAuditQuery
     std::uint64_t requested{}, allowed{};
     const char* diagnostic{}; // Static engine text only; never a native pointer.
 };
+
+//==============================================================================
+//  Device capabilities and platform associations
+//==============================================================================
 
 struct SAuditExtension
 {
@@ -89,6 +97,10 @@ inline constexpr VkFormat k_audit_formats[]{
     VK_FORMAT_D16_UNORM, VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D32_SFLOAT, VK_FORMAT_S8_UINT,
     VK_FORMAT_D16_UNORM_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT
 };
+
+//==============================================================================
+//  Collected facts and query progress
+//==============================================================================
 
 struct SAuditFacts
 {

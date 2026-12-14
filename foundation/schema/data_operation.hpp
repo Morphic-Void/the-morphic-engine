@@ -17,6 +17,10 @@
 namespace schema
 {
 
+//==============================================================================
+//  Operation limits and schema output options
+//==============================================================================
+
 struct SDataOperationLimits
 {
     std::uint64_t inspected_source_bytes{ UINT64_C(64) << 20u };
@@ -31,6 +35,10 @@ struct SDataOperationLimits
 enum class ESchemaAssembly : std::uint8_t { existing, compose_roles, merge_two };
 
 enum class ESchemaOutput : std::uint8_t { none, schema_document, runtime_data_block };
+
+//==============================================================================
+//  Operation progress and failure diagnostics
+//==============================================================================
 
 enum class EDataOperationStage : std::uint8_t
 {

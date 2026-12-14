@@ -30,6 +30,10 @@ namespace morphic::policy
 
 namespace fs = std::filesystem;
 
+//==============================================================================
+//  Validation diagnostics
+//==============================================================================
+
 enum class ESeverity
 {
     warning,
@@ -46,6 +50,10 @@ struct SDiagnostic
     std::string message;
     bool suppressed{ false };
 };
+
+//==============================================================================
+//  Source text, tokens and directives
+//==============================================================================
 
 struct SToken
 {
@@ -84,6 +92,10 @@ struct SSourceText
     std::vector<std::size_t> line_starts{ 0u };
     std::vector<std::size_t> original_line_starts{ 0u };
 };
+
+//==============================================================================
+//  Scan roots and policy rules
+//==============================================================================
 
 struct SScanRoot
 {
@@ -142,6 +154,10 @@ struct SPolicy
     std::unordered_set<std::string> allocation_paths;
     std::unordered_set<std::string> memory_token_paths;
 };
+
+//==============================================================================
+//  Project configurations and compiler settings
+//==============================================================================
 
 struct SProjectConfiguration
 {

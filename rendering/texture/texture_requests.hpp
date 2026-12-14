@@ -20,6 +20,10 @@
 #include "containers/ByteBuffers.hpp"
 #include "texture/texture_data.hpp"
 
+//==============================================================================
+//  Batch work and owned results
+//==============================================================================
+
 //  Rendering retains requests while batch jobs borrow their inputs. Results own
 //  aligned bytes and stay within Rendering until explicitly exported as raw data.
 struct TextureEncodeRequest;
@@ -61,6 +65,10 @@ struct TextureDecodeResult
         texture.unsafe_replace_memory_context_without_accounting(expected_source, target);
     }
 };
+
+//==============================================================================
+//  Encode and decode requests
+//==============================================================================
 
 //  Encoding transfers pixels into Rendering. Decoding acquires generic source
 //  bytes from Host and releases the acquisition after the batch callback drains.

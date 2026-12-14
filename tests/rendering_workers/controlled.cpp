@@ -34,6 +34,10 @@ using modules::ESubmission;
 using modules::SExecutionIntent;
 using modules::SExecutionNotification;
 
+//==============================================================================
+//  Controlled worker operations
+//==============================================================================
+
 struct SGate
 {
     unsigned requests{}, admitted{}, results{};
@@ -70,6 +74,10 @@ public:
 private:
     SGate& m_gate;
 };
+
+//==============================================================================
+//  Communication facade and worker fixture
+//==============================================================================
 
 struct SFacade
 {

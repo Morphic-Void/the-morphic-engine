@@ -26,6 +26,10 @@ namespace threading { class CBatchClient; }
 namespace modules
 {
 
+//==============================================================================
+//  Execution and submission outcomes
+//==============================================================================
+
 enum class EExecutionStatus : std::uint32_t { success, invalid_argument, unsupported_version, failed };
 
 enum class EExecutionStop : std::uint32_t { requested, replacement, shutdown, creation_failure, execution_failure };
@@ -43,6 +47,10 @@ enum class ESubmission : std::uint32_t
 {
     return (status == ESubmission::accepted) || (status == ESubmission::published_wake_failed);
 }
+
+//==============================================================================
+//  Destinations, child execution and connection requests
+//==============================================================================
 
 struct SDestination
 {
@@ -91,6 +99,10 @@ struct SConnectionQuery
     system_ids::id_type peer{};
     std::uint32_t active{ 0u }, closing{ 0u };
 };
+
+//==============================================================================
+//  Host communication callbacks and module access
+//==============================================================================
 
 //  The immutable table has Host lifetime; only the cookie is endpoint-specific.
 //  Every entry compares cookie with the currently executing context before
@@ -156,6 +168,10 @@ private:
     void* m_context{ nullptr };
 };
 
+//==============================================================================
+//  Execution context and notifications
+//==============================================================================
+
 struct SExecutionContext
 {
     std::uint32_t size{ sizeof(SExecutionContext) }, version{ 1u };
@@ -198,6 +214,10 @@ struct SExecutionNotification
     //  Start beyond the prior notification's tail padding on every supported ABI.
     alignas(std::uint64_t) connections::EPodAdmission pod_admission{ connections::EPodAdmission::registered_system };
 };
+
+//==============================================================================
+//  Invocation, progress and execution callbacks
+//==============================================================================
 
 struct SInvocation
 {

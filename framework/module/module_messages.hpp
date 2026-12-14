@@ -75,6 +75,10 @@ struct ModuleResult
     bool available{};
 };
 
+//==============================================================================
+//  Module state queries and subscriptions
+//==============================================================================
+
 enum class EModulePhase : std::uint32_t
 {
     absent, loading, activating, ready, preparing, stopping, retiring, unloading, retained_failure

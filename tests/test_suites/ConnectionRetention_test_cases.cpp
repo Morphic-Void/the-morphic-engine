@@ -54,6 +54,10 @@ void require(TTestContext& ctx, const bool condition, const char* const descript
     }
 }
 
+//==============================================================================
+//  Worker exit gates and allocation tracking
+//==============================================================================
+
 struct SExitGate
 {
     std::atomic<bool> controller_ready{ false }, entered{ false }, joining{ false };
@@ -152,6 +156,10 @@ bool publish(const host::SDirectEndpointDescriptor& descriptor, const bool bulk)
     message.assign_payload(threading::UnrecognisedMsg{ system_type_ids::unrecognised_msg });
     return descriptor.outgoing->post(message) == host::EModulePipePost::published;
 }
+
+//==============================================================================
+//  Connection retention during worker exit
+//==============================================================================
 
 struct SWorker
 {

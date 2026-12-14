@@ -20,6 +20,10 @@ struct IDXGIOutput1;
 namespace platform::native
 {
 
+//==============================================================================
+//  Display queries and captured observations
+//==============================================================================
+
 enum class EQueryPhase
 {
     ccd_size, ccd_fetch, translate, adapter_name, source_name, target_name,
@@ -60,6 +64,10 @@ struct SCoreObservation
     platform_report_v1::PlatformDesktopImageState image{};
     std::uint32_t path_flags{}, source_flags{}, target_flags{}, technology{}, available{};
 };
+
+//==============================================================================
+//  Report state and incremental sorting
+//==============================================================================
 
 struct SHeapCursor
 {

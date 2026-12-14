@@ -57,6 +57,10 @@ bool await(F&& condition)
     return true;
 }
 
+//==============================================================================
+//  Allocation tracking and completion worker
+//==============================================================================
+
 struct SAllocations
 {
     struct SRecord { void* pointer{}; std::size_t bytes{}, alignment{}; bool live{}; };
@@ -231,6 +235,10 @@ struct SWorker
         return 0u;
     }
 };
+
+//==============================================================================
+//  Schema completion fixture
+//==============================================================================
 
 struct SFixture
 {
@@ -501,6 +509,10 @@ SchemaProcessResult success(SFixture& f, const Output kind, const char* const te
     return result;
 }
 
+//==============================================================================
+//  Retained input disposal
+//==============================================================================
+
 // Source IDs and allocation markers are deliberately non-owning. No acquired
 // view survives setup, and disposal has an independent, unblocked reply channel.
 struct SRetainedInputs
@@ -767,6 +779,10 @@ void run_retained_case(SFixture& f, const char* const name)
         f.work_idle();
     }
 }
+
+//==============================================================================
+//  Output lifetime after reader shutdown
+//==============================================================================
 
 // Model public Host endpoint state, not the full Host's production of that state.
 // Disposal belongs to a separate live endpoint even when the reader has stopped.

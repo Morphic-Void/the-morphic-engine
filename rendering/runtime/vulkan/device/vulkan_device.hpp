@@ -18,6 +18,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Device requirements and selection
+//==============================================================================
+
 inline constexpr std::uint32_t k_purpose_compute = 1u, k_purpose_graphics = 2u, k_purpose_presentation = 4u;
 inline constexpr std::uint32_t k_purpose_mask = 7u, k_no_queue = UINT32_MAX;
 enum class EMaintenance : std::uint32_t { none, khr, ext };
@@ -60,6 +64,10 @@ struct SSelectionView
     std::uint32_t count{}, reserved{};
 };
 
+//==============================================================================
+//  Device queues and enabled features
+//==============================================================================
+
 struct SDeviceQueues
 {
     std::uint32_t graphics{ k_no_queue }, present{ k_no_queue }, compute{ k_no_queue };
@@ -76,6 +84,10 @@ struct SEnabledDeviceProfile
     std::uint32_t swapchain_maintenance{};
     SDeviceQueues queues;
 };
+
+//==============================================================================
+//  Surface configuration and presentation support
+//==============================================================================
 
 struct SSurfaceConfiguration
 {
@@ -103,6 +115,10 @@ struct SSurfaceEvidence
     TPodVector<VkPresentModeKHR> modes;
     bool complete{};
 };
+
+//==============================================================================
+//  Device plan, access and results
+//==============================================================================
 
 struct SDevicePlan
 {
@@ -194,6 +210,10 @@ struct SDeviceResult
 [[nodiscard]] bool enabled_device_satisfies(const SEnabledDeviceProfile& actual, const SEnabledDeviceProfile& required) noexcept;
 [[nodiscard]] bool enabled_device_valid(const SEnabledDeviceProfile& profile) noexcept;
 [[nodiscard]] bool device_result_valid(const SDeviceResult& result) noexcept;
+
+//==============================================================================
+//  Surface queries and device lifetime
+//==============================================================================
 
 class CSurfaceQuery final
 {

@@ -20,6 +20,10 @@
 namespace filesystem_image
 {
 
+//==============================================================================
+//  Root scans and source resolution
+//==============================================================================
+
 enum class EScanStatus : std::uint8_t { success = 0, invalid_manifest, scan_failed, allocation_failed, name_collision };
 
 //  Immutable Host-owned backing for a worker borrow; never borrows image nodes.
@@ -50,6 +54,10 @@ struct SResolvedSource
     std::size_t size{ 0u };
 };
 
+//==============================================================================
+//  Bundle capture and directory construction
+//==============================================================================
+
 //  Private, movable capture for synchronous builder input. Moving preserves
 //  source path addresses; replacing/destroying it requires completed borrowers.
 class CBakeInput
@@ -79,6 +87,10 @@ private:
     friend class CImage;
     CLiveDocument m_document;
 };
+
+//==============================================================================
+//  Filesystem image
+//==============================================================================
 
 //  Single-threaded Host facade over the authoritative document. Accesses copy
 //  resolved filenames into stable Host-owned operations before worker dispatch.

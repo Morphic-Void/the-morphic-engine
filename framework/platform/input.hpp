@@ -19,6 +19,10 @@
 namespace platform::input
 {
 
+//==============================================================================
+//  Input service commands and identities
+//==============================================================================
+
 inline constexpr services::SServiceContract k_input_contract{ 2u, 4u };
 inline constexpr std::uint32_t k_action_capacity = 256u, k_text_capacity = 64u;
 enum class EConnection : std::uint32_t { desktop = 1u, controller = 2u };
@@ -37,6 +41,10 @@ enum class ECommand : std::uint16_t
 struct SConnectionToken { std::uint64_t value{ 0u }; };
 
 struct SInstallationToken { std::uint64_t value{ 0u }; };
+
+//==============================================================================
+//  Configuration installation and retirement
+//==============================================================================
 
 struct SInstallConfiguration
 {
@@ -59,6 +67,10 @@ struct SInstallationResult
     std::uint32_t definition{}, field{}, reserved{};
 };
 static_assert(sizeof(SInstallationResult) == 24u);
+
+//==============================================================================
+//  Desktop and controller acquisition
+//==============================================================================
 
 struct SAcquireDesktop
 {
@@ -87,6 +99,10 @@ struct SBoundaryReady
     std::uint64_t action_generation{ 0u }, text_generation{ 0u };
 };
 
+//==============================================================================
+//  Context, text target and capture controls
+//==============================================================================
+
 struct SSelectContext
 {
     SConnectionToken connection;
@@ -111,6 +127,10 @@ struct SReleaseCapture
     std::uint64_t transition{}, grant{};
 };
 
+//==============================================================================
+//  Event kinds and action values
+//==============================================================================
+
 enum class EActionKind : std::uint16_t
 {
     digital = 0u, scalar = 1u, vector = 2u, delta = 3u, pulse = 4u,
@@ -132,6 +152,11 @@ struct SDeltaAction { float x{}, y{}; };
 struct SPulseAction { std::uint32_t binding{}; };
 static_assert((sizeof(SDigitalAction) == 4u) && (sizeof(SScalarAction) == 4u) &&
     (sizeof(SVectorAction) == 8u) && (sizeof(SDeltaAction) == 8u) && (sizeof(SPulseAction) == 4u));
+
+//==============================================================================
+//  Desktop state and pointer events
+//==============================================================================
+
 //  Modifier bits: left/right Shift, Ctrl, Alt, Meta, then AltGr. Button bits
 //  follow the five portable mouse-button controls. Unknown bits are not neutral.
 inline constexpr std::uint16_t k_modifier_mask = 0x01ffu;
@@ -152,6 +177,10 @@ struct SWheelInput { float x{}, y{}, horizontal{}, vertical{}; SDesktopState sta
 struct SModifierInput { SDesktopState state; };
 static_assert((sizeof(SDesktopState) == 8u) && (sizeof(SWheelInput) == 24u));
 static_assert((sizeof(SSetCapture) == 24u) && (sizeof(SReleaseCapture) == 24u));
+
+//==============================================================================
+//  Stream boundaries and endpoint views
+//==============================================================================
 
 struct SActionBoundary
 {

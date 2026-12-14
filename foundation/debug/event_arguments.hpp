@@ -25,6 +25,10 @@
 namespace debug_system
 {
 
+//==============================================================================
+//  Event argument types and inline storage
+//==============================================================================
+
 constexpr std::size_t k_event_argument_count = 8u;
 constexpr std::size_t k_event_argument_slot_size = 16u;
 constexpr std::size_t k_inline_text_capacity = 16u;
@@ -89,6 +93,10 @@ constexpr CInlineText16::CInlineText16(const char (&text)[t_size]) noexcept
     }
 }
 
+//==============================================================================
+//  Argument slots and parameter storage
+//==============================================================================
+
 struct alignas(16) SEventParameterValue
 {
     std::byte bytes[k_event_argument_slot_size]{};
@@ -109,6 +117,10 @@ static_assert((sizeof(SEventArguments) == 144u), "The direct-path argument helpe
 static_assert((alignof(SEventArguments) == 16u), "The direct-path argument helper must be explicitly 16-byte aligned.");
 static_assert(std::is_standard_layout_v<SEventArguments>, "The direct-path argument helper must retain standard layout.");
 static_assert(std::is_trivially_copyable_v<SEventArguments>, "The direct-path argument helper must remain trivially copyable.");
+
+//==============================================================================
+//  Mapping C++ types to event arguments
+//==============================================================================
 
 namespace event_argument_detail
 {

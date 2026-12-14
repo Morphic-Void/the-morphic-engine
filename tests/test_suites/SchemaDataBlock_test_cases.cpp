@@ -40,6 +40,10 @@ using namespace schema::detail;
 using tests::TTestContext;
 
 
+//==============================================================================
+//  Instance and bulk block adapters
+//==============================================================================
+
 //  Parameterise the existing single-domain regression matrix over the common
 //  owner. This adapter only selects views and diagnostic fields.
 template<bool Instances>
@@ -92,6 +96,10 @@ static_assert(!std::is_copy_constructible_v<TDomainBlock<true>> && !std::is_move
 static_assert(!std::is_copy_constructible_v<TDomainBlock<false>> && !std::is_move_constructible_v<TDomainBlock<false>>);
 static_assert(std::is_same_v<decltype(std::declval<TDomainBlock<true>&>().document()), const CBakedDocument&>);
 static_assert(std::is_same_v<decltype(std::declval<TDomainBlock<false>&>().document()), const CBakedDocument&>);
+
+//==============================================================================
+//  Data block fixture
+//==============================================================================
 
 struct SFixture
 {
@@ -367,6 +375,10 @@ static void test_layout(TTestContext& ctx)
         TEST_EXPECT(ctx, reason == item.reason && layout.instance_offset == item.offset && layout.file_size == item.size);
     }
 }
+
+//==============================================================================
+//  Schema fixtures and block traits
+//==============================================================================
 
 struct SSchemaFixture
 {

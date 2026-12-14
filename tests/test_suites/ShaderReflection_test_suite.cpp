@@ -1881,6 +1881,10 @@ static void preflight_rejections(tests::TTestContext& ctx, const shader::CShader
     TEST_EXPECT(ctx, rejected.schema() == nullptr);
 }
 
+//==============================================================================
+//  Nested allocation and admission checks
+//==============================================================================
+
 struct SNestedAllocation
 {
     const shader::CShaderCompileReport* report;
@@ -2276,6 +2280,11 @@ static void allocation_arena(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, context.is_attribution_empty());
     TEST_EXPECT(ctx, foreign_context.is_attribution_empty());
 }
+
+//==============================================================================
+//  Cleanup and creation failures
+//==============================================================================
+
 struct SCleanupFault
 {
     rendering::shader_reflection::detail::CModule* module{ nullptr };
@@ -2442,6 +2451,10 @@ static void failed_creation_audit(tests::TTestContext& ctx)
     }
     words[0] = magic;
 }
+
+//==============================================================================
+//  Concurrent reflection and job lifetime
+//==============================================================================
 
 struct SCloseWork
 {

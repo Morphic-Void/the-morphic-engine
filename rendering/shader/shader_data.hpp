@@ -19,6 +19,10 @@
 namespace shader
 {
 
+//==============================================================================
+//  Shader stages, compiler options and outcomes
+//==============================================================================
+
 enum class EStage : std::uint8_t
 {
     vertex = 0u,
@@ -84,6 +88,10 @@ struct SOptions
     EFeatures features{ EFeatures::conventional_32_bit };
     bool warnings_as_errors{ false };
 };
+
+//==============================================================================
+//  Compile request storage and inputs
+//==============================================================================
 
 //  Allocate once before constructing any members. No growth or erasure
 //  after initialisation, so borrowed addresses and member indices stay stable.
@@ -161,6 +169,10 @@ struct CCompileRequest
         entries.unsafe_replace_memory_context_without_accounting(source, target);
     }
 };
+
+//==============================================================================
+//  Compiled shaders and group results
+//==============================================================================
 
 //  SPIR-V words are aligned. Requirements are retained separately from later
 //  resource reflection: numeric capabilities and declared extension strings.

@@ -26,6 +26,10 @@ namespace detail
 class CModule;
 }
 
+//==============================================================================
+//  Reflection status and diagnostics
+//==============================================================================
+
 enum class EStatus : std::uint8_t
 {
     not_executed = 0u,
@@ -89,6 +93,10 @@ struct SDiagnostic
     std::int32_t library_result{ 0 };
 };
 
+//==============================================================================
+//  Service limits and reflection requests
+//==============================================================================
+
 //  Service policy, not device limits. Source/debug blobs use the artifact limit;
 //  string_bytes applies only to retained names/metadata.
 struct SLimits
@@ -117,6 +125,10 @@ struct SRequest
     const shader::CShaderCompileReport* compilation{ nullptr };
     CStringView component_identity;
 };
+
+//==============================================================================
+//  Result storage and ownership
+//==============================================================================
 
 struct SStorageStatistics
 {
@@ -184,6 +196,10 @@ private:
     SStorageStatistics m_statistics;
     bool m_truncated{ false };
 };
+
+//==============================================================================
+//  Synchronous reflection and batch jobs
+//==============================================================================
 
 //  Requires an empty destination; invalid invocation preserves an occupied one.
 //  Input report/identity must remain stable until the call finishes. Only

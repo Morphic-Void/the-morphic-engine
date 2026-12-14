@@ -54,6 +54,10 @@ struct BakedDocumentAsset { CBakedDocumentBlock block; };
 
 struct LiveDocumentAsset { CLiveDocument document; };
 
+//==============================================================================
+//  Schema conditioning and processing
+//==============================================================================
+
 //  Nominated schema conditioning and retirement use only Host-owned state.
 struct SchemaConditioning
 {
@@ -101,6 +105,10 @@ struct SchemaProcessWork
 };
 
 struct SchemaProcessDone { bool reclaimed{}; };
+
+//==============================================================================
+//  Bundle build and preparation
+//==============================================================================
 
 //  The worker borrows a private Host capture; the completion owns full storage.
 struct BundleBuildWork { const filesystem_image::CBakeInput* input{ nullptr }; };
@@ -213,6 +221,10 @@ namespace host { struct SModuleWork; }
 struct ModuleWorkRequest { host::SModuleWork* work{ nullptr }; };
 
 struct ModuleWorkResult { modules::EModuleStatus status{ modules::EModuleStatus::invalid_request }; };
+
+//==============================================================================
+//  Module inventory and filesystem scans
+//==============================================================================
 
 namespace host { class CModuleInventory; }
 struct InventoryReadRequest

@@ -23,6 +23,10 @@
 
 using tests::SLifecycleExecutiveFacade;
 
+//==============================================================================
+//  Service lifecycle fixture
+//==============================================================================
+
 namespace
 {
 struct SLifecycleServiceFacade
@@ -605,6 +609,10 @@ void lifecycle_audio_requests(tests::TTestContext& ctx)
 }
 }
 
+//==============================================================================
+//  Asset saving and disposal
+//==============================================================================
+
 namespace
 {
 struct SLifecycleSaveFacade
@@ -785,6 +793,10 @@ void lifecycle_save_requests(tests::TTestContext& ctx)
     }
 }
 }
+
+//==============================================================================
+//  Bundle execution fixture
+//==============================================================================
 
 namespace module_lifecycle_tests
 {

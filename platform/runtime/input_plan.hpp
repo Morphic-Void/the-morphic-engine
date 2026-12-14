@@ -15,6 +15,10 @@
 namespace platform::runtime
 {
 
+//==============================================================================
+//  Action, profile and binding codes
+//==============================================================================
+
 //  These values follow configuration schema v1. Action/profile encodings differ
 //  from the public input record kinds and connection kinds.
 enum class EInputAction : std::uint32_t { digital = 0u, pulse = 1u, scalar = 2u, vector = 3u, delta = 4u };
@@ -26,6 +30,10 @@ enum class EInputSource : std::uint32_t { key = 0u, button = 1u, position = 2u, 
 enum class EInputActivation : std::uint32_t { regular = 0u, start = 1u, release = 2u, direct = 3u, threshold = 4u, chord = 5u };
 
 enum class EInputDirection : std::uint32_t { whole = 0u, positive_x = 1u, negative_x = 2u, positive_y = 3u, negative_y = 4u };
+
+//==============================================================================
+//  Control identifiers and storage limits
+//==============================================================================
 
 namespace input_control
 {
@@ -60,6 +68,10 @@ inline constexpr std::uint32_t k_defined_count = 1u + k_last_key +
 [[nodiscard]] inline bool permits_editing_repeat(const std::uint32_t code) noexcept
 { return (code == k_backspace) || ((code >= k_home) && (code <= k_up)); }
 }   // namespace input_control
+
+//==============================================================================
+//  Binding parameters and the execution plan
+//==============================================================================
 
 struct SInputParameters
 {

@@ -18,6 +18,10 @@
 namespace schema
 {
 
+//==============================================================================
+//  Preparation limits and diagnostics
+//==============================================================================
+
 struct SPreparationLimits
 {
     std::uint32_t source_bytes{ 1024u * 1024u };
@@ -37,6 +41,10 @@ struct SPreparationDiagnostic
     EPreparationStatus status{ EPreparationStatus::invalid_request };
     std::uint32_t stage{}, reason{}, line{}, column{};
 };
+
+//==============================================================================
+//  Prepared records and descriptor layout
+//==============================================================================
 
 struct SPreparedInstance
 {
@@ -72,6 +80,10 @@ struct SPreparedSchemaV1
     std::uint32_t instance_count{}, bulk_count{};
     std::uint64_t payload_bytes{}, storage_bytes{};
 };
+
+//==============================================================================
+//  Prepared schema views and ownership
+//==============================================================================
 
 //  Copying this view never extends its Host acquisition. Queries are allocation
 //  free; ordinal access is constant time and type ranges use binary search.

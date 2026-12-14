@@ -54,6 +54,10 @@ void require(TTestContext& ctx, const bool condition, const char* const descript
     }
 }
 
+//==============================================================================
+//  Thread exit and allocation tracking
+//==============================================================================
+
 struct SExitGate
 {
     std::atomic<bool> controller_ready{ false };
@@ -229,6 +233,10 @@ void package_lifecycle(TTestContext& ctx, const bool reject_preparation)
     TEST_EXPECT(ctx, !package.resources().wait_predicate.has_control());
     TEST_EXPECT(ctx, package.shutdown());
 }
+
+//==============================================================================
+//  Join paths and subscriber lifetime
+//==============================================================================
 
 enum class EJoinPath { join, retire, shutdown, failed_preparation };
 

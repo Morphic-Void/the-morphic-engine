@@ -601,6 +601,10 @@ void execution_boundary(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, !connections::SSource{ connections::SSource::EKind::self }.is_host());
 }
 
+//==============================================================================
+//  Module execution and dependency probes
+//==============================================================================
+
 struct SExecutionFixture
 {
     const modules::SExecutionContext* context{ nullptr };
@@ -873,6 +877,10 @@ void dependency_delivery(tests::TTestContext& ctx, const host::CModuleInventory&
     service.consumer_retired(client.instance);
     TEST_EXPECT(ctx, !service.protected_provider(role->instance));
 }
+
+//==============================================================================
+//  Preparation under pressure
+//==============================================================================
 
 struct SPreparationPressureProbe
 {
@@ -1204,6 +1212,10 @@ void common_dispatch_and_frontiers(tests::TTestContext& ctx)
     }
     TEST_EXPECT(ctx, (state.copied.submit({}, threading::make_pod_message(42, services::OpenServiceResult{})) == modules::ESubmission::invalid));
 }
+
+//==============================================================================
+//  Peer execution
+//==============================================================================
 
 class CPeerExecution
 {
@@ -1620,6 +1632,10 @@ void rejected_child_contracts(tests::TTestContext& ctx)
             (seals == 1u) && (closures == 1u)));
     }
 }
+
+//==============================================================================
+//  Executive and report fixtures
+//==============================================================================
 
 struct SExecutiveFacade
 {

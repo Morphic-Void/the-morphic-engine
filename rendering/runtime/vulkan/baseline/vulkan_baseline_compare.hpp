@@ -16,6 +16,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Change classification and reported values
+//==============================================================================
+
 enum class EBaselineSubject : std::uint8_t
 {
     report, device, adapter, source, display, path, catalogue, query, environment, attachment_format
@@ -39,6 +43,10 @@ struct SBaselineValue
     double floating_value{};
     std::uint32_t text_first{}, text_count{};
 };
+
+//==============================================================================
+//  Differences, impact and comparison results
+//==============================================================================
 
 struct SBaselineDifference
 {

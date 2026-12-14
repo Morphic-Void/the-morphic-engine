@@ -16,6 +16,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Pipeline recipes and native creation results
+//==============================================================================
+
 enum class EPipelineKind : std::uint32_t { graphics_triangle, compute_u32 };
 
 struct SPipelineRecipe
@@ -51,6 +55,10 @@ struct SPipelineNativeResult
     std::uint32_t calls{};
     bool has_result{};
 };
+
+//==============================================================================
+//  Pipeline handles and native creation jobs
+//==============================================================================
 
 struct SPipelineObjects
 {

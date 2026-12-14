@@ -29,6 +29,10 @@ enum class ETextureStatus : std::uint8_t
 namespace image::texture
 {
 
+//==============================================================================
+//  Texture formats and encoding inputs
+//==============================================================================
+
 enum class EInputFormat : std::uint8_t { gray8 = 0, rgba8, rgba16f, rgba32f };
 
 enum class EContainer : std::uint8_t { ktx2 = 0 };
@@ -57,6 +61,10 @@ struct CEncodeOptions
     bool generate_mips{ false };
     std::uint64_t max_pixels{ (16u * 1024u) * 1024u };
 };
+
+//==============================================================================
+//  Borrowed views of encoded and decoded data
+//==============================================================================
 
 struct CEncodedDescription
 {
@@ -95,6 +103,10 @@ struct CDecodedView
 
     [[nodiscard]] bool is_ready() const noexcept { return bytes.is_ready() && (description.width != 0u); }
 };
+
+//==============================================================================
+//  Owned texture storage
+//==============================================================================
 
 struct CEncodedTexture
 {

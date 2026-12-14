@@ -78,6 +78,10 @@ rendering::vulkan::SComputeSetup retained_setup(tests::TTestContext& test,
 bool retained_live() noexcept;
 }
 
+//==============================================================================
+//  Test access to RenderPrep and Vulkan peers
+//==============================================================================
+
 namespace rendering
 {
 struct SRenderPrepTestAccess
@@ -459,6 +463,10 @@ static bool source_report(CBakedDocumentBlock& result, const std::uint64_t captu
     }
     return tests::compose_report(candidate, result);
 }
+
+//==============================================================================
+//  Audit and device ownership fixtures
+//==============================================================================
 
 struct SAuditPrepDomain : rendering::SRenderingWork
 {

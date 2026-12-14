@@ -17,6 +17,10 @@
 #include "framework/module/host_eligible_budget.hpp"
 #include "foundation/schema/data_operation.hpp"
 
+//==============================================================================
+//  Prepared schema acquisition
+//==============================================================================
+
 struct SchemaPrepareRequest
 {
     CAssetId source;
@@ -36,6 +40,10 @@ struct SchemaPrepareResult
 
 MV_REGISTER_SYSTEM_TYPE(SchemaPrepareRequest, system_type_ids::schema_prepare_request);
 MV_REGISTER_SYSTEM_TYPE(SchemaPrepareResult, system_type_ids::schema_prepare_result);
+
+//==============================================================================
+//  Processing inputs and request lifetime
+//==============================================================================
 
 struct SSchemaRequestId { std::uint64_t value{}; };
 
@@ -89,6 +97,10 @@ struct SchemaProcessAccepted { SSchemaRequestId request_id; std::uint32_t contra
 
 struct SchemaProcessCancel { SSchemaRequestId request_id; std::uint32_t contract_version{ 1u }; };
 
+//==============================================================================
+//  Processing status and failure details
+//==============================================================================
+
 enum class ESchemaProcessStatus : std::uint8_t
 {
     success, invalid_request, invalid_source, invalid_schema, conflict, limit_exceeded,
@@ -119,6 +131,10 @@ struct SSchemaProcessFailure
     std::uint64_t requested{}, allowed{};
     std::uint32_t first{}, second{};
 };
+
+//==============================================================================
+//  Output descriptors and completion
+//==============================================================================
 
 struct SSchemaOutputV1
 {

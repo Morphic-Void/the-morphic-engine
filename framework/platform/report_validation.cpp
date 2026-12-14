@@ -145,6 +145,10 @@ static bool read(const schema::CDataBlockView& view, const schema::CDataEntryHan
     return true;
 }
 
+//==============================================================================
+//  Report table indexing
+//==============================================================================
+
 struct SRowIndex { std::uint32_t id, ordinal; };
 
 struct STable
@@ -222,6 +226,10 @@ struct STable
         return (span.first == 0) && (count == span.count) && (absent ? (span.collection_id == -1) : (span.collection_id >= 0));
     }
 };
+
+//==============================================================================
+//  Row traversal and report evidence
+//==============================================================================
 
 enum class EFactTable { adapters, sources, displays, paths, catalogues, identities };
 
@@ -1063,6 +1071,10 @@ bool SReportTables::mode_batch(SModes& cursor) const noexcept
     }
     return true;
 }
+
+//==============================================================================
+//  Validation state and progress
+//==============================================================================
 
 struct SValidationState
 {

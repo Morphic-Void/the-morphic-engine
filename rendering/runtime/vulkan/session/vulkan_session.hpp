@@ -15,6 +15,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Session requests, failures and results
+//==============================================================================
+
 struct SSessionStart
 {
     std::uint32_t size{ sizeof(SSessionStart) }, version{ 1u };
@@ -63,6 +67,10 @@ static_assert(sizeof(SSessionStart) == 80u);
 static_assert(sizeof(SSessionResult) == 184u);
 static_assert(std::is_trivially_copyable_v<SSessionStart>);
 static_assert(std::is_trivially_copyable_v<SSessionResult>);
+
+//==============================================================================
+//  Vulkan dispatch, setup and native session lifetime
+//==============================================================================
 
 struct SSessionDispatch
 {
@@ -176,6 +184,10 @@ private:
     bool m_active{}, m_draining{}, m_ambiguous{}, m_lost{}, m_rebuild{}, m_outdated{}, m_acquired{},
         m_acquire_signal{}, m_graphics_pending{}, m_draw_submitted{}, m_cleanup_submitted{}, m_recorded{};
 };
+
+//==============================================================================
+//  Rendering and RenderPrep session state
+//==============================================================================
 
 class CSessionOwner final
 {

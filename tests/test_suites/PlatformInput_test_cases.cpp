@@ -156,6 +156,10 @@ using platform::runtime::CInputConnection;
 using platform::runtime::EInputPost;
 using platform::runtime::SPlatformInputTestAccess;
 
+//==============================================================================
+//  Clock, native input and controller test doubles
+//==============================================================================
+
 struct SClock
 {
     std::uint64_t time{ 100u };
@@ -325,6 +329,10 @@ struct SControllers
         else device.queued[(device.head + device.count++) & 15u] = reading;
     }
 };
+
+//==============================================================================
+//  Recorded events and input fixture
+//==============================================================================
 
 struct SReceived
 {

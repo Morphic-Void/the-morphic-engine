@@ -48,6 +48,10 @@ template<typename T> static std::uintptr_t identity(const T value) noexcept
     }
 }
 
+//==============================================================================
+//  Buffer allocation, mapping and readback
+//==============================================================================
+
 struct SMemoryDriver
 {
     tests::TTestContext* test{};
@@ -342,6 +346,10 @@ static void memory_case(tests::TTestContext& test, const EComputePrepCall fault,
     }
     memory_driver = nullptr;
 }
+
+//==============================================================================
+//  Command submission and completion
+//==============================================================================
 
 struct SExecutionDriver
 {
@@ -757,6 +765,10 @@ static void timing_case(tests::TTestContext& test) noexcept
     log.expect(test, report.operation, 1u, "Vulkan compute native call overran deadline operation ");
     execution_driver = nullptr;
 }
+
+//==============================================================================
+//  Pipeline and compute peer integration
+//==============================================================================
 
 struct SPeerDriver
 {

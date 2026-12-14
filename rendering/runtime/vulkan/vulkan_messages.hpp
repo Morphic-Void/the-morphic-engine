@@ -17,6 +17,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Instance configuration, control and access
+//==============================================================================
+
 enum class EProfile : std::uint8_t { core, presentation };
 
 enum class EDiagnostics : std::uint8_t { off, required, synchronisation };
@@ -57,6 +61,10 @@ struct SMessage
     }
 };
 
+//==============================================================================
+//  Device control and access grants
+//==============================================================================
+
 enum class EDeviceMessage : std::uint8_t { control, result, result_returned, cancel, access, grant, closing, returned };
 
 struct alignas(8) SDeviceMessage
@@ -85,6 +93,10 @@ struct alignas(8) SDeviceMessage
 };
 static_assert(sizeof(SDeviceMessage) == 48u);
 static_assert(std::is_trivially_copyable_v<SDeviceMessage>);
+
+//==============================================================================
+//  Pipeline handoff and retirement
+//==============================================================================
 
 enum class EPipelineOutcome : std::uint32_t
 {
@@ -132,6 +144,10 @@ static_assert(offsetof(SPipelineMessage, pointer_padding) == 44u);
 #endif
 static_assert(std::is_trivially_copyable_v<SPipelineMessage>);
 
+//==============================================================================
+//  Graphics session messages
+//==============================================================================
+
 enum class ESessionMessage : std::uint8_t { start, stop, cancel, result, result_returned };
 
 enum class ESessionOutcome : std::uint32_t
@@ -155,6 +171,10 @@ struct alignas(8) SSessionMessage
 #endif
     [[nodiscard]] bool valid() const noexcept;
 };
+
+//==============================================================================
+//  Compute dispatch and completion
+//==============================================================================
 
 enum class EComputeMessage : std::uint8_t { start, cancel, result, result_returned };
 

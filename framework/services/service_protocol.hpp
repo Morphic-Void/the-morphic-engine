@@ -18,6 +18,10 @@
 namespace services
 {
 
+//==============================================================================
+//  Service identities, routing and status
+//==============================================================================
+
 struct SClientToken { std::uint64_t value{ 0u }; };
 
 struct SServiceRoute { std::uint64_t value{ 0u }; };
@@ -38,6 +42,10 @@ struct SServiceContract
     std::uint32_t number{ 0u };
     std::uint32_t version{ 0u };
 };
+
+//==============================================================================
+//  Opening and closing a service
+//==============================================================================
 
 struct OpenServiceRequest
 {
@@ -60,6 +68,10 @@ struct CloseServiceRequest
     SServiceRoute route;
     SServiceRequestId request;
 };
+
+//==============================================================================
+//  Requests, replies and provider dispatch
+//==============================================================================
 
 struct alignas(8) ServiceRequest
 {

@@ -27,6 +27,10 @@
 namespace threading
 {
 
+//==============================================================================
+//  Batch submission and rejection
+//==============================================================================
+
 using FBatchWork = void(MV_STD_ABI_CALL*)(void* const object) noexcept;
 
 enum class EBatchSubmission : std::uint8_t
@@ -50,6 +54,10 @@ struct SBatchSubmission
     EBatchSubmission status{ EBatchSubmission::rejected };
     EBatchRejection reason{ EBatchRejection::invalid_work };
 };
+
+//==============================================================================
+//  Work items and completion responses
+//==============================================================================
 
 enum class EBatchCompletion : std::uint8_t
 {
@@ -77,6 +85,10 @@ struct SBatchWork
 
 static_assert(std::is_standard_layout_v<SBatchWork> && std::is_trivially_copyable_v<SBatchWork>);
 static_assert(std::is_standard_layout_v<SBatchResponse> && std::is_trivially_copyable_v<SBatchResponse>);
+
+//==============================================================================
+//  Shared work channels and client state
+//==============================================================================
 
 inline constexpr std::uint32_t k_batch_channel_capacity = 128u;
 using CBatchWorkChannel = transports::TMpmcArenaTransport<SBatchWork, k_batch_channel_capacity>;

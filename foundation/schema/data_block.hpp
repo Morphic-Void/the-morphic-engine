@@ -19,6 +19,10 @@
 namespace schema
 {
 
+//==============================================================================
+//  Entity storage and data block failures
+//==============================================================================
+
 enum class EEntityBacking : std::uint8_t { none = 0u, local, asset, borrowed };
 
 enum class EDataBlockStage : std::uint8_t
@@ -62,6 +66,10 @@ enum class EDataBlockReason : std::uint8_t
     assembly_failed,
     reference_context_required
 };
+
+//==============================================================================
+//  Failure locations and diagnostics
+//==============================================================================
 
 enum class EDataBlockLocationKind : std::uint8_t
 {

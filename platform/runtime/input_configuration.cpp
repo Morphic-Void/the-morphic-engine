@@ -19,6 +19,10 @@ namespace platform::runtime
 using input::EConfigurationError;
 using Table = EConfigurationTable;
 
+//==============================================================================
+//  Configuration table contracts
+//==============================================================================
+
 struct SFieldContract { const char* name; const char* type; std::uint32_t offset; };
 
 struct STableContract
@@ -50,6 +54,10 @@ static const STableContract k_tables[]{
     { "ShortcutModifier", 2u, 8u, k_configuration_max_relationships, true, {{"shortcut", "u32", 0u}, {"source", "u32", 4u}} }
 };
 static_assert((sizeof(k_tables) / sizeof(k_tables[0])) == k_configuration_table_count);
+
+//==============================================================================
+//  Binding, source, action and profile definitions
+//==============================================================================
 
 //  Decode the copied schema rows at this boundary. Validation and plan building
 //  use named fields rather than repeating the schema's word offsets.
@@ -100,6 +108,10 @@ struct SProfileDefinition
     std::uint32_t id;
     EInputProfileKind kind;
 };
+
+//==============================================================================
+//  Shortcut definitions and operations
+//==============================================================================
 
 enum class EShortcutOperation : std::uint32_t { toggle_windowed = 0u, toggle_exclusive = 1u };
 

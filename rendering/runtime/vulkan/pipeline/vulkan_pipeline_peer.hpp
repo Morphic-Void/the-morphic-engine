@@ -20,6 +20,10 @@ namespace rendering::vulkan
 class CPrepPeer;
 class CDeviceOwner;
 
+//==============================================================================
+//  Pipeline handoff and status
+//==============================================================================
+
 struct SPipelineDescriptor
 {
     std::uint32_t size{ sizeof(SPipelineDescriptor) }, version{ 1u };
@@ -61,6 +65,10 @@ struct SPipelineStatus
     std::uint32_t occupied{}, exposed{}, accepted{}, closing{};
     bool operation_pending{}, result_ready{}, job_pending{};
 };
+
+//==============================================================================
+//  Pipeline installation and retirement
+//==============================================================================
 
 // Rendering owns this snapshot from installation through the last native use.
 struct SInstalledPipeline : SPipelineDescriptor

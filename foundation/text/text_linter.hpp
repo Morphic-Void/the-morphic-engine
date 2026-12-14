@@ -26,6 +26,10 @@
 #include "containers/StringBuffers.hpp"
 #include "text/text_diagnostics.hpp"
 
+//==============================================================================
+//  Line endings and encoding detection
+//==============================================================================
+
 //  The bit values deliberately represent source forms rather than output forms.
 //  A compound form is considered before either of its constituent forms.
 enum class ETextLineEnding : std::uint32_t
@@ -65,6 +69,10 @@ enum class ETextLintFailure : std::uint8_t
     none = 0u, invalid_input_view, input_limit, output_limit, allocation_failed,
     utf8_decode, undefined_cp1252_byte, cp1252_decode
 };
+
+//==============================================================================
+//  Line metrics, failures and lint results
+//==============================================================================
 
 struct CTextLineMetrics
 {   //  Lines are logical lines under the configured newline-form mask.

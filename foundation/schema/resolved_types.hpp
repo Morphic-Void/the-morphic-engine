@@ -191,6 +191,10 @@ struct SDiagnostic
     std::uint64_t range_begin{}, range_end{}, related_begin{}, related_end{};
 };
 
+//==============================================================================
+//  Resolved types, members and defaults
+//==============================================================================
+
 //  Value observations, not the private storage ABI. Wrong-category queries fail.
 struct SType
 {
@@ -240,6 +244,10 @@ struct SDefault
     CStringView text;
     bool absent{};
 };
+
+//==============================================================================
+//  Declarations, decorations and interfaces
+//==============================================================================
 
 struct SDecoration
 {

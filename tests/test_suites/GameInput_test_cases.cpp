@@ -26,6 +26,10 @@ using namespace GameInput::v4;
 using platform::native::SGameInput;
 using tests::TTestContext;
 
+//==============================================================================
+//  Reference counting, readings and devices
+//==============================================================================
+
 //  Unused interface methods are inert, fully typed stubs so Win32 and x64 use
 //  the real COM calling convention.
 template<typename T>
@@ -131,6 +135,10 @@ struct SDevice final : TCountedInterface<IGameInputDevice>
     std::uint32_t STDMETHODCALLTYPE GetTouchSurfaceCount() noexcept override { return {}; }
     HRESULT STDMETHODCALLTYPE GetTouchSurfaceInfo(const std::uint32_t, GameInputTouchSurfaceInfo* const) noexcept override { return E_NOTIMPL; }
 };
+
+//==============================================================================
+//  GameInput and dispatcher test doubles
+//==============================================================================
 
 struct SInput final : TCountedInterface<IGameInput>
 {

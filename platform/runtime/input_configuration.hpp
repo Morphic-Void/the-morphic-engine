@@ -18,6 +18,10 @@
 namespace platform::runtime
 {
 
+//==============================================================================
+//  Configuration rows and tables
+//==============================================================================
+
 enum class EConfigurationTable : std::uint16_t
 {
     header, action, context, membership, profile, binding, source, modifier, analog, policy, shortcut, shortcut_modifier, count
@@ -40,6 +44,10 @@ struct SConfigurationTable
     [[nodiscard]] const SConfigurationRow& sorted(const std::uint32_t index) const noexcept
     { return rows.at(order[read_order].at(index)); }
 };
+
+//==============================================================================
+//  Configuration construction and storage
+//==============================================================================
 
 enum class EConfigurationBuild { building, ready, failed };
 

@@ -22,6 +22,10 @@ namespace schema
 class CDataBlockView;
 namespace detail { struct SDataViewOwner; }
 
+//==============================================================================
+//  Entry handles and borrowed values
+//==============================================================================
+
 enum class EDataEntryKind : std::uint8_t { instance, collection };
 
 class CDataEntryHandle
@@ -80,6 +84,10 @@ struct SDataRangeView
     bool absent{};
 };
 
+//==============================================================================
+//  Querying a data block
+//==============================================================================
+
 class CDataBlockView
 {
 public:
@@ -130,6 +138,10 @@ private:
     detail::SDataViewOwner* m_owner{};
     std::uint64_t m_generation{};
 };
+
+//==============================================================================
+//  Named collections and typed record access
+//==============================================================================
 
 // A logical collection is identified by both names, independently of its
 // directory ordinal or the collection ID assigned by a particular bake.

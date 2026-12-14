@@ -18,6 +18,10 @@
 namespace bundle
 {
 
+//==============================================================================
+//  Bundle layout and validation
+//==============================================================================
+
 constexpr std::size_t k_alignment = 128u;
 constexpr std::uint64_t k_version = 1u;
 
@@ -43,6 +47,10 @@ struct SValidationResult
     CBakedValueIndex value;
     [[nodiscard]] bool succeeded() const noexcept { return status == EValidationStatus::success; }
 };
+
+//==============================================================================
+//  Entry lookup and bundle access
+//==============================================================================
 
 enum class ELookupStatus : std::uint8_t { success = 0u, invalid_path, not_found, not_file, not_ready };
 

@@ -24,6 +24,10 @@
 using tests::SLifecycleExecutiveFacade;
 using SPodCapture = tests::TPodSubmissionCapture<4u>;
 
+//==============================================================================
+//  Pump execution test access
+//==============================================================================
+
 namespace pump_tests
 {
 struct SReportExecutionTestAccess
@@ -176,6 +180,10 @@ struct SProviderExecutionTestAccess
     }
 };
 }
+
+//==============================================================================
+//  Submission credits and backpressure
+//==============================================================================
 
 namespace
 {
@@ -372,6 +380,10 @@ void pump_credit_custody(tests::TTestContext& ctx)
     }
 }
 }
+
+//==============================================================================
+//  Service borrows and shutdown
+//==============================================================================
 
 namespace
 {
@@ -815,6 +827,10 @@ int run_pump_close_focused()
     return ctx.report("PumpClose");
 }
 
+//==============================================================================
+//  Notification delivery
+//==============================================================================
+
 namespace
 {
 struct SNotificationConsumerFixture
@@ -1025,6 +1041,10 @@ int run_pump_notification_focused()
     return ctx.report("PumpNotification");
 }
 
+//==============================================================================
+//  Modal execution
+//==============================================================================
+
 namespace
 {
 struct SModalFacade
@@ -1194,6 +1214,10 @@ int run_pump_modal_focused()
     pump_modal_custody(ctx);
     return ctx.report("PumpModal");
 }
+
+//==============================================================================
+//  Schema requests
+//==============================================================================
 
 namespace
 {
@@ -1420,6 +1444,10 @@ void pump_schema_custody(tests::TTestContext& ctx)
 }
 }   // namespace
 
+//==============================================================================
+//  Platform shell execution
+//==============================================================================
+
 namespace
 {
 struct SPlatformShellFacade
@@ -1565,6 +1593,10 @@ void pump_platform_shell(tests::TTestContext& ctx)
 }
 }
 
+//==============================================================================
+//  Report acquisition and refresh
+//==============================================================================
+
 namespace
 {
 // Drive the real consumer through endpoint busy, route opening, status polling,
@@ -1673,6 +1705,10 @@ void pump_report_injected(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, !snapshot(grant, { 4u }, status));
 }
 }
+
+//==============================================================================
+//  Native consumer fixture
+//==============================================================================
 
 namespace
 {

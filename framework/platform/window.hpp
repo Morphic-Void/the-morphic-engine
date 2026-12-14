@@ -17,6 +17,10 @@
 namespace platform::windows
 {
 
+//==============================================================================
+//  Window commands and responses
+//==============================================================================
+
 inline constexpr services::SServiceContract k_window_contract{ 1u, 1u };
 enum class EWindowCommand : std::uint16_t
 {
@@ -42,6 +46,10 @@ struct SWindowReady
     services::SServiceBorrow borrow;
     services::SNotificationRegistration registration;
 };
+
+//==============================================================================
+//  Window availability notifications and view
+//==============================================================================
 
 struct SWindowAvailabilityReady
 {
@@ -69,6 +77,10 @@ struct SWindowAvailabilityViewV1
             ;
     }
 };
+
+//==============================================================================
+//  Native window access
+//==============================================================================
 
 enum class ENativeWindow : std::uint32_t { windows = 1u };
 

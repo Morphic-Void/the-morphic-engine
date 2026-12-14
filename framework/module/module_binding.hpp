@@ -34,6 +34,10 @@ namespace memory { class CMemoryContext; }
 namespace modules
 {
 
+//==============================================================================
+//  Module identity, version and binding results
+//==============================================================================
+
 inline constexpr char k_bootstrap_symbol_name[]{ "morphic_module_bootstrap_checked_v1" };
 inline constexpr std::uint32_t k_binding_abi_major = 1u;
 
@@ -107,6 +111,10 @@ template<std::size_t N>
     *output = identity;
     return EBindingResult::success;
 }
+
+//==============================================================================
+//  Module installation callbacks and bootstrap tables
+//==============================================================================
 
 using FQueryAdvertisedIdentity = EBindingResult(MV_STD_ABI_CALL*)(SAdvertisedIdentity* const identity) noexcept;
 using FInstallPeerIdentity = EBindingResult(MV_STD_ABI_CALL*)(const SAdvertisedIdentity* const identity) noexcept;

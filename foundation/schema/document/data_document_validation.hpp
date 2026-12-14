@@ -25,6 +25,10 @@ enum class EInstanceLoadReason : std::uint8_t;
 namespace schema::detail
 {
 
+//==============================================================================
+//  Document validation failures
+//==============================================================================
+
 enum class EDataValidationReason : std::uint8_t
 {
     none = 0u,
@@ -43,6 +47,10 @@ struct SDataValidationDiagnostic
     EDataValidationReason reason{ EDataValidationReason::none };
     SOccurrence occurrence;
 };
+
+//==============================================================================
+//  Construction plan for validated entries
+//==============================================================================
 
 struct SDataConstructionEntry
 {

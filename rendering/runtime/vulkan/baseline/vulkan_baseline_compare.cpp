@@ -18,6 +18,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Baseline field classification
+//==============================================================================
+
 enum class EFieldRole : std::uint8_t { value, observation, identity, collection };
 
 struct SFieldRule { const char* type; const char* name; EFieldRole role; };
@@ -124,6 +128,10 @@ bool baseline_field_coverage(const schema::CResolvedTypes& types) noexcept
     return seen == expected;
 }
 
+//==============================================================================
+//  Values and entity identities
+//==============================================================================
+
 struct SAtom
 {
     EBaselineValue kind{};
@@ -145,6 +153,10 @@ struct SEntity
     CStringView native_paths[3];
     bool valid{}, ambiguous{};
 };
+
+//==============================================================================
+//  Comparison records and snapshot tables
+//==============================================================================
 
 enum class EGlobalScope : std::uint8_t { none, layers, instance_extensions, validation_extensions };
 
@@ -189,6 +201,10 @@ struct SSnapshot
     bool gpu_inventory{}, native_inventory{}, gpu_identity_complete{ true }, native_identity_complete{ true };
     std::uint32_t entity_first[6]{}, entity_count[6]{};
 };
+
+//==============================================================================
+//  Comparison state and scratch storage
+//==============================================================================
 
 struct SCompareState
 {

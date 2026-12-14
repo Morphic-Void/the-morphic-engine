@@ -20,6 +20,10 @@ namespace platform::runtime
 class CInputConnection;
 struct SInputInstallation;
 
+//==============================================================================
+//  Input observations and admission
+//==============================================================================
+
 inline constexpr std::uint32_t k_input_controls = input_control::k_storage_count;
 enum class EObservationKind { transition, snapshot, text };
 
@@ -50,6 +54,10 @@ struct SInputObservation
     std::uint32_t raw_count{};
     input::SActionInputV1 raw[2]{};
 };
+
+//==============================================================================
+//  Input mapping and work limits
+//==============================================================================
 
 struct SMapperBudget
 {

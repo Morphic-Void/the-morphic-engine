@@ -32,6 +32,10 @@ struct STypesCatalogue;
 class CSchemaConstruction;
 }
 
+//==============================================================================
+//  Schema sources and assembly
+//==============================================================================
+
 // Trusted retained documents have already been structurally admitted. Each source
 // supplies exactly one immutable owner for the duration of process_schema().
 struct SSchemaProcessSource
@@ -48,6 +52,10 @@ struct SSchemaAssemblyPlan
     std::int32_t roles[3]{ -1, -1, -1 };
     [[nodiscard]] bool valid() const noexcept;
 };
+
+//==============================================================================
+//  Document handles and queries
+//==============================================================================
 
 class CSchemaHandle
 {
@@ -111,6 +119,10 @@ private:
     detail::CDocumentRead m_read;
 };
 
+//==============================================================================
+//  Schema processing and diagnostics
+//==============================================================================
+
 enum class ESchemaStage : std::uint8_t { none = 0u, structure, types, instances, bulk_data, copying, saving, merging, materialisation };
 
 enum class ESchemaSource : std::uint8_t { none = 0u, types, instances, bulk_data };
@@ -163,6 +175,10 @@ struct SSchemaProcessingDiagnostic
 [[nodiscard]] bool process_schema(const SSchemaAssemblyPlan& plan, const SSchemaProcessSource (&sources)[3],
     const SDataOperationLimits limits, CBakedDocumentBlock& output, SSchemaProcessingDiagnostic& diagnostic,
     const std::atomic<bool>* const stop = nullptr) noexcept;
+
+//==============================================================================
+//  Schema ownership and access
+//==============================================================================
 
 class CSchema
 {

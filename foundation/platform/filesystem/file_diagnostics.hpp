@@ -17,6 +17,10 @@
 namespace platform::filesystem
 {
 
+//==============================================================================
+//  File operations and native errors
+//==============================================================================
+
 enum class EFileErrorDomain : std::uint8_t { none = 0, errno_value, win32 };
 
 enum class EFileOperation : std::uint8_t { none = 0, resolve, open, size, read, close, allocate, length_check };
@@ -43,6 +47,10 @@ struct alignas(8) SFileDiagnostic
     }
 };
 
+//==============================================================================
+//  File read results
+//==============================================================================
+
 enum class EFileReadOutcome : std::uint8_t
 {
     none = 0, success, empty, not_found, limit_exceeded, open_failed, size_failed,
@@ -55,6 +63,10 @@ struct SFileReadResult
     SFileDiagnostic secondary; // A close failure never replaces the primary failure.
     EFileReadOutcome outcome{}; // Default is not a completed file operation.
 };
+
+//==============================================================================
+//  File save failures
+//==============================================================================
 
 enum class EFileSaveOperation : std::uint8_t { none = 0, path, open, write, flush, close, replace, remove };
 

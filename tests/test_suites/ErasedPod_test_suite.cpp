@@ -55,6 +55,10 @@ namespace
 
 using TTestContext = tests::TTestContext;
 
+//==============================================================================
+//  Payload construction and copy requirements
+//==============================================================================
+
 struct CCanonicalValue
 {
     CCanonicalValue() noexcept : value(0u) {}
@@ -67,6 +71,10 @@ struct CNonTriviallyCopyable
     CNonTriviallyCopyable(const CNonTriviallyCopyable& other) noexcept : value(other.value) {}
     std::uint32_t value;
 };
+
+//==============================================================================
+//  Payload alignment and size limits
+//==============================================================================
 
 struct alignas(16) SAlignedPod
 {

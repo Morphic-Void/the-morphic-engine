@@ -151,6 +151,10 @@ void test_batch_routes(TTestContext& ctx)
     shared.wake.release_control();
 }
 
+//==============================================================================
+//  Batch producers and return runners
+//==============================================================================
+
 struct SBatchProducer
 {
     threading::CBatchClient* client{ nullptr };
@@ -340,6 +344,10 @@ void test_batch_concurrent_returns(TTestContext& ctx)
     wake.release_control();
     shared.wake.release_control();
 }
+
+//==============================================================================
+//  Batch shutdown coordination
+//==============================================================================
 
 struct SBatchShutdownFixture
 {

@@ -32,6 +32,10 @@ static_assert(k_type_id_binding_category_v<ShaderCompileRequest> == ETypeIdBindi
 static_assert(k_type_id_binding_category_v<ShaderCompileWork> == ETypeIdBindingCategory::none);
 static_assert(k_type_id_binding_category_v<ShaderCompileResult> == ETypeIdBindingCategory::none);
 
+//==============================================================================
+//  Local work, replies and package ownership
+//==============================================================================
+
 struct SLocalOwner
 {
     TextureEncodeResult encode;
@@ -141,6 +145,10 @@ struct SLocalPackage
     threading::EThreadRunState query_state() noexcept { pump(); return control.query_state(); }
     threading::CBatchClient* batch_client() noexcept { return &batch; }
 };
+
+//==============================================================================
+//  Rendering service setup and shutdown
+//==============================================================================
 
 struct SFixture
 {

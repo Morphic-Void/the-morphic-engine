@@ -67,6 +67,10 @@ struct AssetSaveSettings
     CDocumentWriteOptions document{ EDocumentWriteMode::strict_json };
 };
 
+//==============================================================================
+//  Document transfer and file requests
+//==============================================================================
+
 template<typename T>
 struct TAssetTransferStorage
 {
@@ -134,6 +138,10 @@ struct AssetSaveRequest
     AssetSaveSettings settings;
 };
 
+//==============================================================================
+//  Bundle paths and requests
+//==============================================================================
+
 //  Owning path groups keep all nested allocations visible to erased transport.
 struct BundleLoadPaths
 {
@@ -177,6 +185,10 @@ struct BundleLoadRequest { BundleLoadPaths paths; };
 struct BundleBakeRequest { BundleBakePaths paths; };
 
 struct BundleReferenceRequest { CAssetId source{}; };
+
+//==============================================================================
+//  Asset acquisition, release and disposal
+//==============================================================================
 
 //  Host-issued acquisition identities are distinct from asset identities and
 //  are never reused during a service lifetime. Only the acquiring client may

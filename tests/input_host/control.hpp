@@ -18,6 +18,11 @@
 
 namespace input_host
 {
+
+//==============================================================================
+//  Control protocol, injected input and pump traces
+//==============================================================================
+
 inline constexpr services::SServiceContract k_contract{ 0x7ffeu, 1u };
 inline constexpr std::uint16_t k_secondary_cleanup_complete = 3u;
 inline constexpr std::uint16_t k_secondary_cleanup_barrier = 4u;
@@ -93,6 +98,10 @@ struct SLatest
         return false;
     }
 };
+
+//==============================================================================
+//  Freeze coordination and shared test state
+//==============================================================================
 
 struct SFreezeProgress
 {

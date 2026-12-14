@@ -21,6 +21,10 @@
 namespace rendering::vulkan
 {
 
+//==============================================================================
+//  Loader and instance access
+//==============================================================================
+
 struct SLibrary
 {
     platform::module::NativeHandle handle{};
@@ -52,6 +56,10 @@ struct SAccess
     bool (*diagnostics)(const void* const, struct SDiagnosticSnapshot&) noexcept{};
 };
 
+//==============================================================================
+//  Diagnostics and instance observations
+//==============================================================================
+
 struct SDiagnostic
 {
     VkDebugUtilsMessageSeverityFlagBitsEXT severity{};
@@ -81,6 +89,10 @@ struct SObservations
     std::uint64_t diagnostic_count{}, errors{}, truncated{}, dropped{}, invalid_text{};
     TPodVector<SDiagnostic> retired_diagnostics;
 };
+
+//==============================================================================
+//  Instance creation and retirement
+//==============================================================================
 
 class CInstance final
 {

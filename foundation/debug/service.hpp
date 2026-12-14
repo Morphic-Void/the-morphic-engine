@@ -36,6 +36,10 @@
 namespace debug_system
 {
 
+//==============================================================================
+//  Debug service settings and thread states
+//==============================================================================
+
 constexpr std::uint32_t k_breakpoints_enabled = 1u << 0u;
 constexpr std::uint32_t k_information_level_shift = 1u;
 constexpr std::uint32_t k_information_level_mask = 3u << k_information_level_shift;
@@ -57,6 +61,10 @@ enum class EServiceThreadState : std::uint32_t
     stopped,
     failed
 };
+
+//==============================================================================
+//  Event sources and metadata
+//==============================================================================
 
 enum class EEventRepresentation : std::uint8_t
 {
@@ -104,6 +112,10 @@ union SEventMetadata
     SStructuredEventMetadata structured{};
     SReportEventMetadata report;
 };
+
+//==============================================================================
+//  Storage for queued events
+//==============================================================================
 
 struct alignas(64) SStructuredEventStorage
 {
@@ -185,6 +197,10 @@ static_assert((((offsetof(SEvent, storage) + offsetof(SStructuredEventStorage, p
 using CEventTransport = threading::transports::TMpmcArenaTransport<SEvent, k_event_transport_capacity_hint>;
 using CReservedEventSlot = threading::transports::TReservedArenaSlot<SEvent, k_event_transport_capacity_hint>;
 using CAcquiredEventSlot = threading::transports::TAcquiredArenaSlot<SEvent, k_event_transport_capacity_hint>;
+
+//==============================================================================
+//  Writer thread configuration and service state
+//==============================================================================
 
 //  Abstract attribution and an optional printable ASCII native name. No
 //  configured thread catalogue or caller-owned string enters the writer loop.

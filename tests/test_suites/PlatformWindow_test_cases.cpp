@@ -122,6 +122,10 @@ using tests::TTestContext;
 using namespace services;
 using namespace platform::windows;
 
+//==============================================================================
+//  Window test fixture and simulated native calls
+//==============================================================================
+
 struct SClock
 {
     std::uint64_t time{ 100u };
@@ -493,6 +497,11 @@ struct SFixture
 };
 
 #if MV_PLATFORM_WINDOWS
+
+//==============================================================================
+//  Device input and rendering session probes
+//==============================================================================
+
 struct SDeviceInputProbe
 {
     SFixture& fixture;
@@ -1567,6 +1576,11 @@ void unsupported_completions_under_pressure(TTestContext& ctx)
 }
 
 #if MV_PLATFORM_WINDOWS
+
+//==============================================================================
+//  Native window driver
+//==============================================================================
+
 struct SNativeDriver
 {
     SFixture* fixture{ nullptr };

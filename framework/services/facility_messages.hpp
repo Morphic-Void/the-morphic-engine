@@ -18,6 +18,10 @@
 namespace services
 {
 
+//==============================================================================
+//  Facility registration and activation
+//==============================================================================
+
 struct SFacilityRegistration { std::uint64_t value{}; };
 
 struct SFacilityStatus
@@ -65,6 +69,10 @@ struct FacilityActivated
     SFacilityRegistration registration;
     SFacilityLayout layout{ sizeof(FacilityActivated) };
 };
+
+//==============================================================================
+//  Publication, status and withdrawal
+//==============================================================================
 
 struct FacilityPublishRequest
 {
@@ -122,6 +130,10 @@ struct FacilityWithdrawResult
     EServiceStatus status{ EServiceStatus::invalid_request };
     SFacilityLayout layout{ sizeof(FacilityWithdrawResult) };
 };
+
+//==============================================================================
+//  Snapshot requests, grants and observations
+//==============================================================================
 
 enum class EFacilityRead : std::uint8_t { status_only, current_data };
 
