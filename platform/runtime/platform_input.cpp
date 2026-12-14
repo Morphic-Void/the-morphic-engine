@@ -513,6 +513,14 @@ void CPlatformRuntime::progress_mappers(const std::uint64_t budget_ns) noexcept
         native_failure(UINT32_MAX);
         return;
     }
+    // Only progress_inputs retires connections. Resolve each owner once for
+    // this slice, but recheck closing on every visit as mapping can fail.
+    CInputConnection* connections[k_input_slots];
+    for (std::uint32_t index = 0u; index < k_input_slots; ++index)
+    {
+        TInstance<CInputConnection>& owned = m_inputs[index];
+        connections[index] = owned ? &*owned : nullptr;
+    }
     constexpr std::uint32_t k_steps_per_clock_check = 16u;
     std::uint32_t steps_until_check = 0u;
     SMapperBudget budget;
@@ -531,14 +539,14 @@ void CPlatformRuntime::progress_mappers(const std::uint64_t budget_ns) noexcept
             steps_until_check = k_steps_per_clock_check;
         }
         --steps_until_check;
-        TInstance<CInputConnection>& owned = m_inputs[m_mapper_turn];
+        CInputConnection* const connection = connections[m_mapper_turn];
         ++m_mapper_turn;
         if (m_mapper_turn == k_input_slots) m_mapper_turn = 0u;
         bool advanced = false;
-        if (owned && (owned->snapshot().phase != EPhase::closing) &&
-            ((owned->view.kind != EConnection::desktop) || (m_window.snapshot.phase != windows::EWindowPhase::closing)))
+        if (connection && (connection->snapshot().phase != EPhase::closing) &&
+            ((connection->view.kind != EConnection::desktop) || (m_window.snapshot.phase != windows::EWindowPhase::closing)))
         {
-            CInputMapper& mapper = owned->mapper();
+            CInputMapper& mapper = connection->mapper();
             if (!mapper.prepared())
             {
                 const std::uint32_t cost = mapper.prepare_cost();
@@ -548,12 +556,12 @@ void CPlatformRuntime::progress_mappers(const std::uint64_t budget_ns) noexcept
                     // Page preparation is larger than one elementary step.
                     if (cost > 1u) steps_until_check = 0u;
                     advanced = true;
-                    if (!mapper.prepare_step()) close_input(*owned, EServiceStatus::allocation_failed);
+                    if (!mapper.prepare_step()) close_input(*connection, EServiceStatus::allocation_failed);
                 }
             }
             else
             {
-                if ((owned->view.kind == EConnection::desktop) && !mapper.pending()) advanced = m_desktop.advance(budget);
+                if ((connection->view.kind == EConnection::desktop) && !mapper.pending()) advanced = m_desktop.advance(budget);
                 if (!advanced) advanced = mapper.advance(budget);
             }
         }

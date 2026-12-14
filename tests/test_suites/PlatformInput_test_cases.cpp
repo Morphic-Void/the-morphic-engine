@@ -1465,6 +1465,43 @@ void mapper_clock_batch(TTestContext& ctx)
         TEST_EXPECT(ctx, (fixture.runtime->failed() == expected_failure));
         fixture.step();
     }
+
+    // Four empty controller baselines each need 18 copy steps followed by
+    // apply, raw, binding and finish. With the idle desktop still in rotation,
+    // six 16-visit slices give each controller 19 or 20 steps, seven at least 22.
+    SFixture fixture{ ctx };
+    SUse controllers[k_controller_capacity];
+    for (SUse& use : controllers)
+    {
+        if (!use.acquire(fixture, EConnection::controller))
+        {
+            return;
+        }
+        use.activate(fixture);
+    }
+    for (const SUse& use : controllers)
+    {
+        platform::runtime::CInputMapper& mapper =
+            SPlatformInputTestAccess::connection(*fixture.runtime, use.view->connection)->mapper();
+        platform::runtime::SInputObservation observation;
+        observation.device = use.view->connection.value;
+        observation.ordinal = 1u;
+        observation.kind = platform::runtime::EObservationKind::snapshot;
+        observation.baseline = true;
+        mapper.device(observation.device);
+        TEST_EXPECT(ctx, (mapper.submit(observation) == platform::runtime::EInputAdmission::accepted));
+    }
+    for (unsigned slice = 1u; slice <= 7u; ++slice)
+    {
+        SBudgetClock clock;
+        SPlatformInputTestAccess::progress_mappers(*fixture.runtime, { &clock, &SBudgetClock::read }, 1u);
+        for (const SUse& use : controllers)
+        {
+            const CInputConnection* const connection =
+                SPlatformInputTestAccess::connection(*fixture.runtime, use.view->connection);
+            TEST_EXPECT(ctx, (connection->mapper().pending() == (slice < 7u)));
+        }
+    }
 }
 
 void mapper_runtime_integration(TTestContext& ctx)
