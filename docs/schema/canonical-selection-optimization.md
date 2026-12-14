@@ -1,5 +1,24 @@
 # Canonical selection lookup optimisation
 
+## Accepted on 7 December 2026
+
+Commit `3853b242` delivered the private lookup optimisation, tests and original
+record. A failed declaration-order probe still consumes work credits before
+fallback. The default limits stayed unchanged.
+
+The [review record](https://github.com/Morphic-Void/the-morphic-engine/blob/3b29a7332585097cf2b626d1c432d3402a1c0af0/docs/modules/rendering_vulkan_stage1a3_implementation.md#post-review-eof-correction-7-december-2026)
+in the following commit, `3b29a733`, confirms that the combined Vulkan/Platform
+export passed review. For both the current and refreshed reports tested, the
+[lowest successful export ceiling](https://github.com/Morphic-Void/the-morphic-engine/blob/3b29a7332585097cf2b626d1c432d3402a1c0af0/docs/modules/rendering_vulkan_stage1a3_implementation.md#empirical-export-margin)
+was 1,766,861 work credits. That left a margin of 2,427,443 below the
+4,194,304-credit limit for those two reports. Each export failed with one
+fewer credit.
+
+## Historical implementation and qualification record
+
+The original submission follows unchanged. Its pending review and integration
+requirements were satisfied by the review and measurements above.
+
 7 December 2026. Source and focused qualification are complete; coordinator
 review and the complete combined Vulkan/Platform export gate remain pending.
 

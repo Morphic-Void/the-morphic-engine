@@ -27,6 +27,7 @@ interpret its current contracts.
 | [Role and construction milestone](../project/completed_milestones.md#schema-role-attachment-and-construction) | Historical block, attachment, indexed lookup and construction milestones; later document-model changes supersede its old switching/reconciliation APIs. |
 | [Follow-on work](../backlog/schema_follow_on.md) | Future direction and unresolved design questions, separate from current requirements. |
 | [Consolidation validation](consolidation-validation.md) | Shared planning, operation ownership and validation/publication delivery, staged reviews and final qualification. |
+| [Canonical selection optimisation](canonical-selection-optimization.md) | Declaration-order lookup and metered fallback (`3853b242`), with measured export margins for the combined Vulkan/Platform audit (`3b29a733`). |
 | [Header survey](header-survey.md) | Historical source research supporting the ingestion discussion. |
 
 Start with the runtime guide for C++ use and the specification for authoring.
