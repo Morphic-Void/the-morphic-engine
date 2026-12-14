@@ -15,7 +15,11 @@ Historical proposals must be reassessed against the implemented subsystem contra
 
 Memory accounting and attribution, baked storage, image drawing/copying, concrete
 asset operations, explicit disposal and asynchronous DLL lifecycle are complete.
-The rendering stub and Executive-controlled startup are committed as `f91ded3`.
+The original rendering stub and Executive-controlled startup landed in
+`f91ded3`. [Stage 1](../project/completed_milestones.md#rendering-audit-and-host-prerequisites)
+now includes persisted audit comparison, triangle presentation and compute
+with verified readback. The [subsequent consolidation](rendering_consolidation.md#completed-work)
+is also complete. The older proposals here do not reopen those deliveries.
 The directory-backed [filesystem image](../../development/README.md), logical
 resolution, DLL redirect, queued root refresh and cache associations are now
 complete and accepted, including the first-pass review corrections.

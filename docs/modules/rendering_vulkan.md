@@ -1,7 +1,7 @@
 # Rendering and Vulkan implementation
 
 This describes Stage 1 through compute/readback and the
-[accepted consolidation](../backlog/rendering_consolidation.md) of those
+[completed consolidation](../backlog/rendering_consolidation.md#completed-work) of those
 workloads. The [shader-system roadmap](../backlog/shader_system_stages.md)
 covers the broader system still to be designed.
 
@@ -48,6 +48,14 @@ retained for retry. A published message whose wake fails has transferred custody
 it is not retransmitted as a fresh request. Both workers prepare before ordinary
 stop, and actual connection retirement ends peer reads. CPU quiescence or join
 alone does not prove GPU completion or permit native-parent destruction.
+
+The [Vulkan loader](../../rendering/runtime/vulkan/vulkan_loader.cpp) uses
+Foundation's native library operations behind `SLoader`. The
+[instance owner](../../rendering/runtime/vulkan/vulkan_owner.cpp) holds candidate
+and active instances in separate `TInstance` owners. Promotion moves the owner,
+keeping the instance address stable for callbacks. Retirement must succeed
+before reset. If unloading fails, the worker can retry retirement without
+repeating native creation or destroying the instance twice.
 
 The current generic contracts are documented in
 [module lifecycle](asynchronous_module_lifecycle.md),
@@ -130,8 +138,10 @@ type and format ranges must cover consecutive rows. A fixed array for up to
 64 devices retains the checked row views, physical API versions and extension
 slices across the extension scan. The scan verifies owner order and counts,
 including the instance prefix. Each device slice must then agree with its owner.
-Admission also recomputes associations and verifies the exact collection
-inventory. Resource exhaustion leaves historical input unresolved.
+Admission recomputes associations from device identities and validated Platform
+evidence, then verifies the exact collection inventory. It no longer rebuilds
+full device and association vectors for this check. Resource exhaustion leaves
+historical input unresolved.
 
 ### Capture limits and storage
 
@@ -153,6 +163,13 @@ blocks and output can total 48 MiB. The previous current report, retained
 facts, canonical declarations and any provider replacement can also be live.
 Operation storage includes scratch and can overlap these blocks. The limits
 do not specify a single process memory ceiling.
+
+[Query completion](../../rendering/runtime/vulkan/audit/vulkan_audit_query.cpp)
+releases temporary extension and queue inventories. Selection can still use
+the captured facts and physical device handles. The
+[baseline comparison](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp)
+charges its private state to the operation budget. It keeps the first capture's
+ordering work so that initial and later comparisons enforce the same limits.
 
 These sums bound the separate meters. They do not measure elapsed time or
 all CPU work. Container checks charge the input size and meter scratch.
@@ -227,6 +244,11 @@ production Executive application loop. See [window.hpp](../../framework/platform
 
 ## Shader artifacts and prepared pipelines
 
+RenderPrep establishes [DXC availability](shader_compilation_design.md#initial-implementation)
+at startup. If DXC is unavailable, pipeline preparation reports
+`compilation_failed` with `compiler_unavailable` in the stage report.
+Other RenderPrep work can continue. Retrying compiler startup requires a restart.
+
 The compiler retains its full original SPIR-V and reflection. Rendering derives a
 separate native-runtime copy for the fixed recipes. This bounded transform removes
 only validated GOOGLE semantic/UserType string decorations and now-unneeded
@@ -255,6 +277,13 @@ new candidate completes. Failure does not destroy an otherwise valid prior
 record. A slot is reusable only after its own publication, use and retirement
 obligations settle.
 
+[Pipeline preparation](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_prep.cpp)
+keeps its stage in a `TInstance` while a queued job can borrow it. Prep consumes
+the terminal batch response before releasing that storage. To cancel pending
+preparation, use its correlation. Cancellation is refused once finishing has
+begun. Withdrawal by resource identity requires an accepted record, even if
+status already exposes the candidate's identity.
+
 The device access grant publishes a stable context for Prep and its jobs.
 It can span multiple candidates, withdrawals and operations. Rendering alone
 uses the queues. Prep marks child obligations before it can dispatch work.
@@ -271,6 +300,10 @@ leaves custody unchanged. Replacement closes the old installed bundle only
 on successful acceptance. Rendering destroys the bundle after the last local
 reader releases it and sends a single retirement notice. Prep can then reuse
 the slot. Lost completion or cleanup evidence retains affected backing.
+
+If cancellation crosses a published acceptance, the terminal result can report
+both `cancelled` and `accepted`. The accepted pipeline closes for retirement.
+The previous pipeline of the same kind is not restored.
 
 ## Workload admission and lifetime
 
@@ -375,7 +408,8 @@ for current message layouts, constants and checked versions.
 | Responsibility | Entry points |
 | --- | --- |
 | Coordinator and worker lanes | [rendering_coordinator.cpp](../../rendering/runtime/rendering_coordinator.cpp), [render_prep.cpp](../../rendering/runtime/render_prep.cpp), [rendering_execution.cpp](../../rendering/runtime/rendering_execution.cpp) |
-| Peer protocol and explicit fixture | [vulkan_peer.hpp](../../rendering/runtime/vulkan/vulkan_peer.hpp), [vulkan_messages.hpp](../../rendering/runtime/vulkan/vulkan_messages.hpp), [vulkan_prep.cpp](../../rendering/runtime/vulkan/vulkan_prep.cpp), [vulkan_owner.cpp](../../rendering/runtime/vulkan/vulkan_owner.cpp) |
+| Peer protocol and local service order | [vulkan_peer.hpp](../../rendering/runtime/vulkan/vulkan_peer.hpp), [vulkan_messages.hpp](../../rendering/runtime/vulkan/vulkan_messages.hpp), [vulkan_prep.cpp](../../rendering/runtime/vulkan/vulkan_prep.cpp), [vulkan_owner.cpp](../../rendering/runtime/vulkan/vulkan_owner.cpp) |
+| Explicit RenderPrep qualification | [vulkan_qualification.hpp](../../rendering/runtime/vulkan/vulkan_qualification.hpp), [vulkan_qualification.cpp](../../rendering/runtime/vulkan/vulkan_qualification.cpp) |
 | Instance, audit and selection | [vulkan_instance.cpp](../../rendering/runtime/vulkan/vulkan_instance.cpp), [vulkan_audit_capture.cpp](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp), [vulkan_selection_peer.cpp](../../rendering/runtime/vulkan/device/vulkan_selection_peer.cpp), [vulkan_audit_selection.hpp](../../rendering/runtime/vulkan/device/vulkan_audit_selection.hpp) |
 | Baseline and comparison | [vulkan_baseline.cpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline.cpp), [vulkan_baseline_compare.cpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp) |
 | Device, window and grants | [vulkan_device.cpp](../../rendering/runtime/vulkan/device/vulkan_device.cpp), [vulkan_device_owner.cpp](../../rendering/runtime/vulkan/device/vulkan_device_owner.cpp), [vulkan_device_prep.cpp](../../rendering/runtime/vulkan/device/vulkan_device_prep.cpp), [vulkan_window.cpp](../../rendering/runtime/vulkan/device/vulkan_window.cpp) |
@@ -394,6 +428,14 @@ bundles from [the `pipeline-fixtures` generator](../../tests/vulkan_audit/pipeli
 where required. ShaderReflection, pipeline-artifact, compute-controlled and worker
 fixtures exercise separate contracts; a runner's requested validation setting is
 not proof that a layer or synchronization validation was active.
+
+RenderPrep checks the Vulkan selectors only for an explicit Rendering
+`RunTests` request. Its embedded `CPrepQualification` owns scenario progress,
+test replies and evidence files. The peer still schedules the real operations.
+It lets the fixture inspect the Platform source before audit progress can
+release it. A shutdown scenario can finish its reply while holding an audit
+or baseline operation. Closing the peer releases those holds and delivers
+any delayed save reply before baseline progress resumes.
 
 The explicit RunTests selections include `MORPHIC_VULKAN_PIPELINE_TEST=triangle`
 and `MORPHIC_VULKAN_COMPUTE_TEST=compute-u32`; these are fixture controls, not a
@@ -422,14 +464,31 @@ observations. They neither isolate the cost of copying nor bound native calls.
 
 On Windows x64 Release, native audit, explicit device transition, pipeline
 creation and two verified compute readbacks passed with diagnostics off.
-With required validation the triangle reached 600 accepted presents and both
-completion counts reached 600. Both compute operations verified all 256 words.
-The layer reported no errors in either workload. **Both required-validation
-runs failed overall** because the loader reported an unreadable Epic Online
-Services overlay manifest. No layer or machine registration was changed.
+The initial required-validation runs failed because the Vulkan loader
+could not open a registered Epic Online Services overlay manifest. After the
+stale 32-bit and 64-bit registrations were disabled, both versions of
+`vulkaninfo` ran without loader errors.
+
+Both required-validation runs passed on the corrected x64 Release build
+in `32ed2636`. The triangle session completed all 600 graphics submissions
+and released all 600 accepted presentations. Both compute operations verified
+all 256 words with zero mismatches. Neither run reported Vulkan diagnostics.
+The local results are in `build/review-eos-session/` and `build/review-eos-compute/`.
+The [subsequent report qualification](../backlog/rendering_schema_consolidation.md#production-qualification)
+covers report capture and comparison separately.
+
 One swapchain creation step exceeded its supplied budget by about 168 ms, illustrating
 the limit of cooperative checkpoints. No new visual capture or Linux
 qualification is claimed.
+
+### Subsequent consolidation checks
+
+The [milestone record](../project/completed_milestones.md#rendering-and-report-consolidation)
+separates later report, loader, memory and source layout checks by revision.
+The [controlled pipeline cases](../../tests/vulkan_audit/ownership.cpp)
+exercise blocked and exposed offers, premature withdrawal, cancellation
+across acceptance and rejection of cancellation after finishing begins.
+These checks exercise the protocol independently of a physical GPU.
 
 ### Earlier qualification
 

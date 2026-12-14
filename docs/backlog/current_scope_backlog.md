@@ -141,8 +141,8 @@ The [delivery record](../project/completed_milestones.md#schema-delivery-status)
 holds commit checkpoints and validation; the completed plans are retired.
 No merge, preparation or composition implementation stage remains open.
 
-The [schema follow-on notes](schema_follow_on.md) retain unselected discussions:
-typed serialisation, related C++/shader representations and conversion, selectable
+The [schema follow-on notes](schema_follow_on.md) retain broader discussions
+of typed serialisation, related C++/shader representations and conversion, selectable
 declaration generation, source ingestion, editor consumers and optional combined
 orchestration. Remaining container/string/editing costs are distinguished from
 the completed buffer correction. General object-child indexing and persistent
@@ -151,13 +151,19 @@ selected by this documentation closeout.
 
 ## Rendering consolidation
 
-The [current Rendering/Vulkan implementation](../modules/rendering_vulkan.md)
-completes Stage 1: audit and persisted-baseline comparison, device/surface setup,
-fixed pipelines, presented triangle and verified compute/readback, with explicit
-qualification limits. The five [accepted consolidation changes](rendering_consolidation.md)
-apply to the existing workloads. They retain the two workers and move device
-changes to coordinated reconfiguration. Baseline adoption leaves operational
-resources in place.
+**Complete through `e4cf377f` on 14 December 2026.** The
+[six-part consolidation](rendering_consolidation.md#completed-work) covered
+Stage 1 simplification, Platform and Vulkan reports, library loading, memory
+and object lifetime, Rendering source layout and repository-wide type grouping.
+The [RenderPrep follow-up](rendering_consolidation.md#renderprep-qualification-follow-up)
+separated explicit Vulkan test scenarios from normal peer service.
+No consolidation step remains open.
+
+The [current implementation](../modules/rendering_vulkan.md) describes device
+and pipeline ownership, presentation, compute and readback. The
+[milestone record](../project/completed_milestones.md#rendering-and-report-consolidation)
+identifies the evidence for each revision. Generated writers, direct binary
+construction and declaration ingestion remain [deferred](rendering_schema_consolidation.md#remaining-opportunities).
 
 ## Other future work
 

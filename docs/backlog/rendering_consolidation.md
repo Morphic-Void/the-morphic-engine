@@ -1,23 +1,83 @@
 # Rendering consolidation
 
-**Accepted direction, 12 December 2026.** All five changes below are accepted
-for the existing Stage 1 workloads and implemented in the shared checkout
-for coordinator review. The [implementation reference](../modules/rendering_vulkan.md)
-describes current behaviour. The analysis below records the original design,
-its costs and the decisions that led to the changes.
+**Complete through `e4cf377f` on 14 December 2026.** All six parts of the
+post-Stage 1 consolidation are closed. The five changes in the original review
+below were the first part. See the [implementation reference](../modules/rendering_vulkan.md)
+for current behaviour and the [milestone record](../project/completed_milestones.md#rendering-and-report-consolidation)
+for qualification by checkpoint.
 
-The [second review](rendering_schema_consolidation.md) records the typed
-reading changes and the decision to combine baked reports on RenderPrep
-using an independent Platform snapshot. The fourth work set replaced the
-export and merge path described below in `002348a4`. The
-[fifth work set](rendering_schema_consolidation.md#fifth-set--bind-collections-and-share-reference-writing)
-consolidated collection mappings, reference writing and Vulkan validation
-in `eacdaff2`. The [typed authoring evaluation](rendering_schema_consolidation.md#sixth-set--evaluate-typed-authoring)
-led to a [seventh work set](rendering_schema_consolidation.md#seventh-set--share-platform-value-construction-and-protect-vulkan-mappings)
-for Platform value construction and Vulkan mapping safeguards. Ritchie closed
-the report schema consolidation on 13 December 2026. The
-[handoff for independent Rendering review](rendering_schema_consolidation.md#handoff-for-independent-rendering-review)
-summarises the production changes, validation and accepted tradeoffs.
+## Completed work
+
+| Area | Outcome |
+| --- | --- |
+| 1. Simplification | `32ed2636` retained the two workers, stabilised the device during use and separated selection from report adoption. It simplified pipeline and compute handoffs, scheduling and report handling. |
+| 2. Report schemas | [Four production sets](rendering_schema_consolidation.md#independent-rendering-review) through `85c72152` shared typed reads, reference writing and record construction. RenderPrep combines an independent Platform snapshot with the baked Vulkan contribution. |
+| 3. Library loading | `3c538d2a` shared native operations and diagnostics in Foundation. Host, Vulkan and DXC retain distinct search and lifetime rules. The separate [bootstrap change](../system/module_bootstrap.md) in `9e7adc89` removed `query_function` and added destination capacity checks. |
+| 4. Memory and object lifetime | The [ownership and storage changes](#memory-and-object-lifetime) fixed premature pipeline withdrawal, replaced manual construction, reduced temporary storage and separated queue capacity from container growth. |
+| 5. Source layout | `c9a4be20` grouped 70 runtime files by responsibility. The [source map](../modules/rendering_vulkan.md#source-map) locates worker coordination, private shader and texture code and the Vulkan backend. |
+| 6. Definition spacing and grouping | `fc40699f` established [the repository convention](../../AGENTS.md#type-definitions-and-grouping) and applied spacing. `c89e6a6e` added section banners across the codebase. |
+
+### RenderPrep qualification follow-up
+
+In `e4cf377f`, explicit Vulkan test scenarios moved out of
+[vulkan_prep.cpp](../../rendering/runtime/vulkan/vulkan_prep.cpp). The peer
+still manages instance control, borrowed access and the order of local work.
+Its embedded [CPrepQualification](../../rendering/runtime/vulkan/vulkan_qualification.hpp)
+owns test selection, scenario state, replies and evidence collection. Device
+tests now keep their own copy of the instance generation. Only the normal
+access protocol updates the peer's generation.
+
+A shutdown test can reply while deliberately holding an audit or baseline
+operation. Closing the peer releases those holds and delivers any delayed save
+reply before baseline processing resumes. See the
+[validation record](../project/completed_milestones.md#renderprep-qualification-follow-up).
+
+## Memory and object lifetime
+
+The [original memory investigation](rendering_memory_consolidation.md)
+records the proposals and tradeoffs before implementation.
+
+The first correction was independent of allocation policy. A caller could
+withdraw an unaccepted pipeline by identity while delivery was busy, leaving
+the preparation operation waiting for a reply that could never arrive.
+`796051af` restricted withdrawal to accepted records. Pending work uses
+correlation-based cancellation. [Acceptance transfers custody](../modules/rendering_vulkan.md#shader-artifacts-and-prepared-pipelines)
+even when cancellation crosses the reply.
+
+- `e7ecd591` moved pipeline stages and private Vulkan instances to `TInstance`.
+  `e8e4f821` gave fixed shader member arrays exactly sized vectors.
+  `e3332bad` extended [typed ownership](../containers/memory_contexts.md#backing-ownership-and-contained-objects)
+  to forward-declared reflection and comparison state. Native retirement and
+  callback completion remain explicit.
+- `55400b94` separated [queue capacity](../threading/transports/TQueueTransport.md)
+  from the [vector growth policy](../containers/TVector.md#capacity-and-failure).
+  Automatic vector, POD vector and POD FIFO growth starts at 16 elements.
+  Movable slots, manager defaults and initial collection metadata also use
+  16. Stable payload blocks still default to 32 and allow an explicit 16.
+  The queue still rounds both arguments of `initialise_growable(16, 24)`
+  to 32, preserving admission and backpressure. `6311c2e1` simplified
+  inherited storage access in slots and collections.
+- `c5380075` added shader saturation, callback lifetime and slot reuse tests.
+  Each job retains its own `TInstance`. Storing jobs directly in slots reduced
+  allocation calls but increased retained and peak bytes in the measured bursts.
+- `56652f2c` reduced audit and baseline scratch, avoided duplicate shader
+  definition storage and sized known outputs directly. First-baseline sorting
+  remains because skipping it changed which inputs fit the work and storage
+  limits.
+
+The smaller initial allocation trades retained space for earlier growth.
+In the x64 and Win32 sequential append probes, a vector of 16 four-byte
+values used 64 bytes instead of 128. At the 17th append the old and new
+buffers briefly occupied 160 bytes together, then the vector retained 96.
+These are bytes charged to the test memory context. The probe did not
+measure process memory or throughput.
+
+The [report review](rendering_schema_consolidation.md#remaining-opportunities)
+records where further serialisation and ingestion work stopped. Audio memory
+work, texture job redesign and pooling remain deferred. Broader resource binding,
+libraries and providers belong to the [shader roadmap](shader_system_stages.md).
+
+## Original simplification review
 
 This review covers Stage 1 through compute and readback at `5c78a692`,
 reviewed at `d458bcb5`. The subsequent checkout at `ec0753b4`
@@ -370,12 +430,5 @@ passed with [snapshot composition](rendering_schema_consolidation.md#fourth-set-
    scheduling granularity. Review any shared schema facility against both
    actual producers.
 
-Later consolidation can compare [Vulkan loading](../../rendering/runtime/vulkan/vulkan_loader.cpp),
-[DXC loading](../../rendering/runtime/shader/shader_compiler.cpp) and
-[module binding](../../foundation/platform/module/binding.cpp) while preserving
-their different search and unload rules. Check [TInstance](../../foundation/containers/TInstance.hpp)
-against the manually placed pipeline `SStage` once job lifetime is clear.
-Audio remains deferred. Organise source directories around the responsibilities
-that survive, including separating test orchestration from
-[Prep](../../rendering/runtime/vulkan/vulkan_prep.cpp). Definition spacing and grouping
-can follow as a separate global style discussion.
+The [completed work](#completed-work) records the subsequent decisions on
+report composition, loading, memory, source layout and code style.

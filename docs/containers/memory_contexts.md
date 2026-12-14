@@ -65,6 +65,14 @@ For `TInstance`, the context-taking constructor configures the instance's storag
 arguments to `emplace()` independently configure the contained object. Existing
 factory functions keep their ordinary argument-forwarding semantics.
 
+An owner member may declare [`TInstance<T>`](../../foundation/containers/TInstance.hpp)
+while `T` is forward-declared. Define the enclosing type's constructors,
+destructor and move operations out of line where `T` is complete. Use the
+complete definition for emplacement, reset and validity checks as well.
+The owner still selects its memory context at construction. For examples,
+see [shader reflection](../../rendering/runtime/shader/shader_reflection.hpp)
+and [baseline comparison](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.hpp).
+
 Views own no storage and need no memory-context constructor. `TProcessLifetime`
 stores its object inline; its existing forwarding constructor can pass a context
 to that object's constructor. Independently returned objects, such as a slot

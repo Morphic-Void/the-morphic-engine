@@ -110,7 +110,10 @@ not impose a mandatory combined schema/data persistence unit.
 The separately requested buffer investigation is complete in `78fcfaf`: the
 temporary 4 KiB cap is restored to 64 KiB, and reserve avoids growth when capacity
 already satisfies the request and 4 KiB floor. Lazy initialisation is preserved.
-Vector growth policy is unchanged. The
+That correction left vector growth unchanged. The later
+[Rendering consolidation](rendering_consolidation.md#memory-and-object-lifetime)
+lowered the automatic vector minimum to 16 elements and preserved queue
+admission. The
 [buffer milestone](../project/completed_milestones.md#buffer-growth-and-reservation)
 records tests and single-buffer allocation measurements; the
 [preparation milestone](../project/completed_milestones.md#document-preparation-and-composition)

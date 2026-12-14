@@ -166,13 +166,15 @@ remapping and explicit unused-storage clearing. Schema-independent blocks,
 atomic attachment and checked/trusted switching are complete. Type-schema merging,
 prepared instance/bulk merging, original-schema preparation and types-required
 composition are user-reviewed and committed through `aa90b9a`. The separate
-buffer cap/reserve correction is complete in `78fcfaf`; vector policy is unchanged.
+buffer cap/reserve correction is complete in `78fcfaf`. The later
+[container changes](rendering_consolidation.md#memory-and-object-lifetime)
+lowered the automatic vector minimum while preserving queue capacities.
 The [delivery record](../project/completed_milestones.md#schema-delivery-status)
 contains milestones and validation, with completed plans retired.
 
-Remaining discussions cover conversion and related representations, typed
-serialisation, selectable generation, convenience orchestration and source
-ingestion. Remaining costs include arbitrary-order string insertion, record-tail
+Remaining discussions cover conversion and related representations, wider
+use of typed serialisation, selectable generation, convenience orchestration
+and source ingestion. Remaining costs include arbitrary-order string insertion, record-tail
 staging per edit and capped growth beyond reserved capacity. Scope and constraints
 are in the [schema follow-on notes](schema_follow_on.md).
 Configuration, localisation, state capture/reconstruction and graphics metadata
@@ -185,10 +187,13 @@ completes Stage 1: audit and persisted-baseline comparison, device/surface setup
 fixed pipelines, presented triangle and verified compute/readback, with explicit
 qualification limits. The [roadmap](shader_system_stages.md) keeps the remaining
 resource/structure binding, component/catalogue, PSO library, semantic/provider
-and application-integration work distinct. The
-[accepted Rendering consolidation](rendering_consolidation.md) covers the
-existing workloads. It retains the two workers and a stable Vulkan context,
-with operational changes applied through coordinated reconfiguration.
+and application-integration work distinct. All six parts of the
+[Rendering consolidation](rendering_consolidation.md#completed-work) are
+complete. The [RenderPrep follow-up](rendering_consolidation.md#renderprep-qualification-follow-up)
+separated test scenarios from peer service in `e4cf377f`.
+The two workers share a stable Vulkan context.
+Operational changes use coordinated reconfiguration. Report adoption leaves
+valid resources in place.
 
 The [combined shader-system design](../modules/shader_reflection_design.md)
 retains broader proposals. Its [scope inventory](../modules/shader_reflection_design.md#scope-inventory-and-remaining-specification-work)

@@ -17,11 +17,12 @@ and surface setup, fixed graphics/compute pipelines, presented triangle and
 verified compute output. The [current implementation reference](../modules/rendering_vulkan.md)
 describes ownership, behaviour, source entry points and qualification limits.
 
-The [accepted Rendering consolidation](rendering_consolidation.md) applies to
-the existing Stage 1 workloads. It retains RenderPrep and Rendering, stabilises
-the device during operation and separates baseline adoption from changes to
-running work.
-The roadmap below remains separate future work.
+The [Rendering consolidation](rendering_consolidation.md#completed-work)
+closed on 14 December 2026 at `c89e6a6e`. It retained RenderPrep and Rendering,
+stabilised the device during operation and separated baseline adoption from
+changes to running work. The [RenderPrep follow-up](rendering_consolidation.md#renderprep-qualification-follow-up)
+isolated explicit qualification scenarios in `e4cf377f`. The roadmap below
+remains separate future work.
 
 ## Remaining work areas
 

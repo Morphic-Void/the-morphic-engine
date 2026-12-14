@@ -19,32 +19,36 @@ composes synchronously in a dedicated RenderPrep phase.
 in `eacdaff2`. The [sixth set](#sixth-set--evaluate-typed-authoring)
 established where typed authoring earns its cost. The
 [seventh set](#seventh-set--share-platform-value-construction-and-protect-vulkan-mappings)
-completed the production changes and passed coordinator review. The wider
-Rendering programme owns the independent review.
+completed the production changes in `85c72152`. All four production sets
+passed schema coordinator review.
 
-## Handoff for independent Rendering review
+## Independent Rendering review
 
-Review the changes after `32ed2636` through the commit introducing this
-handoff. The production sequence is below. Sets 2, 3 and 6 were controlled
-evaluations. The original briefs and early findings below are historical.
+**Approved on 13 December 2026.** The independent review of
+`32ed2636..85c72152` found no blocking defects or required corrections.
+The report consolidation is complete through set 7. Sets 2, 3 and 6 were
+controlled evaluations. The original briefs and early findings below are
+historical.
 
-| Change | Where to concentrate the review |
+| Change | Reviewed behaviour |
 | --- | --- |
 | `dc3ba04e`, separate Host test fix | The low-word complement is explicitly 32 bits. Host runtime behaviour is unchanged. |
 | `0db93391`, set 1 | [Strict Platform validation](../../framework/platform/report_validation.cpp) borrows an already bound view. [Typed reads](../../foundation/schema/data_block_view.hpp) require the admitted definition, actual type, owner and view generation for mode and association records. |
-| `002348a4`, set 4 | [Capture](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp) releases the Platform grant after an aligned snapshot. Host bakes only Vulkan. [Multi-source repacking](../../foundation/schema/blocks/data_copy.cpp) preserves all roots and relocates references. Check [payload placement](../../foundation/schema/blocks/data_candidate.cpp) when sources revisit a type. |
+| `002348a4`, set 4 | [Capture](../../rendering/runtime/vulkan/audit/vulkan_audit_capture.cpp) releases the Platform grant after an aligned snapshot. Host bakes only Vulkan. [Multi-source repacking](../../foundation/schema/blocks/data_copy.cpp) preserves all roots and relocates references. [Payload placement](../../foundation/schema/blocks/data_candidate.cpp) follows the grouped description when sources revisit a type. |
 | `eacdaff2`, set 5 | [Platform bindings](../../framework/platform/report_collections.def) prevent same-size vector swaps. [Logical reference writing](../../foundation/schema/values/reference_value.hpp) retains absent, empty and targeted values. [Vulkan admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp) verifies ranges once and checks ownership and exact coverage. |
-| Set 7, this commit | [Complete-value construction](../../foundation/schema/document/data_reconstruction.cpp) serves bulk import and [Platform authoring](../../platform/runtime/report_candidate.cpp). Vulkan keeps positional writing with explicit enum mappings. Independent tests check field meanings and failure paths. |
+| `85c72152`, set 7 | [Complete-value construction](../../foundation/schema/document/data_reconstruction.cpp) serves bulk import and [Platform authoring](../../platform/runtime/report_candidate.cpp). Vulkan keeps positional writing with explicit enum mappings. Independent tests check field meanings and failure paths. |
 
-**Publication and failure boundaries.** Validate the exact Platform grant
-and compute associations while protected. Platform preparation failure can
-yield a Vulkan-only report with failed Platform status. The incomplete
-Vulkan contribution stays private. Composition, final admission or publication
-failure preserves the prior current report. Check independent caller and
-current storage, stale replies, cancellation and cleanup through quiescence.
-Operational device selection remains independent. The Host request, schemas,
-stored layouts and work allowances are unchanged. Repacking may preserve
-internal padding that the old path cleared. Compare logical observations.
+**Publication and failure boundaries.** RenderPrep validates the exact Platform
+grant and computes associations while the acquisition protects the source.
+If Platform preparation fails, a Vulkan-only report can still carry the
+failed Platform status. The incomplete Vulkan contribution stays private.
+Failure during composition, final admission or publication preserves the
+prior current report. The caller and current report own separate copies.
+Regression cases cover stale replies, cancellation and cleanup through
+quiescence. Operational device selection remains independent. The Host
+request, schemas, stored layouts and work allowances are unchanged. Repacking
+can preserve internal padding that the old path cleared without changing
+logical observations.
 
 **Evidence and tradeoffs.** In the [snapshot evaluation](#third-set--evaluate-snapshot-ownership-and-scheduling),
 tracked x64 construction peak fell from 4.97 to 1.48 MB at 790 modes.
@@ -56,9 +60,13 @@ and worst-case latency remain unmeasured. Native checks cover one Windows
 machine and driver. See [production qualification](#production-qualification)
 for the final tests, matched exports, work thresholds and timing limits.
 
-The evidence directories listed under each set are local and ignored by Git.
-The maintained regression cases and the results recorded here accompany the
-source. No additional implementation is commissioned by this handoff.
+The independent review checked the saved results of 116 focused Release
+processes, both generated layouts on x64 and Win32, and the native capture
+and acquisition records. All 56 logical export pairs matched on disk. The
+54 minimum work thresholds and the comparison observations also matched
+between the set 7 control and final builds. Git ignores the local evidence
+directories. The regression cases and recorded results accompany the source.
+See [remaining opportunities](#remaining-opportunities) for deferred work.
 
 ## Accepted decisions
 
@@ -414,7 +422,7 @@ and the combined `merge_two` branch in Rendering. Update the
 [baseline fixture](../../tests/vulkan_audit/baseline.cpp) and replace
 [rewrite tests](../../tests/vulkan_audit/ownership.cpp) with composition and
 ownership coverage. Preserve independent logical inspection, including the
-[test fixture's Platform export](../../rendering/runtime/vulkan/vulkan_prep.cpp)
+[test fixture's Platform export](../../rendering/runtime/vulkan/vulkan_qualification.cpp)
 while the grant is protected.
 
 Check current and refresh provenance, semantic rejection, shared ranges,
@@ -930,7 +938,7 @@ when another consumer needs it. [Pipeline preparation](../../rendering/runtime/v
 uses source bundles and fixed recipes. [Shader reflection](../../rendering/runtime/shader/shader_reflection.cpp)
 derives declarations from SPIR-V. Preserve independent original/runtime
 [physical checks](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_artifact.cpp).
-The [fixture bundle reads, artifact dumps and compute JSON](../../rendering/runtime/vulkan/vulkan_prep.cpp)
+The [fixture bundle reads, artifact dumps and compute JSON](../../rendering/runtime/vulkan/vulkan_qualification.cpp)
 serve test evidence. They do not establish a production persistence contract.
 
 ## Evidence for reassessment

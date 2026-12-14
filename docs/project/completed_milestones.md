@@ -41,6 +41,75 @@ Broader libraries, bindings and providers remain in the [roadmap](../backlog/sha
 The implementation process documents are retired; current contracts live in the
 linked references, with historical source and raw validation preserved separately.
 
+## Rendering and report consolidation
+
+The [six-part consolidation](../backlog/rendering_consolidation.md#completed-work)
+closed on 14 December 2026 at `c89e6a6e`. It applies to the existing Stage 1
+workloads. The [shader roadmap](../backlog/shader_system_stages.md) describes
+future capabilities separately.
+
+The [Stage 1 simplification](../backlog/rendering_consolidation.md) landed
+in `32ed2636` on 12 December 2026. RenderPrep and Rendering share a stable
+device context. Operational selection is independent of report adoption.
+The [x64 Release validation runs](../modules/rendering_vulkan.md#consolidation-evidence-on-12-december-2026)
+completed 600 presentations and two verified compute readbacks.
+
+The [report schema consolidation](../backlog/rendering_schema_consolidation.md#independent-rendering-review)
+passed independent review on 13 December 2026 through `85c72152`. RenderPrep
+combines an owned Platform snapshot with the baked Vulkan contribution.
+Foundation shares reference writing, record construction and typed reading.
+The [qualification record](../backlog/rendering_schema_consolidation.md#production-qualification)
+covers x64 and Win32, including equivalent logical exports and the full
+1,025-mode Win32 Debug comparison under the original watchdog.
+The subsequent x86 alignment fix in `9907efd1` explicitly aligned the
+Platform report header member.
+
+**Library loading and module ABI.** `3c538d2a` centralised native operations
+in Foundation while keeping [Host binding and rollback](../modules/asynchronous_module_lifecycle.md),
+Vulkan retirement and [DXC residency](../modules/shader_compilation_design.md#initial-implementation)
+with their respective owners. `9e7adc89` removed the generic function query
+and introduced the [checked version-1 bootstrap export](../system/module_bootstrap.md).
+All six Windows solution configurations and the Linux Debug consumers were
+rebuilt. An isolated Windows Host rejected an older version-1 Executive at
+symbol lookup. The loader checks covered simulated Vulkan release failure.
+No real Host library release failure was induced.
+
+**Memory and lifetime.** The [memory changes](../backlog/rendering_consolidation.md#memory-and-object-lifetime)
+began with the pipeline withdrawal fix in `796051af`. Controlled x64 runs
+passed 25 Debug and 10 Release scenarios for that change, followed by 36
+Debug and 12 Release scenarios for stage and instance ownership. The range
+through `6c694b99` also covered bounds checks and Input mapper connection reuse
+within a slice. [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49182560802)
+and [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49182560818)
+CI passed all eight jobs at that revision. The subsequent test-only change
+`97f583d7` made common endpoint fixture setup failures fatal in all builds.
+
+**Source layout and style.** `c9a4be20` reorganised the [Rendering runtime](../modules/rendering_vulkan.md#source-map).
+Windows x64 Debug builds, ordinary tests, four worker lifecycle cases and
+seven controlled Vulkan cases passed. CMake source extraction, Visual Studio
+filters and both audit inventories were checked. The [spacing and grouping rules](../../AGENTS.md#type-definitions-and-grouping)
+and blank-line pass landed in `fc40699f`, followed by grouping banners in
+`c89e6a6e`. Source comparisons, policy validation and line-ending checks
+covered the two style passes. No rebuild was run for those passes. The earlier CI
+and native Vulkan results apply to their recorded revisions.
+
+### RenderPrep qualification follow-up
+
+On 14 December 2026, `e4cf377f` separated [explicit Vulkan qualification](../backlog/rendering_consolidation.md#renderprep-qualification-follow-up)
+from the RenderPrep peer. The [session regression](../../tests/vulkan_audit/ownership.cpp)
+checks that a blocked test reply keeps only its requesting client pending
+and that delivery clears the pending state.
+
+Windows x64 Debug builds of Rendering and MorphicTests passed, along with
+the ordinary suite, four worker lifecycle cases and 18 focused Vulkan cases
+(70,127 assertions). Native runs covered bootstrap, UUID device selection,
+current and refreshed audits, shutdown during query, Platform and schema
+work, refresh cancellation, baseline restart, delayed save settlement,
+triangle pipeline creation and compute readback. Vulkan validation layers
+were disabled. Native presentation, Win32 and Linux qualification were not
+repeated for this follow-up. Visual Studio filter checks and CMake source
+extraction confirmed that both targets include the new implementation.
+
 ## Execution test organisation
 
 Implemented on 24 November 2026 following the bounded maintenance review. The
@@ -499,7 +568,9 @@ in place. The policy now uses its declared 64 KiB cap and retains the 4 KiB mini
 `CByteBuffer::reserve` reuses capacity that satisfies both the request and minimum,
 while retaining alignment upgrades and failure preservation. `reserve(0)` and
 pointer-based zero-length append with non-null data retain lazy initialisation;
-the original append implementation is unchanged. Vector growth policy is unchanged.
+the original append implementation is unchanged. This change left vector growth
+alone. The [later container changes](../backlog/rendering_consolidation.md#memory-and-object-lifetime)
+lowered the automatic vector minimum.
 See the [buffer contract](../containers/ByteBuffers.md#growth-operations).
 
 All Debug/Release x64 and Win32 solution builds and ordinary `-t1` suites passed,

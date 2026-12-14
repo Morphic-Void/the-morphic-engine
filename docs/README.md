@@ -135,14 +135,6 @@ ordering are unchanged by this source-layout reconfiguration.
   integration findings, source bundles, renderer-owned reports, publication,
   agreed defaults and configurable limits, the current compile/reflection boundary,
   deferred pipeline work and the decision not to plan stream output.
-- [Rendering consolidation](backlog/rendering_consolidation.md) records the five
-  accepted Stage 1 changes covering device lifetime, selection and reporting,
-  resource ownership, scheduling and report representation.
-- [Platform and Vulkan report schemas](backlog/rendering_schema_consolidation.md)
-  records the completed consolidation of report binding, typed reading,
-  snapshot composition, Platform value construction and Vulkan mappings.
-  The [independent review handoff](backlog/rendering_schema_consolidation.md#handoff-for-independent-rendering-review)
-  identifies the changes, evidence and remaining tradeoffs.
 - [Shader-system roadmap](backlog/shader_system_stages.md): Stage 1 is complete;
   explicit resource/structure binding, libraries, semantic/provider facilities
   and application-data integration remain separate future work.
@@ -158,6 +150,16 @@ ordering are unchanged by this source-layout reconfiguration.
 
 ## Rationale and project record
 
+- [Rendering consolidation](backlog/rendering_consolidation.md#completed-work)
+  records all six completed areas, from Stage 1 simplification and shared report
+  support through library loading, memory ownership, source layout and C++ style.
+  The [RenderPrep follow-up](backlog/rendering_consolidation.md#renderprep-qualification-follow-up)
+  separated Vulkan qualification scenarios from peer service.
+  The [milestone record](project/completed_milestones.md#rendering-and-report-consolidation)
+  links outcomes to validation checkpoints.
+- [Platform and Vulkan report schemas](backlog/rendering_schema_consolidation.md#independent-rendering-review)
+  records the independent review through set 7, including snapshot composition,
+  shared record construction and the remaining scheduling tradeoffs.
 - [Architectural principles](architecture/architectural-principles.md),
   [codebase model](architecture/codebase-model.md) and
   [engineering principles](architecture/engineering-principles.md).

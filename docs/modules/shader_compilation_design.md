@@ -73,6 +73,13 @@ Individual requests cannot raise those ceilings. Budget accounting reserves
 member records first, then accounts owned report allocations during collection.
 Limit failure can leave a member status without optional report payload.
 
+The [fixed member arrays](../../rendering/shader/shader_data.hpp) allocate
+exactly the requested number of vector elements and construct them before
+publication. They never grow while borrowed. Each
+[queued compile job](../../rendering/runtime/shader/shader_requests.hpp) has
+its own `TInstance` so its address stays stable until the coordinator consumes
+the terminal response. A reusable slot can then release the job's storage.
+
 The compile-only operation returns one owning group within Rendering. Successful
 execution can contain failed shaders; inspect the group summary and every report.
 The group and diagnostics survive disposal of the source bundle. Host can retain
