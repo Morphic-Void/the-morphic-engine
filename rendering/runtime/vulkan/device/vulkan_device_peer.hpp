@@ -126,7 +126,7 @@ public:
 private:
     friend class CPipelinePrep;
     friend class CComputePrep;
-    friend class CPrepPeer; // Explicit native qualification inspects its own local access phase.
+    friend class CPrepQualification; // Explicit native qualification inspects its own local access phase.
     friend struct SDevicePeerTestAccess;
     enum class EControlPhase { idle, instance_access, acquiring, discover, discovering, send, waiting, result, local_result };
 

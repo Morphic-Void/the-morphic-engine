@@ -311,24 +311,24 @@ struct SBaselineTestAccess
 {
     static void session_fixture(CPrepPeer& prep, const std::uint64_t resource) noexcept
     {
-        prep.m_test = CPrepPeer::ETest::session_run;
-        prep.m_session_resource = resource;
-        prep.m_test_client = { 72u };
-        prep.m_test_slot = 17;
-        prep.m_test_ok = true;
+        prep.m_qualification.m_test = CPrepQualification::ETest::session_run;
+        prep.m_qualification.m_session_resource = resource;
+        prep.m_qualification.m_test_client = { 72u };
+        prep.m_qualification.m_test_slot = 17;
+        prep.m_qualification.m_test_ok = true;
     }
     static void compute_fixture(CPrepPeer& prep, const std::uint64_t resource) noexcept
     {
-        prep.m_test = CPrepPeer::ETest::compute_run;
-        prep.m_compute_resource = resource;
-        prep.m_test_client = { 72u };
-        prep.m_test_slot = 17;
-        prep.m_test_ok = true;
+        prep.m_qualification.m_test = CPrepQualification::ETest::compute_run;
+        prep.m_qualification.m_compute_resource = resource;
+        prep.m_qualification.m_test_client = { 72u };
+        prep.m_qualification.m_test_slot = 17;
+        prep.m_qualification.m_test_ok = true;
     }
     static void discard_session_fixture(CPrepPeer& prep) noexcept
     {
-        prep.m_test = CPrepPeer::ETest::idle;
-        prep.m_test_client = {};
+        prep.m_qualification.m_test = CPrepQualification::ETest::idle;
+        prep.m_qualification.m_test_client = {};
     }
     static bool limit_comparison(CBaseline& baseline) noexcept
     {
@@ -3140,6 +3140,7 @@ static void session_review_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         for (unsigned step = 0u; step < 160u; ++step) turn();
         TEST_EXPECT(test, ((probe.worker_progress.disposition == modules::EPreparationDisposition::pending) &&
             probe.fixture_reply_attempts && !probe.fixture_reply_posts));
+        TEST_EXPECT(test, (probe.prep.external_pending({ 72u }) && !probe.prep.external_pending({ 73u })));
         if (scenario == 83u)
         {
             TEST_EXPECT(test, (native.native_pending() && !device_tests::destroyed_devices()));
@@ -3153,6 +3154,7 @@ static void session_review_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         };
         until(completed);
         TEST_EXPECT(test, ((probe.fixture_reply_posts == 1u) && !native.native_pending() && !session_tests::live()));
+        TEST_EXPECT(test, !probe.prep.external_pending({ 72u }));
         if (!completed())
         {
             // Preserve the red assertions, then discard only the injected local

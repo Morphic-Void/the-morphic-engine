@@ -358,11 +358,13 @@
     <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_consumer.cpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_prep.cpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan\vulkan_prep.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
+    <ClCompile Include="..\rendering\runtime\vulkan\vulkan_qualification.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
     <ClCompile Include="..\rendering\runtime\vulkan\vulkan_owner.cpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClCompile>
     <ClInclude Include="..\rendering\runtime\vulkan\vulkan_messages.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan\vulkan_instance.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_device_peer.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan\vulkan_peer.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
+    <ClInclude Include="..\rendering\runtime\vulkan\vulkan_qualification.hpp"><Filter>Rendering\src\runtime\vulkan</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_window.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan\device\vulkan_device.hpp"><Filter>Rendering\src\runtime\vulkan\device</Filter></ClInclude>
     <ClInclude Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_artifact.hpp"><Filter>Rendering\src\runtime\vulkan\pipeline</Filter></ClInclude>

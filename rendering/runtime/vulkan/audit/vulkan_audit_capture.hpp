@@ -100,7 +100,7 @@ public:
     static bool owns_slot(const std::int32_t slot) noexcept { return (slot >= k_first_slot) && (slot < k_last_slot); }
 
 private:
-    friend class CPrepPeer; // Existing explicit module-test fixture observes local pending stages.
+    friend class CPrepQualification; // Existing explicit module-test fixture observes local pending stages.
     friend class CBaseline;
     friend class CDevicePrep;
     friend struct SBaselineTestAccess;

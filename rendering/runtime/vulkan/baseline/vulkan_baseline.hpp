@@ -69,7 +69,7 @@ public:
     bool host(const threading::CErasedPodMsg& message) noexcept;
     static bool owns_slot(const std::int32_t slot) noexcept { return (slot >= k_first_slot) && (slot < k_last_slot); }
 private:
-    friend class CPrepPeer; // Existing explicit module-test fixture observes admitted save settlement.
+    friend class CPrepQualification; // Existing explicit module-test fixture observes admitted save settlement.
     friend struct SBaselineTestAccess; // Controlled boundary/counter observations; no runtime operation.
     static constexpr std::int32_t k_first_slot = 0x40000000, k_last_slot = 0x50000000;
     enum class EPhase : std::uint8_t

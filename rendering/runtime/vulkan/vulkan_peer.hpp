@@ -16,6 +16,7 @@
 #include "runtime/vulkan/audit/vulkan_audit_capture.hpp"
 #include "runtime/vulkan/baseline/vulkan_baseline.hpp"
 #include "runtime/vulkan/device/vulkan_device_peer.hpp"
+#include "runtime/vulkan/vulkan_qualification.hpp"
 #include "containers/TInstance.hpp"
 
 namespace rendering { class CRenderPrep; }
@@ -87,8 +88,8 @@ class CPrepPeer final : public SPodPeerLifetime
 {
 public:
     explicit CPrepPeer(const modules::SExecutionContext& context) noexcept
-        : m_devices{ *this }, m_pipelines{ *this, context.batch }, m_session{ *this }, m_communication{ *context.communication },
-          m_audit{ context }, m_baseline{ context, m_audit } {}
+        : m_devices{ *this }, m_pipelines{ *this, context.batch }, m_session{ *this },
+          m_audit{ context }, m_baseline{ context, m_audit }, m_qualification{ *this, *context.communication } {}
     void bind(CRenderPrep& domain) noexcept;
     using SPodPeerLifetime::bind;
     CPrepPeer(const CPrepPeer&) = delete;
@@ -104,11 +105,13 @@ public:
     bool service_local(bool& continuation) noexcept;
     bool service(const modules::CCommunication& communication, const connections::SToken token, const bool,
         CPlatformDependency&) noexcept;
-    bool handle_external(const connections::SToken token, const threading::CErasedPodMsg& message, bool& handled) noexcept;
+    bool handle_external(const connections::SToken token, const threading::CErasedPodMsg& message, bool& handled) noexcept
+    {
+        return m_qualification.handle_external(token, message, handled);
+    }
     bool external_pending(const connections::SToken token) const noexcept
     {
-        return ((m_test != ETest::idle) && (token.value == m_test_client.value)) ||
-            (m_reject_client.value == token.value);
+        return m_qualification.external_pending(token);
     }
     EOutcome control(const EControl operation, const std::uint64_t expected, const SConfig config) noexcept;
     bool cancel_control() noexcept;
@@ -129,13 +132,9 @@ public:
         handled = CAuditCapture::owns_slot(message.query_async_slot()) || CBaseline::owns_slot(message.query_async_slot());
         if (CBaseline::owns_slot(message.query_async_slot()))
         {
-            if (m_baseline_save_stop && !m_closed && (m_baseline.m_phase == CBaseline::EPhase::saving) &&
-                (message.query_async_slot() == m_baseline.m_slot) && message.is_payload_a<AssetResult>())
+            if (!m_closed && m_qualification.delay_save(message))
             {
-                if (m_baseline_have_delayed) return false;
-                m_baseline_delayed = message;
-                m_baseline_have_delayed = true;
-                return true;
+                return m_qualification.retain_save(message);
             }
             return m_baseline.host(message);
         }
@@ -148,6 +147,7 @@ private:
     friend class CPipelinePrep;
     friend class CSessionPrep;
     friend class CComputePrep;
+    friend class CPrepQualification;
     friend struct SBaselineTestAccess;
     CDevicePrep m_devices;
     CPipelinePrep m_pipelines;
@@ -157,8 +157,6 @@ private:
     enum class EControlPhase { idle, send, waiting, result };
 
     enum class EAccessPhase { idle, send, waiting, held, returning };
-    bool advance_test(bool& continuation) noexcept;
-    const modules::CCommunication m_communication;
     CAuditCapture m_audit;
     CBaseline m_baseline;
     CPlatformDependency* m_dependency{};
@@ -172,43 +170,7 @@ private:
     EAccessPhase m_access_phase{};
     bool m_in_call{}, m_close_access{}, m_closing_seen{}, m_late_closing{}, m_closed{}, m_lost{};
     bool m_cancel_requested{}, m_cancel_published{};
-    enum class ETest { idle, ensuring, acquiring, device_ensure, device_access, device_transition, device_reselect, device_reuse, device_return, device_retire, device_close,
-        pipeline_prepare, session_run, compute_start, compute_run, pipeline_return,
-        auditing_current, auditing_refresh, auditing_shutdown,
-        baseline_current, baseline_refresh, baseline_retry, using_access, retiring, replying };
-    ETest m_test{};
-    connections::SToken m_test_client;
-    std::int32_t m_test_slot{ -1 };
-    bool m_test_ok{};
-    std::uint32_t m_device_test_purposes{}, m_device_test_initial{};
-    std::uint64_t m_device_test_generation{}, m_device_test_previous{};
-    bool m_device_test_transition{}, m_device_test_closing{};
-    bool m_device_test_reuse{}, m_device_test_reused{};
-    SDeviceAccess m_device_test_original;
-    std::uint64_t m_device_test_grant{};
-    EDeviceSelection m_device_test_selection{};
-    SDeviceRequest m_device_test_reselect;
-    bool m_device_test_reselected{};
-    std::uint8_t m_device_test_uuid[VK_UUID_SIZE]{};
-    bool m_device_test_explicit_uuid{};
-    bool m_pipeline_test{};
-    bool m_session_test{};
-    bool m_compute_test{};
-    std::uint64_t m_session_resource{};
-    std::uint64_t m_compute_resource{};
-    std::uint32_t m_compute_runs{};
-    SConfig m_audit_test_config;
-    std::uint64_t m_audit_test_request{};
-    std::uint64_t m_audit_cancel_ready_ns{};
-    unsigned m_audit_stop{};
-    bool m_hold_audit{};
-    bool m_audit_platform_ready{};
-    bool m_baseline_reload{}, m_baseline_load_checked{};
-    bool m_baseline_save_stop{}, m_hold_baseline{}, m_baseline_have_delayed{};
-    threading::CErasedPodMsg m_baseline_delayed;
-    connections::SToken m_reject_client;
-    std::int32_t m_reject_slot{ -1 };
-    bool m_close_client{};
+    CPrepQualification m_qualification;
 };
 
 }   //  namespace rendering::vulkan
