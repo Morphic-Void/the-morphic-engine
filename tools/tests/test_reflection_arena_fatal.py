@@ -33,6 +33,7 @@ def main():
         child = subprocess.run(
             [str(binary), "-t0", f"--reflection-arena-fatal={mode}",
              f"--output-directory={output}", f"--log-tag=arena-fatal-{mode}"],
+            cwd=Path(__file__).resolve().parents[2],
             capture_output=True, text=True, timeout=30,
         )
         (output / "stdout.txt").write_text(child.stdout, encoding="utf-8")
