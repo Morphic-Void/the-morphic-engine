@@ -87,6 +87,8 @@ allows a nonblocking probe of the borrow. A source hangup, error or invalid
 descriptor returns `source_failure` with the full poll flags, even with data
 ready. This leaves the aggregate usable for cleanup. Aggregate and clock errors
 take the Host wait failure path with the operation, domain and native code.
+The first aggregate error is stored atomically. Its eight-byte diagnostic
+requires eight-byte alignment for native compare-exchange with Clang on x86-64.
 
 Windows subscribes to native readiness only while a viable Platform pump owns
 native event servicing. Selected thread-queue activity must be consumed or given

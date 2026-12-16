@@ -62,7 +62,8 @@ enum class EOwnerWaitOperation : std::uint16_t
     none, signal, reset, wait, clock, poll_wake, poll_source
 };
 
-struct SOwnerWaitDiagnostic
+//  Native compare-exchange requires the full diagnostic's alignment.
+struct alignas(8) SOwnerWaitDiagnostic
 {
     EOwnerWaitDomain domain{};
     EOwnerWaitOperation operation{};
@@ -71,6 +72,7 @@ struct SOwnerWaitDiagnostic
     [[nodiscard]] static SOwnerWaitDiagnostic clock(const WaitError error) noexcept;
 };
 static_assert(sizeof(SOwnerWaitDiagnostic) == 8u);
+static_assert(alignof(SOwnerWaitDiagnostic) == 8u);
 
 struct SOwnerWaitResult
 {
