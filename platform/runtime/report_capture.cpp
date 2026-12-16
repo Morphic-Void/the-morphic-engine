@@ -56,7 +56,7 @@ static EExecutionStatus MV_STD_ABI_CALL create_worker(const modules::SExecutionC
 static EExecutionStatus MV_STD_ABI_CALL handle_worker(void* const handle, const modules::SInvocation* const invocation,
     modules::SExecutionProgress* const progress) noexcept
 {
-    if (!handle || !invocation || !progress)
+    if (!handle || !modules::valid_execution_call(invocation, progress))
     {
         return EExecutionStatus::invalid_argument;
     }

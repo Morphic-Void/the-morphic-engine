@@ -157,7 +157,11 @@ struct SNative
         ++current->created;
         window.handle = 71u;
         window.instance = 72u;
-        window.native_events = true;
+#if MV_PLATFORM_LINUX
+        window.wait_source = { platform::threading::EOwnerWaitSourceKind::readable_descriptor, 0, 0u };
+#else
+        window.wait_source.kind = platform::threading::EOwnerWaitSourceKind::owner_queue;
+#endif
         window.runtime->enter_native_callback();
         ++current->callbacks;
         window.runtime->native_extent(current->width, current->height, 144u, false);
@@ -984,12 +988,14 @@ void availability_startup_and_replacement(TTestContext& ctx)
         }
         TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready)));
         const std::uint64_t first_window = snapshot.window, revision = snapshot.revision;
+        const std::uint64_t first_source = f.progress.native_source.generation;
         const SPreparedServiceBorrow window = f.prepared(created, true);
         const std::uint64_t denied = f.submit(EWindowCommand::request_close, SWindowRequest{ { first_window } });
         f.step();
         TEST_EXPECT(ctx, (f.terminal(denied) == EServiceStatus::invalid_request));
         f.release(window, true);
         f.step(); f.step();
+        TEST_EXPECT(ctx, (first_source && !f.progress.native_source.generation));
         //  The observer remains protected while the actual native window retires.
         TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && (view->state->read(snapshot) == EWindowRead::success) &&
             (snapshot.state == EWindowAvailability::no_window) && !snapshot.window && (snapshot.revision > revision)));
@@ -998,6 +1004,7 @@ void availability_startup_and_replacement(TTestContext& ctx)
         f.step();
         f.ready(replacement, true);
         f.step();
+        TEST_EXPECT(ctx, (f.progress.native_source.generation > first_source));
         //  Coalesced wake is rechecked against current state, never an old token.
         registered.reader.clear_pending();
         TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready) &&
@@ -1480,7 +1487,7 @@ void command_slice_and_failure_retention(TTestContext& ctx)
         f.release(prepared); f.step(); f.step();
         TEST_EXPECT(ctx, (f.callback_failed && f.runtime->failed() && !f.runtime->stopped() && !f.native.destroyed &&
             (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 0u)));
-        TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_events_active));
+        TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_source.generation));
         f.native.fail_destroy = false;
         platform::runtime::SPlatformTestAccess::permit_test_cleanup_retry(*f.runtime);
     }
@@ -1490,29 +1497,31 @@ void native_progress(TTestContext& ctx)
 {
     SFixture f{ ctx };
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_source.generation));
     const std::uint64_t acquisition = f.submit(EWindowCommand::create_window);
     f.step();
     f.ready(acquisition);
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_source.generation));
+    const platform::threading::SOwnerWaitSource source = f.progress.native_source;
+    TEST_EXPECT(ctx, (source.validate() == platform::threading::EWaitError::none));
     f.native.pending_events = true;
     f.step();
-    TEST_EXPECT(ctx, (f.progress.work_pending && f.progress.native_events_active));
+    TEST_EXPECT(ctx, (f.progress.work_pending && (f.progress.native_source.generation == source.generation)));
     f.native.pending_events = false;
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_source.generation));
     modules::SExecutionProgress stopping;
     modules::SInvocation stop;
     stop.event = modules::EExecutionEvent::stop;
     TEST_EXPECT(ctx, f.restrictions.begin_invocation(f.provider.instance, true));
     f.invoke(stop, stopping);
     TEST_EXPECT(ctx, f.restrictions.end_invocation());
-    TEST_EXPECT(ctx, (stopping.native_events_active && stopping.work_pending));
+    TEST_EXPECT(ctx, (stopping.native_source.generation && stopping.work_pending));
     f.release(f.prepared(acquisition));
     f.step();
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_source.generation));
 }
 
 void notification_pressure(TTestContext& ctx)
@@ -1696,7 +1705,7 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
         }
         PostQuitMessage(0);
         f.step();
-        TEST_EXPECT(ctx, (f.progress.work_pending && f.progress.native_events_active));
+        TEST_EXPECT(ctx, (f.progress.work_pending && f.progress.native_source.generation));
         for (unsigned index = 0u; (index < 16u) && !f.progress.stop_requested; ++index)
         {
             f.step();

@@ -35,9 +35,10 @@ public:
     [[nodiscard]] bool retained() const noexcept { return m_retained; }
     [[nodiscard]] bool failed() const noexcept { return m_failed; }
     [[nodiscard]] bool work_pending() const noexcept { return m_work_pending && !stopped() && !m_retained && !m_deactivated; }
-    [[nodiscard]] bool native_events_active() const noexcept { return m_native_events && !stopped() && !m_retained && !m_deactivated; }
+    [[nodiscard]] SNativeWaitBorrow native_wait() const noexcept;
+    void source_failed(const SNativeWaitBorrow& borrow, const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept;
     [[nodiscard]] bool native_stop_requested() const noexcept { return m_native_stop; }
-    [[nodiscard]] bool owns_native_queue() const noexcept
+    [[nodiscard]] bool owns_native_events() const noexcept
     {
         return (m_execution.flags & modules::k_execution_native_events) && !m_deactivated;
     }
@@ -63,7 +64,7 @@ private:
     bool m_retained{ false };
     bool m_failed{ false };
     bool m_call_failed{ false };
-    bool m_work_pending{ false }, m_native_events{ false }, m_native_stop{ false };
+    bool m_work_pending{ false }, m_native_stop{ false };
     modules::CHostEligibleBudget m_activation_budget;
 };
 

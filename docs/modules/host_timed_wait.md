@@ -25,11 +25,29 @@ The current module ABI is version-1 `SExecutionV1`, exported as
 `morphic_module_execution_v1`. Host drives both pumped and serviced preambles.
 The `k_execution_native_events` flag reserves exclusive native-event ownership
 before creating a pumped context; a second owner is rejected before callbacks.
-`SExecutionProgress::native_events_active` enables native waiting while that
-owner can service events. `stop_requested` is a durable application-stop request.
-Both fields require the native-owner capability; ordinary providers gain no
-whole-Host stop authority. Boolean progress fields are validated. Historical
-pump layouts are unsupported and all affected consumers must be rebuilt.
+`SExecutionProgress::native_source` lends one typed source until owner re-entry.
+The [preamble](../../host/runtime/execution/module_preamble.cpp) withdraws it
+before each invocation, including lifecycle callbacks and destruction. Only
+successful, validated progress grants a new loan. A failed call leaves no loan.
+The exclusive role survives gaps and stopping. The same capability gates the
+durable application-stop request in `stop_requested`.
+
+For each execution, new sources use increasing nonzero generations without
+wrap. The same live source can renew its generation, including through a
+successful cleanup callback after a failed invocation. Returning `none` or
+receiving a source fault retires that generation. Replacement requires a fresh
+generation even when the descriptor number is reused. Windows Platform assigns
+its queue source a generation independent of the window token.
+
+Host matches a source failure to the module instance, endpoint, kind, descriptor
+and generation. It excludes the source before the next turn and passes the
+generation and diagnostic once in `SInvocation::wait_failure`. Stale failures
+have no effect. Only the owner services the resource and decides how to recover.
+
+Each pumped delay in `next_wake_ns` can shorten the outstanding deadline.
+An early callback cannot postpone it. A service pass starting at or after
+the deadline consumes it. Retained or inactive pumps cease to limit waiting.
+Serviced workers continue to use the latest delay with their epoch wait.
 
 The wait is shortened to the earliest applicable Host-owned deadline. Existing
 Host-eligible budgets retain restriction exclusions; a paused budget does not
@@ -124,6 +142,30 @@ delayed native signals, deadline preservation, cadence overruns, capacity wakes,
 idle providers, stop/terminal publication, and target lifetime. Exercise Windows
 native activity and modal maintenance and Linux operation without a native UI.
 Measure idle wait behaviour separately from deterministic correctness tests.
+
+## LP03 validation — 16 December 2026
+
+The final version-1 build passed 42/42 CTests in each external Linux x86-64
+tree with GCC 13 and Clang 18, Debug and Release. The [Foundation cases](../project/runtime_test_coverage.md#owner-wait)
+cover the wake races and failures. [Preamble tests](../../tests/test_suites/ModulePreamble_test_cases.cpp)
+check withdrawal inside callbacks, invalid and failed returns, renewal during
+stop, stale identities and generations, fault delivery on a lifecycle event,
+earliest deadlines and exclusion after destruction or refusal.
+
+The [Host fixture](../../tests/host_pump/descriptor_execution.hpp) ran with
+one and two effective background workers in each tree. Host parked through
+idle intervals and detected one pipe hangup. The owner replaced fd 0 atomically,
+then serviced 2,048 self messages and 255 one-byte reads in each run. At least
+64 service slices made progress on both streams. The owner requested shutdown
+with one byte still readable and closed the pipe on stop before unloading.
+These counts describe the fixture. They establish bounded interleaving under
+this workload without measuring general latency or CPU usage.
+
+The [pump harness](../project/building_and_testing.md#acceptance-and-lifecycle-harnesses)
+also checks duplicate ownership during an empty loan, rejection of earlier
+layouts, malformed progress and failed renewal. The ordinary modal cases
+exercise simulated restrictions. Visible Windows interaction requires a
+separate desktop run. Linux XCB and buffered event dispatch belong to LP04.
 
 ## Initial validation — 6 November 2026
 

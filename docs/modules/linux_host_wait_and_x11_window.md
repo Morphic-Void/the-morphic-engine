@@ -4,7 +4,7 @@
 
 The [Linux parity working list](../backlog/linux_parity.md#lp03) tracks progress.
 This record distinguishes the implementation at `bff2e67` from decisions made
-during investigation. LP03 implementation and validation are authorised.
+during investigation. LP03 is implemented and tested with a synthetic source.
 LP04 remains a design only.
 
 Target native Linux x86-64, GCC and Clang, C++17, Debug and Release. Preserve
@@ -72,7 +72,7 @@ native owner. The [pumped client](../../host/runtime/execution/pumped_client.cpp
 runs the [module preamble](../../host/runtime/execution/module_preamble.cpp)
 on the Host thread. The preamble checks thread identity and native authority,
 rejects native ownership by serviced workers and ignores failed callback
-progress. The current [execution progress](../../framework/module/module_execution.hpp)
+progress. At the baseline, [execution progress](../../framework/module/module_execution.hpp)
 reports a Boolean `native_events_active`. That suffices for an implicit Windows
 queue but cannot identify a Linux descriptor.
 
@@ -107,9 +107,9 @@ independently of Vulkan.
 ## LP03 agreed design
 
 **Implementation, 16 December 2026.** [Foundation](host_timed_wait.md#native-integration-and-portability)
-implements the typed source and combined wait. [Linux tests](../project/runtime_test_coverage.md#owner-wait)
-exercise the native operations without X11. Host still translates the execution
-Boolean to a queue source. Execution progress and failure delivery follow separately.
+implements the typed source and combined wait. [Execution progress](host_pump_foundation.md#execution-boundary)
+carries the source by value. The [Host validation record](host_timed_wait.md#lp03-validation--16-december-2026)
+covers authenticated failure delivery, replacement and fair dispatch without X11.
 
 ### Wait source and ownership
 
@@ -119,7 +119,8 @@ reads its event queue. Host validates the borrow and schedules work. Foundation
 waits on the descriptor for the duration of the call. Neither Host nor
 Foundation reads, duplicates or closes Platform's descriptor.
 
-One possible representation uses a kind, signed descriptor and 64-bit generation.
+[`SOwnerWaitSource`](../../foundation/platform/threading/owner_wait.hpp) uses
+a kind, signed descriptor and 64-bit generation.
 
 | Kind | Descriptor | Generation | Use |
 |---|---:|---:|---|
@@ -173,11 +174,12 @@ removes the event, so process it or retain it for the next turn. Flush required
 outgoing work before sleeping. Report `work_pending` if another pass can
 progress, including after budget exhaustion. An outstanding reply alone can
 wait for readiness or a deadline. Preserve the earliest due work across
-callbacks. The [preamble](../../host/runtime/execution/module_preamble.cpp#L174)
-replaces its progress and relative `next_wake_ns` on each successful call.
+callbacks. The [preamble](../../host/runtime/execution/module_preamble.cpp)
+keeps the earliest pumped deadline until a due service pass. Each successful
+call still needs to renew its source and describe current runnable work.
 
 Preserve fair turns under sustained traffic in either direction. The
-[current pass](../../platform/runtime/platform_runtime.cpp#L922) alternates
+[current pass](../../platform/runtime/platform_runtime.cpp#L930) alternates
 priority, budgets 2 ms and 64 commands, and allows native dispatch half the
 remaining time up to 500 µs. Windows also limits dispatch to 128 messages.
 These are cooperative reference points for X11. Keep ordinary waiting outside
@@ -464,9 +466,9 @@ Late replies cannot revive a candidate.
 Platform's event connection or irrecoverable access failure stops admission,
 even if the creator is still registering. Expected destruction during
 cleanup is ordinary retirement.
-Publish failure and sticky closing where possible. Follow the [Platform failure path](../../platform/runtime/platform_runtime.cpp#L625)
-through [coordinator failure](../../host/runtime/host_endpoints.cpp#L1096) to
-[controlled emergency shutdown](../../host/runtime/host.cpp#L928). Give
+Publish failure and sticky closing where possible. Follow the [Platform failure path](../../platform/runtime/platform_runtime.cpp#L630)
+through [coordinator failure](../../host/runtime/host_endpoints.cpp#L1099) to
+[controlled emergency shutdown](../../host/runtime/host.cpp#L960). Give
 consumers the opportunity to retire resources. Defer automatic reconnection
 and window-local recovery. Ordinary close requests retain their existing policy.
 
@@ -481,12 +483,12 @@ invocation of the owning execution. Match both execution and generation.
 Ignore stale failures. Platform applies the policy for its current phase.
 Keep the aggregate wake available for cleanup. Failure of the eventfd,
 an unrecoverable wait error or a broken deadline clock invokes
-[`CHost::fail_wait`](../../host/runtime/host.cpp#L812).
+[`CHost::fail_wait`](../../host/runtime/host.cpp#L821).
 
 **Cleanup and diagnostics.** Retain unresolved resources and supporting module
 bindings until safe release is proved. Neither expiry nor loss of server-side
-resources settles client-side obligations. Keep the [five-second cleanup diagnostic](../../platform/runtime/platform_runtime.cpp#L556)
-separate from the [Host emergency deadline](../../host/runtime/host.cpp#L885).
+resources settles client-side obligations. Keep the [five-second cleanup diagnostic](../../platform/runtime/platform_runtime.cpp#L561)
+separate from the [Host emergency deadline](../../host/runtime/host.cpp#L917).
 Preserve the first substantive failure in a record containing the domain,
 portable reason, native code and operation. Log later failures separately.
 

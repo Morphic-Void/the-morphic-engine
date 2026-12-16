@@ -102,7 +102,7 @@ public:
     static EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const SInvocation* const invocation,
         SExecutionProgress* const progress) noexcept
     {
-        if (!runtime || !invocation || !progress)
+        if (!runtime || !modules::valid_execution_call(invocation, progress))
         {
             return EExecutionStatus::invalid_argument;
         }
@@ -142,9 +142,10 @@ public:
         : m_provider{ context, selected() } {}
     static EExecutionStatus MV_STD_ABI_CALL create(const SExecutionContext* const context, void** const runtime) noexcept
     {
-        if (scenario("bad-old-size") || scenario("bad-contract-omitted") || scenario("bad-contract-wrong"))
+        if (scenario("bad-old-size") || scenario("bad-contract-omitted") || scenario("bad-contract-wrong") ||
+            scenario("bad-invocation-layout") || scenario("bad-progress-layout"))
         {
-            MV_LOG(error, "Pump fixture: rejected asset contract reached provider create");
+            MV_LOG(error, "Pump fixture: rejected execution contract reached provider create");
             return EExecutionStatus::failed;
         }
         if (!context || !runtime || !context->communication || (context->size != sizeof(*context)) || (context->version != 1u))
@@ -171,7 +172,7 @@ public:
     static EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const SInvocation* const invocation,
         SExecutionProgress* const progress) noexcept
     {
-        if (!runtime || !invocation || !progress)
+        if (!runtime || !modules::valid_execution_call(invocation, progress))
         {
             return EExecutionStatus::invalid_argument;
         }
@@ -266,6 +267,12 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
     {
         value->asset_message_contract = 2u;
     }
+    if (scenario("linux-owner") || scenario("linux-malformed") || scenario("linux-failed") || scenario("duplicate-owner"))
+    {
+        value->flags = modules::k_execution_native_events;
+    }
+    if (scenario("bad-invocation-layout")) value->invocation_size = 216u;
+    if (scenario("bad-progress-layout")) value->progress_size = 56u;
     if (scenario("bad-size")) --value->size;
     if (scenario("bad-version")) ++value->version;
     if (scenario("bad-flags")) value->flags = 2u;

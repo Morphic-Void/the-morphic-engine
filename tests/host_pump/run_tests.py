@@ -15,19 +15,21 @@ import tempfile
 import time
 
 
-REJECTED = ("bad-size", "bad-version", "bad-flags", "bad-callback",
+REJECTED = ("bad-size", "bad-invocation-layout", "bad-progress-layout", "bad-version", "bad-flags", "bad-callback",
             "bad-old-size", "bad-contract-omitted", "bad-contract-wrong",
             "bad-provider-size", "bad-provider-version", "bad-provider-flags", "bad-provider-count",
             "bad-provider-stride", "bad-provider-mode", "bad-provider-null", "bad-provider-contract", "bad-provider-duplicate", "bad-provider-query")
 PREPARATION_CASES = ("report-preparation-finish", "report-preparation-cancel")
 CASES = ("platform-report-preparation", "facility", "normal", "sequence", "empty-provider", "schema-process", "platform-shell", "platform-report", "platform-report-injected",
          "platform-report-cancel", "platform-report-shutdown", "platform-report-departure") + REJECTED + (
-         "mixed", "ordered-unload", "ordered-shutdown", "activation-failed", "activation-null", "unauthorised-native-stop", "unauthorised-native-events", "invalid-submission", "pump-failed",
+         "duplicate-owner", "mixed", "ordered-unload", "ordered-shutdown", "activation-failed", "activation-null", "unauthorised-native-stop", "unauthorised-native-events", "invalid-submission", "pump-failed",
          "deactivate-failed", "shutdown-pending", "replacement", "inbox-full", "emergency",
          "cleanup-credits", "threaded-credits", "activation-timeout", "stop-timeout",
          "borrow-normal", "borrow-cancel", "borrow-abandoned", "borrow-shutdown", "borrow-provider-failed",
          "notify-normal", "notify-cancel", "notify-abandoned", "notify-replacement", "notify-shutdown",
          "modal-normal", "modal-full", "modal-shutdown", "modal-activation")
+if sys.platform == "linux":
+    CASES += ("linux-owner", "linux-malformed", "linux-failed")
 NATIVE_CASES = ("platform-native-move", "platform-native-size", "platform-native-menu", "platform-native-report", "platform-native-preparation")
 
 
@@ -94,6 +96,30 @@ def verify_report_preparation(case, runtime, events, worker):
             raise RuntimeError(f"{case}: expected {count} actual {role} retirements; inspect {runtime}")
 
 
+def verify_descriptor(case, runtime, events):
+    last = -1
+
+    def milestone(pattern):
+        nonlocal last
+        matches = list(re.finditer(r"^\[(\d+)\].*?" + pattern + r"$", events, re.MULTILINE))
+        if len(matches) != 1 or int(matches[0][1]) <= last:
+            raise RuntimeError(f"{case}: expected one ordered {pattern}; inspect {runtime}")
+        last = int(matches[0][1])
+        return matches[0]
+
+    idle = milestone(r"Descriptor owner: idle deadline after (\d+) passes")
+    milestone("Descriptor owner: generation 1 hangup delivered once, replaced fd 0 with generation 2")
+    traffic = milestone(r"Descriptor owner: 2048 messages, 255 bytes, (\d+) overlapping slices, stopping while readable")
+    milestone("Pump provider: begin stop")
+    milestone("Descriptor owner: retired generation 2 on stop")
+    milestone("Pump provider: stopped after continued progress")
+    milestone("Pump provider: deactivated")
+    milestone("Module unloaded on Host worker, mount rendering")
+    milestone(r"Host: native wait timeouts [1-9]\d*, readiness [1-9]\d*, source failures 1")
+    if not 0 < int(idle[2]) <= 128 or not 64 <= int(traffic[2]) <= 255:
+        raise RuntimeError(f"{case}: unexpected idle or traffic dispatch counts; inspect {runtime}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
@@ -132,6 +158,7 @@ def main():
         try:
             with (runtime / "console.log").open("w", encoding="utf-8") as console:
                 result = subprocess.run([str(args.engine.resolve()), str(config)], cwd=runtime, env=env,
+                                        stdin=subprocess.DEVNULL if case.startswith("linux-") else None,
                                         stdout=console, stderr=subprocess.STDOUT, timeout=35)
         finally:
             elapsed = time.monotonic() - started
@@ -144,7 +171,7 @@ def main():
             }, indent=2) + "\n", encoding="utf-8")
         logs = list((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
         events = "\n".join(log.read_text(encoding="utf-8") for log in logs)
-        fatal_cases = ("activation-failed", "activation-null", "activation-timeout", "unauthorised-native-stop",
+        fatal_cases = ("linux-malformed", "linux-failed", "activation-failed", "activation-null", "activation-timeout", "unauthorised-native-stop",
                        "unauthorised-native-events", "invalid-submission", "pump-failed", "borrow-provider-failed")
         expected_exit = 1 if case in fatal_cases + ("deactivate-failed", "emergency", "stop-timeout") else 0
         if result.returncode != expected_exit or f"Pump fixture: {case} passed" not in events or "Pump fixture failed" in events:
@@ -279,6 +306,9 @@ def main():
         if case in ("inbox-full", "emergency") and "bounded inbox and outbound traffic exercised" not in events:
             raise RuntimeError(f"Backpressure not reached; inspect {runtime}")
         required = {
+            "duplicate-owner": ("second native owner rejected while first had no source",),
+            "linux-malformed": ("malformed renewal after successful start",),
+            "linux-failed": ("failed renewal after successful start", "domain failure reported once"),
             "schema-process": ("Replacement composed retained declarations and read remapped text and span",),
             "platform-report-departure": ("consumer disposition 2",
                                           "Replacement Executive acquired current after requester departure"),
@@ -296,6 +326,19 @@ def main():
         for marker in required.get(case, ()):
             if marker not in events:
                 raise RuntimeError(f"{case}: missing {marker}; inspect {runtime}")
+        if case == "duplicate-owner":
+            if ("Host: Module platform execution activated" in events or
+                    events.count("Module unloaded on Host worker, mount platform") != 1):
+                raise RuntimeError(f"{case}: second owner activation or retirement mismatch; inspect {runtime}")
+        if case in ("linux-malformed", "linux-failed"):
+            if "Host: native wait timeouts" in events:
+                raise RuntimeError(f"{case}: waited after invalid progress; inspect {runtime}")
+            for marker in ("renewal after successful start", "Host: module coordinator failed",
+                           "Pump provider: deactivated", "Module unloaded on Host worker, mount rendering"):
+                if events.count(marker) != 1:
+                    raise RuntimeError(f"{case}: expected one {marker}; inspect {runtime}")
+        if case == "linux-owner":
+            verify_descriptor(case, runtime, events)
         if case == "platform-shell":
             if events.count("Host: Module platform service thread joined") != 1:
                 raise RuntimeError(f"Platform report child did not join; inspect {runtime}")

@@ -61,7 +61,7 @@ static LRESULT CALLBACK window_proc(const HWND handle, const UINT message, const
         window = static_cast<SWindow*>(create->lpCreateParams);
         if (!window || !window->runtime) return FALSE;
         window->handle = reinterpret_cast<std::uintptr_t>(handle);
-        window->native_events = true;
+        window->wait_source.kind = threading::EOwnerWaitSourceKind::owner_queue;
         SetLastError(ERROR_SUCCESS);
         if (!SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(window)) && (GetLastError() != ERROR_SUCCESS))
         {

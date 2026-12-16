@@ -197,6 +197,10 @@ private:
     static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime,
         const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept
     {
+        if (!runtime || !modules::valid_execution_call(invocation, progress))
+        {
+            return modules::EExecutionStatus::invalid_argument;
+        }
         SChild& child = *static_cast<SChild*>(runtime);
         if (invocation->event == modules::EExecutionEvent::start) ++child.started;
         if (invocation->event == modules::EExecutionEvent::stop)

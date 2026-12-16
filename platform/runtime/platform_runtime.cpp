@@ -218,7 +218,12 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
             close_use(use, EServiceStatus::native_failure);
             return;
         }
+        m_window.native.wait_source = {};
         const auto status = m_adapter.create(m_window.native);
+        if (m_window.native.wait_source.kind != threading::EOwnerWaitSourceKind::none)
+        {
+            m_window.native.wait_source.generation = ++m_source_generation;
+        }
         leave_native(scope);
         if (status != EServiceStatus::success)
         {
@@ -331,7 +336,7 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
         {
             rejection = EServiceStatus::occupied;
         }
-        else if (create && !m_next_window)
+        else if (create && (!m_next_window || (m_source_generation == UINT64_MAX)))
         {
             rejection = EServiceStatus::busy;
         }
@@ -735,6 +740,7 @@ void CPlatformRuntime::progress_window() noexcept
             return;
         }
     }
+    m_window.native.wait_source = {};
     m_window.token = {};
     m_creator_ready = false;
     availability_changed();
@@ -811,8 +817,10 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noe
             progress.work_pending = 1u;
         }
     }
-    progress.native_events_active = (m_window.native.handle && m_window.native.native_events &&
-        !m_window.destruction_failed) ? 1u : 0u;
+    if (m_window.native.handle && !m_window.destruction_failed)
+    {
+        progress.native_source = m_window.native.wait_source;
+    }
     progress.stop_requested = m_host_stop ? 1u : 0u;
     progress.error_code = m_failed ? 1u : 0u;
 }

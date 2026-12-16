@@ -874,7 +874,7 @@ void CHost::start_pending_module(CModuleService::SRole& role) noexcept
         {
             for (const TInstance<SModuleEndpoints>& existing : m_modules)
             {
-                if (existing && existing->pump && existing->pump->owns_native_queue())
+                if (existing && existing->pump && existing->pump->owns_native_events())
                 {
                     m_module_service.failed_activation(role);
                     return;

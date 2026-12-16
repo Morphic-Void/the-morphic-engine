@@ -248,7 +248,7 @@ modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::create(const mo
 
 modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::handle(void* const runtime, const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept
 {
-    if (!runtime || !invocation || !progress)
+    if (!runtime || !modules::valid_execution_call(invocation, progress))
     {
         return modules::EExecutionStatus::invalid_argument;
     }

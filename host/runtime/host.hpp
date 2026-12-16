@@ -139,6 +139,7 @@ private:
     CHostCadence m_cadence;
     bool m_wait_failed{ false }, m_turn_pending{ false }, m_native_stop_requested{ false };
     std::uint64_t m_wait_count{ 0u }, m_turn_count{ 0u };
+    std::uint64_t m_native_timeouts{}, m_native_wakes{}, m_source_failures{};
     TInstance<debug_system::CDebugServiceState> m_debug_service_owner;
     debug_system::CDebugServiceState* m_debug_service{ nullptr };
     bool m_debug_service_installed{ false };

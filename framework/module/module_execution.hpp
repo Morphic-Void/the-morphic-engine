@@ -20,6 +20,7 @@
 #include "framework/threading/messages/CErasedOwnerMsg.hpp"
 #include "foundation/memory/memory_view.hpp"
 #include "foundation/platform/threading/thread_priority.hpp"
+#include "foundation/platform/threading/owner_wait.hpp"
 
 namespace threading { class CBatchClient; }
 
@@ -219,6 +220,14 @@ struct SExecutionNotification
 //  Invocation, progress and execution callbacks
 //==============================================================================
 
+//  The next authenticated callback receives a source fault once, before
+//  changing or replacing the resource. Zero generation means no fault.
+struct SNativeWaitFailure
+{
+    std::uint64_t generation{};
+    platform::threading::SOwnerWaitDiagnostic diagnostic;
+};
+
 struct SInvocation
 {
     std::uint32_t size{ sizeof(SInvocation) }, version{ 1u };
@@ -227,20 +236,34 @@ struct SInvocation
     const threading::CErasedPodMsg* message{ nullptr }; //  Only for event == message; expires on return.
     SExecutionNotification notification;
     std::uint64_t time_budget_ns{ 0u };
+    SNativeWaitFailure wait_failure;
 };
 
 struct SExecutionProgress
 {
+    std::uint32_t size{ sizeof(SExecutionProgress) }, version{ 1u };
     std::uint32_t ready{ 0u }; //  Monotonic; never reverses stopping or failure.
     std::uint32_t work_pending{ 0u }; //  Another asynchronous invocation can progress now.
     std::uint32_t direct_input{ 1u };
     std::uint32_t work_complete{ 0u }; //  Domain cleanup complete; not permission to retire resources.
-    std::uint32_t native_events_active{ 0u }, stop_requested{ 0u };
+    std::uint32_t stop_requested{ 0u };
     std::uint32_t error_domain{ 0u }, error_code{ 0u };
     std::uint64_t preparation{};
     EPreparationDisposition disposition{};
     std::uint64_t next_wake_ns{ UINT64_MAX }; //  Maximum delay from this callback's return.
+    //  Every successful callback renews or withdraws the borrow. New sources
+    //  use increasing nonzero generations within one execution, without wrap.
+    platform::threading::SOwnerWaitSource native_source;
 };
+
+//  Host supplies both layouts before entry. Check the invocation first so
+//  an incompatible caller cannot cause a read beyond its progress storage.
+[[nodiscard]] inline bool valid_execution_call(const SInvocation* const invocation,
+    const SExecutionProgress* const progress) noexcept
+{
+    return invocation && (invocation->size == sizeof(SInvocation)) && (invocation->version == 1u) &&
+        progress && (progress->size == sizeof(SExecutionProgress)) && (progress->version == 1u);
+}
 
 inline constexpr char k_execution_symbol_name[]{ "morphic_module_execution_v1" };
 inline constexpr std::uint32_t k_execution_native_events = 1u;
@@ -297,6 +320,11 @@ static_assert(sizeof(SExecutionV1) == (offsetof(SExecutionV1, asset_message_cont
 static_assert(alignof(SExecutionV1) == 8u);
 static_assert(std::is_standard_layout_v<SExecutionContext> && std::is_trivially_copyable_v<SExecutionContext>);
 static_assert(std::is_standard_layout_v<SInvocation> && std::is_trivially_copyable_v<SInvocation>);
+static_assert(std::is_standard_layout_v<SExecutionProgress> && std::is_trivially_copyable_v<SExecutionProgress>);
+static_assert(offsetof(SInvocation, wait_failure) == 216u);
+static_assert(sizeof(SInvocation) == 232u);
+static_assert(offsetof(SExecutionProgress, native_source) == 64u);
+static_assert(sizeof(SExecutionProgress) == 80u);
 static_assert(std::is_standard_layout_v<SExecutionIntent> && std::is_trivially_copyable_v<SExecutionIntent>);
 
 }   //  namespace modules

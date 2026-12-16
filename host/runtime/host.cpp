@@ -844,7 +844,7 @@ void CHost::wait_for_work() noexcept
         fail_wait(error.code, platform::threading::SOwnerWaitDiagnostic::clock(error));
         return;
     }
-    std::uint32_t native_owners = 0u;
+    CPumpedClient* native_owner = nullptr;
     for (TInstance<SModuleEndpoints>& module : m_modules)
     {
         if (!module || !module->pump)
@@ -852,12 +852,15 @@ void CHost::wait_for_work() noexcept
             continue;
         }
         module->pump->limit_wait(remaining);
-        if (module->pump->native_events_active()) ++native_owners;
-    }
-    if (native_owners > 1u)
-    {
-        fail_wait(platform::threading::EWaitError::invalid_argument, {});
-        return;
+        if (module->pump->owns_native_events())
+        {
+            if (native_owner)
+            {
+                fail_wait(platform::threading::EWaitError::invalid_argument, {});
+                return;
+            }
+            native_owner = &*module->pump;
+        }
     }
     m_direct_connections.limit_wait(remaining);
     if (m_shutdown_timed && !m_shutdown_reported)
@@ -880,13 +883,22 @@ void CHost::wait_for_work() noexcept
         return;
     }
     ++m_wait_count;
-    platform::threading::SOwnerWaitSource source;
-    if (native_owners)
-    {
-        source = { platform::threading::EOwnerWaitSourceKind::owner_queue, -1, 1u };
-    }
-    const platform::threading::SOwnerWaitResult result = m_owner_wait.wait(deadline, source);
+    const SNativeWaitBorrow borrow = native_owner ? native_owner->native_wait() : SNativeWaitBorrow{};
+    const platform::threading::SOwnerWaitResult result = m_owner_wait.wait(deadline, borrow.source);
     using platform::threading::EOwnerWaitStatus;
+    if (borrow.source.generation)
+    {
+        if (result.status == EOwnerWaitStatus::timed_out) ++m_native_timeouts;
+        if (result.status == EOwnerWaitStatus::native_activity) ++m_native_wakes;
+        if (result.status == EOwnerWaitStatus::source_failure)
+        {
+            //  No owner re-entry between the wait and exclusion. The next
+            //  authenticated invocation delivers the fault during a fair turn.
+            native_owner->source_failed(borrow, result.diagnostic);
+            ++m_source_failures;
+            return;
+        }
+    }
     if ((result.status != EOwnerWaitStatus::activity) && (result.status != EOwnerWaitStatus::native_activity) &&
         (result.status != EOwnerWaitStatus::timed_out))
     {
@@ -1076,6 +1088,11 @@ bool CHost::shutdown() noexcept
     m_thread_packages.deallocate();
     const bool modules_unloaded = m_module_service.release_records();
     MV_LOG(info, "Host: scheduler turns {}, wait calls {}", m_turn_count, m_wait_count);
+    if (m_native_timeouts || m_native_wakes || m_source_failures)
+    {
+        MV_LOG(info, "Host: native wait timeouts {}, readiness {}, source failures {}",
+            m_native_timeouts, m_native_wakes, m_source_failures);
+    }
     const bool debug_stopped = shutdown_debug_service();
     return modules_unloaded && batch_stopped && debug_stopped;
 }

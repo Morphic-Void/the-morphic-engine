@@ -210,6 +210,7 @@ private:
     modules::SRestrictionScope m_modal[2][8]{};
     std::uint32_t m_modal_depth[2]{};
     std::uint64_t m_next_window{ 1u };
+    std::uint64_t m_source_generation{};
     std::uint64_t m_next_input{ 1u };
     std::uint32_t m_mapper_turn{};
     bool m_input_focus{ true };

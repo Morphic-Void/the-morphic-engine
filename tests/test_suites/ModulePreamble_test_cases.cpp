@@ -36,11 +36,11 @@
 using tests::SDllAllocation;
 
 static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 72u : 48u));
-static_assert(sizeof(modules::SInvocation) == 216u);
+static_assert(sizeof(modules::SInvocation) == 232u);
 static_assert(sizeof(modules::SExecutionNotification) == 152u);
 static_assert(offsetof(modules::SExecutionNotification, pod_admission) == 144u);
 static_assert(offsetof(modules::SExecutionNotification, preparation) == 104u);
-static_assert(sizeof(modules::SExecutionProgress) == 56u);
+static_assert(sizeof(modules::SExecutionProgress) == 80u);
 static_assert(sizeof(modules::SExecutionIntent) == ((sizeof(void*) == 8u) ? 120u : 112u));
 static_assert(offsetof(modules::SExecutionIntent, pod_admission) == ((sizeof(void*) == 8u) ? 112u : 104u));
 static_assert(offsetof(modules::SExecutionIntent, aggregate) == ((sizeof(void*) == 8u) ? 104u : 96u));
@@ -346,7 +346,10 @@ void bounded_storage(tests::TTestContext& ctx)
 {
     modules::SExecutionV1 layout;
     TEST_EXPECT(ctx, layout.is_valid());
-    layout.invocation_size = 208u;
+    layout.invocation_size = 216u;
+    TEST_EXPECT(ctx, !layout.is_valid());
+    layout = {};
+    layout.progress_size = 56u;
     TEST_EXPECT(ctx, !layout.is_valid());
     layout = {};
     layout.intent_size = (sizeof(void*) == 8u) ? 112u : 104u;
@@ -1980,6 +1983,264 @@ void platform_fixture_report_stop(tests::TTestContext& ctx)
 #endif
 }
 
+//==============================================================================
+//  Native source lifetime across authenticated calls
+//==============================================================================
+
+struct SNativeProbe
+{
+    host::CModulePreamble* preamble{};
+    modules::SExecutionProgress result;
+    modules::EExecutionStatus status{ modules::EExecutionStatus::success };
+    modules::EExecutionEvent failed_event{};
+    modules::SNativeWaitFailure failure;
+    std::uint64_t now{ 10u };
+    unsigned failures{}, messages{}, stops{}, destroys{};
+    bool withdrawn{ true }, refuse{}, clock_failed{}, fail_on_return{};
+
+    static platform::threading::WaitError clock(void* const cookie, std::uint64_t& now) noexcept
+    {
+        const SNativeProbe& self = *static_cast<SNativeProbe*>(cookie);
+        now = self.now;
+        return self.clock_failed ? platform::threading::WaitError{ platform::threading::EWaitError::native_failure, 4u } :
+            platform::threading::WaitError{};
+    }
+    static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
+        void** const runtime) noexcept
+    {
+        *runtime = context->creation_context;
+        return modules::EExecutionStatus::success;
+    }
+    static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime,
+        const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept
+    {
+        SNativeProbe& self = *static_cast<SNativeProbe*>(runtime);
+        self.withdrawn &= !self.preamble->native_wait().source.generation;
+        if (!modules::valid_execution_call(invocation, progress))
+        {
+            return modules::EExecutionStatus::invalid_argument;
+        }
+        if (invocation->wait_failure.generation)
+        {
+            ++self.failures;
+            self.failed_event = invocation->event;
+            self.failure = invocation->wait_failure;
+        }
+        if (invocation->event == modules::EExecutionEvent::message) ++self.messages;
+        if (invocation->event == modules::EExecutionEvent::stop) ++self.stops;
+        *progress = self.result;
+        if (self.fail_on_return) self.clock_failed = true;
+        if (invocation->event == modules::EExecutionEvent::start) progress->next_wake_ns = 100u;
+        return self.status;
+    }
+    static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const runtime) noexcept
+    {
+        SNativeProbe& self = *static_cast<SNativeProbe*>(runtime);
+        self.withdrawn &= !self.preamble->native_wait().source.generation;
+        ++self.destroys;
+        return self.refuse ? modules::EExecutionStatus::failed : modules::EExecutionStatus::success;
+    }
+};
+
+enum class ENativeCase
+{
+    normal, destroy_refusal, unauthorised, failed, malformed, invalid_size, invalid_version,
+    clock_failure, deadline_failure, retired_generation, changed_descriptor, failed_generation, retained
+};
+
+void native_borrow(tests::TTestContext& ctx, const ENativeCase test)
+{
+    using namespace platform::threading;
+    COwnerWait wake;
+    TEST_EXPECT(ctx, (wake.initialise().code == EWaitError::none));
+    threading::CEndpointResources resources{ module_ids::executable, module_ids::platform, thread_ids::host };
+    resources.identity = { 172u };
+    resources.instance = { 52u };
+    resources.owner_wake = wake.endpoint();
+    host::CModuleChannel channel{ resources };
+    TEST_EXPECT(ctx, channel.initialise(*memory::get_ambient_memory_context(), 32u, 32u));
+    TEST_EXPECT(ctx, resources.worker_to_host_owned_msgs.initialise(32u));
+    modules::CBoundModule binding;
+    modules::SBoundModuleTestAccess::install(binding);
+    const modules::SExecutionV1 execution{ sizeof(modules::SExecutionV1), 1u,
+        ((test == ENativeCase::unauthorised) ? 0u : modules::k_execution_native_events),
+        &SNativeProbe::create, &SNativeProbe::handle, &SNativeProbe::destroy };
+    SNativeProbe state;
+    host::CModulePreamble preamble{ resources, channel, binding, execution, *memory::get_ambient_memory_context(),
+        &state, { &state, &SNativeProbe::clock } };
+    state.preamble = &preamble;
+#if MV_PLATFORM_LINUX
+    constexpr SOwnerWaitSource first{ EOwnerWaitSourceKind::readable_descriptor, 0, 1u };
+#else
+    constexpr SOwnerWaitSource first{ EOwnerWaitSourceKind::owner_queue, -1, 1u };
+#endif
+    state.result.native_source = first;
+    TEST_EXPECT(ctx, preamble.activate());
+    preamble.process();
+    if (test == ENativeCase::unauthorised)
+    {
+        TEST_EXPECT(ctx, (preamble.failed() && !preamble.native_wait().source.generation));
+        return;
+    }
+    const host::SNativeWaitBorrow original = preamble.native_wait();
+    TEST_EXPECT(ctx, (!preamble.failed() && (original.source.generation == 1u)));
+    state.now += 30u;
+    state.result.next_wake_ns = 200u;
+    TEST_EXPECT(ctx, (channel.to_module.post(threading::make_pod_message(5, services::OpenServiceResult{})) ==
+        host::EModulePipePost::published));
+    preamble.process();
+    TEST_EXPECT(ctx, (state.withdrawn && (state.messages == 1u)));
+    std::uint64_t remaining = UINT64_MAX;
+    preamble.limit_wait(remaining);
+    TEST_EXPECT(ctx, (remaining == 70u)); // An earlier deadline survived message and async renewal.
+    state.now += 70u;
+    state.result.next_wake_ns = UINT64_MAX;
+    TEST_EXPECT(ctx, preamble.work_pending());
+    preamble.process();
+    TEST_EXPECT(ctx, !preamble.work_pending());
+
+#if MV_PLATFORM_LINUX
+    constexpr SOwnerWaitDiagnostic detail{ EOwnerWaitDomain::poll_events, EOwnerWaitOperation::poll_source, 16u };
+    host::SNativeWaitBorrow stale = original;
+    ++stale.endpoint.value;
+    preamble.source_failed(stale, detail);
+    stale = original;
+    ++stale.instance.value;
+    preamble.source_failed(stale, detail);
+    stale = original;
+    ++stale.source.descriptor;
+    preamble.source_failed(stale, detail);
+    TEST_EXPECT(ctx, (preamble.native_wait().source.generation == 1u));
+    if (test == ENativeCase::failed_generation)
+    {
+        preamble.source_failed(original, detail);
+        preamble.process();
+        TEST_EXPECT(ctx, (state.failures == 1u));
+        TEST_EXPECT(ctx, (preamble.failed() && !preamble.native_wait().source.generation));
+        return;
+    }
+#endif
+    if (test == ENativeCase::retained)
+    {
+        TEST_EXPECT(ctx, !preamble.activate());
+        TEST_EXPECT(ctx, (preamble.retained() && !preamble.native_wait().source.generation));
+        return;
+    }
+    if ((test != ENativeCase::normal) && (test != ENativeCase::destroy_refusal))
+    {
+        if (test == ENativeCase::failed) state.status = modules::EExecutionStatus::failed;
+        if (test == ENativeCase::malformed) state.result.native_source.generation = 0u;
+        if (test == ENativeCase::invalid_size) --state.result.size;
+        if (test == ENativeCase::invalid_version) ++state.result.version;
+        if (test == ENativeCase::clock_failure) state.clock_failed = true;
+        if (test == ENativeCase::deadline_failure)
+        {
+            state.fail_on_return = true;
+            state.result.next_wake_ns = 1u;
+        }
+        if (test == ENativeCase::changed_descriptor) ++state.result.native_source.descriptor;
+        if (test == ENativeCase::retired_generation)
+        {
+            state.result.native_source = {};
+            preamble.process();
+            TEST_EXPECT(ctx, (!preamble.failed() && !preamble.native_wait().source.generation));
+            state.result.native_source = first;
+        }
+        state.result.stop_requested = 1u;
+        preamble.process();
+        TEST_EXPECT(ctx, (state.withdrawn && preamble.failed() && !preamble.native_wait().source.generation));
+        TEST_EXPECT(ctx, !preamble.application_stop_requested());
+        if (test == ENativeCase::failed)
+        {
+            state.result.stop_requested = 0u;
+            state.status = modules::EExecutionStatus::success;
+            preamble.process();
+            TEST_EXPECT(ctx, (preamble.failed() && preamble.stopping() && state.withdrawn &&
+                (state.stops == 1u) && (preamble.native_wait().source.generation == first.generation)));
+        }
+        return;
+    }
+
+    //  Replace on the same number. Only the current execution and generation
+    //  can withdraw it, and the next lifecycle callback gets the failure once.
+    state.result.native_source.generation = 2u;
+    preamble.process();
+    TEST_EXPECT(ctx, (preamble.native_wait().source.generation == 2u));
+#if MV_PLATFORM_LINUX
+    preamble.source_failed(original, detail);
+    const host::SNativeWaitBorrow replacement = preamble.native_wait();
+    TEST_EXPECT(ctx, (replacement.source.generation == 2u));
+    preamble.source_failed(replacement, detail);
+    preamble.source_failed(replacement, detail);
+    TEST_EXPECT(ctx, (!preamble.native_wait().source.generation && preamble.work_pending()));
+    state.result.native_source.generation = 3u;
+    host::SLifecycleMessage notice;
+    notice.operation = host::ELifecycle::admission_closed;
+    TEST_EXPECT(ctx, channel.host_control(notice));
+    preamble.process();
+    TEST_EXPECT(ctx, ((state.failures == 1u) && (state.failure.generation == 2u) &&
+        (state.failed_event == modules::EExecutionEvent::admission_closed)));
+    TEST_EXPECT(ctx, ((state.failure.diagnostic.operation == detail.operation) &&
+        (state.failure.diagnostic.domain == detail.domain) && (state.failure.diagnostic.native_error == detail.native_error)));
+    TEST_EXPECT(ctx, (preamble.native_wait().source.generation == 3u));
+    preamble.source_failed(replacement, detail);
+    TEST_EXPECT(ctx, (!preamble.work_pending() && (preamble.native_wait().source.generation == 3u)));
+#endif
+    state.result.next_wake_ns = 1u;
+    preamble.request_stop(modules::EExecutionStop::requested);
+    preamble.process();
+    TEST_EXPECT(ctx, ((state.stops == 1u) && preamble.native_wait().source.generation));
+    state.result = {};
+    state.result.work_complete = 1u;
+    state.refuse = test == ENativeCase::destroy_refusal;
+    host::SLifecycleMessage control;
+    control.operation = host::ELifecycle::provider_admission_closed;
+    TEST_EXPECT(ctx, channel.host_control(control));
+    preamble.process();
+    TEST_EXPECT(ctx, !preamble.native_wait().source.generation);
+    remaining = UINT64_MAX;
+    preamble.limit_wait(remaining);
+    TEST_EXPECT(ctx, (remaining == 1u)); //  The stop deadline still applies until the seal arrives.
+    control = {};
+    control.operation = host::ELifecycle::sealed;
+    TEST_EXPECT(ctx, channel.host_control(control));
+    preamble.process();
+    TEST_EXPECT(ctx, (state.withdrawn && (state.destroys == 1u) && !preamble.native_wait().source.generation));
+    TEST_EXPECT(ctx, ((preamble.destroyed() != state.refuse) && (preamble.retained() == state.refuse)));
+    ++state.now;
+    remaining = UINT64_MAX;
+    preamble.limit_wait(remaining);
+    TEST_EXPECT(ctx, (remaining == UINT64_MAX));
+}
+
+void native_borrows(tests::TTestContext& ctx)
+{
+    modules::SInvocation invocation;
+    modules::SExecutionProgress progress;
+    TEST_EXPECT(ctx, modules::valid_execution_call(&invocation, &progress));
+    --invocation.size;
+    TEST_EXPECT(ctx, !modules::valid_execution_call(&invocation, &progress));
+    invocation = {};
+    ++invocation.version;
+    TEST_EXPECT(ctx, !modules::valid_execution_call(&invocation, &progress));
+    invocation = {};
+    --progress.size;
+    TEST_EXPECT(ctx, !modules::valid_execution_call(&invocation, &progress));
+    progress = {};
+    ++progress.version;
+    TEST_EXPECT(ctx, !modules::valid_execution_call(&invocation, &progress));
+    for (const ENativeCase test : { ENativeCase::normal, ENativeCase::destroy_refusal, ENativeCase::unauthorised,
+        ENativeCase::failed, ENativeCase::malformed, ENativeCase::invalid_size, ENativeCase::invalid_version,
+        ENativeCase::clock_failure, ENativeCase::deadline_failure, ENativeCase::retired_generation, ENativeCase::retained })
+    {
+        native_borrow(ctx, test);
+    }
+#if MV_PLATFORM_LINUX
+    native_borrow(ctx, ENativeCase::changed_descriptor);
+    native_borrow(ctx, ENativeCase::failed_generation);
+#endif
+}
+
 void rejected_execution_roles(tests::TTestContext& ctx)
 {
     modules::CBoundModule binding;
@@ -2182,6 +2443,7 @@ void run_module_preamble_tests(tests::TTestContext& ctx)
     run_input_fixture_tests(ctx);
     executive_dll_retries(ctx);
     rejected_execution_roles(ctx);
+    native_borrows(ctx);
     setup_allocation_rollback(ctx);
     serviced_driver(ctx);
 }

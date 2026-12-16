@@ -13,6 +13,7 @@
 
 #include "framework/services/service_protocol.hpp"
 #include "native/desktop.hpp"
+#include "platform/threading/owner_wait.hpp"
 
 namespace platform::runtime { class CPlatformRuntime; }
 
@@ -27,7 +28,8 @@ struct SWindow
     std::uintptr_t handle{ 0u }, instance{ 0u };
     std::uint32_t class_atom{ 0u }, error{ 0u };
     bool timer{ false }, cancelling{ false }, destroying{ false }, established{ false };
-    bool native_events{ false }, work_pending{ false };
+    bool work_pending{ false };
+    threading::SOwnerWaitSource wait_source;
     SDesktop desktop;
     [[nodiscard]] bool live() const noexcept { return handle || class_atom; }
 };
