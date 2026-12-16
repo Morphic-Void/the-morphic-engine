@@ -4,7 +4,8 @@
 
 The [Linux parity working list](../backlog/linux_parity.md#lp03) tracks progress.
 This record distinguishes the implementation at `bff2e67` from decisions made
-during investigation. Implementation and qualification remain unauthorised.
+during investigation. LP03 implementation and validation are authorised.
+LP04 remains a design only.
 
 Target native Linux x86-64, GCC and Clang, C++17, Debug and Release. Preserve
 headless operation and Windows behaviour except for the agreed shared window
@@ -104,6 +105,11 @@ remain unsupported. LP04 can be demonstrated by a Host service consumer
 independently of Vulkan.
 
 ## LP03 agreed design
+
+**Implementation, 16 December 2026.** [Foundation](host_timed_wait.md#native-integration-and-portability)
+implements the typed source and combined wait. [Linux tests](../project/runtime_test_coverage.md#owner-wait)
+exercise the native operations without X11. Host still translates the execution
+Boolean to a queue source. Execution progress and failure delivery follow separately.
 
 ### Wait source and ownership
 
@@ -522,8 +528,8 @@ another thread or force thread termination. Revisit isolation if required.
 
 ## Proposed validation
 
-These are evidence goals for future authorised work. Use existing fixtures
-where they fit. No stage has been run as part of this investigation.
+These are evidence goals. See the [progress log](../backlog/linux_parity.md#progress-log)
+for completed checks and outstanding work.
 
 | Stage | Evidence to collect |
 |---|---|

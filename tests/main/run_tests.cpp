@@ -195,7 +195,7 @@ void print_usage()
         "  --lifecycle-retention=<case>  Run preamble pressure/stale-control checks (use tests/lifecycle_retention/run_tests.py)\n"
         "  --connection-retention=<case>  Run POD/bulk lifetime checks (use tests/connection_retention/run_tests.py)\n"
         "  --thread-package=<case>     Run package lifetime checks (use tests/thread_package/run_tests.py)\n"
-        "  --owner-wait-native=<case>  Run signal/release/publication/message/signal-messages (use tests/owner_wait/run_tests.py)\n"
+        "  --owner-wait-native=<case>  Run a native wake or platform case (use tests/owner_wait/run_tests.py)\n"
         "  --platform-native  Explicit Windows visible-window/modal acceptance\n"
         "  --platform-input-native  Windows desktop native-message acceptance\n"
         "  --platform-input-interactive  30-second physical desktop observation\n"

@@ -121,7 +121,8 @@ private:
     void run() noexcept;
     void run_turn() noexcept;
     void wait_for_work() noexcept;
-    void fail_wait(const platform::threading::WaitError error) noexcept;
+    void fail_wait(const platform::threading::EWaitError code,
+        const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept;
     void begin_emergency_shutdown() noexcept;
     void apply_host_stop() noexcept;
     void check_shutdown_deadline() noexcept;

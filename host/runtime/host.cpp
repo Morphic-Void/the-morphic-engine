@@ -670,13 +670,19 @@ void CHost::run() noexcept
 {
     std::uint64_t initial = 0u;
     const platform::threading::WaitError clock_error = m_cadence.remaining(initial);
-    if (clock_error.code != platform::threading::EWaitError::none) fail_wait(clock_error);
+    if (clock_error.code != platform::threading::EWaitError::none)
+    {
+        fail_wait(clock_error.code, platform::threading::SOwnerWaitDiagnostic::clock(clock_error));
+    }
     while (m_phase != EPhase::complete)
     {
         if (!m_wait_failed)
         {
             const platform::threading::WaitError error = m_owner_wait.begin_cycle();
-            if (error.code != platform::threading::EWaitError::none) fail_wait(error);
+            if (error.code != platform::threading::EWaitError::none)
+            {
+                fail_wait(error.code, m_owner_wait.diagnostic());
+            }
         }
         const EPhase phase = m_phase;
         m_turn_pending = false;
@@ -686,7 +692,10 @@ void CHost::run() noexcept
         if (!m_wait_failed)
         {
             const platform::threading::WaitError error = m_owner_wait.error();
-            if (error.code != platform::threading::EWaitError::none) fail_wait(error);
+            if (error.code != platform::threading::EWaitError::none)
+            {
+                fail_wait(error.code, m_owner_wait.diagnostic());
+            }
         }
         if (m_turn_pending || (m_phase != phase))
         {
@@ -809,11 +818,14 @@ void CHost::run_turn() noexcept
     schedule_module_work();
 }
 
-void CHost::fail_wait(const platform::threading::WaitError error) noexcept
+void CHost::fail_wait(const platform::threading::EWaitError code,
+    const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept
 {
     if (m_wait_failed) return;
     m_wait_failed = true;
-    MV_LOG(error, "Host: wait failure {}, native {}", static_cast<std::uint32_t>(error.code), error.native_error);
+    MV_LOG(error, "Host: wait failure {}, native {}, domain {}, operation {}",
+        static_cast<std::uint32_t>(code), diagnostic.native_error,
+        static_cast<std::uint32_t>(diagnostic.domain), static_cast<std::uint32_t>(diagnostic.operation));
     begin_emergency_shutdown();
 }
 
@@ -829,7 +841,7 @@ void CHost::wait_for_work() noexcept
     platform::threading::WaitError error = m_cadence.remaining(remaining);
     if (error.code != platform::threading::EWaitError::none)
     {
-        fail_wait(error);
+        fail_wait(error.code, platform::threading::SOwnerWaitDiagnostic::clock(error));
         return;
     }
     std::uint32_t native_owners = 0u;
@@ -844,7 +856,7 @@ void CHost::wait_for_work() noexcept
     }
     if (native_owners > 1u)
     {
-        fail_wait({ platform::threading::EWaitError::invalid_argument, 0u });
+        fail_wait(platform::threading::EWaitError::invalid_argument, {});
         return;
     }
     m_direct_connections.limit_wait(remaining);
@@ -854,7 +866,7 @@ void CHost::wait_for_work() noexcept
         error = m_shutdown_deadline.remaining_nanoseconds(shutdown_remaining);
         if (error.code != platform::threading::EWaitError::none)
         {
-            fail_wait(error);
+            fail_wait(error.code, platform::threading::SOwnerWaitDiagnostic::clock(error));
             return;
         }
         if (shutdown_remaining < remaining) remaining = shutdown_remaining;
@@ -864,17 +876,25 @@ void CHost::wait_for_work() noexcept
     error = deadline.set_after_nanoseconds(remaining);
     if (error.code != platform::threading::EWaitError::none)
     {
-        fail_wait(error);
+        fail_wait(error.code, platform::threading::SOwnerWaitDiagnostic::clock(error));
         return;
     }
     ++m_wait_count;
-    const platform::threading::SOwnerWaitResult result = m_owner_wait.wait(deadline, (native_owners != 0u));
+    platform::threading::SOwnerWaitSource source;
+    if (native_owners)
+    {
+        source = { platform::threading::EOwnerWaitSourceKind::owner_queue, -1, 1u };
+    }
+    const platform::threading::SOwnerWaitResult result = m_owner_wait.wait(deadline, source);
     using platform::threading::EOwnerWaitStatus;
     if ((result.status != EOwnerWaitStatus::activity) && (result.status != EOwnerWaitStatus::native_activity) &&
         (result.status != EOwnerWaitStatus::timed_out))
     {
-        fail_wait({ (result.status == EOwnerWaitStatus::unsupported) ? platform::threading::EWaitError::unsupported :
-            platform::threading::EWaitError::native_failure, result.native_error });
+        using platform::threading::EWaitError;
+        EWaitError code = EWaitError::native_failure;
+        if (result.status == EOwnerWaitStatus::unsupported) code = EWaitError::unsupported;
+        if (result.status == EOwnerWaitStatus::invalid_argument) code = EWaitError::invalid_argument;
+        fail_wait(code, result.diagnostic);
     }
 }
 

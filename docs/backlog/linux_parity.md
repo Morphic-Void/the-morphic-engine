@@ -2,7 +2,7 @@
 
 Baseline **16 December 2026** at `bff2e67`. The [LP03 and LP04 design record](../modules/linux_host_wait_and_x11_window.md)
 collects the Foundation findings, agreed decisions and proposed validation.
-Implementation requires separate authorisation.
+LP03 implementation is authorised. LP04 remains a design only.
 The rest of this list is proposed work, subject to [current scope](current_scope_backlog.md).
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -25,7 +25,7 @@ tested and remaining gaps. Link longer design and validation records here.
 |---|---|---|---|
 | [LP01 Build integration](#lp01) | High | CMake and Ninja build all production modules | Review pending |
 | [LP02 Foundation](#lp02) | High | Linux implementations vary by facility | Review pending |
-| [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Design agreed |
+| [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Foundation complete |
 | [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Design agreed |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
 | [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Open |
@@ -84,11 +84,11 @@ before proposing changes. Start with the facilities used by the Host pump.
 ### LP03
 
 **Host native event waiting and dispatch.** The Linux [owner wait](../../foundation/platform/threading/owner_wait.cpp)
-can park for engine work but rejects native event waits. The [agreed wait design](../modules/linux_host_wait_and_x11_window.md#lp03-agreed-design)
-extends the [Host pump](../modules/host_pump_foundation.md) with a borrowed native source.
+accepts a borrowed descriptor. The [Host pump](../modules/host_pump_foundation.md)
+still needs the [execution contract and routing](../modules/linux_host_wait_and_x11_window.md#wait-source-and-ownership).
 
 - [x] Agree ownership of the native event source and the boundaries between Foundation, Host and Platform.
-- [ ] Combine one persistent `eventfd` per Linux owner wait with `ppoll` on the borrowed source. Preserve general futex waits.
+- [x] Combine one persistent `eventfd` per Linux owner wait with `ppoll` on the borrowed source. Preserve general futex waits.
 - [ ] Withdraw the borrow before owner re-entry. Route failures only to the matching execution and source generation.
 - [ ] Verify wake ordering, simultaneous readiness and descriptor reuse with a synthetic source independently of X11.
 - [ ] Preserve deadlines, interruption, maintenance and shutdown under simultaneous activity, subject to [cooperative native dispatch](../modules/linux_host_wait_and_x11_window.md#unresponsive-x-server).
@@ -266,3 +266,4 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 16 Dec 2026 | LP04, LP08 | [Native descriptor](../modules/linux_host_wait_and_x11_window.md#borrowed-native-descriptor) agreed. Use a retained display name, tagged native identifiers and a fresh 128-bit X11 window property. Validate through a separate connection in LP04 before Vulkan integration in LP08. Design only. |
 | 16 Dec 2026 | LP03, LP04 | [Failure policy](../modules/linux_host_wait_and_x11_window.md#failure-cancellation-and-recovery) agreed. Keep acquisition failure recoverable and retain outstanding borrows through cleanup. Unexpected loss of an established window or its Platform connection starts controlled engine shutdown. Defer window-local recovery. Design only. |
 | 16 Dec 2026 | LP03, LP04 | [Cooperative Host dispatch](../modules/linux_host_wait_and_x11_window.md#unresponsive-x-server) agreed. A blocked XCB call can stall Host and shutdown indefinitely. Decisions 1–9 recorded and reviewed. [Validation](../modules/linux_host_wait_and_x11_window.md#proposed-validation) and implementation remain unauthorised. |
+| 16 Dec 2026 | LP03 | [Foundation wait](../modules/host_timed_wait.md#native-integration-and-portability) implemented. GCC Debug rebuilt all targets and passed 42/42 CTests. All seven owner-wait cases passed again after tightening the timeout and failed-notification checks. [Linux boundary tests](../project/runtime_test_coverage.md#owner-wait) cover coalescing, late signals, expiry, interruption, fd 0 and source failure. Host still selects only the Windows queue. |

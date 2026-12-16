@@ -134,10 +134,12 @@ reimplement every archived test or introduce production fault hooks.
 
 ## Native-operation coverage requiring a design decision
 
-- [ ] COwnerWait reset/acknowledgement/park interleavings, delayed native notification
-  and publication at the final timeout decision lack deterministic checks.
-  Its own acquire/release ordering also lacks isolated evidence.
-- [ ] Event creation/reset/signal/wait failures and stored-error propagation need a
+- [x] [Linux owner wait](runtime_test_coverage.md#owner-wait) drain, acknowledgement,
+  park, delayed signal, timeout and backend failure boundaries covered in LP03.
+- [ ] Windows COwnerWait reset/acknowledgement/park interleavings, delayed native
+  notification and publication at the final timeout decision lack deterministic
+  checks. Isolated acquire/release evidence remains open on both platforms.
+- [ ] Windows event creation/reset/signal/wait failures and stored-error propagation need a
   controlled mechanism if they are to be tested. Native join failure/refusal
   likewise lacks negative retirement and cleanup coverage.
 - [ ] Native join-entry observation remains scheduling-dependent. Connection pin

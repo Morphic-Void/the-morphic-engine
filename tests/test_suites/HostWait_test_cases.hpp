@@ -11,7 +11,12 @@
 
 #pragma once
 
+#include "platform/platform_defines.hpp"
 #include "tests/support/test_context.hpp"
 
 void run_host_wait_tests(tests::TTestContext& ctx);
 int run_owner_wait_native_tests(const char* const case_name);
+
+#if MV_PLATFORM_LINUX
+bool run_owner_wait_linux_tests(tests::TTestContext& ctx, const char* const case_name);
+#endif

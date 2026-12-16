@@ -22,6 +22,8 @@ def main():
     cases = ["signal", "release", "publication"]
     if sys.platform == "win32":
         cases += ["message", "signal-messages"]
+    elif sys.platform == "linux":
+        cases += ["linux-boundaries", "linux-descriptors", "linux-deadline", "linux-failures"]
     results = []
     for case in cases:
         started = time.monotonic()

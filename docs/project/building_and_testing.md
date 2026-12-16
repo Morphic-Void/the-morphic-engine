@@ -26,6 +26,8 @@ Each case runs in a separate process with a 20-second timeout, logs and a JSON
 result record. Direct `--owner-wait-native=<case>` selectors are intended for
 diagnosis; use the harness for bounded validation. The cases are `signal`,
 `release`, `publication`, and, on Windows, `message` and `signal-messages`.
+Linux adds `linux-boundaries`, `linux-descriptors`, `linux-deadline` and
+`linux-failures`. CMake links syscall wrappers into MorphicTests only.
 Unsupported message selectors fail explicitly on other platforms. See the
 [coverage reference](runtime_test_coverage.md#owner-wait) for coverage and limitations.
 

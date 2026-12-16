@@ -53,7 +53,7 @@ its participants. No payload or ownership travels in the wake itself.
 
 Producers publish durable state before signalling. A coalesced pending word is
 acknowledged once at the beginning of an owner cycle, before all durable checks.
-On Windows the native event is reset before that acknowledgement. Nothing clears
+Windows resets its event and Linux drains its eventfd before acknowledgement. Nothing clears
 the wake between the final checks and parking. A concurrent publication therefore
 either participates in the acquired checks or leaves a durable pending wake.
 Delayed native signals and spurious returns are harmless hints. Publication and
@@ -68,11 +68,25 @@ existing nonblocking cleanup path remains available when waiting has failed.
 
 ## Native integration and portability
 
-Low-level wait words keep their existing engine-only role. A separate owner wait
-interface hides native handles and can integrate a native event loop. Windows
-uses one aggregate event plus message-queue readiness; Linux currently uses its
-existing timed wait-word backend because native window creation is unsupported.
-No helper thread or Windows wake window is introduced.
+Low-level wait words retain their engine-only role, including private futexes
+on Linux. [COwnerWait](../../foundation/platform/threading/owner_wait.hpp)
+accepts one typed source per call. An empty source selects only the aggregate
+wake. A nonempty source needs a nonzero generation and a supported kind.
+Windows combines an aggregate event with optional message-queue readiness.
+
+Linux keeps one nonblocking, close-on-exec eventfd even when running headlessly.
+Every publication updates the pending word. Only the first pending publication
+writes the counter. One read drains it before acknowledgement. Release stays
+set and signals independently. A saturated counter already has a wake pending.
+
+`ppoll` watches this counter and optionally one borrowed readable descriptor
+(including zero). Foundation never drains or closes the borrow. After interruption
+it recomputes the timeout from the same awake deadline. At expiry it probes
+without blocking and rechecks pending work and release. Pending engine work also
+allows a nonblocking probe of the borrow. A source hangup, error or invalid
+descriptor returns `source_failure` with the full poll flags, even with data
+ready. This leaves the aggregate usable for cleanup. Aggregate and clock errors
+take the Host wait failure path with the operation, domain and native code.
 
 Windows subscribes to native readiness only while a viable Platform pump owns
 native event servicing. Selected thread-queue activity must be consumed or given

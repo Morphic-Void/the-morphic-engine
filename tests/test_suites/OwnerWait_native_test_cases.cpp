@@ -44,7 +44,7 @@ bool await_ready(const std::atomic<bool>& ready)
 
 //  Readiness is published before wait(), not from within the native backend.
 //  The delay gives parking an opportunity; it does not prove the thread parked.
-void wake_attempt(TTestContext& ctx, const bool releasing, const bool native_events,
+void wake_attempt(TTestContext& ctx, const bool releasing, const SOwnerWaitSource source,
     const bool message)
 {
     COwnerWait owner;
@@ -118,7 +118,7 @@ void wake_attempt(TTestContext& ctx, const bool releasing, const bool native_eve
         }
 #endif
         ready.store(true, std::memory_order_release);
-        result = owner.wait(deadline, native_events);
+        result = owner.wait(deadline, source);
         if (result.status == EOwnerWaitStatus::released)
         {
             completed = releasing;
@@ -288,13 +288,24 @@ int run_owner_wait_native_tests(const char* const case_name)
             return 1;
         }
 #endif
+        SOwnerWaitSource source;
+        if (message || signal_messages)
+        {
+            source = { EOwnerWaitSourceKind::owner_queue, -1, 1u };
+        }
         //  Every attempt must pass. These are opportunities to park, not retries.
         for (unsigned attempt = 0u; attempt < 4u; ++attempt)
         {
-            wake_attempt(ctx, release, (message || signal_messages), message);
+            wake_attempt(ctx, release, source, message);
             if (ctx.failed) break;
         }
     }
+#if MV_PLATFORM_LINUX
+    else if (run_owner_wait_linux_tests(ctx, case_name))
+    {
+        return ctx.report("OwnerWaitNative");
+    }
+#endif
     else
     {
         std::cerr << "Unknown owner-wait case: " << case_name << '\n';
