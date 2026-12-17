@@ -46,6 +46,15 @@ terminates a disposable server it started. The CI diagnostics include
 `logs/x11.log` and per-case results under `host-pump`. See the
 [desktop instructions](building_and_testing.md#linux-x11-window-acceptance).
 
+For [X11 desktop input](building_and_testing.md#linux-x11-input-acceptance),
+CI also installs `libxcb-xtest0` and `x11-xkb-utils`. The independent Python
+test client loads XTEST only for an authenticated isolated server. No
+engine binary links it. Each job requests one and two Host workers in
+separate production Platform runs on Xvfb. Inspect `logs/input-x11-1.log`,
+`logs/input-x11-2.log` and the per-run `input-host` directories. Check
+`effective_workers` in `report.json` when the processor limit caps a
+two-worker request.
+
 ## Build definitions
 
 The Visual Studio solution remains the Windows build entry point. The

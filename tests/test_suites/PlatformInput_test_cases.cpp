@@ -32,6 +32,7 @@
 #elif MV_PLATFORM_LINUX
 #include "platform/native/x11/input_x11.hpp"
 #include <cstdlib>
+#include <sys/socket.h>
 #include <xcb/xcb.h>
 #include <xcb/xinput.h>
 #include <xkbcommon/xkbcommon.h>
@@ -126,6 +127,7 @@ struct SPlatformInputTestAccess
     }
     static void late_dispatch(CPlatformRuntime& runtime) noexcept { runtime.m_native_first = true; }
 #if MV_PLATFORM_LINUX
+    static int descriptor(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.wait_source.descriptor; }
     static xcb_window_t client(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.x11.client; }
 #endif
     static native::ECaptureOperation capture(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.capture; }
@@ -465,7 +467,8 @@ struct SFixture
     std::uint64_t sequence{ 1u };
     SReceived history[512]{};
     std::uint32_t history_count{ 0u };
-    bool completion_busy{ false };
+    bool completion_busy{ false }, defer_offer{}, offer_held{}, early_quiet{};
+    threading::CErasedPodMsg deferred_offer;
     modules::SExecutionProgress progress;
     std::uint64_t invocation_budget{ 2000000u };
     bool callback_failed{ false }, expect_failure{ false };
@@ -693,9 +696,29 @@ struct SFixture
             threading::CErasedPodMsg incoming;
             for (std::uint32_t count = 0u; (count < 64u) && provider.channel->read_preamble_pod(incoming); ++count)
             {
+                ProviderOperationResult offer;
+                if (defer_offer && incoming.copy_payload_to(offer) && offer.borrow.value)
+                {
+                    deferred_offer = incoming;
+                    offer_held = true;
+                    defer_offer = false;
+                    continue;
+                }
+                ServiceBorrowControl control;
+                if (offer_held && incoming.copy_payload_to(control) && (control.control == EServiceBorrowControl::consumer_quiescent))
+                {
+                    early_quiet = true;
+                }
                 invocation.event = modules::EExecutionEvent::message;
                 invocation.message = &incoming;
                 invoke(invocation, result);
+            }
+            if (offer_held && early_quiet)
+            {
+                invocation.event = modules::EExecutionEvent::message;
+                invocation.message = &deferred_offer;
+                invoke(invocation, result);
+                offer_held = false;
             }
             invocation.event = modules::EExecutionEvent::service_async;
             invocation.message = nullptr;
@@ -2055,6 +2078,38 @@ void x11_commit_turns(TTestContext& ctx, platform::native::SX11Input& input)
     fixture.step();
     desktop.drain(fixture);
     TEST_EXPECT(ctx, (desktop.records == 3u));
+
+    //  Queue both sides of an XI millisecond wrap before mapping. Public
+    //  timestamps must use awake time at ingress, even if service is later.
+    input.pointer = 2u;
+    event.deviceid = input.pointer;
+    event.detail = 1u;
+    constexpr std::uint64_t awake[]{ 12345678901u, 12345678999u };
+    for (unsigned index = 0u; index < 2u; ++index)
+    {
+        event.event_type = index ? XCB_INPUT_BUTTON_RELEASE : XCB_INPUT_BUTTON_PRESS;
+        event.time = index ? 0u : UINT32_MAX;
+        fixture.clock.time = awake[index];
+        TEST_EXPECT(ctx, input.event(window, &event, nullptr));
+    }
+    fixture.clock.time += 1000u;
+    fixture.step();
+    std::uint64_t sequence{};
+    unsigned received{};
+    for (unsigned attempt = 0u; (attempt < 16u) && (received < 2u); ++attempt)
+    {
+        SInputEvent record;
+        const EInputRead result = desktop.reader.next(record);
+        if (result == EInputRead::progress) continue;
+        TEST_EXPECT(ctx, (result == EInputRead::record));
+        if (result != EInputRead::record) break;
+        TEST_EXPECT(ctx, ((desktop.reader.validate(record) == EInputValidation::current) &&
+            (record.stream == k_actions) && (record.action.kind == EActionKind::button) &&
+            (record.action.sequence > sequence) && (record.action.time_ns == awake[received])));
+        sequence = record.action.sequence;
+        ++received;
+    }
+    TEST_EXPECT(ctx, (received == 2u));
     const std::uint64_t generation = connection.snapshot().text_generation;
     fixture.runtime->desktop_text_overflow();
     TEST_EXPECT(ctx, ((connection.snapshot().text_loss == 1u) && (connection.snapshot().text_generation == (generation + 1u)) &&
@@ -2641,6 +2696,31 @@ void capture_authority(TTestContext& ctx)
     fixture.step();
     TEST_EXPECT(ctx, ((fixture.terminal(reentrant) == EServiceStatus::stale) &&
         !connection.snapshot().capture_grant && !fixture.native.captured));
+}
+
+void desktop_early_return(TTestContext& ctx)
+{
+    SFixture fixture{ ctx, true, SNative::desktop_adapter() };
+    const SAcquireDesktop acquire{ { fixture.window() }, { 1u }, 1u, 1u };
+    fixture.invocation_budget = 0u;
+    const std::uint64_t cancelled = fixture.submit(ECommand::acquire_desktop, acquire);
+    fixture.step();
+    fixture.router.cancel_request(fixture.client, { fixture.route, { cancelled } });
+    fixture.step();
+    fixture.invocation_budget = 2000000u;
+    fixture.step();
+    TEST_EXPECT(ctx, ((fixture.terminal(cancelled) == EServiceStatus::cancelled) &&
+        !SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop)));
+
+    fixture.defer_offer = true;
+    const std::uint64_t request = fixture.submit(ECommand::acquire_desktop, acquire);
+    for (unsigned turn = 0u; (turn < 128u) && !fixture.offer_held; ++turn) fixture.step();
+    const SPreparedServiceBorrow prepared = fixture.prepared(request);
+    TEST_EXPECT(ctx, (fixture.offer_held && prepared.borrow.value));
+    fixture.release(prepared);
+    for (unsigned turn = 0u; turn < 32u; ++turn) fixture.step();
+    TEST_EXPECT(ctx, (fixture.early_quiet && !fixture.offer_held &&
+        !SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop)));
 }
 
 void deferred_capture(TTestContext& ctx)
@@ -3909,14 +3989,30 @@ void isolated_capture(TTestContext& ctx, xcb_connection_t* const competitor, con
     //  Only the authenticated nested-server harness opts into changing
     //  focus or taking ownership. Ordinary native probes stay passive.
     const char* const isolated = std::getenv("MORPHIC_TEST_ISOLATED_X11");
+    if (!isolated) return;
     const char* const display = std::getenv("DISPLAY");
-    if (!isolated || !display || std::strcmp(isolated, display) || !std::getenv("XAUTHORITY"))
+    const char* const pid = std::getenv("MORPHIC_TEST_SERVER_PID");
+    const auto nested = [&](const int descriptor)
     {
+        ucred peer{};
+        socklen_t size = sizeof(peer);
+        return display && !std::strcmp(isolated, display) && std::getenv("XAUTHORITY") && pid &&
+            !getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &size) && (size == sizeof(peer)) &&
+            (peer.pid > 0) && (peer.pid == std::strtol(pid, nullptr, 10));
+    };
+    if (!nested(xcb_get_file_descriptor(competitor)))
+    {
+        TEST_EXPECT(ctx, false);
         return;
     }
     SFixture fixture{ ctx, true, platform::native::window_adapter() };
     const std::uint64_t token = fixture.window();
     if (!token) return;
+    if (!nested(SPlatformInputTestAccess::descriptor(*fixture.runtime)))
+    {
+        TEST_EXPECT(ctx, false);
+        return;
+    }
     const xcb_window_t client = SPlatformInputTestAccess::client(*fixture.runtime);
     xcb_generic_error_t* const focus = xcb_request_check(competitor,
         xcb_set_input_focus_checked(competitor, XCB_INPUT_FOCUS_PARENT, client, XCB_CURRENT_TIME));
@@ -4106,6 +4202,7 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     deferred_desktop(ctx);
     native_freeze_focus_loss(ctx);
     capture_authority(ctx);
+    desktop_early_return(ctx);
     deferred_capture(ctx);
     capture_failure_cleanup(ctx);
     controller_catalogue_and_claims(ctx);

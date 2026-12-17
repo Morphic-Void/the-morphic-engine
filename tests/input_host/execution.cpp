@@ -28,6 +28,11 @@ CInputExecution::CInputExecution(const modules::SExecutionContext& context, cons
 {
     native = option("MORPHIC_INPUT_SOURCE", "native");
     ordinary = option("MORPHIC_INPUT_SOURCE", "ordinary");
+    x11.injected = option("MORPHIC_INPUT_SOURCE", "x11-isolated");
+    x11.physical = option("MORPHIC_INPUT_SOURCE", "x11-physical");
+    x11.desktop = x11.injected || x11.physical || option("MORPHIC_INPUT_SOURCE", "x11-passive");
+    x11.fullscreen = x11.desktop && option("MORPHIC_INPUT_FULLSCREEN", "1");
+    ordinary = ordinary || x11.desktop;
     availability = option("MORPHIC_INPUT_CASE", "availability-before") || option("MORPHIC_INPUT_CASE", "availability-after");
     availability_after = option("MORPHIC_INPUT_CASE", "availability-after");
     availability_graphics_first = option("MORPHIC_INPUT_RETIRE_ORDER", "graphics-first");
@@ -461,7 +466,7 @@ void CInputExecution::advance_setup() noexcept
                 source_installation = (setup == ESetup::desktop_install) ? 0u : 1u;
                 const std::string schema = source_installation ?
                     (option("MORPHIC_INPUT_CASE", "work-pressure") ? expanded_schema() : tests::controller_schema()) :
-                    ((native || ordinary) ? desktop_schema() : tests::input_schema());
+                    ((native || ordinary) ? desktop_schema(x11.desktop) : tests::input_schema());
                 source_captured = false;
                 source_active = source.start(schema.data(), schema.size(), input_route, { ++next_request });
                 if (!source_active) fail();
@@ -473,7 +478,7 @@ void CInputExecution::advance_setup() noexcept
                 capture_installation();
                 if (!installations[source_installation].value) fail();
                 source_active = false;
-                if (setup == ESetup::desktop_install) next_setup(ESetup::controller_install);
+                if ((setup == ESetup::desktop_install) && !x11.desktop) next_setup(ESetup::controller_install);
                 else
                 {
                     index = (secondary || availability) ? 1u : 0u;
@@ -495,7 +500,8 @@ void CInputExecution::advance_setup() noexcept
                     const platform::windows::EWindowCommand command = availability ? platform::windows::EWindowCommand::acquire_availability :
                         platform::windows::EWindowCommand::create_window;
                     if (availability) MV_LOG(info, "Input availability acquiring observer after {}", availability_after);
-                    const platform::windows::SCreateWindowV1 create;
+                    platform::windows::SCreateWindowV1 create;
+                    if (x11.fullscreen) create.mode = platform::windows::EWindowMode::fullscreen_windowed;
                     started = begin_acquire(borrow, window_route, static_cast<std::uint16_t>(command),
                         (availability ? nullptr : &create), (availability ? 0u : sizeof(create)));
                 }
@@ -544,15 +550,24 @@ void CInputExecution::advance_setup() noexcept
                         break;
                     }
                     const auto& view = *static_cast<const platform::windows::SWindowViewV1*>(descriptor.descriptor);
-                    if (!view.is_valid() || !view.controller || (view.kind != platform::windows::ENativeWindow::windows) ||
+                    using namespace platform::windows;
+                    const ENativeWindow kind = x11.desktop ? ENativeWindow::x11 : ENativeWindow::windows;
+                    const EWindowMode requested = x11.fullscreen ? EWindowMode::fullscreen_windowed : EWindowMode::windowed;
+                    if (!view.is_valid() || !view.controller || (view.kind != kind) ||
                         (view.provider.value != window_provider.value) ||
-                        (view.creation.requested != platform::windows::EWindowMode::windowed))
+                        (view.creation.requested != requested))
                     {
                         fail();
                         break;
                     }
                     window = view.window;
-                    native_window = view.native_window;
+                    native_window = x11.desktop ? view.x11.client : view.native_window;
+                    if (x11.desktop)
+                    {
+                        x11.publication = view.state;
+                        MV_LOG(info, "Input Host: X11 fullscreen requested {} established {} fallback {}",
+                            x11.fullscreen, (view.creation.established == EWindowMode::fullscreen_windowed), view.creation.fallback);
+                    }
                     next_setup(ESetup::window_notification);
                 }
                 else if (setup == ESetup::catalogue_acquire) next_setup(ESetup::catalogue_notification);
@@ -621,7 +636,8 @@ void CInputExecution::advance_setup() noexcept
                 clear_operation();
                 if (setup == ESetup::window_ready)
                 {
-                    next_setup(availability ? ESetup::availability_window : ESetup::catalogue_acquire);
+                    if (x11.desktop) next_setup(ESetup::pipe_acquire);
+                    else next_setup(availability ? ESetup::availability_window : ESetup::catalogue_acquire);
                 }
                 else if (setup == ESetup::catalogue_ready)
                 {
@@ -651,7 +667,7 @@ void CInputExecution::advance_setup() noexcept
                     else
                     {
                         ++index;
-                        next_setup((reacquiring || secondary || (index == k_pipe_count)) ? ESetup::active : ESetup::pipe_acquire);
+                        next_setup((x11.desktop || reacquiring || secondary || (index == k_pipe_count)) ? ESetup::active : ESetup::pipe_acquire);
                     }
                 }
             }
@@ -659,7 +675,13 @@ void CInputExecution::advance_setup() noexcept
         }
         case ESetup::active:
         {
-            if (active())
+            //  An unfocused desktop can complete its reader handshake
+            //  while native ingress remains inhibited until focus returns.
+            if (x11.desktop && borrows.record(3u).terminal && !pipes[0].pending && !pipes[0].boundary_prepared)
+            {
+                next_stage(EStage::exercise);
+            }
+            else if (!x11.desktop && active())
             {
                 if (reacquiring)
                 {
@@ -777,6 +799,12 @@ void CInputExecution::service() noexcept
             {
                 if (trace.sequence <= pipe.last_sequence) fail();
                 pipe.last_sequence = trace.sequence;
+                if (x11.injected)
+                {
+                    const std::uint64_t time_ns = (event.stream == k_actions) ? event.action.time_ns : event.text.time_ns;
+                    if (time_ns < x11.last_time_ns) fail();
+                    x11.last_time_ns = time_ns;
+                }
                 if ((event.stream == k_actions) && (event.action.subject < 256u))
                 {
                     float* const value = pipe.values[event.action.subject];
@@ -788,6 +816,7 @@ void CInputExecution::service() noexcept
                     }
                     else std::memcpy(value, event.action.payload, (sizeof(float) << 1u));
                 }
+                if (x11.desktop) x11_record(event);
                 ++pipe.applied;
                 if (shared && shared->tracing && !sample(trace.applied)) fail();
             }
@@ -913,6 +942,11 @@ void CInputExecution::advance_exercise() noexcept
         else poll();
         return;
     }
+    if (x11.desktop)
+    {
+        x11_pass();
+        return;
+    }
     if (native || ordinary)
     {
         native_pass();
@@ -1033,6 +1067,7 @@ void CInputExecution::begin_cleanup() noexcept
 {
     if (cleaning) return;
     cleaning = true;
+    x11.publication = nullptr;
     source.stop();
     measuring = nullptr;
     capture_installation();

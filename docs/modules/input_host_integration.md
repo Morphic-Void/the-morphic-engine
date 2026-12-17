@@ -19,6 +19,12 @@ adds the actual Host scheduler, module boundaries and independently scheduled
 consumer, including deliberate queue pressure. Latency measurements establish a
 software-path baseline; they do not measure physical actuation or display latency.
 
+The [LP06 X11 path](linux_x11_desktop_input.md#real-host-acceptance)
+uses the production Platform module and the desktop reader alone. See
+[Linux test commands](../project/building_and_testing.md#linux-x11-input-acceptance)
+for isolated and desktop modes. The Windows and synthetic cases below
+continue to exercise controller integration.
+
 ## Execution and ownership
 
 Use the existing `tests/host_pump` real-module fixture pattern in an isolated test
@@ -58,7 +64,13 @@ claim after killing the process.
    context/focus recovery and disconnect/reassignment pass through the real
    consumer. Separately labelled posted-message cases can exercise Windows
    queue readiness; they are not physical keyboard or controller evidence.
-2. **Deterministic pressure pass:** build an acceptance-only Platform variant from
+2. **X11 desktop pass.** Use the ordinary Linux Platform module and a tagged
+   X11 window descriptor. Skip controller installation, catalogue and
+   controller pipes. A separate XTEST client on a new authenticated server
+   drives the window. The Executive observes public records, state and
+   operation completions. The driver has no access to the reader or
+   mapper. Passive desktop runs omit the injector.
+3. **Deterministic pressure pass:** build an acceptance-only Platform variant from
    the same runtime/mapping/connection sources, with a private synthetic source
    adapter and bounded trace observer. Host still invokes the loaded module through
    the real pump ABI. Inject at the source/ingress boundary, never by writing action

@@ -10,6 +10,7 @@
 //  Explicit acceptance scenario steps; all waits return to the Host preamble.
 
 #include "tests/input_host/execution.hpp"
+#include <cstdio>
 #include "framework/platform/controllers.hpp"
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
@@ -529,6 +530,352 @@ void CInputExecution::shutdown_blocked() noexcept
         {
             // The accepted self-unload is correlated with the following stop.
             // Its ordinary outcomes carry no resource; Host cancels unread ones.
+            break;
+        }
+        default:
+        {
+            fail();
+            break;
+        }
+    }
+}
+
+//==============================================================================
+//  X11 desktop acceptance through the public reader
+//==============================================================================
+
+void CInputExecution::x11_record(const SInputEvent& event) noexcept
+{
+    if (event.stream == k_text)
+    {
+        //  Compare in memory only. The stale target's queued scalar must
+        //  never reach this point, even after a successful retarget.
+        constexpr unsigned char expected[]{ 'b', 'd', 'z' };
+        if (x11.injected && ((x11.text >= sizeof(expected)) || (event.text.byte_count != 1u) ||
+            (event.text.payload[0] != expected[x11.text]) || ((x11.text == 1u) && !x11.edits)))
+        {
+            fail();
+        }
+        ++x11.text;
+        return;
+    }
+    const SActionInputV1& action = event.action;
+    if ((action.kind == EActionKind::digital) && (action.subject == k_key_a_action))
+    {
+        SDigitalAction digital;
+        std::memcpy(&digital, action.payload, sizeof(digital));
+        if (x11.injected && (digital.active != (1u - (x11.keys & 1u)))) fail();
+        ++x11.keys;
+    }
+    if ((action.kind == EActionKind::pulse) && (action.subject == 10u))
+    {
+        SPulseAction pulse;
+        std::memcpy(&pulse, action.payload, sizeof(pulse));
+        if (x11.injected && ((x11.text != 1u) || (pulse.binding != 13u))) fail();
+        ++x11.edits;
+    }
+    if (action.kind == EActionKind::wheel)
+    {
+        SWheelInput wheel;
+        std::memcpy(&wheel, action.payload, sizeof(wheel));
+        if (x11.injected && ((x11.keys != 2u) || (wheel.vertical != 1.0f) || (wheel.horizontal != 0.0f) ||
+            (wheel.x != 40.0f) || (wheel.y != 30.0f)))
+        {
+            fail();
+        }
+        x11.horizontal += wheel.horizontal;
+        x11.vertical += wheel.vertical;
+        ++x11.wheel;
+    }
+    if ((action.kind == EActionKind::pointer) || (action.kind == EActionKind::button))
+    {
+        SPointerInput point;
+        std::memcpy(&point, action.payload, sizeof(point));
+        const bool held = point.state.buttons & 1u;
+        if (action.kind == EActionKind::button)
+        {
+            if (x11.injected && ((x11.wheel != 1u) || !(point.state.buttons_known & 1u) || (held != !x11.buttons) ||
+                (held && ((point.x != 40.0f) || (point.y != 30.0f))) || (!held && (point.x >= 0.0f))))
+            {
+                fail();
+            }
+            ++x11.buttons;
+        }
+        else if (held && (point.x < 0.0f)) ++x11.outside;
+    }
+}
+
+void CInputExecution::x11_pass() noexcept
+{
+    using namespace platform::windows;
+    SPipe& pipe = pipes[0];
+    if (!pipe.view)
+    {
+        if (borrows.record(3u).live || pipe.pending)
+        {
+            poll();
+            return;
+        }
+        if ((x11.cycle == 2u) && borrows.record(1u).live)
+        {
+            x11.publication = nullptr;
+            borrows.close_local(1u);
+            poll();
+            return;
+        }
+        pipe.reader.reset();
+        pipe.last_sequence = 0u;
+        pipe.retained = {};
+        pipe.retained_trace = {};
+        pipe.drained = pipe.boundary_acknowledged = false;
+        std::memset(pipe.values, 0, sizeof(pipe.values));
+        index = scenario_step = 0u;
+        next_setup((x11.cycle == 2u) ? ESetup::window_acquire : ESetup::pipe_acquire);
+        next_stage(EStage::setup);
+        return;
+    }
+    SInputSnapshot state;
+    //  Keep the queued record unread until the new target has committed.
+    //  Then let the reader discard it and acknowledge the text marker.
+    if ((scenario_step == 8u) && operation.done) pause_mask = 0u;
+    SWindowSnapshot geometry;
+    if ((pipe.view->state->read(state) != EStateRead::success) || (x11.publication->read(geometry) != EWindowRead::success) ||
+        (state.phase != EPhase::active) || state.pending || pipe.pending || pipe.boundary_prepared)
+    {
+        poll();
+        return;
+    }
+    if (state.action_loss || state.text_loss || state.ingress_loss || state.failure)
+    {
+        fail();
+        return;
+    }
+    const SConnectionToken token = pipe.view->connection;
+    const auto retire = [&]()
+    {
+        x11.previous_window = window.value;
+        x11.previous_connection = token.value;
+        ++x11.cycle;
+        close_reader(0u);
+        runnable = true;
+    };
+    const auto drive = [&](const char* const name)
+    {
+        //  This is a one-way test signal. Only the private nested server
+        //  runner has an injector, and no input payload leaves the reader.
+        std::printf("X11,%s,%u\n", name, static_cast<unsigned>(native_window));
+        std::fflush(stdout);
+        next_scenario(scenario_step + 1u);
+    };
+    if (operation.kind != EOperation::none)
+    {
+        if (!operation.done) return;
+        clear_operation();
+    }
+    const bool ready = !state.ingress_pending && (geometry.focus == EObservation::yes);
+    if (!scenario_step)
+    {
+        if (x11.injected && (x11.cycle == 1u) && !ready)
+        {
+            poll();
+            return;
+        }
+        if ((token.value == x11.previous_connection) || (state.capture_grant || state.text_enabled) ||
+            (x11.cycle && ((x11.cycle == 1u) != (window.value == x11.previous_window))))
+        {
+            fail();
+            return;
+        }
+        MV_LOG(info, "Input Host: X11 desktop ready cycle {} window {} connection {}", x11.cycle, window.value, token.value);
+        if (x11.cycle == 1u)
+        {
+            retire();
+            return;
+        }
+        if (x11.cycle == 2u)
+        {
+            if (x11.injected) drive("replacement");
+            else begin_cleanup();
+            return;
+        }
+        if (x11.injected && (geometry.focus != EObservation::no)) fail();
+        if (x11.physical && !command(ECommand::enable_text, STextTarget{ token, state.transition, 11u })) fail();
+        const unsigned duration = x11.physical ? 60000u : 500u;
+        if (native_deadline.set_after_milliseconds(duration).code != platform::threading::EWaitError::none) fail();
+        x11.passes = service_passes;
+        if (x11.injected) drive("idle");
+        else next_scenario(1u);
+        arm_stage(duration + 10000u);
+        return;
+    }
+    if (x11.cycle == 2u)
+    {
+        if (!ready) poll();
+        else if (scenario_step == 1u)
+        {
+            pause_mask = 1u;
+            scenario_observation = state.committed;
+            drive("unread");
+        }
+        else if ((state.committed > scenario_observation) && pipe.view->actions->readable_count())
+        {
+            MV_LOG(info, "Input Host: X11 shutdown with unread input");
+            next_stage(EStage::self_stop);
+        }
+        else poll();
+        return;
+    }
+    if (scenario_step == 1u)
+    {
+        std::uint64_t remaining{};
+        if (native_deadline.remaining_nanoseconds(remaining).code != platform::threading::EWaitError::none)
+        {
+            fail();
+            return;
+        }
+        if (remaining)
+        {
+            if (x11.physical)
+            {
+                //  Transient aggregate feedback only, never report key or scalar values.
+                std::printf("\rFocus %u  text %u  edits %u  buttons %u  horizontal %.3f  vertical %.3f  cancellations %llu   ",
+                    static_cast<unsigned>(ready), x11.text, x11.edits, x11.buttons, x11.horizontal, x11.vertical,
+                    static_cast<unsigned long long>(pipe.cancellations));
+                std::fflush(stdout);
+            }
+            next_wake = std::min(next_wake, remaining);
+            return;
+        }
+        if (x11.physical) std::puts("\nObservation ended. Physical results require operator review.");
+        else MV_LOG(info, "Input Host: X11 idle service passes {}", (service_passes - x11.passes));
+        if (x11.injected)
+        {
+            if ((service_passes - x11.passes) > 256u) fail();
+            drive("focus");
+        }
+        else retire();
+        return;
+    }
+    poll();
+    if (!ready && (scenario_step != 13u))
+    {
+        return;
+    }
+    if ((scenario_step >= 4u) && (scenario_step <= 8u) &&
+        ((state.capture_grant != x11.grant) || (state.action_generation != x11.generation)))
+    {
+        fail();
+        return;
+    }
+    switch (scenario_step)
+    {
+        case 2u:
+        {
+            drive("press");
+            break;
+        }
+        case 3u:
+        {
+            if ((x11.keys != 2u) || (x11.buttons != 1u) || (x11.wheel != 1u))
+            {
+                return;
+            }
+            x11.generation = state.action_generation;
+            if (!command(ECommand::set_capture, SSetCapture{ token, state.transition, x11.generation })) fail();
+            x11.grant = operation.request.request.value;
+            next_scenario(4u);
+            break;
+        }
+        case 4u:
+        {
+            if (!command(ECommand::enable_text, STextTarget{ token, state.transition, 11u })) fail();
+            next_scenario(5u);
+            break;
+        }
+        case 5u:
+        {
+            if (state.text_target != 11u) fail();
+            drive("editing");
+            break;
+        }
+        case 6u:
+        {
+            if ((x11.text != 2u) || (x11.edits != 1u))
+            {
+                return;
+            }
+            pause_mask = 1u;
+            scenario_observation = state.committed;
+            scenario_generation = state.text_generation;
+            drive("queue");
+            break;
+        }
+        case 7u:
+        {
+            if ((state.committed <= scenario_observation) || !pipe.view->text->readable_count())
+            {
+                return;
+            }
+            MV_LOG(info, "Input Host: X11 retarget with queued text and confirmed capture");
+            if (!command(ECommand::enable_text, STextTarget{ token, state.transition, 12u })) fail();
+            next_scenario(8u);
+            break;
+        }
+        case 8u:
+        {
+            if ((state.text_target != 12u) || (state.text_generation == scenario_generation)) fail();
+            drive("drag");
+            break;
+        }
+        case 9u:
+        {
+            if ((x11.text != 3u) || !x11.outside || (x11.buttons != 2u) || (geometry.pixel_width != 530u))
+            {
+                return;
+            }
+            if ((state.capture_grant != x11.grant) || (state.action_generation != x11.generation)) fail();
+            if (!command(ECommand::release_capture, SReleaseCapture{ token, state.transition, x11.grant })) fail();
+            next_scenario(10u);
+            break;
+        }
+        case 10u:
+        {
+            if (state.capture_grant) fail();
+            if (!command(ECommand::disable_text, STextTarget{ token, state.transition, 0u })) fail();
+            next_scenario(11u);
+            break;
+        }
+        case 11u:
+        {
+            if (ready) drive("hold");
+            break;
+        }
+        case 12u:
+        {
+            if (x11.keys == 3u) drive("blur");
+            break;
+        }
+        case 13u:
+        {
+            if ((state.action_generation == x11.generation) || (geometry.focus != EObservation::no))
+            {
+                return;
+            }
+            x11.keys = 0u;
+            drive("restore");
+            break;
+        }
+        case 14u:
+        {
+            if (x11.keys || pipe.values[k_key_a_action][0]) fail();
+            drive("rearm");
+            break;
+        }
+        case 15u:
+        {
+            if (x11.keys != 2u) return;
+            MV_LOG(info, "Input Host: X11 ordered actions, editing, retarget, map, captured drag and held recovery passed");
+            retire();
             break;
         }
         default:

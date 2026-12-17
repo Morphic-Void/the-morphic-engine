@@ -3,7 +3,7 @@
 Baseline **16 December 2026** at `bff2e67`. The [LP03 and LP04 design record](../modules/linux_host_wait_and_x11_window.md)
 collects the Foundation findings, agreed decisions and proposed validation.
 LP03 is implemented. LP04 has [native X11 evidence](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026).
-LP06 is in progress. See [current scope](current_scope_backlog.md) for the broader plan.
+LP06 has [production Host evidence](../modules/linux_x11_desktop_input.md#host-integration). See [current scope](current_scope_backlog.md) for the broader plan.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
 Use Windows behaviour as the reference wherever the platforms have equivalent
@@ -28,7 +28,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
 | [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Linux matrix and X11 desktop passed locally |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
-| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Native delivery enabled, Host acceptance pending |
+| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Linux matrix and Host passed locally, physical checks open |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
 | [LP08 Vulkan surfaces](#lp08) | Critical | Window session and surface creation unsupported | Open |
 | [LP09 Rendering and presentation](#lp09) | Critical | Native Core checks passed, presentation outstanding | Open |
@@ -143,9 +143,10 @@ either server capability is unavailable.
 - [x] Map physical keys, layouts, modifiers, locks, repeat and Unicode text.
 - [x] Cover signed movement, five buttons, both scroll axes and source changes.
 - [x] Confirm capture and release against an independent client.
-- [ ] Check captured motion outside the client. Raw relative mode remains deferred.
-- [ ] Verify initial held controls, focus recovery, movement and resizing, event ordering, timestamps and overflow.
-- [ ] Test source replacement and shutdown through [real Host consumers](../modules/input_host_integration.md).
+- [x] Check captured motion outside the client. Raw relative mode remains deferred.
+- [x] Verify initial held controls, focus recovery, movement and resizing, event ordering, timestamps and overflow.
+- [x] Test source replacement and shutdown through [real Host consumers](../modules/input_host_integration.md).
+- [ ] Qualify [physical keyboards and pointing devices](../project/building_and_testing.md#linux-x11-input-acceptance) including dead keys, AltGr and fractional scrolling on both axes.
 
 ### LP07
 
@@ -230,7 +231,7 @@ and [timed waits](../modules/host_timed_wait.md) alongside LP03.
 **Native test harnesses and fixtures.** Prefer shared runners where the observable behaviour maps.
 
 - [ ] Compare lifecycle and [rendering worker](../../tests/rendering_workers) fixture targets and process checks.
-- [ ] Extend [Host pump](../../tests/host_pump/run_tests.py) and [input observation](../../tests/input_host/run_tests.py) to native X11.
+- [x] Extend [Host pump](../../tests/host_pump/run_tests.py) and [input observation](../../tests/input_host/run_tests.py) to native X11.
 - [ ] Add native report capture and replay and extend the Vulkan audit beyond Core.
 - [ ] Compare filesystem fault cases and verify fatal-process exit semantics and working-directory independence.
 
@@ -242,7 +243,7 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 - [ ] Preserve portable GCC and Clang Debug and Release coverage as changes land.
 - [ ] Identify headless coverage for ELF lifecycle, filesystem, threading, audio and rendering.
 - [x] Exercise creation, dispatch and shutdown on an isolated X server.
-- [ ] Evaluate virtual X11 for input acquisition tests under LP06.
+- [x] Run desktop input acceptance on an isolated X server with the production Platform module.
 - [ ] Record hardware runs for RADV presentation, physical displays, audio and controllers.
 - [ ] Record manual interactive behaviour, visible output and device changes separately.
 
@@ -295,3 +296,6 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 17 Dec 2026 | LP06 | [Keyboard and text](../modules/linux_x11_desktop_input.md#keyboard-and-text-implementation) passed focused GCC Debug and Xephyr checks. Review consolidated XKB state, rejected unmatched repeats before composition and checked held modifier reinterpretation with an active drag. |
 | 17 Dec 2026 | LP06 | [Pointer and device changes](../modules/linux_x11_desktop_input.md#pointer-and-device-changes) passed deterministic and isolated checks. Review protected post-selection events and reset history across uncaptured crossings. Real device detach in Xephyr disclosed a zero source ID. |
 | 17 Dec 2026 | LP06 | [Capture and retirement](../modules/linux_x11_desktop_input.md#native-capture-and-delivery) enabled X11 desktop acquisition. GCC Debug and authenticated Xephyr passed, including competing-client ownership, delayed replies and a text barrier during acquisition. |
+| 17 Dec 2026 | LP06, LP15, LP16 | [Host integration](../modules/linux_x11_desktop_input.md#host-integration) passed on authenticated Xephyr and the passive workstation desktop with one and two effective workers. Review preserved early quiescence and checked queued text before retargeting. Added Xvfb input runs to Linux CI. Physical input remains open. |
+| 17 Dec 2026 | LP06, LP16 | GCC and Clang Debug and Release each passed 43/43 CTests headlessly, then [isolated input acceptance](../project/building_and_testing.md#linux-x11-input-acceptance) with one and two effective workers. Private library checks passed. |
+| 17 Dec 2026 | LP06, LP16 | Final timestamp assertions passed in all four focused input builds and through the isolated reader with one and two workers. The [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50070729480) and [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50070728720) matrices passed the initial attachment commit `4b6dad0`. |

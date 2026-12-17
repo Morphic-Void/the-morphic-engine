@@ -60,7 +60,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pulseaudio libxcb1-dev xvfb xauth pkg-config \
-            libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libx11-data
+            libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libx11-data \
+            libxcb-xtest0 x11-xkb-utils
 
       - name: Record toolchain versions
         run: |
@@ -87,7 +88,7 @@ jobs:
           cmake --build build/linux-ci --parallel 2 \
             2>&1 | tee build/linux-ci/logs/build.log
 
-      - name: Run ordinary suites and Host acceptance with one and two requested workers
+      - name: Run ordinary suites, Host acceptance and isolated X11 with one and two requested workers
         id: tests
         run: |
           python3 tests/audio/run_headless.py ctest --test-dir build/linux-ci --output-on-failure --no-tests=error \
@@ -95,6 +96,13 @@ jobs:
           timeout 180s python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_x11.py \
             --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/host-pump \
             --mode isolated --server Xvfb --host-workers 2 2>&1 | tee build/linux-ci/logs/x11.log
+
+          for workers in 1 2; do
+            timeout 120s python3 -B tests/audio/run_headless.py python3 -B tests/input_host/run_tests.py \
+              --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/input-host \
+              --source x11-isolated --server Xvfb --host-workers "$workers" \
+              2>&1 | tee "build/linux-ci/logs/input-x11-$workers.log"
+          done
 
       - name: Report CI outcome
         if: always()
@@ -111,7 +119,7 @@ jobs:
             printf '| Source extraction tests | %s |\n' "$MANIFEST_RESULT"
             printf '| Configure | %s |\n' "$CONFIGURE_RESULT"
             printf '| Build and policy checks | %s |\n' "$BUILD_RESULT"
-            printf '| Ordinary tests and Host acceptance (assets, textures, filesystem, bundles) | %s |\n' "$TEST_RESULT"
+            printf '| Ordinary tests and Host acceptance (assets, textures, filesystem, bundles, isolated X11 window and input) | %s |\n' "$TEST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$MANIFEST_RESULT" != success || "$CONFIGURE_RESULT" != success ||
                 "$BUILD_RESULT" != success || "$TEST_RESULT" != success ]]; then

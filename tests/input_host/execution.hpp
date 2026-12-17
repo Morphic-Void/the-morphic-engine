@@ -116,6 +116,8 @@ private:
     void second_consumer() noexcept;
     void advance_secondary() noexcept;
     void native_pass() noexcept;
+    void x11_pass() noexcept;
+    void x11_record(const platform::input::SInputEvent& event) noexcept;
     void next_scenario(const unsigned step) noexcept;
     void advance_cleanup() noexcept;
     void advance_report() noexcept;
@@ -161,6 +163,16 @@ private:
     services::SServiceBorrow control_borrow;
     platform::windows::SWindowToken window;
     std::uintptr_t native_window{};
+
+    struct SX11
+    {
+        const platform::windows::CWindowPublication* publication{};
+        std::uint64_t grant{}, generation{}, previous_window{}, previous_connection{}, passes{}, last_time_ns{};
+        unsigned cycle{}, keys{}, text{}, buttons{}, wheel{}, outside{}, edits{};
+        float horizontal{}, vertical{};
+        bool desktop{}, injected{}, physical{}, fullscreen{};
+    } x11;
+
     const platform::windows::SWindowAvailabilityViewV1* availability_view{};
     platform::windows::SWindowAvailabilitySnapshot availability_snapshot;
     SInstallation installations[2];

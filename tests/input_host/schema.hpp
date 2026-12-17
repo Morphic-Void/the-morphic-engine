@@ -16,7 +16,7 @@
 namespace input_host
 {
 inline constexpr std::uint32_t k_expansion_actions = 64u;
-inline std::string desktop_schema()
+inline std::string desktop_schema(const bool editing = false)
 {
     std::string schema = tests::input_schema();
     const std::size_t instances = schema.find("\"instances\":");
@@ -35,6 +35,13 @@ inline std::string desktop_schema()
         bindings += "\"command_" + id + "\":{\"declaration\":{\"id\":" + id + ",\"profile\":3,\"context\":4,\"action\":" + id +
             ",\"source\":" + id + R"(,"parameters":0,"activation":"regular","allow_during_text":false,"native_repeat":false,"reserved":0}},)";
         contexts += "{\"context\":4,\"action\":" + id + "},";
+    }
+    if (editing)
+    {
+        actions += R"("editing":{"declaration":{"id":10,"kind":"pulse"}},)";
+        sources += R"("editing_key":{"declaration":{"id":12,"kind":"physical_key","control":"backspace","direction":"whole"}},)";
+        bindings += R"("editing_binding":{"declaration":{"id":13,"profile":3,"context":4,"action":10,"source":12,"parameters":0,"activation":"start_press","allow_during_text":true,"native_repeat":true,"reserved":0}},)";
+        contexts += R"({"context":4,"action":10},)";
     }
     insert("\"ActionDefinition\":{", actions);
     insert("\"InputSourceDefinition\":{", sources);

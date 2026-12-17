@@ -79,6 +79,11 @@ bool CPlatformRuntime::input_command(const services::SDispatchedCommand& dispatc
         complete(completion, status);
         return true;
     }
+    if (desktop && m_pending_commands[m_command_head].cancelled)
+    {
+        complete(completion, EServiceStatus::cancelled);
+        return true;
+    }
     if (m_stopping)
     {
         complete(completion, EServiceStatus::closing);
@@ -421,7 +426,21 @@ void CPlatformRuntime::input_message(const ::threading::CErasedPodMsg& message) 
     {
         if (!owned) continue;
         CInputConnection& connection = *owned;
-        if (borrow_control && (control.borrow.value == connection.borrow.value) &&
+        const services::ServiceRequest& request = connection.acquisition.command;
+        if (borrow_control && control.borrow.value && !connection.borrow.value && (connection.view.kind == EConnection::desktop) &&
+            (control.route.value == request.route.value) && (control.request.value == request.request.value) &&
+            m_services.preparing({ request.route, request.request, {} }))
+        {
+            //  An escaped prepared view can be returned before the provider
+            //  collects its offer result. Preserve the strongest proof.
+            if (!m_early_desktop.borrow.value || ((m_early_desktop.borrow.value == control.borrow.value) &&
+                (control.control == services::EServiceBorrowControl::consumer_quiescent)))
+            {
+                m_early_desktop = control;
+            }
+            continue;
+        }
+        if (borrow_control && control.borrow.value && (control.borrow.value == connection.borrow.value) &&
             (control.route.value == connection.acquisition.command.route.value) &&
             (control.request.value == connection.acquisition.command.request.value))
         {
@@ -524,6 +543,20 @@ void CPlatformRuntime::progress_inputs() noexcept
             {
                 continue;
             }
+        }
+        if ((connection.view.kind == EConnection::desktop) && m_early_desktop.borrow.value)
+        {
+            if (connection.borrow.value != m_early_desktop.borrow.value)
+            {
+                native_failure(UINT32_MAX);
+                return;
+            }
+            close_input(connection, EServiceStatus::closing);
+            if (m_early_desktop.control == services::EServiceBorrowControl::consumer_quiescent)
+            {
+                connection.quiescence = m_early_desktop.quiescence;
+            }
+            m_early_desktop = {};
         }
         if (connection.snapshot().phase != EPhase::closing)
         {

@@ -500,6 +500,42 @@ without a server, so headless test environments need the layout data.
 The [LP06 record](../modules/linux_x11_desktop_input.md#implementation-record)
 tracks coverage beyond preparation.
 
+## Linux X11 input acceptance
+
+Run the [real Host consumer](../modules/input_host_integration.md) on
+a newly created server. Use Xephyr from an authorised X11 desktop or
+Xvfb on a headless machine. Install the [test dependencies](linux_ci.md#x11-window-checks)
+in the build environment. Start in the repository root and point `b` at
+the matching build.
+
+```bash
+b=build/linux-ci
+for workers in 1 2; do
+  python3 -B tests/audio/run_headless.py python3 -B tests/input_host/run_tests.py \
+    --engine "$b/bin/MorphicEngine" --output-directory "$b/input-host" \
+    --source x11-isolated --server Xvfb --host-workers "$workers" || break
+done
+```
+
+The runner creates the server with a private cookie. It checks that
+the server rejects unauthenticated clients and verifies the connected
+peer before using XTEST. The one-worker run also checks competing grabs.
+Only the isolated mode drives input. Do not run an injector on a user's
+desktop.
+
+For a passive run on a real X11 desktop use `--source x11-passive` in
+place of `--source x11-isolated --server Xvfb`. Add `--fullscreen` for a
+full-screen windowed request. Expect temporary windows. These runs check
+acquisition and retirement without supplying input. See the [LP06 evidence](../modules/linux_x11_desktop_input.md#implementation-record)
+for what each mode establishes.
+
+Use `--source x11-physical` only during a manual session on the intended
+desktop. For 60 seconds the terminal shows focus, counts of text, edits
+and button events, scroll totals and cancellations. Try changing layouts,
+using dead keys and AltGr, switching focus and minimising and restoring
+the window. The runner does not record typed characters. Review physical
+behaviour separately from the automated pass result.
+
 ## Audio acceptance and headless Linux
 
 The normal Executive now runs Rendering tests, then loads `MorphicAudio` and

@@ -40,15 +40,24 @@ def main():
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--host-workers", type=int, choices=(1, 2), default=2)
     parser.add_argument("--case", choices=CASES, default="lifecycle")
-    parser.add_argument("--source", choices=("synthetic", "native", "ordinary"), default="synthetic")
+    parser.add_argument("--source", choices=("synthetic", "native", "ordinary", "x11-isolated", "x11-passive", "x11-physical"), default="synthetic")
     parser.add_argument("--trace", choices=("on", "off"), default="on")
     parser.add_argument("--rate", type=int, choices=(120, 500, 1000), default=1000)
     parser.add_argument("--pipes", type=int, choices=(1, 4), default=4)
     parser.add_argument("--seconds", type=int, choices=(60, 120), default=60)
+    parser.add_argument("--server", choices=("Xephyr", "Xvfb"), default="Xephyr")
+    parser.add_argument("--fullscreen", action="store_true")
     args = parser.parse_args()
+    x11 = args.source.startswith("x11-")
+    if x11:
+        args.trace = "off"
+    if x11 and not sys.platform.startswith("linux"):
+        parser.error("X11 requires Linux")
+    if args.fullscreen and args.source not in ("x11-passive", "x11-physical"):
+        parser.error("Fullscreen is for desktop observations only")
     if args.source != "synthetic" and args.case != "lifecycle":
         parser.error("Native/ordinary sources support the interactive lifecycle case only.")
-    if args.source != "synthetic" and os.name != "nt":
+    if args.source in ("native", "ordinary") and os.name != "nt":
         parser.error("Native observation currently requires Windows.")
     repository = Path(__file__).resolve().parents[2]
     subprocess.run([sys.executable, "-B", str(repository / "tests/input_host/check_sources.py"),
@@ -69,20 +78,29 @@ def main():
                       "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")
     env = dict(os.environ, MORPHIC_INPUT_CASE=args.case, MORPHIC_INPUT_SOURCE=args.source, MORPHIC_INPUT_TRACE=args.trace,
                MORPHIC_INPUT_RATE=str(args.rate), MORPHIC_INPUT_PIPES=str(args.pipes), MORPHIC_INPUT_DURATION=str(args.seconds))
+    if x11:
+        import x11_driver
+        env["MORPHIC_INPUT_FULLSCREEN"] = str(int(args.fullscreen))
+        env.pop("MORPHIC_INPUT_RATE", None)
+        env.pop("MORPHIC_INPUT_PIPES", None)
     if os.name == "nt" and args.source == "synthetic":
         # Use the fixture's controlled display report during synthetic input tests.
         env["MORPHIC_PUMP_CASE"] = "platform-report-injected"
     with (runtime / "console.log").open("w", encoding="utf-8") as console:
         prior_cpu = process_cpu_seconds(None) if os.name != "nt" else 0.0
         started = time.perf_counter()
-        process = subprocess.Popen([str(args.engine.resolve()), str(config)], cwd=runtime, env=env,
-                                   stdout=console, stderr=subprocess.STDOUT)
-        try:
-            result = process.wait(timeout=max(120, args.seconds + 30))
-        except subprocess.TimeoutExpired:
-            # Do not turn a watchdog into permission to reclaim live borrows.
-            raise RuntimeError(f"Watchdog expired; cleanup unconfirmed for PID {process.pid}. "
-                               f"The runner did not terminate it. Inspect {runtime}") from None
+        if args.source == "x11-isolated":
+            process = None
+            result, idle_cpu = x11_driver.run(args, runtime, env, console)
+        else:
+            process = subprocess.Popen([str(args.engine.resolve()), str(config)], cwd=runtime, env=env,
+                                       stdout=None if args.source == "x11-physical" else console, stderr=subprocess.STDOUT)
+            try:
+                result = process.wait(timeout=max(120, args.seconds + 30))
+            except subprocess.TimeoutExpired:
+                # Do not turn a watchdog into permission to reclaim live borrows.
+                raise RuntimeError(f"Watchdog expired; cleanup unconfirmed for PID {process.pid}. "
+                                   f"The runner did not terminate it. Inspect {runtime}") from None
         elapsed = time.perf_counter() - started
         cpu = process_cpu_seconds(process)
         if cpu is not None:
@@ -99,6 +117,13 @@ def main():
               "elapsed_seconds": elapsed, "process_cpu_seconds": cpu,
               "platform": platform.platform(), "processor": platform.processor(), "logical_processors": os.cpu_count(),
               "metrics": [], "windows": [], "pipes": [], "expected_outputs": []}
+    if x11:
+        report.pop("rate")
+        report.update(effective_workers=x11_driver.verify(args, runtime, events), controllers=0, fullscreen=args.fullscreen)
+        if args.source == "x11-isolated":
+            report.update(idle_cpu_seconds=idle_cpu, server=args.server, process_cpu_seconds=None)
+            if idle_cpu is None or idle_cpu > 0.15:
+                raise RuntimeError(f"Idle Host CPU check failed; inspect {runtime}")
     for row in rows:
         if row[0] == "METRIC":
             report["metrics"].append(dict(zip(("window", "stage", "samples", "p50_ns", "p95_ns", "p99_ns", "max_ns"),
@@ -121,7 +146,8 @@ def main():
     (runtime / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if not passed:
         raise RuntimeError(f"Input acceptance failed (exit {result}); inspect {runtime}")
-    print(f"PASS {args.case}, workers={args.host_workers}, source={args.source}, trace={args.trace}: {runtime}", flush=True)
+    workers = report.get("effective_workers", args.host_workers)
+    print(f"PASS {args.case}, workers={workers}, source={args.source}, trace={args.trace}: {runtime}", flush=True)
 
 
 if __name__ == "__main__":

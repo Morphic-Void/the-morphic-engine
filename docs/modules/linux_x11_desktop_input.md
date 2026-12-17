@@ -19,7 +19,7 @@ distinguishes completed work from the design below.
 | [Use the baseline replies for cutover](#native-cutover) | Order older input against the sample and retry only inconsistent samples. |
 | [Track Morphic's own capture](#capture-and-release) | Track at most one outstanding operation and confirmed ownership. A text change alone leaves both intact. |
 | [Reuse desktop epochs](#ownership-and-readiness) | Keep additional identifiers only for native facts the runtime cannot establish. |
-| [Give each validation layer a purpose](#proposed-validation) | Reuse portable and pressure coverage. Exercise native delivery through real Host consumers. |
+| [Give each validation layer a purpose](#validation-layers) | Reuse portable and pressure coverage. Exercise native delivery through real Host consumers. |
 
 Keep consumer behaviour consistent on Linux and Windows. Preserve the existing
 [Windows adapter](../../platform/native/windows/input_windows.cpp)
@@ -299,7 +299,7 @@ Check [CMake](../../CMakeLists.txt), Visual Studio projects and filters,
 and [Linux CI](../../.github/workflows/linux-ci.yml), including layout and
 Compose data.
 
-## Proposed validation
+## Validation layers
 
 Keep synthetic, injected and physical evidence separate. Record effective
 workers, source mode and gaps.
@@ -314,10 +314,12 @@ workers, source mode and gaps.
 
 ### Real Host acceptance
 
-Extend [the runner](../../tests/input_host/run_tests.py),
+[The runner](../../tests/input_host/run_tests.py),
 [setup](../../tests/input_host/execution.cpp) and [native scenario](../../tests/input_host/execution_scenarios.cpp)
-with an X11 desktop-only path. Accept the tagged descriptor and skip controller
-setup. Preserve Windows and synthetic modes. No rendering session is needed.
+provide a desktop-only path. The Executive verifies the X11 descriptor
+and skips controller setup. Windows and synthetic modes remain available.
+No rendering session is needed. The [build guide](../project/building_and_testing.md#linux-x11-input-acceptance)
+covers isolated servers and passive desktop runs.
 
 Run production Platform with **one and two effective Host workers**. Verify
 idle acquisition, unfocused readiness, actual ordered text, editing, pointer,
@@ -470,3 +472,46 @@ acknowledgement. Deterministic cases covered connection and release
 failure. Authenticated Xephyr passed 462 checks. A competing XCB client
 verified exclusion, release, denial, reacquisition and release at
 retirement. These checks used the Platform fixture before Host acceptance.
+
+### Host integration
+
+The [independent driver](../../tests/input_host/x11_driver.py) checks the
+server process behind the XCB socket before injecting events. The Executive
+signals test steps and the window ID, compares expected text in memory and
+checks the action and text sequence through the public reader. A second
+desktop acquisition reuses the window. A third requires a new window and
+a fresh connection token. Shutdown deliberately leaves input unread.
+
+The [desktop lifetime regression](../../tests/test_suites/PlatformInput_test_cases.cpp)
+delays the provider's offer result until the consumer has already released
+its prepared view and reported quiescence. Platform retains the proof,
+checks the returned borrow and retires it. A cancellation received before
+desktop dispatch prevents starting a native attachment.
+
+On 17 December 2026 the PlatformInput suite passed 41,999 checks in each
+of GCC and Clang Debug and Release. These include queued cancellation,
+early return and exact Platform awake timestamps across an XI timestamp
+wrap. The GCC Debug isolated probe also verified competing grabs. Production Platform ran without
+input tracing or controller acquisition. All four external Linux builds
+passed 43/43 CTests each with `DISPLAY` unset, including missing and
+invalid display names and synthetic pressure coverage. Policy reported
+zero errors and warnings. In each build the XI2 and XKB libraries appeared
+only in Platform, Input Platform and MorphicTests. XTEST appeared in no
+engine binary.
+
+The local matrix preceded the final timestamp assertions. After adding
+them, all four builds passed the focused suite above. Authenticated
+Xephyr also passed the reader's nondecreasing timestamp check on GCC
+Debug with one worker and Clang Release with two.
+
+| Mode | Effective workers | Evidence |
+|---|---|---|
+| Authenticated Xephyr and XTEST, GCC and Clang Debug and Release | 1 and 2 in each | All eight runs started unfocused, then verified actions, editing and text ordering, wheel and button payloads, retargeting with unread text, a US to German layout change during a captured outside drag, resizing and held-key recovery. The final window closed with unread actions. Both modules unloaded. |
+| Idle interval on Xephyr | 1 and 2 | The Host process used 10–50 ms of CPU over a 350 ms sample. GCC Debug recorded two consumer service passes for each worker count. The measurements do not identify individual system calls. |
+| Workstation X11 desktop, passive GCC Debug | 1 and 2 | Both ordinary and full-screen windowed requests established the requested mode without fallback. Each run acquired two desktop connections on the first window and another on its replacement, then unloaded both modules. No injected input or grab on the workstation. |
+
+Shutdown with unread input returns consumer access and leaves configuration
+retirement to Platform shutdown. The fixture verifies unload without claiming
+an explicit configuration retirement acknowledgement for that case.
+Physical keyboards and pointing devices, actual smooth scrolling and the
+interactive Windows desktop remain outside this automated evidence.

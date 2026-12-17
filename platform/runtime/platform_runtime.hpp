@@ -205,6 +205,7 @@ private:
     bool m_input_runnable{};
     bool m_native_capture{}, m_releasing_capture{}, m_desktop_eligible{ true };
     std::uint64_t m_capture_epoch{};
+    services::ServiceBorrowControl m_early_desktop;
     input::SSetCapture m_capture_request;
     std::int32_t m_capture_completion{ -1 };
     services::EServiceStatus m_capture_status{ services::EServiceStatus::success };
