@@ -188,7 +188,13 @@ struct SNative
     {
         window.handle = 71u;
         window.instance = 72u;
-        window.runtime->native_extent(800u, 600u, 96u, false);
+        platform::windows::SWindowObservation value;
+        value.pixel_width = 800u;
+        value.pixel_height = 600u;
+        value.extent_valid = 1u;
+        value.mode = platform::windows::EWindowMode::windowed;
+        value.visibility = platform::windows::EVisibility::shown;
+        window.runtime->native_observation(value);
         return EServiceStatus::success;
     }
     static bool dispatch(platform::native::SWindow& window, const std::uint64_t) noexcept
@@ -659,7 +665,9 @@ struct SFixture
     }
     std::uint64_t window(const bool second = false) noexcept
     {
-        const std::uint64_t request = submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window), nullptr, 0u, second, true);
+        const platform::windows::SCreateWindowV1 create;
+        const std::uint64_t request = submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window),
+            &create, sizeof(create), second, true);
         step();
         const SPreparedServiceBorrow borrow = prepared(request);
         TEST_EXPECT(tests, (borrow.view.descriptor != nullptr));

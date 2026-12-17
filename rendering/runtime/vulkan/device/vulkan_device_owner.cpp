@@ -80,7 +80,7 @@ void CDeviceOwner::describe() noexcept
     m_result.provider = m_window.provider().value;
     m_result.window = m_window.window().value;
     m_result.surface = m_window.surface_generation();
-    m_result.observation = m_window.snapshot().revision;
+    m_result.observation = m_window.snapshot().presentation_revision;
     m_result.window_status = static_cast<std::uint32_t>(m_window.service_status());
     const SDevicePlan& configuration = ((m_result.failure.outcome == EDeviceOutcome::success) && m_plan.physical) ? m_plan : m_device.plan();
     m_result.configuration = {};

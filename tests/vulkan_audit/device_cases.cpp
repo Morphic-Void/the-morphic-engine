@@ -25,7 +25,7 @@ struct SDriver
     tests::TTestContext* test{};
     std::uint32_t creates{}, destroys{}, queues{}, format_calls{}, mode_calls{}, support_calls{};
     bool incomplete{}, cap{}, surface_lost{}, create_failed{}, missing_destroy{}, missing_queue{};
-    bool presentation{}, khr{};
+    bool presentation{}, khr{}, zero_extent{};
     bool mode_cap{}, mode_incomplete{}, format_grow{}, mode_grow{}, invalid_support{}, capability_failure{};
     bool empty_formats{}, empty_modes{}, null_device{}, null_queue{};
     const char* missing{};
@@ -49,6 +49,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL capabilities(VkPhysicalDevice, VkSurfaceKH
     *value = { 2u, 3u, { UINT32_MAX, UINT32_MAX }, { 1u, 1u }, { 4096u, 4096u }, 1u,
         VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
         VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
+    if (active->zero_extent)
+    {
+        value->currentExtent = value->minImageExtent = value->maxImageExtent = {};
+    }
     return active->capability_failure ? VK_ERROR_INITIALIZATION_FAILED : VK_SUCCESS;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL formats(VkPhysicalDevice, VkSurfaceKHR, std::uint32_t* const count, VkSurfaceFormatKHR* const values)
@@ -195,6 +199,7 @@ void presentation_setup() noexcept
     active->present_family = 0u;
 }
 void headless_setup() noexcept { active->presentation = false; }
+void zero_surface_extent(const bool zero) noexcept { active->zero_extent = zero; }
 void session_capability(const unsigned variant) noexcept
 {
     if (variant < 3u) active->present_family = variant;
@@ -291,12 +296,30 @@ void cases(tests::TTestContext& test)
     limits.viewportBoundsRange[0] = -8192.0f;
     limits.viewportBoundsRange[1] = 8192.0f;
     platform::windows::SWindowSnapshot window;
+    window.extent_valid = 1u;
+    window.visibility = platform::windows::EVisibility::shown;
     window.pixel_width = 1280u;
     window.pixel_height = 720u;
     SSurfaceConfiguration configuration;
     TEST_EXPECT(test, (choose_surface_configuration(facts, device, query.evidence(), window, configuration) == EDeviceOutcome::success));
     TEST_EXPECT(test, ((configuration.extent.width == 1280u) && (configuration.images == 3u) && !configuration.drawable_pending));
-    window.minimised = 1u;
+    for (const bool zero : { true, false })
+    {
+        zero_surface_extent(zero);
+        CSurfaceQuery refresh;
+        TEST_EXPECT(test, refresh.begin(instance, physical, surface, 3u, {}, 0u));
+        for (unsigned step = 0u; !refresh.finished() && (step < 20u); ++step)
+        {
+            TEST_EXPECT(test, refresh.advance());
+        }
+        TEST_EXPECT(test, (window.drawable() && (choose_surface_configuration(facts, device, refresh.evidence(),
+            window, configuration) == EDeviceOutcome::success) && (configuration.drawable_pending == zero) &&
+            (configuration.extent.width == (zero ? 0u : window.pixel_width))));
+    }
+    window.visibility = platform::windows::EVisibility::hidden;
+    TEST_EXPECT(test, ((choose_surface_configuration(facts, device, query.evidence(), window, configuration) ==
+        EDeviceOutcome::success) && configuration.drawable_pending));
+    window.visibility = platform::windows::EVisibility::minimised;
     TEST_EXPECT(test, ((choose_surface_configuration(facts, device, query.evidence(), window, configuration) == EDeviceOutcome::success) && configuration.drawable_pending));
     for (unsigned fault = 0u; fault < 4u; ++fault)
     {

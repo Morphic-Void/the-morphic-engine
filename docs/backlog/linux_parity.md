@@ -2,7 +2,7 @@
 
 Baseline **16 December 2026** at `bff2e67`. The [LP03 and LP04 design record](../modules/linux_host_wait_and_x11_window.md)
 collects the Foundation findings, agreed decisions and proposed validation.
-LP03 is implemented. LP04 remains a design only.
+LP03 is implemented. LP04 is in progress.
 The rest of this list is proposed work, subject to [current scope](current_scope_backlog.md).
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -26,7 +26,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP01 Build integration](#lp01) | High | CMake and Ninja build all production modules | Review pending |
 | [LP02 Foundation](#lp02) | High | Linux implementations vary by facility | Review pending |
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
-| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Design agreed |
+| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Shared contract and Windows implementation |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
 | [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Open |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
@@ -272,3 +272,4 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 16 Dec 2026 | LP03 | Both Clang jobs in [Linux CI for `fc279e8`](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49911576236) failed to link `__atomic_compare_exchange`. Aligned the eight-byte owner wait diagnostic to eight bytes. Clang 18 Debug and Release probes now link without libatomic. The combined checkout with the pending Host changes passed 42/42 CTests in each GCC and Clang Debug and Release build. |
 | 16 Dec 2026 | LP03 | `6917551` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49917124838) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49917124598) jobs after the alignment fix. |
 | 16 Dec 2026 | LP03 | Completed the [version-1 Host and module contract](../modules/host_pump_foundation.md#execution-boundary). Review covered renewal after failed calls, excluding deadlines after retirement and atomic fd 0 replacement. [One- and two-worker tests](../modules/host_timed_wait.md#lp03-validation--16-december-2026) verified idle parking, one hangup, replacement, simultaneous progress and shutdown while readable in all four local Linux builds. Interactive Windows tests and X11 remain separate. |
+| 17 Dec 2026 | LP04, LP09 | [Window contract](../modules/platform_first_window.md#command-and-descriptor-interface) updated at version 1. Windows supports both initial modes. Rendering uses drawability and the presentation revision. GCC Debug passed 42/42 CTests before review corrections. The rebuilt code passed 12,172 window checks, 458 controlled Vulkan device checks and two Input Host cases. Windows interactive behaviour and X11 remain to be qualified. |

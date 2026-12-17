@@ -401,6 +401,12 @@ private:
         command.request = { request };
         command.opcode = opcode;
         if (opcode == 1u) command.payload_size = 1u;
+        if (opcode == static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window))
+        {
+            const platform::windows::SCreateWindowV1 create;
+            command.payload_size = sizeof(create);
+            std::memcpy(command.payload, &create, sizeof(create));
+        }
         m_expected_route = route;
         m_expected_request = command.request;
         m_opcode = opcode;

@@ -5,7 +5,8 @@
 The [Linux parity working list](../backlog/linux_parity.md#lp03) tracks progress.
 This record distinguishes the implementation at `bff2e67` from decisions made
 during investigation. LP03 is implemented and tested with a synthetic source.
-LP04 remains a design only.
+LP04 has a [shared window contract](platform_first_window.md#command-and-descriptor-interface)
+and Windows implementation. Asynchronous establishment and X11 follow separately.
 
 Target native Linux x86-64, GCC and Clang, C++17, Debug and Release. Preserve
 headless operation and Windows behaviour except for the agreed shared window
@@ -213,9 +214,9 @@ contracts and XCB dependencies out of Foundation, Framework and Host.
   layout checks and rebuilt consumers and fixtures. Review the
   [progress size assertion](../../tests/test_suites/ModulePreamble_test_cases.cpp)
   and [window requests and views](../../framework/platform/window.hpp).
-  The current create command has no payload and `window_ready` fills the
-  [24-byte request](../../framework/services/service_protocol.hpp). Only the
-  creator chooses the mode. Each use chooses its interests before readiness.
+  The version-1 creation payload takes 16 bytes. Acquisition and `window_ready`
+  each fill the [24-byte request](../../framework/services/service_protocol.hpp).
+  Only the creator chooses the mode. Each use chooses interests before readiness.
 
 ### Establishment, use and retirement
 
@@ -312,8 +313,7 @@ and [DPI change handling](https://learn.microsoft.com/en-us/windows/win32/hidpi/
 Report actual geometry after applying the suggested placement. Initial Linux
 scaling is 1:1 even on high-density desktops. Revisit effective scaling with LP05.
 
-[Platform currently](../../platform/runtime/window_record.cpp) zeros minimised
-dimensions. Retain the last reliable geometry, including its scale, and accept
+[Platform](../../platform/runtime/window_record.cpp) retains the last reliable geometry, including its scale. Accept
 reliable updates while minimised. Ignore iconic placeholder positions and
 zeroes caused solely by minimisation. Distinguish unknown extent and unknown
 origin independently from real zeroes. Reconfirm extent on restoration.
@@ -368,14 +368,13 @@ snapshot for everyone. Clear pending then recheck durable state before waiting.
 Subscribe to everything that can end a wait. Rendering can select presentation.
 Provider availability remains separate.
 
-The [current publication](../../framework/platform/window_state.hpp) uses
-a 32-bit odd/even sequence and ten atomic payload words. Even coalesced
+The [current publication](../../framework/platform/window_state.hpp) uses a
+64-bit odd/even sequence and twelve atomic 64-bit payload words. Even coalesced
 [signals](../../foundation/threading/CNotification.hpp) have an atomic cost.
 Suppress duplicates and coalesce ordinary observations where safe, preserving
 lifecycle transitions, presentation invalidation and Windows modal progress.
 
-Extend the odd/even sequence to 64 bits with one writer, atomic payload,
-bounded reads and explicit retry and exhaustion handling. The sequence
+Use one writer, atomic payload, bounded reads and explicit retry and exhaustion handling. The sequence
 protects coherence. It need not be a separate public counter. Verify alignment
 and lock-free support on Win32 and x86-64. If a split representation proves
 necessary, verify rollover. No performance gains have been measured.

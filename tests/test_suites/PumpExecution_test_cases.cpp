@@ -1729,6 +1729,7 @@ struct SNativeConsumerFixture
     {
         view.provider = { 18u };
         view.window = { 19u };
+        view.controller = 1u;
         view.native_window = view.native_instance = 1u; // Controlled invalid OS identities; no native window is created.
         view.state = &publication;
     }
@@ -1748,7 +1749,11 @@ struct SNativeConsumerFixture
                 valid &= request.route.value == 17u;
                 if (request.request.value == 1u)
                 {
-                    valid &= (message.query_async_slot() == 30) && (request.opcode == 16u);
+                    platform::windows::SCreateWindowV1 create;
+                    std::memcpy(&create, request.payload, sizeof(create));
+                    valid &= (message.query_async_slot() == 30) && (request.opcode == 16u) &&
+                        (request.payload_size == sizeof(create)) && create.is_valid() &&
+                        (create.interests == platform::windows::k_all_interests);
                     ++requests;
                 }
                 else

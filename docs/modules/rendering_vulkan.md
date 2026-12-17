@@ -226,7 +226,11 @@ Replacement publishes a new generation only after retirement.
 
 Presentation installation/start requires a coherent successful read of the
 currently ready window session and matching provider/window/surface/observation
-facts. A ready minimized window is distinct from a closing session. Read retry,
+facts. The observation in a surface binding is Platform's 64-bit
+`presentation_revision`. Rendering requests presentation notifications and
+also receives readiness, close and failure signals. Window moves, focus and
+DPI alone leave this revision unchanged. A capability change can invalidate
+the binding at constant client size. A ready minimized window keeps its borrow. Read retry,
 stale creation provenance and cached status cannot authorize a new install.
 Surface loss closes affected admission and services retirement; later setup is
 explicit and obtains fresh identities.
@@ -336,7 +340,9 @@ displayed/scanout frames. Reaching the budget still drains every outstanding use
 Normal stop destroys session children/pins while retaining healthy parent objects
 and the accepted pipeline.
 
-Minimization pauses new workload admission. Graphics and every pending per-image
+A window must have a confirmed, shown, nonzero client to admit new work.
+Minimization can preserve the previous dimensions. A surface with zero extent
+also suspends admission. Graphics and every pending per-image
 presentation proof continue to be serviced during pause, observation retry and
 surface query. Refresh drains an already acquired image before waiting for new
 surface facts. A change of graphics or presentation family also drains and

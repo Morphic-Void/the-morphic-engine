@@ -100,6 +100,28 @@ jobs:
             --output-directory build/ci/vulkan-bootstrap
           exit $LASTEXITCODE
 
+      - name: Test controlled Vulkan window and surface changes
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          $testExecutable = "./build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe"
+          # The ordinary HostPump suite covers portable window publication.
+          # Session cases exercise DPI, zero surface extent and capability changes.
+          foreach ($case in 'device', 'platform-device-window', 'session-window-33', 'session-window-34', 'session-window-39') {
+            $output = "build/ci/vulkan-window/$case"
+            New-Item -ItemType Directory -Path $output -Force | Out-Null
+            $options = if ($case -eq 'platform-device-window') { @("--$case") } else { @('--vulkan-audit', $case) }
+            $process = Start-Process -FilePath $testExecutable -NoNewWindow -PassThru `
+              -ArgumentList (@($options) + @("--log-tag=$case", "--output-directory=$output")) `
+              -RedirectStandardOutput "$output/console.log" -RedirectStandardError "$output/errors.log"
+            if (!$process.WaitForExit(30000)) {
+              $process.Kill($true)
+              throw "$case exceeded 30 seconds"
+            }
+            $process.WaitForExit()
+            Get-Content "$output/console.log", "$output/errors.log"
+            if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          }
+
       - name: Test package lifetime with bounded subprocesses
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }

@@ -185,7 +185,8 @@ bool CPlatformRuntime::holder(const services::SDispatchedCommand& command, const
     return false;
 }
 
-void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, const bool create, const std::int32_t completion) noexcept
+void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, const bool create, const std::int32_t completion,
+    const windows::EWindowMode mode, const std::uint32_t interests) noexcept
 {
     const auto slot = m_uses.emplace(m_clock);
     if (slot < 0)
@@ -195,6 +196,7 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
     }
     ++m_use_count;
     auto& use = *m_uses.get_object(slot);
+    use.interests = interests;
     use.acquisition = command;
     use.completion = completion;
     const auto budget = use.budget.start(m_context.execution->restriction, 5000000000u);
@@ -208,6 +210,10 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
         m_window.token.value = m_next_window;
         m_next_window = (m_next_window == UINT64_MAX) ? 0u : (m_next_window + 1u);
         m_window.snapshot = {};
+        m_window.native.creation = { mode, windows::EWindowMode::windowed,
+            static_cast<std::uint32_t>(mode != windows::EWindowMode::windowed) };
+        m_window.native.kind = windows::ENativeWindow::windows;
+        m_window.native.x11 = {};
         m_window.destruction_failed = false;
         m_creator_ready = false;
         m_availability_failure = 0u;
@@ -236,9 +242,20 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
     use.view.provider = m_context.instance;
     use.view.window = m_window.token;
     use.view.controller = create ? 1u : 0u;
-    use.view.native_window = m_window.native.handle;
-    use.view.native_instance = m_window.native.instance;
+    use.view.kind = m_window.native.kind;
+    use.view.creation = m_window.native.creation;
+    use.view.x11 = m_window.native.x11;
+    if (use.view.kind == windows::ENativeWindow::windows)
+    {
+        use.view.native_window = m_window.native.handle;
+        use.view.native_instance = m_window.native.instance;
+    }
     use.view.state = &m_window.publication;
+    if (!use.view.is_valid())
+    {
+        close_use(use, EServiceStatus::native_failure);
+        return;
+    }
     publish();
 }
 
@@ -325,10 +342,12 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
     const bool create = opcode == EWindowCommand::create_window;
     const bool acquisition = create || (opcode == EWindowCommand::acquire_window);
     windows::SWindowRequest window;
+    windows::SCreateWindowV1 creation;
+    windows::SAcquireWindowV1 secondary;
     if (acquisition && (rejection == EServiceStatus::success))
     {
         if (m_stopping) rejection = EServiceStatus::closing;
-        else if (create && command.payload_size)
+        else if (create && (!payload(command, creation) || !creation.is_valid()))
         {
             rejection = EServiceStatus::invalid_request;
         }
@@ -340,11 +359,11 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
         {
             rejection = EServiceStatus::busy;
         }
-        else if (!create && !payload(command, window))
+        else if (!create && (!payload(command, secondary) || !secondary.is_valid()))
         {
             rejection = EServiceStatus::invalid_request;
         }
-        else if (!create && (!window.window.value || (window.window.value != m_window.token.value)))
+        else if (!create && (!secondary.window.value || (secondary.window.value != m_window.token.value)))
         {
             rejection = EServiceStatus::stale;
         }
@@ -361,7 +380,7 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
             const auto slot = reserve(command, true);
             if (slot >= 0)
             {
-                acquire(dispatched, create, slot);
+                acquire(dispatched, create, slot, creation.mode, (create ? creation.interests : secondary.interests));
                 return true;
             }
             rejection = EServiceStatus::busy;
@@ -580,27 +599,34 @@ void CPlatformRuntime::progress_uses() noexcept
     }
 }
 
-void CPlatformRuntime::publish() noexcept
+void CPlatformRuntime::publish(const bool invalidate) noexcept
 {
-    if (!m_window.publication.publish(m_window.snapshot))
+    const windows::SWindowSnapshot& previous = m_window.published;
+    const bool initial = !m_window.snapshot.revision;
+    const std::uint32_t changes = m_window.changes(previous) | (invalidate ? windows::k_presentation : 0u);
+    bool mandatory = initial || (previous.phase != m_window.snapshot.phase) ||
+        (previous.failure != m_window.snapshot.failure) || (previous.close_request != m_window.snapshot.close_request);
+    if (!mandatory && !changes) return;
+    if (!m_window.publication.publish(m_window.snapshot, (initial || (changes & windows::k_presentation))))
     {
         m_window.close(UINT32_MAX);
-        m_failed = m_stopping = true;
+        m_failed = m_stopping = mandatory = true;
     }
+    m_window.published = m_window.snapshot;
     bool failed = false;
     for (auto slot = m_uses.first_live(); slot >= 0; slot = m_uses.next_live(slot))
     {
         auto& use = *m_uses.get_object(slot);
-        if (!use.closing && use.notification.is_valid() && !use.notification.signal())
+        if (!use.closing && (mandatory || (use.interests & changes)) &&
+            use.notification.is_valid() && !use.notification.signal())
         {
             failed = true;
         }
     }
-    if (failed)
+    if (failed && !m_window.snapshot.failure)
     {
-        m_failed = m_stopping = true;
-        m_window.close(static_cast<std::uint32_t>(EServiceStatus::delivery_failed));
-        (void)m_window.publication.publish(m_window.snapshot);
+        native_failure(static_cast<std::uint32_t>(EServiceStatus::delivery_failed));
+        return;
     }
     availability_changed();
 }
@@ -615,10 +641,14 @@ void CPlatformRuntime::close_window(const std::uint32_t failure) noexcept
     publish();
 }
 
-void CPlatformRuntime::native_extent(const std::uint32_t width, const std::uint32_t height,
-    const std::uint32_t dpi, const bool minimised) noexcept
+void CPlatformRuntime::native_observation(const windows::SWindowObservation& value) noexcept
 {
-    m_window.extent(width, height, dpi, minimised);
+    if (!value.dpi)
+    {
+        native_failure(UINT32_MAX);
+        return;
+    }
+    m_window.observe(value);
     publish();
 }
 

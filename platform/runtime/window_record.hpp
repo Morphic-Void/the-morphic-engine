@@ -23,12 +23,12 @@ struct SWindowRecord
     [[nodiscard]] bool request_close() noexcept;
     [[nodiscard]] services::EServiceStatus answer_close(const windows::SAnswerClose& answer) noexcept;
     void close(const std::uint32_t failure = 0u) noexcept;
-    void extent(const std::uint32_t width, const std::uint32_t height,
-        const std::uint32_t dpi, const bool minimised) noexcept;
+    void observe(const windows::SWindowObservation& observation) noexcept;
+    [[nodiscard]] std::uint32_t changes(const windows::SWindowSnapshot& previous) const noexcept;
 
     windows::SWindowToken token;
     native::SWindow native;
-    windows::SWindowSnapshot snapshot;
+    windows::SWindowSnapshot snapshot, published;
     windows::CWindowPublication publication;
     bool destruction_failed{ false };
 };
@@ -37,6 +37,7 @@ struct SWindowUse
 {
     explicit SWindowUse(const platform::threading::SAwakeClock clock) noexcept : budget{ clock } {}
     windows::SWindowViewV1 view;
+    std::uint32_t interests{ windows::k_all_interests };
     services::SDispatchedCommand acquisition;
     services::SServiceBorrow borrow;
     services::SNotificationRegistration registration;

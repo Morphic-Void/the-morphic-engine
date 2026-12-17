@@ -38,18 +38,64 @@ static void cancel(SWindow& window) noexcept
     window.cancelling = false;
 }
 
-static void extent(SWindow& window, const HWND handle, const bool minimised) noexcept
+static void observation_failed(SWindow& window) noexcept
 {
-    RECT rect{};
-    const auto dpi = GetDpiForWindow(handle);
-    if (!GetClientRect(handle, &rect) || !dpi)
+    const DWORD error = GetLastError();
+    if (!window.error) window.error = error ? error : ERROR_GEN_FAILURE;
+    if (window.established) window.runtime->native_failure(window.error);
+}
+
+static bool observe(SWindow& window, const HWND handle) noexcept
+{
+    using namespace windows;
+    SWindowObservation value = window.runtime->observation();
+    const bool iconic = IsIconic(handle) != FALSE;
+    value.visibility = !IsWindowVisible(handle) ? EVisibility::hidden :
+        (iconic ? EVisibility::minimised : EVisibility::shown);
+    value.focus = (GetFocus() == handle) ? EObservation::yes : EObservation::no;
+    value.maximised_x = value.maximised_y = IsZoomed(handle) ? EObservation::yes : EObservation::no;
+    if (!iconic)
     {
-        window.error = GetLastError();
-        window.runtime->native_failure(window.error);
-        return;
+        RECT rect{};
+        const UINT dpi = GetDpiForWindow(handle);
+        if (!dpi || !GetClientRect(handle, &rect))
+        {
+            observation_failed(window);
+            return false;
+        }
+        value.pixel_width = static_cast<std::uint32_t>(rect.right - rect.left);
+        value.pixel_height = static_cast<std::uint32_t>(rect.bottom - rect.top);
+        value.extent_valid = 1u;
+        value.dpi = dpi;
+        value.dpi_source = EDpiSource::window;
+        POINT origin{};
+        value.origin_valid = ClientToScreen(handle, &origin) ? 1u : 0u;
+        if (value.origin_valid)
+        {
+            value.origin_x = origin.x;
+            value.origin_y = origin.y;
+        }
+        const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_STYLE));
+        value.mode = EWindowMode::unknown;
+        if ((style & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW)
+        {
+            value.mode = EWindowMode::windowed;
+        }
+        else if ((style & WS_POPUP) && !(style & (WS_CAPTION | WS_THICKFRAME)) && value.origin_valid)
+        {
+            MONITORINFO monitor{};
+            monitor.cbSize = sizeof(monitor);
+            const RECT& bounds = monitor.rcMonitor;
+            if (GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                (origin.x == bounds.left) && (origin.y == bounds.top) &&
+                (rect.right == (bounds.right - bounds.left)) && (rect.bottom == (bounds.bottom - bounds.top)))
+            {
+                value.mode = EWindowMode::fullscreen_windowed;
+            }
+        }
     }
-    window.runtime->native_extent(static_cast<std::uint32_t>(rect.right - rect.left),
-        static_cast<std::uint32_t>(rect.bottom - rect.top), dpi, minimised);
+    window.runtime->native_observation(value);
+    return true;
 }
 
 static LRESULT CALLBACK window_proc(const HWND handle, const UINT message, const WPARAM wparam, const LPARAM lparam) noexcept
@@ -83,68 +129,109 @@ static LRESULT CALLBACK window_proc(const HWND handle, const UINT message, const
     }
     switch (message)
     {
-    case WM_CLOSE:
-        runtime.native_close();
-        return 0;
-    case WM_ENTERSIZEMOVE:
-        runtime.enter_modal(false);
-        if (runtime.maintain_native()) cancel(*window);
-        return 0;
-    case WM_EXITSIZEMOVE:
-        runtime.leave_modal(false);
-        (void)runtime.maintain_native();
-        extent(*window, handle, IsIconic(handle) != FALSE);
-        return 0;
-    case WM_ENTERMENULOOP:
-        runtime.enter_modal(true);
-        if (runtime.maintain_native()) cancel(*window);
-        return 0;
-    case WM_EXITMENULOOP:
-        runtime.leave_modal(true);
-        (void)runtime.maintain_native();
-        return 0;
-    case WM_SYSCOMMAND:
-        if (runtime.cancelling()) return 0;
-        break;
-    case WM_TIMER:
-        if (wparam == k_timer)
+        case WM_CLOSE:
         {
+            runtime.native_close();
+            return 0;
+        }
+        case WM_ENTERSIZEMOVE:
+        {
+            runtime.enter_modal(false);
             if (runtime.maintain_native()) cancel(*window);
             return 0;
         }
-        break;
-    case WM_SIZE:
-        extent(*window, handle, wparam == SIZE_MINIMIZED);
-        return 0;
-    case WM_DPICHANGED:
-    {
-        const auto& rect = *reinterpret_cast<const RECT*>(lparam);
-        if (!SetWindowPos(handle, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-            SWP_NOACTIVATE | SWP_NOZORDER)) runtime.native_failure(GetLastError());
-        extent(*window, handle, IsIconic(handle) != FALSE);
-        return 0;
-    }
-    case WM_PAINT:
-    {
-        PAINTSTRUCT paint{};
-        (void)BeginPaint(handle, &paint);
-        (void)EndPaint(handle, &paint);
-        return 0;
-    }
-    case WM_NCDESTROY:
-    {
-        const auto result = DefWindowProcW(handle, message, wparam, lparam);
-        (void)SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
-        window->handle = 0u;
-        if (window->established && !window->destroying)
+        case WM_EXITSIZEMOVE:
         {
-            window->error = ERROR_INVALID_WINDOW_HANDLE;
-            runtime.native_failure(window->error);
+            runtime.leave_modal(false);
+            (void)runtime.maintain_native();
+            (void)observe(*window, handle);
+            return 0;
         }
-        window->established = false;
-        return result;
-    }
-    default: break;
+        case WM_ENTERMENULOOP:
+        {
+            runtime.enter_modal(true);
+            if (runtime.maintain_native()) cancel(*window);
+            return 0;
+        }
+        case WM_EXITMENULOOP:
+        {
+            runtime.leave_modal(true);
+            (void)runtime.maintain_native();
+            return 0;
+        }
+        case WM_SYSCOMMAND:
+        {
+            if (runtime.cancelling()) return 0;
+            break;
+        }
+        case WM_TIMER:
+        {
+            if (wparam == k_timer)
+            {
+                if (runtime.maintain_native()) cancel(*window);
+                return 0;
+            }
+            break;
+        }
+        case WM_DISPLAYCHANGE:
+        {
+            (void)observe(*window, handle);
+            runtime.invalidate_presentation();
+            break;
+        }
+        case WM_WINDOWPOSCHANGED:
+        {
+            const LRESULT result = DefWindowProcW(handle, message, wparam, lparam);
+            if (window->handle) (void)observe(*window, handle);
+            return result;
+        }
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+        case WM_MOVE:
+        {
+            (void)observe(*window, handle);
+            break;
+        }
+        case WM_SIZE:
+        {
+            (void)observe(*window, handle);
+            return 0;
+        }
+        case WM_DPICHANGED:
+        {
+            const RECT& rect = *reinterpret_cast<const RECT*>(lparam);
+            if (!SetWindowPos(handle, nullptr, rect.left, rect.top, (rect.right - rect.left), (rect.bottom - rect.top),
+                (SWP_NOACTIVATE | SWP_NOZORDER)))
+            {
+                observation_failed(*window);
+            }
+            (void)observe(*window, handle);
+            return 0;
+        }
+        case WM_PAINT:
+        {
+            PAINTSTRUCT paint{};
+            (void)BeginPaint(handle, &paint);
+            (void)EndPaint(handle, &paint);
+            return 0;
+        }
+        case WM_NCDESTROY:
+        {
+            const LRESULT result = DefWindowProcW(handle, message, wparam, lparam);
+            (void)SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
+            window->handle = 0u;
+            if (window->established && !window->destroying)
+            {
+                window->error = ERROR_INVALID_WINDOW_HANDLE;
+                runtime.native_failure(window->error);
+            }
+            window->established = false;
+            return result;
+        }
+        default:
+        {
+            break;
+        }
     }
     return DefWindowProcW(handle, message, wparam, lparam);
 }
@@ -152,6 +239,7 @@ static LRESULT CALLBACK window_proc(const HWND handle, const UINT message, const
 static services::EServiceStatus create(SWindow& window) noexcept
 {
     window.desktop = {};
+    window.error = 0u;
     if (!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         return services::EServiceStatus::unsupported;
     if (window.runtime->maintain_native()) return services::EServiceStatus::closing;
@@ -198,17 +286,64 @@ static services::EServiceStatus create(SWindow& window) noexcept
     const auto outer_width = width + frame_width, outer_height = height + frame_height;
     const auto left = ((bounds.left + outer_width) > monitor.rcWork.right) ? (monitor.rcWork.right - outer_width) : bounds.left;
     const auto top = ((bounds.top + outer_height) > monitor.rcWork.bottom) ? (monitor.rcWork.bottom - outer_height) : bounds.top;
-    if (!SetWindowPos(handle, nullptr, (left < monitor.rcWork.left) ? monitor.rcWork.left : left,
-        (top < monitor.rcWork.top) ? monitor.rcWork.top : top, outer_width, outer_height, SWP_NOACTIVATE | SWP_NOZORDER))
+    if (!SetTimer(handle, k_timer, 10u, nullptr))
     {
         window.error = GetLastError();
         return services::EServiceStatus::native_failure;
     }
-    if (!SetTimer(handle, k_timer, 10u, nullptr)) { window.error = GetLastError(); return services::EServiceStatus::native_failure; }
     window.timer = true;
-    if (window.runtime->maintain_native()) return services::EServiceStatus::closing;
-    (void)ShowWindow(handle, SW_SHOWNORMAL);
-    extent(window, handle, false);
+    if (window.runtime->maintain_native())
+    {
+        return services::EServiceStatus::closing;
+    }
+
+    //  Select the monitor using the desktop's original placement. Apply the
+    //  undecorated frame before showing, then verify the actual client.
+    const LONG_PTR ordinary = GetWindowLongPtrW(handle, GWL_STYLE);
+    const RECT& screen = monitor.rcMonitor;
+    const bool fullscreen = window.creation.requested == windows::EWindowMode::fullscreen_windowed;
+    if (fullscreen && SetWindowLongPtrW(handle, GWL_STYLE, static_cast<LONG_PTR>(WS_POPUP)) &&
+        SetWindowPos(handle, HWND_TOP, screen.left, screen.top, (screen.right - screen.left),
+            (screen.bottom - screen.top), (SWP_FRAMECHANGED | SWP_NOACTIVATE)))
+    {
+        (void)ShowWindow(handle, SW_SHOWNORMAL);
+        if (observe(window, handle) && (window.runtime->observation().visibility == windows::EVisibility::shown) &&
+            (window.runtime->observation().mode == windows::EWindowMode::fullscreen_windowed))
+        {
+            window.creation.established = windows::EWindowMode::fullscreen_windowed;
+            window.creation.fallback = 0u;
+        }
+    }
+    if (window.creation.established == windows::EWindowMode::windowed)
+    {
+        if (fullscreen)
+        {
+            (void)ShowWindow(handle, SW_HIDE);
+            if (!SetWindowLongPtrW(handle, GWL_STYLE, ordinary))
+            {
+                window.error = GetLastError();
+                return services::EServiceStatus::native_failure;
+            }
+        }
+        if (!SetWindowPos(handle, nullptr, ((left < monitor.rcWork.left) ? monitor.rcWork.left : left),
+            ((top < monitor.rcWork.top) ? monitor.rcWork.top : top), outer_width, outer_height,
+            (SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)) || !observe(window, handle))
+        {
+            window.error = GetLastError();
+            return services::EServiceStatus::native_failure;
+        }
+        (void)ShowWindow(handle, SW_SHOWNORMAL);
+        if (!observe(window, handle) || !IsWindowVisible(handle) ||
+            (window.runtime->observation().mode != windows::EWindowMode::windowed))
+        {
+            return services::EServiceStatus::native_failure;
+        }
+    }
+    //  Synchronous callbacks can fail even if the outer native call succeeds.
+    if (window.error || !window.handle)
+    {
+        return services::EServiceStatus::native_failure;
+    }
     window.established = true;
     window.runtime->input_focus(GetFocus() == handle);
     return services::EServiceStatus::success;

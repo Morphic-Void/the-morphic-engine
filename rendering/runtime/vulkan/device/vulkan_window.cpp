@@ -187,7 +187,9 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
                     return true;
                 }
                 const auto* const view = static_cast<const platform::windows::SWindowViewV1*>(descriptor.descriptor);
-                if (!view->is_valid() || (view->provider.value != m_provider.value) || (view->controller != 1u))
+                if (!view->is_valid() || (view->kind != platform::windows::ENativeWindow::windows) ||
+                    (view->creation.requested != platform::windows::EWindowMode::windowed) ||
+                    (view->provider.value != m_provider.value) || (view->controller != 1u))
                 {
                     fail(EDeviceOutcome::invalid_request);
                     return true;
@@ -279,7 +281,7 @@ platform::windows::EWindowRead CWindowSession::current_observation(platform::win
         return platform::windows::EWindowRead::failed;
     }
     snapshot = current;
-    binding = { m_provider.value, m_window.value, m_surface_generation, current.revision };
+    binding = { m_provider.value, m_window.value, m_surface_generation, current.presentation_revision };
     return platform::windows::EWindowRead::success;
 }
 
@@ -539,6 +541,10 @@ bool CWindowSession::progress(const modules::CCommunication& communication, CPla
         request.route = m_route;
         request.request = { static_cast<std::uint64_t>(m_create_slot) };
         request.opcode = command(EWindowCommand::create_window);
+        platform::windows::SCreateWindowV1 payload;
+        payload.interests = platform::windows::k_presentation;
+        request.payload_size = sizeof(payload);
+        std::memcpy(request.payload, &payload, sizeof(payload));
         if (!m_client.begin(m_route, request.request, request.opcode))
         {
             fail(EDeviceOutcome::allocation_failed);
@@ -628,7 +634,7 @@ EDeviceOutcome CWindowSession::create_surface(const SAccess& access, const std::
     m_instance_generation = instance;
     m_surface_generation = ++m_next_surface_generation;
     MV_LOG(info, "Vulkan created surface instance {} surface {} provider {} window {} native {} observation {}", instance,
-        m_surface_generation, m_provider.value, m_window.value, m_view->native_window, m_snapshot.revision);
+        m_surface_generation, m_provider.value, m_window.value, m_view->native_window, m_snapshot.presentation_revision);
     return EDeviceOutcome::success;
 #endif
 }
