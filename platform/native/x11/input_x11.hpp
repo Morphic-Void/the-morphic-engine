@@ -16,6 +16,7 @@ struct xcb_connection_t;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
+struct xkb_compose_state;
 
 namespace platform::native
 {
@@ -60,6 +61,44 @@ struct SX11Sample
     }
 };
 
+enum class ECommit { ready, malformed, overflow };
+
+struct SX11Commit
+{
+    char bytes[257]{};
+    std::uint32_t scalars[256]{};
+    unsigned count{}, next{};
+    std::uint64_t epoch{};
+
+    [[nodiscard]] ECommit validate(const int length, const std::uint64_t target) noexcept;
+    [[nodiscard]] bool pending() const noexcept { return next < count; }
+};
+
+struct SX11Keyboard
+{
+    xkb_state* translation{};
+    xkb_compose_state* compose{};
+    std::uint8_t positions[256]{}, codes[runtime::input_control::k_either_shift]{}, held[32]{};
+    std::uint32_t group{}, shortcuts{};
+    std::uint64_t text_epoch{};
+    SX11Commit commit;
+
+    void prepare_compose(xkb_context* const context) noexcept;
+    //  Take ownership of the server state and rebuild its physical lookup.
+    bool install(xkb_state* const next, bool& changed) noexcept;
+    [[nodiscard]] bool depressed(const unsigned key) const noexcept;
+    void reset(const std::uint64_t epoch) noexcept;
+    void release() noexcept;
+    void baseline(SDesktop& desktop, runtime::SInputObservation& observation) const noexcept;
+    bool reconcile(SDesktop& desktop, runtime::SDesktopTransaction& transaction) const noexcept;
+    void layout(SDesktop& desktop, const unsigned active, runtime::SDesktopTransaction& transaction) noexcept;
+    void physical(SDesktop& desktop, const unsigned key, const bool down, const bool repeat,
+        runtime::SDesktopTransaction& transaction) noexcept;
+    [[nodiscard]] ECommit translate(const unsigned key) noexcept;
+};
+
+[[nodiscard]] input::SDesktopState x11_state(const SDesktop& desktop) noexcept;
+
 struct SX11Input
 {
     enum class EStep { extensions, version, keyboard, pointer, pointer_info, keyboard_info, selection, map, state };
@@ -71,16 +110,17 @@ struct SX11Input
     std::uint16_t pointer{}, keyboard{};
     xkb_context* context{};
     xkb_keymap* keymap{};
-    xkb_state* state{};
 
     SX11Sample sample;
-    std::uint8_t held[32]{};
+    SX11Keyboard keys;
+    void drain(SWindow& window) noexcept;
+    bool refresh_keyboard(SWindow& window, xcb_connection_t* const connection) noexcept;
 
     unsigned begin_sample(xcb_connection_t* const connection, const std::uint32_t client,
         const std::uint64_t epoch, const bool actions, unsigned* const sequences) noexcept;
-    bool baseline(SWindow& window, const void* const keys, const void* const position,
+    bool baseline(SWindow& window, const void* const bitmap_data, const void* const position,
         runtime::SInputObservation& observation) noexcept;
-    bool event(SWindow& window, const void* const data) noexcept;
+    bool event(SWindow& window, const void* const data, xcb_connection_t* const connection) noexcept;
 
     //  False means the next reply is still outstanding.
     bool advance(SWindow& window, xcb_connection_t* const connection) noexcept;

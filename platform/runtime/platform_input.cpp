@@ -656,6 +656,34 @@ bool CPlatformRuntime::desktop_cutover_pending() const noexcept
         (m_desktop.needs_baseline() || m_desktop.text_pending());
 }
 
+bool CPlatformRuntime::desktop_text_enabled() const noexcept
+{
+    if (!m_inputs[0] || !m_desktop_eligible || m_stopping || m_desktop.text_pending())
+    {
+        return false;
+    }
+    const SInputSnapshot& state = m_inputs[0]->snapshot();
+    return (state.phase == EPhase::active) && state.text_enabled && !(state.pending & k_text);
+}
+
+void CPlatformRuntime::desktop_text_overflow() noexcept
+{
+    if (desktop_text_enabled())
+    {
+        m_inputs[0]->text_overflow();
+        m_desktop.synchronise();
+    }
+}
+
+void CPlatformRuntime::desktop_discontinuity() noexcept
+{
+    if (m_inputs[0])
+    {
+        m_inputs[0]->mapper().discontinuity();
+        m_desktop.synchronise();
+    }
+}
+
 void CPlatformRuntime::desktop_failure() noexcept
 {
     if (m_inputs[0]) close_input(*m_inputs[0], EServiceStatus::native_failure);

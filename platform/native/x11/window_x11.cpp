@@ -471,7 +471,7 @@ static bool event(SWindow& window, const xcb_generic_event_t& incoming) noexcept
     if ((kind == XCB_GE_GENERIC) || (kind == b.input.xkb_event))
     {
         if ((window.attachment == EDesktopAttachment::complete) &&
-            (window.desktop_status == services::EServiceStatus::success) && !b.input.event(window, &incoming))
+            (window.desktop_status == services::EServiceStatus::success) && !b.input.event(window, &incoming, b.connection))
         {
             window.runtime->desktop_failure();
         }
@@ -599,7 +599,7 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
             ((b.stage == EStage::observing) && (expired || b.dirty)));
         const bool retiring = window.attachment == EDesktopAttachment::retiring;
         const bool preparing = !b.count && (window.attachment == EDesktopAttachment::preparing);
-        if (!reply && !b.event && !start_batch && !preparing && !retiring)
+        if (!reply && !b.event && !start_batch && !preparing && !retiring && !b.input.keys.commit.pending())
         {
             return true;
         }
@@ -607,6 +607,12 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         {
             window.work_pending = true;
             return true;
+        }
+        //  Complete the current press before any later event or reply.
+        if (!retiring && b.input.keys.commit.pending())
+        {
+            b.input.drain(window);
+            continue;
         }
         //  Finish a window reply batch before polling desktop replies.
         //  Either poll can move socket traffic into XCB's internal queues.

@@ -731,6 +731,43 @@ void raw_prefix_pressure(TTestContext& ctx)
     TEST_EXPECT(ctx, ((fixture.count == k_action_capacity) && (fixture.connection.snapshot().committed == committed)));
 }
 
+void modifier_reconciliation(TTestContext& ctx)
+{
+    SFixture fixture{ ctx };
+    fixture.add(1u, 1u, input_control::k_first_mouse_button);
+    fixture.add(2u, 2u, input_control::k_alt_graph);
+    fixture.add(3u, 3u, input_control::k_alt_graph, EInputActivation::start);
+    fixture.add(4u, 4u, input_control::k_alt_graph, EInputActivation::release);
+    fixture.start();
+    fixture.set(input_control::k_first_mouse_button, 0.0f);
+    fixture.set(input_control::k_alt_graph, 0.0f);
+    fixture.send(true);
+    fixture.set(input_control::k_first_mouse_button, 1.0f);
+    fixture.send();
+    fixture.connection.capture(51u, ECaptureReason::none);
+    const auto modifier = [&](const float value, const bool reinterpretation, const bool repeat = false)
+    {
+        fixture.set(input_control::k_alt_graph, value, 0.0f, repeat);
+        fixture.observation.controls[0].reconcile = reinterpretation;
+        fixture.send();
+    };
+    modifier(1.0f, true);
+    modifier(1.0f, false, true);
+    modifier(0.0f, false);
+    TEST_EXPECT(ctx, ((fixture.count == 1u) && fixture.digital(0u)));
+    modifier(1.0f, false);
+    TEST_EXPECT(ctx, ((fixture.count == 3u) && fixture.digital(1u) && (fixture.records[2].subject == 3u)));
+    modifier(0.0f, true);
+    TEST_EXPECT(ctx, ((fixture.count == 4u) && !fixture.digital(3u) && (fixture.records[3].flags & k_action_cancelled)));
+    modifier(1.0f, false);
+    modifier(0.0f, false);
+    TEST_EXPECT(ctx, ((fixture.count == 8u) && (fixture.records[7].subject == 4u) &&
+        (fixture.connection.snapshot().capture_grant == 51u)));
+    fixture.set(input_control::k_first_mouse_button, 0.0f);
+    fixture.send();
+    TEST_EXPECT(ctx, ((fixture.count == 9u) && (fixture.records[8].subject == 1u) && !fixture.digital(8u)));
+}
+
 void moving_text_cutover(tests::TTestContext& ctx)
 {
     SFixture fixture{ ctx };
@@ -1005,6 +1042,7 @@ void run_input_mapper_tests(tests::TTestContext& ctx)
     delta_cancellation(ctx);
     grouped_raw_observations(ctx);
     raw_prefix_pressure(ctx);
+    modifier_reconciliation(ctx);
     moving_text_cutover(ctx);
     desktop_ingestion(ctx);
 }

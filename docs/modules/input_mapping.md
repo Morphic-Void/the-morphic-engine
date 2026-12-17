@@ -136,6 +136,12 @@ Physical rearming belongs to each binding, not the action as a whole. A held,
 inhibited binding must not prevent another independently rearmed binding from
 activating the same action.
 
+The [X11 keyboard adapter](linux_x11_desktop_input.md#keyboard-and-text-implementation)
+can update a virtual modifier when a layout changes under a held key.
+For bindings using that control as primary, reconcile the value without
+a press, release pulse or repeat. Unrelated primary controls keep their
+existing state.
+
 Rearming applies to the primary activator. Modifiers remain observed conditions:
 a fresh primary press may qualify with an already-held modifier. A modifier's own
 action binding retains its separate rearming requirement.

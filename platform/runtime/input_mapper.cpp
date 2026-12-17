@@ -246,7 +246,7 @@ void CInputMapper::evaluate() noexcept
     const bool finite = std::isfinite(x) && std::isfinite(y);
     const bool enabled = !keyboard || instruction.allow_text ||
         (!m_connection.snapshot().text_enabled && !(m_connection.snapshot().ingress_pending & input::k_text));
-    const bool cancel = !after.valid || !m_modifier_valid || !finite || !m_admitted || !allowed() || !enabled || m_observation.baseline;
+    const bool cancel = after.reconcile || !after.valid || !m_modifier_valid || !finite || !m_admitted || !allowed() || !enabled || m_observation.baseline;
     m_pulse = false;
     if (cancel)
     {
@@ -405,7 +405,7 @@ bool CInputMapper::advance(SMapperBudget& budget) noexcept
         case EStage::copy:
         {
             m_before[m_cursor] = m_physical[m_cursor];
-            m_physical[m_cursor].changed = m_physical[m_cursor].repeat = false;
+            m_physical[m_cursor].changed = m_physical[m_cursor].repeat = m_physical[m_cursor].reconcile = false;
             if (m_observation.kind == EObservationKind::snapshot) m_physical[m_cursor].valid = false;
             if (++m_cursor == k_input_controls)
             {
@@ -427,7 +427,7 @@ bool CInputMapper::advance(SMapperBudget& budget) noexcept
             const bool digital = input_control::is_digital(value.control);
             const bool valid = std::isfinite(value.x) && std::isfinite(value.y) &&
                 (!digital || (((value.x == 0.0f) || (value.x == 1.0f)) && (value.y == 0.0f)));
-            m_physical[value.control] = { value.x, value.y, valid, true, value.repeat };
+            m_physical[value.control] = { value.x, value.y, valid, true, value.repeat, value.reconcile };
             break;
         }
         case EStage::raw:

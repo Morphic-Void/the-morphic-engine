@@ -11,6 +11,7 @@
 #include "platform/platform_defines.hpp"
 #if MV_PLATFORM_LINUX
 #include "native/x11/input_x11.hpp"
+#include "runtime/platform_runtime.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <xcb/xcb.h>
@@ -110,11 +111,11 @@ unsigned SX11Input::begin_sample(xcb_connection_t* const connection, const std::
 
 static constexpr unsigned k_buttons[]{ 1u, 3u, 2u, 8u, 9u };
 
-bool SX11Input::baseline(SWindow& window, const void* const keys, const void* const position,
+bool SX11Input::baseline(SWindow& window, const void* const bitmap_data, const void* const position,
     runtime::SInputObservation& observation) noexcept
 {
     using namespace runtime::input_control;
-    const auto& bitmap = *static_cast<const xcb_query_keymap_reply_t*>(keys);
+    const auto& bitmap = *static_cast<const xcb_query_keymap_reply_t*>(bitmap_data);
     const auto& reply = *static_cast<const xcb_input_xi_query_pointer_reply_t*>(position);
     constexpr unsigned fixed = (sizeof(reply) - 32u) >> 2u;
     if ((bitmap.length != 2u) || (reply.length != (fixed + reply.buttons_len)) ||
@@ -122,9 +123,12 @@ bool SX11Input::baseline(SWindow& window, const void* const keys, const void* co
     {
         return false;
     }
-    std::memcpy(held, bitmap.keys, sizeof(held));
-    xkb_state_update_mask(state, reply.mods.base, reply.mods.latched, reply.mods.locked,
-        reply.group.base, reply.group.latched, reply.group.locked);
+    std::memcpy(keys.held, bitmap.keys, sizeof(keys.held));
+    xkb_state_update_mask(keys.translation, reply.mods.base, reply.mods.latched, reply.mods.locked,
+        0u, 0u, reply.group.effective);
+    if (keys.group != reply.group.effective) keys.reset(keys.text_epoch);
+    keys.group = reply.group.effective;
+    keys.baseline(window.desktop, observation);
     SDesktop& desktop = window.desktop;
     const std::uint32_t* const mask = xcb_input_xi_query_pointer_buttons(&reply);
     for (unsigned i = 0u; i < SDesktop::k_button_slots; ++i)
@@ -163,7 +167,83 @@ static bool device_length(const xcb_input_key_press_event_t& event) noexcept
     return event.length == (words + (values << 1u));
 }
 
-bool SX11Input::event(SWindow& window, const void* const data) noexcept
+static void update_layout(SX11Input& input, SWindow& window, const unsigned group) noexcept
+{
+    runtime::SDesktopTransaction transaction;
+    input.keys.layout(window.desktop, group, transaction);
+    if (transaction.count) window.runtime->desktop_observation(transaction);
+}
+
+bool SX11Input::refresh_keyboard(SWindow& window, xcb_connection_t* const connection) noexcept
+{
+    xkb_keymap* const map = xkb_x11_keymap_new_from_device(context, connection, keyboard, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if (!map) return false;
+    xkb_state* const current = xkb_x11_state_new_from_device(map, connection, keyboard);
+    bool changed{};
+    if (!keys.install(current, changed))
+    {
+        xkb_keymap_unref(map);
+        return false;
+    }
+    xkb_keymap_unref(keymap);
+    keymap = map;
+    const unsigned group = xkb_state_serialize_layout(current, XKB_STATE_LAYOUT_EFFECTIVE);
+    if (changed)
+    {
+        //  Keep the observed keycode bitmap across a position-name change.
+        //  Recover only if the changed controls cannot be applied atomically.
+        keys.group = group;
+        runtime::SDesktopTransaction transaction;
+        if (!keys.reconcile(window.desktop, transaction)) window.runtime->desktop_discontinuity();
+        else if (transaction.count) window.runtime->desktop_observation(transaction);
+    }
+    else update_layout(*this, window, group);
+    return true;
+}
+
+void SX11Input::drain(SWindow& window) noexcept
+{
+    runtime::CPlatformRuntime& runtime = *window.runtime;
+    (void)runtime.desktop_epoch();
+    if ((keys.commit.epoch != runtime.desktop_text_epoch()) || !runtime.desktop_text_enabled())
+    {
+        keys.reset(runtime.desktop_text_epoch());
+        return;
+    }
+    runtime::SDesktopTransaction scalar;
+    scalar.text = scalar.utf32 = true;
+    scalar.code_unit = keys.commit.scalars[keys.commit.next++];
+    runtime.desktop_observation(scalar);
+}
+
+static void key_event(SX11Input& input, SWindow& window, const xcb_input_key_press_event_t& event) noexcept
+{
+    SX11Keyboard& keys = input.keys;
+    const bool repeat = (event.flags & XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT) != 0u;
+    if (repeat && !keys.depressed(event.detail))
+    {
+        return;
+    }
+    runtime::CPlatformRuntime& runtime = *window.runtime;
+    (void)runtime.desktop_epoch();
+    if (keys.text_epoch != runtime.desktop_text_epoch()) keys.reset(runtime.desktop_text_epoch());
+    //  Both XI2 pre-event state and ordered XKB notifications supply
+    //  complete masks. Never advance locks by replaying a physical edge.
+    xkb_state_update_mask(keys.translation, event.mods.base, event.mods.latched, event.mods.locked,
+        0u, 0u, event.group.effective);
+    if (keys.group != event.group.effective) update_layout(input, window, event.group.effective);
+    const bool down = event.event_type == XCB_INPUT_KEY_PRESS;
+    runtime::SDesktopTransaction transaction;
+    keys.physical(window.desktop, event.detail, down, repeat, transaction);
+    if (transaction.count) runtime.desktop_observation(transaction);
+    if (!down || !runtime.desktop_text_enabled())
+    {
+        return;
+    }
+    if (keys.translate(event.detail) == ECommit::overflow) runtime.desktop_text_overflow();
+}
+
+bool SX11Input::event(SWindow& window, const void* const data, xcb_connection_t* const connection) noexcept
 {
     const auto& incoming = *static_cast<const xcb_generic_event_t*>(data);
     if (incoming.response_type == xkb_event)
@@ -174,6 +254,13 @@ bool SX11Input::event(SWindow& window, const void* const data) noexcept
             (notify.xkbType == XCB_XKB_NEW_KEYBOARD_NOTIFY))
         {
             sample.change(incoming.full_sequence);
+            return refresh_keyboard(window, connection);
+        }
+        if (notify.xkbType == XCB_XKB_STATE_NOTIFY)
+        {
+            xkb_state_update_mask(keys.translation, notify.baseMods, notify.latchedMods, notify.lockedMods,
+                0u, 0u, notify.group);
+            if (keys.group != notify.group) update_layout(*this, window, notify.group);
         }
         return true;
     }
@@ -206,13 +293,21 @@ bool SX11Input::event(SWindow& window, const void* const data) noexcept
     {
         return false;
     }
-    if (key && !(device.flags & XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT)) sample.change(ge.full_sequence);
+    if (key)
+    {
+        if ((device.detail < 8u) || (device.detail > 255u))
+        {
+            return false;
+        }
+        if (!(device.flags & XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT)) sample.change(ge.full_sequence);
+        if (keys.translation) key_event(*this, window, device);
+    }
     return true;
 }
 
 void SX11Input::release() noexcept
 {
-    xkb_state_unref(state);
+    keys.release();
     xkb_keymap_unref(keymap);
     xkb_context_unref(context);
     *this = {};
@@ -365,6 +460,8 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
                 finish(EServiceStatus::allocation_failed);
                 break;
             }
+            //  Compose diagnostics can include user-defined commit strings.
+            xkb_context_set_log_fn(context, [](xkb_context*, const xkb_log_level, const char* const, va_list) {});
             keymap = xkb_x11_keymap_new_from_device(context, connection, keyboard, XKB_KEYMAP_COMPILE_NO_FLAGS);
             if (!keymap) finish(EServiceStatus::native_failure);
             else step = EStep::state;
@@ -372,9 +469,16 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
         }
         case EStep::state:
         {
-            state = xkb_x11_state_new_from_device(keymap, connection, keyboard);
-            //  Keep acquisition unavailable until dispatch and cutover exist.
-            finish((state ? EServiceStatus::unsupported : EServiceStatus::native_failure));
+            xkb_state* const current = xkb_x11_state_new_from_device(keymap, connection, keyboard);
+            bool changed{};
+            if (!keys.install(current, changed))
+            {
+                finish(EServiceStatus::native_failure);
+                break;
+            }
+            keys.prepare_compose(context);
+            //  Keep acquisition unavailable until pointer and capture support are ready.
+            finish(EServiceStatus::unsupported);
             break;
         }
     }

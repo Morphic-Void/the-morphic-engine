@@ -382,3 +382,28 @@ probe passed 27 checks including baseline replies and malformed lengths.
 The real Host passed the buffered, flood and iconic window cases on Xephyr
 with two effective workers. These cases tested window progress without
 injecting desktop input.
+
+### Keyboard and text implementation
+
+The [keyboard adapter](../../platform/native/x11/keyboard_x11.cpp) resolves
+the existing physical positions by name, including XKB aliases, and leaves
+collisions unknown. Layout changes can alter the AltGr interpretation of
+a held key. A private mapper flag distinguishes that update from a physical
+edge. Normal symbol changes leave the physical lookup and capture intact.
+
+Translation uses the XI press's modifier and group state. The adapter
+consults the character locale in `LC_ALL`, `LC_CTYPE`, `LANG` order and
+falls back to `C`. It suppresses library diagnostics that could expose
+Compose strings. A missing table leaves ordinary layout translation
+available. Each commit has room for 256 UTF-8 bytes. SuiteUTF validates
+the entire string before any scalar goes to ingress. An oversized commit
+uses text overflow recovery. Dispatch drains one scalar per native step
+before taking the next event or reply and checks the text epoch each time.
+
+On 17 December 2026 GCC Debug passed 39,753 PlatformInput checks.
+Deterministic tests covered US and German layouts, Caps Lock, independent
+Ctrl and AltGr, repeat admission, a missing Compose table, cancelled
+composition, malformed and oversized commits, retargeting between scalars
+and modifier reconciliation during a drag. Authenticated Xephyr passed
+71 preparation, baseline and map refresh checks. These results precede
+end-to-end X11 delivery and physical keyboard qualification.

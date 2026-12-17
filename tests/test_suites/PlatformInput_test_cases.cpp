@@ -34,6 +34,8 @@
 #include <cstdlib>
 #include <xcb/xcb.h>
 #include <xcb/xinput.h>
+#include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #endif
 
 namespace platform::runtime
@@ -1944,6 +1946,193 @@ void installation_shutdown_retention(TTestContext& ctx)
 }
 
 #if MV_PLATFORM_LINUX
+void x11_commit_turns(TTestContext& ctx, platform::native::SX11Input& input)
+{
+    using namespace platform::native;
+    SFixture fixture{ ctx, true, SNative::desktop_adapter() };
+    SUse desktop;
+    if (!desktop.acquire(fixture, EConnection::desktop))
+    {
+        return;
+    }
+    desktop.activate(fixture);
+    for (unsigned turn = 0u; turn < 8u; ++turn) fixture.step();
+    CInputConnection& connection = *SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop);
+    const SSetCapture acquire{ desktop.view->connection, connection.snapshot().transition, connection.snapshot().action_generation };
+    const std::uint64_t grant = fixture.submit(ECommand::set_capture, acquire);
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.terminal(grant) == EServiceStatus::success));
+    const auto target = [&](const std::uint64_t value)
+    {
+        const std::uint64_t request = fixture.submit(ECommand::enable_text,
+            STextTarget{ desktop.view->connection, connection.snapshot().transition, value });
+        fixture.step();
+        TEST_EXPECT(ctx, (fixture.terminal(request) == EServiceStatus::success));
+        desktop.drain(fixture);
+        desktop.acknowledge(fixture);
+        for (unsigned turn = 0u; turn < 8u; ++turn) fixture.step();
+        TEST_EXPECT(ctx, fixture.runtime->desktop_text_enabled());
+    };
+    target(7u);
+    SWindow window;
+    window.runtime = &*fixture.runtime;
+    window.x11.client = 17u;
+    input.opcode = 131u;
+    input.keyboard = 3u;
+    SX11Keyboard& keys = input.keys;
+    std::memset(keys.held, 0, sizeof(keys.held));
+    keys.reset(fixture.runtime->desktop_text_epoch());
+    platform::runtime::SInputObservation baseline;
+    keys.baseline(window.desktop, baseline);
+    xcb_input_key_press_event_t event{};
+    event.response_type = XCB_GE_GENERIC;
+    event.extension = input.opcode;
+    event.deviceid = input.keyboard;
+    event.event = window.x11.client;
+    event.length = (sizeof(event) - sizeof(xcb_ge_generic_event_t)) >> 2u;
+    const auto key = [&](const unsigned control, const bool down, const bool repeat = false)
+    {
+        event.event_type = down ? XCB_INPUT_KEY_PRESS : XCB_INPUT_KEY_RELEASE;
+        event.detail = keys.codes[control];
+        event.flags = repeat ? XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT : 0u;
+        TEST_EXPECT(ctx, input.event(window, &event, nullptr));
+    };
+    key(1u, true, true);
+    TEST_EXPECT(ctx, (!window.desktop.keys[1u] && !keys.commit.pending() &&
+        (xkb_compose_state_get_status(keys.compose) == XKB_COMPOSE_NOTHING)));
+    key(1u, true);
+    key(1u, false);
+    key(2u, true);
+    TEST_EXPECT(ctx, (keys.commit.count == 2u));
+    input.drain(window);
+    TEST_EXPECT(ctx, (keys.commit.pending() && (keys.commit.next == 1u)));
+    fixture.step();
+    desktop.drain(fixture);
+    TEST_EXPECT(ctx, (desktop.records == 1u));
+    target(8u);
+    input.drain(window);
+    TEST_EXPECT(ctx, !keys.commit.pending());
+    key(2u, false);
+    key(1u, true);
+    key(1u, false);
+    key(2u, true);
+    if (keys.commit.pending()) input.drain(window);
+    if (keys.commit.pending()) input.drain(window);
+    fixture.step();
+    desktop.drain(fixture);
+    TEST_EXPECT(ctx, (desktop.records == 3u));
+    const std::uint64_t generation = connection.snapshot().text_generation;
+    fixture.runtime->desktop_text_overflow();
+    TEST_EXPECT(ctx, ((connection.snapshot().text_loss == 1u) && (connection.snapshot().text_generation == (generation + 1u)) &&
+        (connection.snapshot().pending == k_text) && (connection.snapshot().capture_grant == grant) && fixture.native.captured));
+}
+
+void x11_keyboard(TTestContext& ctx)
+{
+    using namespace platform::native;
+    using namespace platform::runtime::input_control;
+    SX11Input input;
+    input.context = xkb_context_new(XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+    TEST_EXPECT(ctx, input.context);
+    if (!input.context) return;
+    const xkb_rule_names names{ "evdev", "pc105", "us,de", "", "" };
+    input.keymap = xkb_keymap_new_from_names(input.context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    SX11Keyboard& keys = input.keys;
+    bool changed{};
+    if (!input.keymap || !keys.install(xkb_state_new(input.keymap), changed))
+    {
+        TEST_EXPECT(ctx, false);
+        input.release();
+        return;
+    }
+    TEST_EXPECT(ctx, (!changed && (keys.codes[1u] == 38u) && (keys.positions[29u] == 25u) && keys.codes[105u]));
+    const unsigned a = keys.codes[1u], y = keys.codes[25u], q = keys.codes[17u];
+    const auto translate = [&](const unsigned key, const unsigned expected)
+    {
+        TEST_EXPECT(ctx, (keys.translate(key) == ECommit::ready));
+        TEST_EXPECT(ctx, (expected ? ((keys.commit.count == 1u) && (keys.commit.scalars[0] == expected)) : !keys.commit.pending()));
+        keys.commit.next = keys.commit.count;
+    };
+    //  No Compose table. Physical positions remain fixed across layout changes.
+    translate(y, 'y');
+    xkb_state_update_mask(keys.translation, 0u, 0u, 0u, 0u, 0u, 1u);
+    translate(y, 'z');
+    xkb_state_update_mask(keys.translation, 0u, 0u, 2u, 0u, 0u, 1u);
+    translate(y, 'Z');
+    xkb_state_update_mask(keys.translation, 128u, 0u, 0u, 0u, 0u, 1u);
+    translate(q, '@');
+    xkb_state_update_mask(keys.translation, 132u, 0u, 0u, 0u, 0u, 1u);
+    translate(q, 0u);
+    SDesktop desktop;
+    platform::runtime::SInputObservation baseline;
+    keys.held[a >> 3u] = static_cast<std::uint8_t>(1u << (a & 7u));
+    keys.baseline(desktop, baseline);
+    TEST_EXPECT(ctx, (desktop.known[1u] && desktop.keys[1u] && (baseline.controls[0].x == 1.0f)));
+    const auto physical = [&](const unsigned control, const bool down, const bool repeat = false)
+    {
+        platform::runtime::SDesktopTransaction transaction;
+        keys.physical(desktop, keys.codes[control], down, repeat, transaction);
+        return transaction;
+    };
+    TEST_EXPECT(ctx, !physical(k_backspace, true, true).count);
+    TEST_EXPECT(ctx, !physical(k_backspace, true).controls[0].repeat);
+    TEST_EXPECT(ctx, physical(k_backspace, true, true).controls[0].repeat);
+    TEST_EXPECT(ctx, (physical(k_left_ctrl, true).raw_count == 1u));
+    const auto alt = physical(k_right_alt, true);
+    TEST_EXPECT(ctx, ((alt.raw_count == 1u) && (alt.raw[0].kind == EActionKind::modifiers) &&
+        desktop.keys[k_alt_graph] && desktop.keys[k_either_ctrl] && desktop.keys[k_right_alt]));
+    TEST_EXPECT(ctx, (physical(k_right_alt, false).raw_count && !desktop.keys[k_alt_graph] && desktop.keys[k_left_ctrl]));
+    const xkb_rule_names replacement{ "evdev", "pc105", "us", "", "" };
+    xkb_keymap* const map = xkb_keymap_new_from_names(input.context, &replacement, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    desktop.buttons[0] = desktop.buttons_known[0] = true;
+    TEST_EXPECT(ctx, (map && keys.install(xkb_state_new(map), changed) && !changed));
+    xkb_keymap_unref(map);
+    platform::runtime::SDesktopTransaction refresh;
+    TEST_EXPECT(ctx, (keys.reconcile(desktop, refresh) && !refresh.count && desktop.keys[1u] &&
+        desktop.keys[k_left_ctrl] && desktop.buttons[0]));
+    keys.codes[1u] = 0u;
+    TEST_EXPECT(ctx, (keys.reconcile(desktop, refresh) && (refresh.count == 1u) &&
+        refresh.controls[0].reconcile && !desktop.known[1u] && desktop.buttons[0]));
+    keys.codes[1u] = static_cast<std::uint8_t>(a);
+    translate(keys.codes[k_enter], 0u);
+    translate(keys.codes[k_backspace], 0u);
+    translate(keys.codes[k_keypad_enter], 0u);
+
+    static constexpr char source[] = "<a> <b> : \"xy\"\n";
+    xkb_compose_table* const table = xkb_compose_table_new_from_buffer(input.context, source, (sizeof(source) - 1u),
+        "C", XKB_COMPOSE_FORMAT_TEXT_V1, XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if (table)
+    {
+        keys.compose = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS);
+        xkb_compose_table_unref(table);
+    }
+    TEST_EXPECT(ctx, keys.compose);
+    if (keys.compose)
+    {
+        keys.reset(3u);
+        translate(a, 0u);
+        translate(q, 'q');
+        translate(a, 0u);
+        keys.reset(4u);
+        translate(keys.codes[2u], 'b');
+        translate(a, 0u);
+        TEST_EXPECT(ctx, ((keys.translate(keys.codes[2u]) == ECommit::ready) && (keys.commit.epoch == 4u) &&
+            (keys.commit.count == 2u) && (keys.commit.scalars[0] == 'x') && (keys.commit.scalars[1] == 'y')));
+    }
+    if (keys.compose) x11_commit_turns(ctx, input);
+    SX11Commit& commit = keys.commit;
+    std::memcpy(commit.bytes, "a\xf0\x9f\x98\x80", 5u);
+    TEST_EXPECT(ctx, ((commit.validate(5, 5u) == ECommit::ready) && (commit.count == 2u) &&
+        (commit.scalars[1] == 0x1f600u)));
+    TEST_EXPECT(ctx, ((commit.validate(4, 5u) == ECommit::malformed) && !commit.pending()));
+    std::memcpy(commit.bytes, "a\xc0\xaf", 3u);
+    TEST_EXPECT(ctx, ((commit.validate(3, 5u) == ECommit::malformed) && !commit.pending()));
+    std::memcpy(commit.bytes, "\xed\xa0\x80", 3u);
+    TEST_EXPECT(ctx, ((commit.validate(3, 5u) == ECommit::malformed) && !commit.pending()));
+    TEST_EXPECT(ctx, ((commit.validate(257, 5u) == ECommit::overflow) && !commit.pending()));
+    input.release();
+}
+
 void x11_ordering(TTestContext& ctx)
 {
     using namespace platform::native;
@@ -1976,31 +2165,32 @@ void x11_ordering(TTestContext& ctx)
     xcb_input_key_press_event_t event{};
     event.response_type = XCB_GE_GENERIC;
     event.extension = input.opcode;
+    event.detail = 38u;
     event.event_type = XCB_INPUT_MOTION;
     event.deviceid = input.pointer;
     event.root = window.x11.root;
     event.event = window.x11.client;
     event.length = (sizeof(event) - sizeof(xcb_ge_generic_event_t)) >> 2u;
     event.full_sequence = UINT32_MAX;
-    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && input.sample.valid(5u)));
     event.event_type = XCB_INPUT_KEY_PRESS;
-    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && input.sample.valid(5u)));
     event.deviceid = input.keyboard;
     event.flags = XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT;
-    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && input.sample.valid(5u)));
     event.flags = 0u;
     event.full_sequence = 0u;
-    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && input.sample.valid(5u)));
     event.full_sequence = UINT32_MAX;
     event.valuators_len = 1u;
-    TEST_EXPECT(ctx, !input.event(window, &event));
+    TEST_EXPECT(ctx, !input.event(window, &event, nullptr));
     event.valuators_len = 0u;
-    TEST_EXPECT(ctx, (input.event(window, &event) && !input.sample.valid(5u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && !input.sample.valid(5u)));
     input.sample = { 5u, 1u, 2u, true };
-    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u) && !input.sample.valid(6u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && input.sample.valid(5u) && !input.sample.valid(6u)));
     input.sample = { 6u, 0u, 3u, false };
     event.full_sequence = 2u;
-    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(6u)));
+    TEST_EXPECT(ctx, (input.event(window, &event, nullptr) && input.sample.valid(6u)));
 }
 #endif
 
@@ -3445,6 +3635,7 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     notification_failure_and_closure(ctx);
     local_cancellation_survives_overflow(ctx);
 #if MV_PLATFORM_LINUX
+    x11_keyboard(ctx);
     x11_ordering(ctx);
 #endif
     quiet_desktop_socket(ctx);
@@ -3529,13 +3720,13 @@ int run_platform_input_native(const bool interactive)
         if (reject_selection)
         {
             TEST_EXPECT(ctx, ((window.desktop_status == services::EServiceStatus::native_failure) &&
-                input.selected && !input.keymap && !input.state));
+                input.selected && !input.keymap && !input.keys.translation));
         }
         else
         {
-            TEST_EXPECT(ctx, (input.selected && input.opcode && input.xkb_event && input.keymap && input.state));
+            TEST_EXPECT(ctx, (input.selected && input.opcode && input.xkb_event && input.keymap && input.keys.translation));
         }
-        if (input.state)
+        if (input.keys.translation)
         {
             unsigned requests[2]{};
             TEST_EXPECT(ctx, (input.begin_sample(connection, client, 7u, true, requests) == 2u));
@@ -3543,7 +3734,13 @@ int run_platform_input_native(const bool interactive)
             auto* const pointer = xcb_input_xi_query_pointer_reply(connection, { requests[1] }, nullptr);
             platform::runtime::SInputObservation observation;
             TEST_EXPECT(ctx, (keys && pointer && input.baseline(window, keys, pointer, observation)));
-            TEST_EXPECT(ctx, (window.desktop.position_known && (observation.count >= 2u)));
+            TEST_EXPECT(ctx, (window.desktop.position_known && (observation.count >= 2u) && window.desktop.known[1u] &&
+                window.desktop.known[platform::runtime::input_control::k_left_ctrl]));
+            SFixture fixture{ ctx };
+            window.runtime = &*fixture.runtime;
+            const bool held = window.desktop.keys[1u];
+            TEST_EXPECT(ctx, (input.refresh_keyboard(window, connection) && (window.desktop.keys[1u] == held)));
+            window.runtime = nullptr;
             if (pointer && keys)
             {
                 ++pointer->buttons_len;
@@ -3559,7 +3756,7 @@ int run_platform_input_native(const bool interactive)
         TEST_EXPECT(ctx, !xcb_connection_has_error(connection));
         window.attachment = EDesktopAttachment::retiring;
         TEST_EXPECT(ctx, input.advance(window, connection));
-        TEST_EXPECT(ctx, (!input.selected && !input.keymap && !input.state && !input.pending));
+        TEST_EXPECT(ctx, (!input.selected && !input.keymap && !input.keys.translation && !input.pending));
     }
     xcb_disconnect(connection);
     return ctx.report("X11DesktopPreparation");

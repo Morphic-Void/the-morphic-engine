@@ -44,6 +44,7 @@ public:
     void close(const std::uint32_t failure = 0u) noexcept;
     void ingress(const std::uint32_t mask) noexcept;
     void history_loss() noexcept;
+    void text_overflow() noexcept { (void)lose(input::k_text, true); }
     void capture(const std::uint64_t grant, const input::ECaptureReason reason) noexcept;
     void capture_lost() noexcept;
     [[nodiscard]] bool assign(const std::uint64_t device, const std::uint64_t domain, const std::uint64_t epoch,

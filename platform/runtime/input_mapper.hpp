@@ -34,6 +34,8 @@ struct SInputControl
     std::uint32_t control{};
     float x{}, y{};
     bool repeat{};
+    //  A changed layout can reinterpret a held modifier without a physical edge.
+    bool reconcile{};
 };
 
 //  Sorted, unique controls. A snapshot replaces knowledge of the complete device;
@@ -92,7 +94,7 @@ private:
     struct SPhysical
     {
         float x{}, y{};
-        bool valid{}, changed{}, repeat{};
+        bool valid{}, changed{}, repeat{}, reconcile{};
     };
 
     struct SBindingState
