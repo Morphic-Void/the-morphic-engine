@@ -40,19 +40,34 @@ static void select_pair(SX11Input& input, xcb_connection_t* const connection,
 {
     constexpr unsigned keys = XCB_INPUT_XI_EVENT_MASK_KEY_PRESS | XCB_INPUT_XI_EVENT_MASK_KEY_RELEASE;
     constexpr unsigned pointer = XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS | XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE |
-        XCB_INPUT_XI_EVENT_MASK_MOTION;
+        XCB_INPUT_XI_EVENT_MASK_MOTION | XCB_INPUT_XI_EVENT_MASK_ENTER | XCB_INPUT_XI_EVENT_MASK_LEAVE;
     constexpr unsigned changes = XCB_INPUT_XI_EVENT_MASK_HIERARCHY | XCB_INPUT_XI_EVENT_MASK_DEVICE_CHANGED;
     const SMask masks[]{
         { { XCB_INPUT_DEVICE_ALL, 1u }, (enable ? changes : 0u) },
         { { input.pointer, 1u }, (enable ? pointer : 0u) },
         { { input.keyboard, 1u }, (enable ? keys : 0u) }
     };
-    input.xi_selection = xcb_input_xi_select_events_checked(connection, client, 3u, &masks[0].header).sequence;
+    if (enable)
+    {
+        input.xi_selection = xcb_input_xi_select_events_checked(connection, client, 3u, &masks[0].header).sequence;
+        input.selection_fence = true;
+    }
+    else
+    {
+        //  A vanished device can invalidate a whole mask list. Clear each
+        //  selection independently, in order before any replacement selects.
+        for (const SMask& mask : masks)
+        {
+            const unsigned clear = xcb_input_xi_select_events_checked(connection, client, 1u, &mask.header).sequence;
+            xcb_discard_reply(connection, clear);
+        }
+    }
     constexpr unsigned events = XCB_XKB_EVENT_TYPE_NEW_KEYBOARD_NOTIFY | XCB_XKB_EVENT_TYPE_MAP_NOTIFY |
         XCB_XKB_EVENT_TYPE_NAMES_NOTIFY | XCB_XKB_EVENT_TYPE_STATE_NOTIFY;
     constexpr unsigned map_parts = 0xffu;
     input.xkb_selection = xcb_xkb_select_events_checked(connection, input.keyboard, events,
         (enable ? 0u : events), (enable ? events : 0u), map_parts, (enable ? map_parts : 0u), nullptr).sequence;
+    if (!enable) xcb_discard_reply(connection, input.xkb_selection);
     input.selected = enable;
 }
 
@@ -109,8 +124,6 @@ unsigned SX11Input::begin_sample(xcb_connection_t* const connection, const std::
     return 2u;
 }
 
-static constexpr unsigned k_buttons[]{ 1u, 3u, 2u, 8u, 9u };
-
 bool SX11Input::baseline(SWindow& window, const void* const bitmap_data, const void* const position,
     runtime::SInputObservation& observation) noexcept
 {
@@ -123,6 +136,7 @@ bool SX11Input::baseline(SWindow& window, const void* const bitmap_data, const v
     {
         return false;
     }
+    mouse.gap();
     std::memcpy(keys.held, bitmap.keys, sizeof(keys.held));
     xkb_state_update_mask(keys.translation, reply.mods.base, reply.mods.latched, reply.mods.locked,
         0u, 0u, reply.group.effective);
@@ -134,7 +148,7 @@ bool SX11Input::baseline(SWindow& window, const void* const bitmap_data, const v
     for (unsigned i = 0u; i < SDesktop::k_button_slots; ++i)
     {
         desktop.buttons_known[i] = reply.buttons_len != 0u;
-        desktop.buttons[i] = desktop.buttons_known[i] && (mask[0] & (1u << k_buttons[i]));
+        desktop.buttons[i] = desktop.buttons_known[i] && (mask[0] & (1u << k_x11_buttons[i]));
         if (desktop.buttons_known[i])
         {
             observation.controls[observation.count++] = { (k_first_mouse_button + i), (desktop.buttons[i] ? 1.0f : 0.0f) };
@@ -243,12 +257,43 @@ static void key_event(SX11Input& input, SWindow& window, const xcb_input_key_pre
     if (keys.translate(event.detail) == ECommit::overflow) runtime.desktop_text_overflow();
 }
 
+void SX11Input::replace_pair(SWindow& window, xcb_connection_t* const connection) noexcept
+{
+    window.runtime->desktop_discontinuity();
+    select_pair(*this, connection, window.x11.client, false);
+    const std::uint8_t xi = opcode, xkb = xkb_event;
+    release();
+    opcode = xi;
+    xkb_event = xkb;
+    recovering = true;
+    step = EStep::keyboard;
+    window.attachment = EDesktopAttachment::preparing;
+    window.work_pending = true;
+}
+
 bool SX11Input::event(SWindow& window, const void* const data, xcb_connection_t* const connection) noexcept
 {
     const auto& incoming = *static_cast<const xcb_generic_event_t*>(data);
+    if (selection_fence)
+    {
+        if (x11_before(incoming.full_sequence, xi_selection))
+        {
+            return true;
+        }
+        selection_fence = false;
+    }
     if (incoming.response_type == xkb_event)
     {
         const auto& notify = *static_cast<const xcb_xkb_state_notify_event_t*>(data);
+        if (notify.xkbType == XCB_XKB_NEW_KEYBOARD_NOTIFY)
+        {
+            const auto& change = *static_cast<const xcb_xkb_new_keyboard_notify_event_t*>(data);
+            if ((change.oldDeviceID == keyboard) && (change.deviceID != keyboard))
+            {
+                replace_pair(window, connection);
+                return true;
+            }
+        }
         if (notify.deviceID != keyboard) return true;
         if ((notify.xkbType == XCB_XKB_MAP_NOTIFY) || (notify.xkbType == XCB_XKB_NAMES_NOTIFY) ||
             (notify.xkbType == XCB_XKB_NEW_KEYBOARD_NOTIFY))
@@ -272,8 +317,35 @@ bool SX11Input::event(SWindow& window, const void* const data, xcb_connection_t*
     if (ge.extension != opcode) return true;
     if (ge.event_type == XCB_INPUT_HIERARCHY)
     {
-        sample.change(ge.full_sequence);
+        bool replaced{};
+        if (!mouse.hierarchy(data, pointer, keyboard, replaced))
+        {
+            return false;
+        }
+        if (replaced) replace_pair(window, connection);
         return true;
+    }
+    if (ge.event_type == XCB_INPUT_DEVICE_CHANGED)
+    {
+        const auto& change = *static_cast<const xcb_input_device_changed_event_t*>(data);
+        if (change.deviceid == keyboard)
+        {
+            if (change.reason == XCB_INPUT_CHANGE_REASON_DEVICE_CHANGE)
+            {
+                sample.change(ge.full_sequence);
+                return refresh_keyboard(window, connection);
+            }
+            return true;
+        }
+        const unsigned source = (change.deviceid == pointer) ? change.sourceid : change.deviceid;
+        //  A master can temporarily have no active slave during detach.
+        //  Such DeviceChanged events carry source zero and default classes.
+        if (!source) mouse.gap();
+        return mouse.classes(source, (&change + 1u), change.num_classes, change.length, (source > 1u));
+    }
+    if ((ge.event_type == XCB_INPUT_ENTER) || (ge.event_type == XCB_INPUT_LEAVE))
+    {
+        return mouse.crossing(window, data, pointer);
     }
     if ((ge.event_type < XCB_INPUT_KEY_PRESS) || (ge.event_type > XCB_INPUT_MOTION))
     {
@@ -302,6 +374,12 @@ bool SX11Input::event(SWindow& window, const void* const data, xcb_connection_t*
         if (!(device.flags & XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT)) sample.change(ge.full_sequence);
         if (keys.translation) key_event(*this, window, device);
     }
+    else
+    {
+        runtime::SDesktopTransaction transaction;
+        mouse.observe(window.desktop, data, transaction);
+        if (transaction.count) window.runtime->desktop_observation(transaction);
+    }
     return true;
 }
 
@@ -327,10 +405,6 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
                 xcb_discard_reply(connection, xkb_selection);
             }
             select_pair(*this, connection, client, false);
-            //  Device removal can invalidate the old IDs. No reply can
-            //  restore authority, and later requests follow these clears.
-            xcb_discard_reply(connection, xi_selection);
-            xcb_discard_reply(connection, xkb_selection);
         }
         release();
         window.attachment = EDesktopAttachment::idle;
@@ -341,6 +415,8 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
     {
         window.desktop_status = result;
         window.attachment = EDesktopAttachment::complete;
+        if (recovering && (result != EServiceStatus::success)) window.runtime->desktop_failure();
+        recovering = false;
     };
     void* data{};
     if (pending)
@@ -436,8 +512,9 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
                 break;
             }
             select_pair(*this, connection, client, true);
-            //  Fence both checked void requests before inspecting their errors.
-            sequence = xcb_get_input_focus(connection).sequence;
+            //  Fence both selections with a fresh class snapshot. This also
+            //  covers a source switch between pairing and selection.
+            sequence = xcb_input_xi_query_device(connection, pointer).sequence;
             pending = true;
             step = EStep::selection;
             break;
@@ -447,7 +524,11 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
             xcb_generic_error_t* const xi_error = xcb_request_check(connection, { xi_selection });
             xcb_generic_error_t* const xkb_error = xcb_request_check(connection, { xkb_selection });
             step = EStep::map;
-            if (xi_error || xkb_error) finish(EServiceStatus::native_failure);
+            if (xi_error || xkb_error || !master(data, pointer, XCB_INPUT_DEVICE_TYPE_MASTER_POINTER, keyboard) ||
+                !mouse.initial(data))
+            {
+                finish(EServiceStatus::native_failure);
+            }
             std::free(xi_error);
             std::free(xkb_error);
             break;
@@ -477,8 +558,8 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
                 break;
             }
             keys.prepare_compose(context);
-            //  Keep acquisition unavailable until pointer and capture support are ready.
-            finish(EServiceStatus::unsupported);
+            //  Initial acquisition remains gated until capture is integrated.
+            finish(recovering ? EServiceStatus::success : EServiceStatus::unsupported);
             break;
         }
     }

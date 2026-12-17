@@ -2133,6 +2133,163 @@ void x11_keyboard(TTestContext& ctx)
     input.release();
 }
 
+struct SHierarchyPacket
+{
+    xcb_input_hierarchy_event_t event{};
+    xcb_input_hierarchy_info_t device{};
+};
+
+void x11_pointer(TTestContext& ctx)
+{
+    using namespace platform::native;
+    using namespace platform::runtime::input_control;
+    struct SClasses
+    {
+        xcb_input_valuator_class_t value{};
+        xcb_input_scroll_class_t horizontal{}, vertical{};
+    };
+
+    struct SPacket
+    {
+        xcb_input_key_press_event_t event{};
+        std::uint32_t buttons{}, axes[2]{};
+        xcb_input_fp3232_t values[3]{};
+    };
+
+    SClasses classes;
+    classes.horizontal.type = XCB_INPUT_DEVICE_CLASS_TYPE_SCROLL;
+    classes.horizontal.len = sizeof(classes.horizontal) >> 2u;
+    classes.horizontal.number = 35u;
+    classes.horizontal.increment = { -2, 0u };
+    classes.horizontal.scroll_type = XCB_INPUT_SCROLL_TYPE_HORIZONTAL;
+    classes.vertical = classes.horizontal;
+    classes.vertical.number = 3u;
+    classes.vertical.increment = { 0, 0x80000000u };
+    classes.vertical.scroll_type = XCB_INPUT_SCROLL_TYPE_VERTICAL;
+    classes.value.type = XCB_INPUT_DEVICE_CLASS_TYPE_VALUATOR;
+    classes.value.len = sizeof(classes.value) >> 2u;
+    classes.value.number = 3u;
+    classes.value.value = { -1, 0x80000000u };
+    constexpr unsigned words = sizeof(classes) >> 2u;
+    SX11Pointer mouse;
+    TEST_EXPECT(ctx, !mouse.classes(7u, &classes, 3u, (words - 1u), true));
+    TEST_EXPECT(ctx, mouse.classes(7u, &classes, 3u, words, true));
+    SWindow window;
+    window.x11.client = 17u;
+    SPacket packet;
+    auto& event = packet.event;
+    event.sourceid = 7u;
+    event.event_type = XCB_INPUT_MOTION;
+    event.event_x = -98304;
+    event.event_y = 81920;
+    event.buttons_len = 1u;
+    event.valuators_len = 2u;
+    event.length = (sizeof(packet) - sizeof(xcb_ge_generic_event_t)) >> 2u;
+    packet.buttons = 1u << 8u;
+    packet.axes[0] = 9u;
+    packet.axes[1] = 8u;
+    packet.values[0].integral = 100;
+    packet.values[1] = { -1, 0x40000000u };
+    packet.values[2].integral = 10;
+    window.desktop.known[k_left_ctrl] = window.desktop.keys[k_left_ctrl] = true;
+    const auto observe = [&]()
+    {
+        platform::runtime::SDesktopTransaction transaction;
+        mouse.observe(window.desktop, &packet, transaction);
+        return transaction;
+    };
+    const auto wheel = [&](const float x, const float y)
+    {
+        const auto transaction = observe();
+        SWheelInput value;
+        std::memcpy(&value, transaction.raw[0].payload, sizeof(value));
+        TEST_EXPECT(ctx, ((transaction.raw_count == 1u) && (transaction.raw[0].kind == EActionKind::wheel) &&
+            (transaction.raw[0].subject == k_mouse_wheel) && (value.horizontal == x) && (value.vertical == y) &&
+            (value.x == -1.5f) && (value.y == 1.25f) && (value.state.buttons == 8u) &&
+            (value.state.buttons_known == k_button_mask) && (value.state.modifiers == 4u)));
+        TEST_EXPECT(ctx, ((transaction.count >= 2u) && (transaction.controls[transaction.count - 2u].control == k_mouse_position) &&
+            (transaction.controls[transaction.count - 1u].control == k_mouse_wheel)));
+    };
+    wheel(0.0f, 0.5f);
+    packet.values[1].frac = 0x80000000u;
+    packet.values[2].frac = 0x80000000u;
+    wheel(-0.25f, -0.5f);
+    TEST_EXPECT(ctx, (observe().raw[0].kind == EActionKind::pointer));
+    event.sourceid = 8u;
+    TEST_EXPECT(ctx, mouse.classes(8u, &classes, 3u, words, false));
+    packet.values[2].integral = 100;
+    TEST_EXPECT(ctx, (observe().raw[0].kind == EActionKind::pointer));
+    event.sourceid = 7u;
+    packet.values[2].integral = 11;
+    wheel(-0.5f, 0.0f);
+    xcb_input_enter_event_t enter{};
+    enter.event = window.x11.client;
+    enter.deviceid = 2u;
+    enter.length = (sizeof(enter) - sizeof(xcb_ge_generic_event_t)) >> 2u;
+    TEST_EXPECT(ctx, mouse.crossing(window, &enter, 2u));
+    packet.values[2].integral = 88;
+    TEST_EXPECT(ctx, (observe().raw[0].kind == EActionKind::pointer));
+    enter.mode = XCB_INPUT_NOTIFY_MODE_GRAB;
+    TEST_EXPECT(ctx, mouse.crossing(window, &enter, 2u));
+    packet.values[2].integral = 72;
+    TEST_EXPECT(ctx, (observe().raw[0].kind == EActionKind::pointer));
+    enter.mode = XCB_INPUT_NOTIFY_MODE_UNGRAB;
+    TEST_EXPECT(ctx, mouse.crossing(window, &enter, 2u));
+    packet.values[2].integral = 88;
+    TEST_EXPECT(ctx, (observe().raw[0].kind == EActionKind::pointer));
+    mouse.captured = true;
+    TEST_EXPECT(ctx, mouse.crossing(window, &enter, 2u));
+    packet.values[2].integral = 89;
+    wheel(-0.5f, 0.0f);
+    event.event_type = XCB_INPUT_BUTTON_PRESS;
+    event.flags = XCB_INPUT_POINTER_EVENT_FLAGS_POINTER_EMULATED;
+    event.detail = 4u;
+    TEST_EXPECT(ctx, !observe().count);
+    classes.vertical.increment = {};
+    TEST_EXPECT(ctx, mouse.classes(7u, &classes, 3u, words, true));
+    wheel(0.0f, 1.0f);
+    event.detail = 5u;
+    wheel(0.0f, -1.0f);
+    event.detail = 6u;
+    TEST_EXPECT(ctx, !observe().count);
+    event.flags = 0u;
+    wheel(-1.0f, 0.0f);
+    event.detail = 7u;
+    wheel(1.0f, 0.0f);
+    event.event_type = XCB_INPUT_BUTTON_RELEASE;
+    TEST_EXPECT(ctx, !observe().count);
+    for (unsigned i = 0u; i < 5u; ++i)
+    {
+        packet.buttons = 0u;
+        event.event_type = XCB_INPUT_BUTTON_PRESS;
+        event.detail = k_x11_buttons[i];
+        const auto button = observe();
+        SButtonInput value;
+        std::memcpy(&value, button.raw[0].payload, sizeof(value));
+        TEST_EXPECT(ctx, ((button.raw[0].kind == EActionKind::button) &&
+            (button.raw[0].subject == (k_first_mouse_button + i)) && (value.state.buttons == (1u << i))));
+        event.event_type = XCB_INPUT_BUTTON_RELEASE;
+        packet.buttons = 1u << event.detail;
+        const auto release = observe();
+        std::memcpy(&value, release.raw[0].payload, sizeof(value));
+        TEST_EXPECT(ctx, (!value.state.buttons && (release.controls[0].x == 0.0f)));
+    }
+
+    SHierarchyPacket removal;
+    removal.event.length = sizeof(removal.device) >> 2u;
+    removal.event.num_infos = 1u;
+    removal.device.deviceid = 7u;
+    removal.device.flags = XCB_INPUT_HIERARCHY_MASK_SLAVE_REMOVED;
+    bool replaced{};
+    TEST_EXPECT(ctx, (mouse.hierarchy(&removal, 2u, 3u, replaced) && !replaced &&
+        !mouse.sources[7].horizontal.increment && mouse.sources[8].horizontal.increment));
+    removal.device.deviceid = 3u;
+    removal.device.flags = XCB_INPUT_HIERARCHY_MASK_MASTER_REMOVED;
+    TEST_EXPECT(ctx, (mouse.hierarchy(&removal, 2u, 3u, replaced) && replaced));
+    ++removal.event.num_infos;
+    TEST_EXPECT(ctx, !mouse.hierarchy(&removal, 2u, 3u, replaced));
+}
+
 void x11_ordering(TTestContext& ctx)
 {
     using namespace platform::native;
@@ -2154,13 +2311,45 @@ void x11_ordering(TTestContext& ctx)
     TEST_EXPECT(ctx, focus.interrupt(false, XCB_NOTIFY_MODE_NORMAL, XCB_NOTIFY_DETAIL_ANCESTOR));
     TEST_EXPECT(ctx, !focus.eligible(true, true));
 
+    SFixture fixture{ ctx };
     SWindow window;
+    window.runtime = &*fixture.runtime;
     window.x11.client = 17u;
     window.x11.root = 9u;
     SX11Input input;
     input.opcode = 131u;
     input.keyboard = 3u;
     input.pointer = 2u;
+    struct SDeviceChange
+    {
+        xcb_input_device_changed_event_t event{};
+        xcb_input_scroll_class_t axis{};
+    };
+
+    SDeviceChange change;
+    change.event.response_type = XCB_GE_GENERIC;
+    change.event.extension = input.opcode;
+    change.event.event_type = XCB_INPUT_DEVICE_CHANGED;
+    change.event.deviceid = input.pointer;
+    change.event.sourceid = 7u;
+    change.event.num_classes = 1u;
+    change.event.length = sizeof(change.axis) >> 2u;
+    change.axis.len = change.event.length;
+    change.axis.type = XCB_INPUT_DEVICE_CLASS_TYPE_SCROLL;
+    change.axis.scroll_type = XCB_INPUT_SCROLL_TYPE_VERTICAL;
+    change.axis.increment.integral = 2;
+    input.selection_fence = true;
+    input.xi_selection = 0u;
+    change.event.full_sequence = UINT32_MAX;
+    TEST_EXPECT(ctx, (input.event(window, &change, nullptr) && !input.mouse.sources[7].vertical.increment));
+    change.event.full_sequence = 0u;
+    TEST_EXPECT(ctx, (input.event(window, &change, nullptr) && (input.mouse.sources[7].vertical.increment == 2.0)));
+    //  A detached master can report default classes with no active source.
+    change.event.sourceid = 0u;
+    change.event.num_classes = 0u;
+    change.event.length = 0u;
+    input.mouse.sources[7].vertical.known = true;
+    TEST_EXPECT(ctx, (input.event(window, &change, nullptr) && !input.mouse.sources[7].vertical.known));
     input.sample = { 5u, UINT32_MAX, 0u, true };
     xcb_input_key_press_event_t event{};
     event.response_type = XCB_GE_GENERIC;
@@ -3636,6 +3825,7 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     local_cancellation_survives_overflow(ctx);
 #if MV_PLATFORM_LINUX
     x11_keyboard(ctx);
+    x11_pointer(ctx);
     x11_ordering(ctx);
 #endif
     quiet_desktop_socket(ctx);
@@ -3736,11 +3926,10 @@ int run_platform_input_native(const bool interactive)
             TEST_EXPECT(ctx, (keys && pointer && input.baseline(window, keys, pointer, observation)));
             TEST_EXPECT(ctx, (window.desktop.position_known && (observation.count >= 2u) && window.desktop.known[1u] &&
                 window.desktop.known[platform::runtime::input_control::k_left_ctrl]));
-            SFixture fixture{ ctx };
+            SFixture fixture{ ctx, true, SNative::desktop_adapter() };
             window.runtime = &*fixture.runtime;
             const bool held = window.desktop.keys[1u];
             TEST_EXPECT(ctx, (input.refresh_keyboard(window, connection) && (window.desktop.keys[1u] == held)));
-            window.runtime = nullptr;
             if (pointer && keys)
             {
                 ++pointer->buttons_len;
@@ -3752,6 +3941,39 @@ int run_platform_input_native(const bool interactive)
             auto* const fence = xcb_get_input_focus_reply(connection, { requests[0] }, nullptr);
             TEST_EXPECT(ctx, (fence && !input.sample.actions && input.sample.valid(8u)));
             std::free(fence);
+
+            //  Feed removal evidence directly. The server pair itself stays
+            //  intact, exercising reselection with reused IDs and stale events.
+            SUse desktop;
+            if (desktop.acquire(fixture, EConnection::desktop))
+            {
+                desktop.activate(fixture);
+                for (unsigned turn = 0u; turn < 8u; ++turn) fixture.step();
+                CInputConnection& owner = *SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop);
+                const std::uint64_t generation = owner.snapshot().action_generation;
+                SHierarchyPacket packet;
+                packet.event.response_type = XCB_GE_GENERIC;
+                packet.event.extension = input.opcode;
+                packet.event.event_type = XCB_INPUT_HIERARCHY;
+                packet.event.full_sequence = input.xi_selection;
+                packet.event.num_infos = 1u;
+                packet.event.length = sizeof(packet.device) >> 2u;
+                packet.device.deviceid = input.pointer;
+                packet.device.flags = XCB_INPUT_HIERARCHY_MASK_MASTER_REMOVED;
+                TEST_EXPECT(ctx, input.event(window, &packet, connection));
+                TEST_EXPECT(ctx, (input.recovering && !input.selected && !input.sample.epoch &&
+                    (owner.snapshot().action_generation == (generation + 1u))));
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while ((window.attachment == EDesktopAttachment::preparing) && (std::chrono::steady_clock::now() < until))
+                {
+                    if (!input.advance(window, connection)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    xcb_flush(connection);
+                }
+                TEST_EXPECT(ctx, (input.selected && !input.recovering && (window.desktop_status == EServiceStatus::success)));
+                TEST_EXPECT(ctx, (input.event(window, &packet, connection) && !input.recovering &&
+                    (owner.snapshot().action_generation == (generation + 1u))));
+            }
+            window.runtime = nullptr;
         }
         TEST_EXPECT(ctx, !xcb_connection_has_error(connection));
         window.attachment = EDesktopAttachment::retiring;

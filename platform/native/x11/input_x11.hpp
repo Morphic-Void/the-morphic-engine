@@ -99,13 +99,48 @@ struct SX11Keyboard
 
 [[nodiscard]] input::SDesktopState x11_state(const SDesktop& desktop) noexcept;
 
+//==============================================================================
+//  Source-specific XI2 scroll classes
+//==============================================================================
+
+struct SX11Axis
+{
+    double increment{};
+    std::int32_t integral{};
+    std::uint32_t fraction{};
+    unsigned number{};
+    bool known{}, preferred{};
+};
+
+struct SX11Scroll
+{
+    SX11Axis horizontal, vertical;
+};
+
+struct SX11Pointer
+{
+    static constexpr unsigned k_sources = 256u;
+    SX11Scroll sources[k_sources]{};
+    bool captured{};
+
+    void gap() noexcept;
+    bool classes(const unsigned source, const void* const data, const unsigned count,
+        const unsigned words, const bool seed) noexcept;
+    bool initial(const void* const data) noexcept;
+    bool hierarchy(const void* const data, const unsigned pointer, const unsigned keyboard, bool& replaced) noexcept;
+    bool crossing(const SWindow& window, const void* const data, const unsigned pointer) noexcept;
+    void observe(SDesktop& desktop, const void* const data, runtime::SDesktopTransaction& transaction) noexcept;
+};
+
+inline constexpr unsigned k_x11_buttons[]{ 1u, 3u, 2u, 8u, 9u };
+
 struct SX11Input
 {
     enum class EStep { extensions, version, keyboard, pointer, pointer_info, keyboard_info, selection, map, state };
 
     EStep step{};
     unsigned sequence{}, xi_selection{}, xkb_selection{};
-    bool pending{}, selected{};
+    bool pending{}, selected{}, recovering{}, selection_fence{};
     std::uint8_t opcode{}, xkb_event{};
     std::uint16_t pointer{}, keyboard{};
     xkb_context* context{};
@@ -113,6 +148,9 @@ struct SX11Input
 
     SX11Sample sample;
     SX11Keyboard keys;
+    SX11Pointer mouse;
+
+    void replace_pair(SWindow& window, xcb_connection_t* const connection) noexcept;
     void drain(SWindow& window) noexcept;
     bool refresh_keyboard(SWindow& window, xcb_connection_t* const connection) noexcept;
 

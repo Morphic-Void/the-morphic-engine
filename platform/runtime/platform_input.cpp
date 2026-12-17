@@ -677,7 +677,8 @@ void CPlatformRuntime::desktop_text_overflow() noexcept
 
 void CPlatformRuntime::desktop_discontinuity() noexcept
 {
-    if (m_inputs[0])
+    m_desktop.synchronise();
+    if (m_inputs[0] && (!m_desktop.needs_baseline() || (m_inputs[0]->snapshot().ingress_pending != k_desktop)))
     {
         m_inputs[0]->mapper().discontinuity();
         m_desktop.synchronise();

@@ -407,3 +407,34 @@ composition, malformed and oversized commits, retargeting between scalars
 and modifier reconciliation during a drag. Authenticated Xephyr passed
 71 preparation, baseline and map refresh checks. These results precede
 end-to-end X11 delivery and physical keyboard qualification.
+
+### Pointer and device changes
+
+The [pointer adapter](../../platform/native/x11/pointer_x11.cpp) interprets
+signed 16.16 client positions and retains scroll history separately for
+each source and axis. Within the 256 source slots it selects a preferred
+class per direction when available. Sources without usable classes use
+wheel buttons. A first sample without a trustworthy predecessor establishes
+history. Subsequent deltas subtract integral and fractional parts separately
+before dividing by the signed increment. The adapter skips emulated copies
+in either direction between wheel buttons and scroll valuators.
+
+The button mask reflects the pre-event state. Apply the changed button
+before publishing its packet. A conflicting mask can repair another
+button's state without creating a press or release pulse. Delivery gaps,
+action baselines and changes to a source invalidate scroll history.
+
+A change to the master pair starts recovery on the existing connection.
+Clear old selections independently so a vanished device cannot prevent
+clearing the others. Retain the first post-selection notification while
+the new selection is being confirmed. Discard stale input from the previous
+selection and recheck the pair before resuming.
+
+GCC Debug passed 39,822 PlatformInput checks on 17 December 2026.
+Deterministic cases covered fractional movement, buttons, sparse axes,
+signed increments, gaps, source changes, emulation and sequence wrap.
+Authenticated Xephyr passed 259 checks including simulated pair removal
+and actual reselection with reused IDs. A separate isolated probe created
+and removed a master, changed a slave attachment and used XTEST motion.
+It confirmed the XCB event layout and a zero source ID during detach.
+Physical scrolling remains unqualified.

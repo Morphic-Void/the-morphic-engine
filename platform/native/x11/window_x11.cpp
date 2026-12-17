@@ -475,6 +475,13 @@ static bool event(SWindow& window, const xcb_generic_event_t& incoming) noexcept
         {
             window.runtime->desktop_failure();
         }
+        if (b.input.recovering)
+        {
+            if (b.stage == EStage::sampling) cancel_sample(window);
+            //  A window batch can still be outstanding. Send the old mask
+            //  clears before parking for its replies.
+            return flush(window);
+        }
         return true;
     }
     if (kind == XCB_CLIENT_MESSAGE)
@@ -594,7 +601,8 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         const bool expired = b.expired;
         const bool sample = !b.count && (b.stage == EStage::observing) && !expired &&
             (!b.dirty || !b.prefer_refresh) && window.runtime->desktop_cutover_pending();
-        const bool start_batch = !b.count && (sample || (b.stage == EStage::atoms) ||
+        const bool selection_wait = (window.attachment == EDesktopAttachment::preparing) && b.input.selected;
+        const bool start_batch = !selection_wait && !b.count && (sample || (b.stage == EStage::atoms) ||
             (b.estimating && (expired || b.estimate_ready)) ||
             ((b.stage == EStage::observing) && (expired || b.dirty)));
         const bool retiring = window.attachment == EDesktopAttachment::retiring;
@@ -627,6 +635,14 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
             if (!healthy(window)) return false;
             if (!b.event) b.event = xcb_poll_for_queued_event(b.connection);
             if (!b.event && !start_batch) return true;
+            //  Preserve the first post-selection notification until its
+            //  owner is ready. No refresh can start behind the held event.
+            //  The selection reply alone now wakes the Host.
+            if (selection_wait && b.event && !x11_before(b.event->full_sequence, b.input.xi_selection) &&
+                ((b.event->response_type == XCB_GE_GENERIC) || (b.event->response_type == b.input.xkb_event)))
+            {
+                return true;
+            }
         }
         if (b.event && !start_batch && (!reply || x11_before(b.event->full_sequence, b.sequences[b.next])))
         {

@@ -490,7 +490,8 @@ distinguishes verified window behaviour from visual or graphics acceptance.
 
 On Linux, `"$b/bin/MorphicTests" --platform-input-native` uses the selected
 X server to create a private test window. It exercises master pairing,
-checked selection failure, reacquisition, baseline replies and keymap refresh. Run it on an authenticated
+checked selection failure, reacquisition, baseline replies, keymap refresh
+and reselection after simulated master removal. Run it on an authenticated
 isolated server. It does not drive a Host consumer or inject keystrokes.
 The ordinary PlatformInput suite also compiles US and German XKB layouts
 without a server, so headless test environments need the layout data.
