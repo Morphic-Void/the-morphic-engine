@@ -490,7 +490,7 @@ distinguishes verified window behaviour from visual or graphics acceptance.
 
 On Linux, `"$b/bin/MorphicTests" --platform-input-native` uses the selected
 X server to create a private test window. It exercises master pairing,
-checked selection failure and reacquisition. Run it on an authenticated
+checked selection failure, reacquisition and native baseline replies. Run it on an authenticated
 isolated server. It does not drive a Host consumer or inject keystrokes.
 The [LP06 record](../modules/linux_x11_desktop_input.md#implementation-record)
 tracks coverage beyond preparation.

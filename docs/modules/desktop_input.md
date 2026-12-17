@@ -67,6 +67,14 @@ physical state determines rearming; neutral followed by pressed while gated does
 not authorise activation after the gate opens. Partial native dead-key composition
 must not contribute text to a different target.
 
+For a text-only change, ingress records the number of transactions still
+queued when the adapter certifies the native ordering point. Finish that
+prefix with newly eligible shortcuts inhibited. Later motion does not move
+the boundary. Fresh text can wait behind the prefix, subject to reader
+acknowledgement and the current text epoch. The mapper finishes the
+selective change before taking those later transactions. See the
+[continuous motion regression](../../tests/test_suites/InputMapper_test_cases.cpp).
+
 On ingress overflow, publish durable loss, cancel once and enter recovery. Further
 arrivals update accounting without repeatedly advancing generations. Loss and
 lifecycle state are independent of queue capacity. Output overflow retains the

@@ -1049,6 +1049,12 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) noexcept
             local_resources_settled();
         progress.disposition = prepared ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
     }
+    //  A late command, acknowledgement or mapper turn can need native work
+    //  even though no further socket traffic is due.
+    if (!m_window.native.desktop_waiting && desktop_cutover_pending())
+    {
+        m_window.native.work_pending = true;
+    }
     progress.work_pending = (m_window.dispatchable() && m_window.native.work_pending) ? 1u : 0u;
     if (m_window.result_pending || m_configuration_runnable) progress.work_pending = 1u;
     if (m_input_runnable || m_desktop.runnable()) progress.work_pending = 1u;

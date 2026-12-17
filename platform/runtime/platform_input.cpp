@@ -643,6 +643,24 @@ void CPlatformRuntime::release_native_capture() noexcept
     m_releasing_capture = false;
 }
 
+bool CPlatformRuntime::desktop_cutover_pending() const noexcept
+{
+    if (!m_desktop_eligible || !m_inputs[0] || m_stopping ||
+        (m_window.native.attachment != native::EDesktopAttachment::complete) ||
+        (m_window.native.desktop_status != EServiceStatus::success))
+    {
+        return false;
+    }
+    const SInputSnapshot& state = m_inputs[0]->snapshot();
+    return (state.phase == EPhase::active) && !(state.pending & state.ingress_pending) &&
+        (m_desktop.needs_baseline() || m_desktop.text_pending());
+}
+
+void CPlatformRuntime::desktop_failure() noexcept
+{
+    if (m_inputs[0]) close_input(*m_inputs[0], EServiceStatus::native_failure);
+}
+
 void CPlatformRuntime::desktop_capture_lost() noexcept
 {
     if (m_capture_epoch == UINT64_MAX) native_failure(UINT32_MAX);

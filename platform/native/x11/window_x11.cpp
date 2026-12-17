@@ -41,11 +41,13 @@ static constexpr const char* k_names[atom_count]{
     "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT"
 };
 
-enum class EStage { atoms, placement, estimate, observing };
+enum class EStage { atoms, placement, estimate, observing, sampling };
 
 struct SWindowBackend
 {
     SX11Input input;
+    SX11Focus focus;
+    bool prefer_refresh{};
     xcb_connection_t* connection{};
     xcb_generic_event_t* event{};
     xcb_generic_error_t* reply_error{};
@@ -218,6 +220,9 @@ static void refresh(SWindow& window) noexcept
     SWindowBackend& b = *window.backend;
     const SX11Window& x = window.x11;
     b.interrupted = b.dirty = false;
+    b.focus.stale = false;
+    b.prefer_refresh = false;
+    window.desktop_waiting = true;
     b.sequences[b.count++] = xcb_get_window_attributes(b.connection, x.client).sequence;
     b.sequences[b.count++] = xcb_get_geometry(b.connection, x.client).sequence;
     b.sequences[b.count++] = xcb_translate_coordinates(b.connection, x.client, x.root, 0, 0).sequence;
@@ -321,8 +326,25 @@ static bool observe(SWindow& window) noexcept
         window.wake_at_ns = UINT64_MAX;
     }
     window.runtime->native_observation(value);
-    window.runtime->input_focus(value.focus == EObservation::yes);
+    window.runtime->input_focus(b.focus.eligible((value.focus == EObservation::yes), (shown && !iconic)));
     return true;
+}
+
+static void cancel_sample(SWindow& window) noexcept
+{
+    SWindowBackend& b = *window.backend;
+    for (unsigned i = b.next; i < b.count; ++i)
+    {
+        if (b.replies[i]) std::free(b.replies[i]);
+        else if ((i != b.next) || !b.reply_error) xcb_discard_reply(b.connection, b.sequences[i]);
+        b.replies[i] = nullptr;
+    }
+    std::free(b.reply_error);
+    b.reply_error = nullptr;
+    b.reset();
+    b.input.sample = {};
+    b.stage = EStage::observing;
+    window.desktop_waiting = false;
 }
 
 static bool advance(SWindow& window, const std::uint64_t now) noexcept
@@ -402,8 +424,24 @@ static bool advance(SWindow& window, const std::uint64_t now) noexcept
             b.reset();
             return map_client(window, now);
         }
+        case EStage::sampling:
+        {
+            const SX11Sample& sample = b.input.sample;
+            if (sample.valid(window.runtime->desktop_epoch()) && window.runtime->desktop_cutover_pending())
+            {
+                runtime::SInputObservation baseline;
+                if (sample.actions && !b.input.baseline(window, b.replies[0], b.replies[1], baseline))
+                {
+                    window.runtime->desktop_failure();
+                }
+                else window.runtime->desktop_quiet(baseline, sample.epoch);
+            }
+            cancel_sample(window);
+            return true;
+        }
         case EStage::observing:
         {
+            window.desktop_waiting = false;
             const bool result = observe(window);
             b.reset();
             return result;
@@ -428,6 +466,15 @@ static bool event(SWindow& window, const xcb_generic_event_t& incoming) noexcept
     //  ConfigureNotify is legitimate for top-level moves after reparenting.
     if ((incoming.response_type & 128u) && (kind != XCB_CLIENT_MESSAGE) && (kind != XCB_CONFIGURE_NOTIFY))
     {
+        return true;
+    }
+    if ((kind == XCB_GE_GENERIC) || (kind == b.input.xkb_event))
+    {
+        if ((window.attachment == EDesktopAttachment::complete) &&
+            (window.desktop_status == services::EServiceStatus::success) && !b.input.event(window, &incoming))
+        {
+            window.runtime->desktop_failure();
+        }
         return true;
     }
     if (kind == XCB_CLIENT_MESSAGE)
@@ -461,7 +508,7 @@ static bool event(SWindow& window, const xcb_generic_event_t& incoming) noexcept
     {
         const auto& focus = reinterpret_cast<const xcb_focus_in_event_t&>(incoming);
         if (focus.event != client) return true;
-        if ((kind == XCB_FOCUS_OUT) && (focus.mode == XCB_NOTIFY_MODE_NORMAL))
+        if (b.focus.interrupt((kind == XCB_FOCUS_IN), focus.mode, focus.detail))
         {
             window.runtime->input_focus(false);
         }
@@ -545,7 +592,9 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
             window.wake_at_ns = UINT64_MAX;
         }
         const bool expired = b.expired;
-        const bool start_batch = !b.count && ((b.stage == EStage::atoms) ||
+        const bool sample = !b.count && (b.stage == EStage::observing) && !expired &&
+            (!b.dirty || !b.prefer_refresh) && window.runtime->desktop_cutover_pending();
+        const bool start_batch = !b.count && (sample || (b.stage == EStage::atoms) ||
             (b.estimating && (expired || b.estimate_ready)) ||
             ((b.stage == EStage::observing) && (expired || b.dirty)));
         const bool retiring = window.attachment == EDesktopAttachment::retiring;
@@ -554,7 +603,7 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         {
             return true;
         }
-        if ((turn >= 64u) || (turn && ((now - start) >= budget_ns)))
+        if (x11_yield(turn, (now - start), budget_ns))
         {
             window.work_pending = true;
             return true;
@@ -563,6 +612,7 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         //  Either poll can move socket traffic into XCB's internal queues.
         if (preparing || retiring)
         {
+            if (retiring && (b.stage == EStage::sampling)) cancel_sample(window);
             if (b.input.advance(window, b.connection))
             {
                 if (!flush(window)) return false;
@@ -572,7 +622,7 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
             if (!b.event) b.event = xcb_poll_for_queued_event(b.connection);
             if (!b.event && !start_batch) return true;
         }
-        if (b.event && !start_batch && (!reply || ((b.event->full_sequence - b.sequences[b.next]) >= 0x80000000u)))
+        if (b.event && !start_batch && (!reply || x11_before(b.event->full_sequence, b.sequences[b.next])))
         {
             const bool success = event(window, *b.event);
             std::free(b.event);
@@ -583,6 +633,12 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         {
             if (b.reply_error)
             {
+                if (b.stage == EStage::sampling)
+                {
+                    if (b.input.sample.epoch == window.runtime->desktop_epoch()) window.runtime->desktop_failure();
+                    cancel_sample(window);
+                    continue;
+                }
                 return failure(window, EWindowDomain::protocol, window.operation, b.reply_error->error_code);
             }
             ++b.next;
@@ -590,6 +646,20 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
             {
                 return false;
             }
+        }
+        else if (sample)
+        {
+            const std::uint64_t epoch = window.runtime->desktop_epoch();
+            if (!window.runtime->desktop_cutover_pending())
+            {
+                continue;
+            }
+            b.stage = EStage::sampling;
+            b.prefer_refresh = true;
+            window.desktop_waiting = true;
+            b.count = b.input.begin_sample(b.connection, window.x11.client, epoch,
+                window.runtime->desktop_needs_baseline(), b.sequences);
+            if (!flush(window)) return false;
         }
         else if (b.stage == EStage::atoms)
         {

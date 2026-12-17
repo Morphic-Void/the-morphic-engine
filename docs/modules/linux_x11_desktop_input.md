@@ -235,7 +235,9 @@ A reader can acknowledge while old input is still buffered in XCB.
    should not trigger a retry. Host never blocks waiting for an empty queue.
 4. Report the valid point to [desktop_quiet](../../platform/runtime/desktop_input.cpp)
    with the applicable epoch. Let ingress and the mapper finish the baseline
-   or selective text change. Continue in bounded turns. Never resample on
+   or selective text change. For a text-only change, drain the
+   [prefix already in ingress](desktop_input.md#native-cutover-and-recovery)
+   without waiting for later pointer motion to stop. Continue in bounded turns. Never resample on
    ordinary idle passes.
 
 Preserve [per-binding rearming](input_mapping.md#rearming-and-cancellation).
@@ -354,3 +356,29 @@ Missing server capabilities were simulated in the runtime fixture.
 The headless window test, policy and 11 source extraction tests passed.
 ELF inspection found XI and XKB dependencies only in Platform, Input
 Platform and MorphicTests.
+
+### Ordering and recovery
+
+The [X11 pump](../../platform/native/x11/window_x11.cpp) uses the window
+reply queue for action baselines and text ordering points. Window refresh
+and recovery alternate when both are ready. A non-repeat key change between
+the keyboard and pointer samples invalidates the pair. Motion does not.
+Events with the same sequence as a reply follow it in their original
+queue order. An interrupted focus query cannot reopen delivery during a
+keyboard grab. Eligibility also requires a viewable, non-iconic client.
+
+[Desktop ingress](../../platform/runtime/desktop_input.cpp) retains the
+first certified point for the current cutover. A text-only change drains
+the prefix under keyboard inhibition before accepting later work for
+mapping. The adapter can queue new transactions behind that prefix.
+The [mapper regression](../../tests/test_suites/InputMapper_test_cases.cpp)
+retargets during a captured drag, queues stale and fresh text, adds motion
+on every turn and checks shortcut rearming on exit from text mode.
+
+GCC Debug passed 39,436 PlatformInput checks on 17 December 2026, including
+sequence wrap, malformed event masks, focus interruption, stale samples
+and parking while a reply or acknowledgement is outstanding. The Xephyr
+probe passed 27 checks including baseline replies and malformed lengths.
+The real Host passed the buffered, flood and iconic window cases on Xephyr
+with two effective workers. These cases tested window progress without
+injecting desktop input.

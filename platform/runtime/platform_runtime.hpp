@@ -61,6 +61,8 @@ public:
     [[nodiscard]] bool desktop_needs_baseline() const noexcept;
     [[nodiscard]] std::uint64_t desktop_text_epoch() const noexcept;
     [[nodiscard]] bool desktop_text_pending() const noexcept;
+    [[nodiscard]] bool desktop_cutover_pending() const noexcept;
+    void desktop_failure() noexcept;
     void desktop_capture_lost() noexcept;
     void native_stop() noexcept;
     void native_failure(const std::uint32_t error) noexcept;

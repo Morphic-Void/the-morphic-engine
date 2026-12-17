@@ -731,6 +731,98 @@ void raw_prefix_pressure(TTestContext& ctx)
     TEST_EXPECT(ctx, ((fixture.count == k_action_capacity) && (fixture.connection.snapshot().committed == committed)));
 }
 
+void moving_text_cutover(tests::TTestContext& ctx)
+{
+    SFixture fixture{ ctx };
+    fixture.add(1u, 1u, input_control::k_first_mouse_button);
+    fixture.add(2u, 2u, 1u);
+    fixture.start();
+    CDesktopInput ingress;
+    ingress.attach(fixture.connection, 51u);
+    fixture.set(1u, 0.0f);
+    fixture.set(input_control::k_first_mouse_button, 0.0f);
+    ingress.quiet(fixture.observation, ingress.epoch());
+    const auto step = [&]()
+    {
+        SMapperBudget budget{ 1u, 0u };
+        TEST_EXPECT(ctx, ingress.advance(budget));
+        fixture.finish(false);
+    };
+    step();
+    step();
+    SDesktopTransaction button;
+    button.count = 1u;
+    button.controls[0] = { input_control::k_first_mouse_button, 1.0f };
+    TEST_EXPECT(ctx, ingress.observe(button));
+    step();
+    fixture.drain();
+    TEST_EXPECT(ctx, ((fixture.count == 1u) && fixture.digital(0u)));
+    fixture.connection.capture(17u, ECaptureReason::none);
+    const std::uint64_t generation = fixture.connection.snapshot().action_generation;
+    const auto target = [&](const std::uint64_t value)
+    {
+        TEST_EXPECT(ctx, (fixture.connection.text_target({ fixture.connection.view.connection, 1u, value }) ==
+            services::EServiceStatus::success));
+        ingress.cutover(k_text);
+        fixture.finish();
+        fixture.recover();
+    };
+    target(7u);
+    ingress.quiet(fixture.observation, ingress.epoch());
+    step();
+    SDesktopTransaction text;
+    text.text = text.utf32 = true;
+    text.code_unit = 'a';
+    TEST_EXPECT(ctx, ingress.observe(text));
+    target(8u);
+    TEST_EXPECT(ctx, ingress.observe(text));
+    SDesktopTransaction move;
+    move.count = 1u;
+    move.controls[0] = { input_control::k_mouse_position, 1.0f, 2.0f };
+    const auto motion = [&]()
+    {
+        ++move.controls[0].x;
+        TEST_EXPECT(ctx, ingress.observe(move));
+    };
+    motion();
+    ingress.quiet(fixture.observation, ingress.epoch());
+    motion();
+    text.code_unit = 'b';
+    TEST_EXPECT(ctx, ingress.observe(text));
+    for (unsigned i = 0u; i < 12u; ++i)
+    {
+        motion();
+        step();
+    }
+    STextInputV1 record;
+    TEST_EXPECT(ctx, (!fixture.connection.snapshot().ingress_pending && fixture.connection.view.text->read(record)));
+    TEST_EXPECT(ctx, ((record.kind == ETextKind::scalar) && (record.payload[0] == 'b')));
+    TEST_EXPECT(ctx, !fixture.connection.view.text->read(record));
+    target(0u);
+    SDesktopTransaction key;
+    key.count = 1u;
+    key.controls[0] = { 1u, 1.0f };
+    TEST_EXPECT(ctx, ingress.observe(key));
+    ingress.quiet(fixture.observation, ingress.epoch());
+    for (unsigned i = 0u; i < 16u; ++i)
+    {
+        motion();
+        step();
+    }
+    fixture.drain();
+    TEST_EXPECT(ctx, ((fixture.count == 1u) && (fixture.connection.snapshot().capture_grant == 17u) &&
+        (fixture.connection.snapshot().action_generation == generation) && !fixture.connection.snapshot().ingress_pending));
+    key.controls[0].x = 0.0f;
+    TEST_EXPECT(ctx, ingress.observe(key));
+    key.controls[0].x = 1.0f;
+    TEST_EXPECT(ctx, ingress.observe(key));
+    button.controls[0].x = 0.0f;
+    TEST_EXPECT(ctx, ingress.observe(button));
+    for (unsigned i = 0u; (i < 32u) && ingress.runnable(); ++i) step();
+    fixture.drain();
+    TEST_EXPECT(ctx, ((fixture.count == 3u) && fixture.digital(1u) && !fixture.digital(2u)));
+}
+
 void desktop_ingestion(TTestContext& ctx)
 {
     SFixture fixture{ ctx };
@@ -913,5 +1005,6 @@ void run_input_mapper_tests(tests::TTestContext& ctx)
     delta_cancellation(ctx);
     grouped_raw_observations(ctx);
     raw_prefix_pressure(ctx);
+    moving_text_cutover(ctx);
     desktop_ingestion(ctx);
 }

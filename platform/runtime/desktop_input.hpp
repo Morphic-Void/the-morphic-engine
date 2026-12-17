@@ -43,14 +43,14 @@ public:
     void lost() noexcept;
     void synchronise() noexcept;
     [[nodiscard]] bool observe(const SDesktopTransaction& transaction) noexcept;
-    //  Only the native adapter can certify a stable native-queue quiet point.
+    //  The adapter certifies an ordered point, even if newer input is already queued.
     void quiet(const SInputObservation& baseline, const std::uint64_t epoch) noexcept;
     [[nodiscard]] bool advance(SMapperBudget& budget) noexcept;
     [[nodiscard]] bool attached() const noexcept { return m_connection != nullptr; }
     [[nodiscard]] bool runnable() const noexcept;
     [[nodiscard]] std::uint64_t epoch() const noexcept { return m_epoch; }
     [[nodiscard]] std::uint64_t text_epoch() const noexcept { return m_text_epoch; }
-    [[nodiscard]] bool text_pending() const noexcept { return (m_cutover & input::k_text) != 0u; }
+    [[nodiscard]] bool text_pending() const noexcept { return !m_quiet && (m_cutover & input::k_text); }
     [[nodiscard]] bool needs_baseline() const noexcept
     {
         return m_connection && (m_cutover & input::k_actions) && !m_baseline_pending && !m_baseline_inflight;
@@ -69,7 +69,7 @@ private:
     CInputConnection* m_connection{ nullptr };
     SEntry m_entries[k_desktop_capacity]{};
     SInputObservation m_baseline;
-    std::uint32_t m_head{}, m_count{}, m_repeat{}, m_cutover{};
+    std::uint32_t m_head{}, m_count{}, m_repeat{}, m_cutover{}, m_before_quiet{};
     std::uint64_t m_device{}, m_ordinal{}, m_epoch{}, m_time{}, m_action_generation{}, m_text_generation{};
     std::uint64_t m_text_epoch{};
     std::uint64_t m_malformed{}, m_last_diagnostic{};

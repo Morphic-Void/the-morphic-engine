@@ -30,7 +30,7 @@ void CDesktopInput::attach(CInputConnection& connection, const std::uint64_t dev
 void CDesktopInput::detach() noexcept
 {
     m_connection = nullptr;
-    m_head = m_count = m_repeat = m_cutover = 0u;
+    m_head = m_count = m_repeat = m_cutover = m_before_quiet = 0u;
     m_ordinal = m_time = 0u;
     m_high = 0u;
     m_high_repeats = 0u;
@@ -49,6 +49,7 @@ void CDesktopInput::cutover(const std::uint32_t mask) noexcept
     ++m_epoch;
     m_cutover |= mask;
     m_quiet = false;
+    m_before_quiet = 0u;
     if (mask & input::k_text)
     {
         if (m_text_epoch == UINT64_MAX)
@@ -88,7 +89,6 @@ bool CDesktopInput::observe(const SDesktopTransaction& transaction) noexcept
     {
         return false;
     }
-    m_quiet = false;
     if ((transaction.count > k_desktop_changes) || (transaction.raw_count > 2u) || !transaction.repeats ||
         (transaction.text && (transaction.count || transaction.raw_count)) ||
         (!transaction.text && !transaction.count))
@@ -97,7 +97,7 @@ bool CDesktopInput::observe(const SDesktopTransaction& transaction) noexcept
         return false;
     }
     if ((!transaction.text && (m_cutover & input::k_actions) && !m_baseline_pending && !m_baseline_inflight) ||
-        (transaction.text && (m_cutover & input::k_text)))
+        (transaction.text && text_pending()))
     {
         if (m_losing) m_connection->history_loss();
         return true; // Deliberately suppressed; native state still tracks input.
@@ -115,7 +115,7 @@ bool CDesktopInput::observe(const SDesktopTransaction& transaction) noexcept
     entry.text_epoch = m_text_epoch;
     const input::SInputSnapshot& state = m_connection->snapshot();
     const std::uint32_t stream = transaction.text ? input::k_text : input::k_actions;
-    entry.suppressed = ((m_cutover | state.pending) & stream) || (state.phase != input::EPhase::active) ||
+    entry.suppressed = (state.pending & stream) || (state.phase != input::EPhase::active) ||
         (transaction.text && !state.text_enabled);
     ++m_count;
     return true;
@@ -128,6 +128,13 @@ void CDesktopInput::quiet(const SInputObservation& baseline, const std::uint64_t
     {
         return;
     }
+    if (!m_cutover || m_quiet)
+    {
+        return;
+    }
+    //  Drain only the prefix preceding this point under the old keyboard
+    //  inhibition. Later pointer traffic cannot move that boundary.
+    m_before_quiet = (m_cutover == input::k_text) ? m_count : 0u;
     m_quiet = true;
     if ((m_cutover & input::k_actions) && !m_baseline_pending && !m_baseline_inflight)
     {
@@ -200,18 +207,15 @@ bool CDesktopInput::advance(SMapperBudget& budget) noexcept
         m_baseline_inflight = true;
         return true;
     }
-    if (!m_count)
+    if ((m_cutover == input::k_text) && m_quiet && !m_before_quiet)
     {
-        if (m_cutover && m_quiet)
-        {
-            --budget.work;
-            m_cutover = 0u;
-            m_connection->ingress(0u);
-            mapper.text_changed();
-            return true;
-        }
-        return false;
+        --budget.work;
+        m_cutover = 0u;
+        m_connection->ingress(0u);
+        mapper.text_changed();
+        return true;
     }
+    if (!m_count) return false;
     --budget.work;
     SEntry& entry = m_entries[m_head];
     const SDesktopTransaction& transaction = entry.transaction;
@@ -314,6 +318,7 @@ bool CDesktopInput::advance(SMapperBudget& budget) noexcept
         m_repeat = 0u;
         m_head = (m_head + 1u) & k_desktop_mask;
         --m_count;
+        if (m_before_quiet) --m_before_quiet;
     }
     return true;
 }

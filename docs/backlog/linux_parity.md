@@ -28,7 +28,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
 | [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Linux matrix and X11 desktop passed locally |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
-| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Preparation checked on Xephyr |
+| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Dispatch and recovery tested |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
 | [LP08 Vulkan surfaces](#lp08) | Critical | Window session and surface creation unsupported | Open |
 | [LP09 Rendering and presentation](#lp09) | Critical | Native Core checks passed, presentation outstanding | Open |
@@ -139,7 +139,7 @@ either server capability is unavailable.
 - [x] Review the design with the user and incorporate the agreed simplifications.
 - [x] Confirm the design and authorise implementation with coordinator review for each section.
 - [x] Negotiate XI2.1 and XKB, check both event selections and retain the window after preparation failure.
-- [ ] Preserve Host-thread ownership and ordering of Platform's event stream.
+- [x] Preserve Host-thread ownership and ordering of Platform's event stream.
 - [ ] Map physical keys, layouts, modifiers, locks, repeat and Unicode text.
 - [ ] Cover movement, buttons, both scroll axes, capture, release and applicable relative motion.
 - [ ] Verify initial held controls, focus recovery, movement and resizing, event ordering, timestamps and overflow.
@@ -289,3 +289,4 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 17 Dec 2026 | LP06 | [Design for review](../modules/linux_x11_desktop_input.md#decision-register) at `0596cd7`. Agreed XI2.1 and XKB with window-only fallback and one logical desktop. Workstation dependencies verified by Linux System Administrator. Design only at this stage. |
 | 17 Dec 2026 | LP06 | [Revised design](../modules/linux_x11_desktop_input.md#decision-register) incorporates the six agreed simplifications to keyboard refresh, Compose fallback, cutover, capture, epoch reuse and validation. The user confirmed the design and authorised implementation, review and delivery in sections. |
 | 17 Dec 2026 | LP01, LP06 | [Preparation](../modules/linux_x11_desktop_input.md#desktop-preparation) passed focused GCC Debug and isolated Xephyr checks. Review added deadline propagation, prompt multi-page cleanup and XI1-only fallback. Native delivery remains gated. |
+| 17 Dec 2026 | LP04, LP06 | [Ordered recovery](../modules/linux_x11_desktop_input.md#ordering-and-recovery) passed GCC Debug and Xephyr checks. Text retargeting under continuous motion preserved the drag and grant in the mapper fixture. Native keyboard and mouse delivery are still pending. |

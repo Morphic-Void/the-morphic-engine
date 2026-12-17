@@ -55,6 +55,7 @@ struct SWindow
     threading::SOwnerWaitSource wait_source;
     SDesktop desktop;
     EDesktopAttachment attachment{};
+    bool desktop_waiting{};
     services::EServiceStatus desktop_status{};
     [[nodiscard]] bool live() const noexcept { return backend || handle || class_atom; }
 };

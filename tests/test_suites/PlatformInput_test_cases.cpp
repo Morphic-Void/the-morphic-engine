@@ -31,7 +31,9 @@
 #include "platform/native/windows/input_windows.hpp"
 #elif MV_PLATFORM_LINUX
 #include "platform/native/x11/input_x11.hpp"
+#include <cstdlib>
 #include <xcb/xcb.h>
+#include <xcb/xinput.h>
 #endif
 
 namespace platform::runtime
@@ -188,7 +190,9 @@ struct SClock
 
 struct SNative
 {
-    unsigned retired{}, destroyed{};
+    unsigned retired{}, destroyed{}, samples{};
+    std::uint64_t sample_epoch{};
+    bool reply{};
     EServiceStatus preparation{ EServiceStatus::busy };
     std::uint64_t committed_at_failure{};
     bool fail_dispatch{ false };
@@ -244,6 +248,28 @@ struct SNative
             window.attachment = EDesktopAttachment::idle;
         }
         return dispatch(window, budget);
+    }
+    static bool readable(const platform::native::SWindow&) noexcept
+    {
+        return current->reply;
+    }
+    static bool sample_dispatch(platform::native::SWindow& window, const std::uint64_t budget) noexcept
+    {
+        if (!prepare_dispatch(window, budget)) return false;
+        if (current->reply)
+        {
+            current->reply = false;
+            window.desktop_waiting = false;
+            platform::runtime::SInputObservation baseline;
+            window.runtime->desktop_quiet(baseline, current->sample_epoch);
+        }
+        if (!window.desktop_waiting && window.runtime->desktop_cutover_pending())
+        {
+            ++current->samples;
+            window.desktop_waiting = true;
+            current->sample_epoch = window.runtime->desktop_epoch();
+        }
+        return true;
     }
     static bool capture(platform::native::SWindow& window, const bool acquire) noexcept
     {
@@ -1917,6 +1943,110 @@ void installation_shutdown_retention(TTestContext& ctx)
         !SPlatformInputTestAccess::configuration_storage(*fixture.runtime)));
 }
 
+#if MV_PLATFORM_LINUX
+void x11_ordering(TTestContext& ctx)
+{
+    using namespace platform::native;
+    TEST_EXPECT(ctx, (x11_before(UINT32_MAX, 0u) && !x11_before(0u, UINT32_MAX) && !x11_before(1u, 1u)));
+    TEST_EXPECT(ctx, (!x11_yield(0u, 500u, 500u) && x11_yield(1u, 500u, 500u)));
+    TEST_EXPECT(ctx, (!x11_yield(63u, 499u, 500u) && x11_yield(64u, 499u, 500u)));
+
+    SX11Focus focus;
+    TEST_EXPECT(ctx, !focus.interrupt(false, XCB_NOTIFY_MODE_NORMAL, XCB_NOTIFY_DETAIL_POINTER));
+    TEST_EXPECT(ctx, focus.eligible(true, true));
+    TEST_EXPECT(ctx, focus.interrupt(false, XCB_NOTIFY_MODE_GRAB, XCB_NOTIFY_DETAIL_NONLINEAR));
+    focus.stale = false;
+    TEST_EXPECT(ctx, !focus.eligible(true, true));
+    TEST_EXPECT(ctx, focus.interrupt(true, XCB_NOTIFY_MODE_WHILE_GRABBED, XCB_NOTIFY_DETAIL_ANCESTOR));
+    TEST_EXPECT(ctx, !focus.interrupt(true, XCB_NOTIFY_MODE_UNGRAB, XCB_NOTIFY_DETAIL_NONLINEAR));
+    TEST_EXPECT(ctx, !focus.eligible(true, true));
+    focus.stale = false;
+    TEST_EXPECT(ctx, (focus.eligible(true, true) && !focus.eligible(false, true) && !focus.eligible(true, false)));
+    TEST_EXPECT(ctx, focus.interrupt(false, XCB_NOTIFY_MODE_NORMAL, XCB_NOTIFY_DETAIL_ANCESTOR));
+    TEST_EXPECT(ctx, !focus.eligible(true, true));
+
+    SWindow window;
+    window.x11.client = 17u;
+    window.x11.root = 9u;
+    SX11Input input;
+    input.opcode = 131u;
+    input.keyboard = 3u;
+    input.pointer = 2u;
+    input.sample = { 5u, UINT32_MAX, 0u, true };
+    xcb_input_key_press_event_t event{};
+    event.response_type = XCB_GE_GENERIC;
+    event.extension = input.opcode;
+    event.event_type = XCB_INPUT_MOTION;
+    event.deviceid = input.pointer;
+    event.root = window.x11.root;
+    event.event = window.x11.client;
+    event.length = (sizeof(event) - sizeof(xcb_ge_generic_event_t)) >> 2u;
+    event.full_sequence = UINT32_MAX;
+    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    event.event_type = XCB_INPUT_KEY_PRESS;
+    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    event.deviceid = input.keyboard;
+    event.flags = XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT;
+    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    event.flags = 0u;
+    event.full_sequence = 0u;
+    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u)));
+    event.full_sequence = UINT32_MAX;
+    event.valuators_len = 1u;
+    TEST_EXPECT(ctx, !input.event(window, &event));
+    event.valuators_len = 0u;
+    TEST_EXPECT(ctx, (input.event(window, &event) && !input.sample.valid(5u)));
+    input.sample = { 5u, 1u, 2u, true };
+    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(5u) && !input.sample.valid(6u)));
+    input.sample = { 6u, 0u, 3u, false };
+    event.full_sequence = 2u;
+    TEST_EXPECT(ctx, (input.event(window, &event) && input.sample.valid(6u)));
+}
+#endif
+
+void quiet_desktop_socket(TTestContext& ctx)
+{
+    static const platform::native::SWindowAdapter adapter{
+        &SNative::create, &SNative::sample_dispatch, &SNative::destroy, nullptr, &SNative::readable, true };
+    SFixture fixture{ ctx, true, adapter };
+    fixture.native.preparation = EServiceStatus::success;
+    SUse desktop;
+    if (!desktop.acquire(fixture, EConnection::desktop)) return;
+    desktop.ready(fixture);
+    desktop.drain(fixture);
+    fixture.step();
+    TEST_EXPECT(ctx, (!fixture.native.samples && !fixture.progress.work_pending));
+    desktop.acknowledge(fixture);
+    fixture.step();
+    TEST_EXPECT(ctx, ((fixture.native.samples == 1u) && !fixture.progress.work_pending));
+    fixture.runtime->input_focus(false);
+    fixture.native.reply = true;
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.runtime->desktop_needs_baseline() && !fixture.progress.work_pending));
+    fixture.runtime->input_focus(true);
+    fixture.step();
+    desktop.drain(fixture);
+    desktop.acknowledge(fixture);
+    fixture.step();
+    TEST_EXPECT(ctx, ((fixture.native.samples == 2u) && !fixture.progress.work_pending));
+    fixture.native.reply = true;
+    for (unsigned turn = 0u; turn < 8u; ++turn) fixture.step();
+    TEST_EXPECT(ctx, (!fixture.runtime->desktop_needs_baseline() && !fixture.progress.work_pending));
+    CInputConnection& connection = *SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop);
+    const std::uint64_t request = fixture.submit(ECommand::enable_text,
+        STextTarget{ desktop.view->connection, connection.snapshot().transition, 7u });
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.terminal(request) == EServiceStatus::success));
+    desktop.drain(fixture);
+    desktop.acknowledge(fixture);
+    fixture.step();
+    TEST_EXPECT(ctx, ((fixture.native.samples == 3u) && !fixture.progress.work_pending &&
+        !fixture.runtime->desktop_needs_baseline() && fixture.runtime->desktop_text_pending()));
+    fixture.native.reply = true;
+    for (unsigned turn = 0u; turn < 8u; ++turn) fixture.step();
+    TEST_EXPECT(ctx, ((fixture.native.samples == 3u) && !fixture.progress.work_pending && !connection.snapshot().ingress_pending));
+}
+
 void deferred_desktop(TTestContext& ctx)
 {
     static const platform::native::SWindowAdapter adapter{
@@ -3314,6 +3444,10 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     concurrent_merge_and_recovery(ctx, true);
     notification_failure_and_closure(ctx);
     local_cancellation_survives_overflow(ctx);
+#if MV_PLATFORM_LINUX
+    x11_ordering(ctx);
+#endif
+    quiet_desktop_socket(ctx);
     deferred_desktop(ctx);
     native_freeze_focus_loss(ctx);
     capture_authority(ctx);
@@ -3372,6 +3506,7 @@ int run_platform_input_native(const bool interactive)
     SWindow window;
     window.x11.client = xcb_generate_id(connection);
     const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+    window.x11.root = root;
     xcb_create_window(connection, 0u, window.x11.client, root, 0, 0, 16u, 16u, 0u,
         XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT, 0u, nullptr);
     SX11Input input;
@@ -3399,6 +3534,27 @@ int run_platform_input_native(const bool interactive)
         else
         {
             TEST_EXPECT(ctx, (input.selected && input.opcode && input.xkb_event && input.keymap && input.state));
+        }
+        if (input.state)
+        {
+            unsigned requests[2]{};
+            TEST_EXPECT(ctx, (input.begin_sample(connection, client, 7u, true, requests) == 2u));
+            auto* const keys = xcb_query_keymap_reply(connection, { requests[0] }, nullptr);
+            auto* const pointer = xcb_input_xi_query_pointer_reply(connection, { requests[1] }, nullptr);
+            platform::runtime::SInputObservation observation;
+            TEST_EXPECT(ctx, (keys && pointer && input.baseline(window, keys, pointer, observation)));
+            TEST_EXPECT(ctx, (window.desktop.position_known && (observation.count >= 2u)));
+            if (pointer && keys)
+            {
+                ++pointer->buttons_len;
+                TEST_EXPECT(ctx, !input.baseline(window, keys, pointer, observation));
+            }
+            std::free(pointer);
+            std::free(keys);
+            TEST_EXPECT(ctx, (input.begin_sample(connection, client, 8u, false, requests) == 1u));
+            auto* const fence = xcb_get_input_focus_reply(connection, { requests[0] }, nullptr);
+            TEST_EXPECT(ctx, (fence && !input.sample.actions && input.sample.valid(8u)));
+            std::free(fence);
         }
         TEST_EXPECT(ctx, !xcb_connection_has_error(connection));
         window.attachment = EDesktopAttachment::retiring;
