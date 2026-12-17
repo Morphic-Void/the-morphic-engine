@@ -150,6 +150,9 @@ ordering are unchanged by this source-layout reconfiguration.
 
 ## Rationale and project record
 
+- [Designing for simplification](architecture/design-for-simplification.md)
+  uses lessons from Rendering to distinguish coordination from contention,
+  prevent invalid transitions and decide which checks belong at each boundary.
 - [Rendering consolidation](backlog/rendering_consolidation.md#completed-work)
   records all six completed areas, from Stage 1 simplification and shared report
   support through library loading, memory ownership, source layout and C++ style.

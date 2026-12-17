@@ -26,6 +26,10 @@ remains separate future work.
 
 ## Remaining work areas
 
+The [living Rendering design](../modules/rendering_design.md) records the
+shared contract, the roles of Rendering and the Executive, and proposals
+for exercising explicit binding alongside pipeline preparation.
+
 Numbers identify a proposed progression, not a mandatory dependency chain. Refine
 one concrete consumer/increment at a time; avoid designing unused architecture.
 

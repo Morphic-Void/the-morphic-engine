@@ -6,6 +6,9 @@ below were the first part. See the [implementation reference](../modules/renderi
 for current behaviour and the [milestone record](../project/completed_milestones.md#rendering-and-report-consolidation)
 for qualification by checkpoint.
 
+[Designing for simplification](../architecture/design-for-simplification.md)
+draws out the principles behind these decisions for use in other systems.
+
 ## Completed work
 
 | Area | Outcome |
