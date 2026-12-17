@@ -10,7 +10,7 @@
 //  reporting unsupported creation without allocating native resources.
 
 #include "platform/platform_defines.hpp"
-#if !MV_PLATFORM_WINDOWS
+#if !MV_PLATFORM_WINDOWS && !MV_PLATFORM_LINUX
 #include "native/window.hpp"
 
 namespace platform::native

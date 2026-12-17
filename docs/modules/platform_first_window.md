@@ -26,8 +26,9 @@ It refines [Platform contracts](platform_contracts_v1.md), using the implemented
 
 `MorphicPlatform` is an on-demand service provider, contract 1/version 1, with an
 advertised Host-pumped capability and no service thread. Binding and activation
-create no native window. The portable shell builds on Windows and Linux; Linux
-returns `unsupported` for native creation. No Linux backend is selected here.
+create no native window. Windows uses the owner thread queue. Linux connects
+to X11 through system XCB only when a consumer requests creation. Without a
+usable display, creation returns `unavailable` and Platform stays available.
 Core/Host retain only generic module, routing, borrow and execution contracts.
 
 Platform shell validation uses unsupported service commands and checks that
@@ -49,7 +50,7 @@ only after establishing an ordinary window. The immutable creation result
 records both modes and the fallback flag. Later changes affect the snapshot.
 Interactive mode switching and exclusive presentation remain deferred.
 
-Host and the native acceptance harnesses declare Per-Monitor V2 awareness in
+On Windows, Host and the native acceptance harnesses declare Per-Monitor V2 awareness in
 their executable manifests, preserving the agreed process default. The adapter
 checks the effective context before creating a window and reports unsupported
 awareness rather than silently falling back. No temporary thread-context override
@@ -74,7 +75,7 @@ in Platform. See the [Framework boundary](platform_host_pumped_design.md#shared-
 | `platform/runtime/window_record.hpp/.cpp` | Window/use state, close authority, durable close intent, publication and retirement. |
 | `platform/native/window.hpp` | Private native adapter interface, included only by Platform. |
 | `platform/native/windows/window_windows.cpp` | Windows creation, dispatch, callbacks, DPI, modal maintenance and destruction. |
-| `platform/native/unsupported/window_unsupported.cpp` | Explicit unsupported native adapter for Linux. |
+| `platform/native/x11/window_x11.cpp` | Linux XCB connection, asynchronous preparation, dispatch and teardown. |
 | `platform/module/binding/platform_binding.cpp` | Bootstrap, service advertisement and pumped capability export. |
 | `platform/module/types/` | Module-local type catalogue and memory attribution, following existing modules. |
 
@@ -82,8 +83,9 @@ The module owns its runtime through `TInstance<CPlatformRuntime>`. The runtime
 owns the single window record directly; stable bounded use storage uses
 `TUnorderedCollection<SWindowUse>`, with at most 32 live uses. It does not reset a
 window record or remove a use while a descriptor, notification, native callback
-or retained completion can refer to it. No application placement new or owning
-raw allocation is required. Out-of-line member bodies keep interfaces readable.
+or retained completion can refer to it. On Linux the native adapter constructs its
+private state in a `CByteBuffer` alongside the copied display name. Teardown
+disconnects XCB and destroys the state before releasing the buffer.
 
 Window identity combines the exact provider instance and a monotonically issued
 nonzero local window token. No reuse or wrap is permitted. Every use has its own
@@ -340,7 +342,7 @@ Build coordinated Host/Core/modules/tests for Windows Debug x64 and Win32 and
 Linux GCC Debug; preserve ordinary suites and existing pump/Host acceptance.
 Catalogue/build-source/policy/CI integration includes the portable module. Ordinary
 and headless CI never requires a visible window. Explicitly invoked Windows native
-acceptance creates the real window and checks default geometry/DPI, repeated
+acceptance checks ordinary and full-screen windowed creation, geometry, DPI, repeated
 resize/close, stationary and continuous move/size, system menus, cancellation and
 shutdown, with evidence separated into automated native, manual and untested.
 
@@ -350,8 +352,9 @@ waiting. Subsequent increments deliver [input connections](input_connections.md)
 [mapping](input_mapping.md), [Windows desktop input](desktop_input.md),
 [GameInput controllers](controller_input.md), [direct POD connections](direct_pod_connections.md)
 and [Host timed waiting](host_timed_wait.md), with their own validation records.
-Shortcuts/modes, Vulkan presentation, extensions, multiple windows/output selection
-and native Linux/SteamOS remain later work.
+[LP04](linux_host_wait_and_x11_window.md#x11-implementation) adds native Linux
+window support. Display inventory, desktop acquisition and Linux Vulkan
+presentation remain separate work. See the [Linux parity list](../backlog/linux_parity.md).
 
 ## Implementation evidence, 4 November 2026
 

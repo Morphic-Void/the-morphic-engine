@@ -2,7 +2,7 @@
 
 Baseline **16 December 2026** at `bff2e67`. The [LP03 and LP04 design record](../modules/linux_host_wait_and_x11_window.md)
 collects the Foundation findings, agreed decisions and proposed validation.
-LP03 is implemented. LP04 is in progress.
+LP03 is implemented. LP04 has [native X11 evidence](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026).
 The rest of this list is proposed work, subject to [current scope](current_scope_backlog.md).
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -26,7 +26,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP01 Build integration](#lp01) | High | CMake and Ninja build all production modules | Review pending |
 | [LP02 Foundation](#lp02) | High | Linux implementations vary by facility | Review pending |
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
-| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Shared contract, Windows and asynchronous preparation |
+| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Linux matrix and X11 desktop passed locally |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
 | [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Open |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
@@ -37,8 +37,8 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP12 Filesystem and assets](#lp12) | Medium | Host acceptance available | Review pending |
 | [LP13 Threading and timing](#lp13) | High | Scheduling and suspend semantics differ | Review pending |
 | [LP14 Diagnostics](#lp14) | Medium | Native capabilities need comparison | Review pending |
-| [LP15 Test harnesses](#lp15) | High | Several Windows-specific acceptance paths | Open |
-| [LP16 CI and qualification](#lp16) | High | Four Linux configurations passing at baseline | Open |
+| [LP15 Test harnesses](#lp15) | High | Several Windows-specific acceptance paths | Headless and isolated X11 harnesses added |
+| [LP16 CI and qualification](#lp16) | High | Four Linux configurations passing at baseline | Xvfb acceptance configured |
 | [LP17 Deployment](#lp17) | Medium | Development builds available | Review pending |
 | [LP18 Documentation](#lp18) | Ongoing | Evidence distributed across module records | In progress |
 
@@ -68,7 +68,7 @@ with [CMake](../../CMakeLists.txt) and the [Linux build definitions](../project/
 
 - [ ] Map projects, fixtures, dependencies, compiler definitions, optimisation and diagnostics.
 - [ ] Agree how native sources enter both project systems and verify generated source manifests.
-- [ ] Link system `libxcb` privately in [targets that build the adapter](../modules/linux_host_wait_and_x11_window.md#xcb-and-build-boundaries). Check fixture manifests, header policy, CI and external builds with both compilers.
+- [x] Link system `libxcb` privately in [the adapter and test consumers](../modules/linux_host_wait_and_x11_window.md#xcb-and-build-boundaries). Check fixture manifests, header policy and external builds with both compilers. Add isolated X11 acceptance to Linux CI.
 - [x] Verify the reflection fatal harness from an external tree without a local CMake override (`bff2e67`).
 
 ### LP02
@@ -99,21 +99,22 @@ for the synthetic workload and its limits. XCB integration belongs to LP04.
 ### LP04
 
 **First native X11 window.** Preserve the on-demand, Host-pumped
-[Platform shell](../modules/platform_first_window.md). Linux currently uses the
-[unsupported adapter](../../platform/native/unsupported/window_unsupported.cpp).
+[Platform service](../modules/platform_first_window.md). Linux uses the
+[XCB adapter](../../platform/native/x11/window_x11.cpp).
 See the [window decisions](../modules/linux_host_wait_and_x11_window.md#lp04-agreed-design)
 and [implementation scope](../modules/linux_host_wait_and_x11_window.md#scope-for-implementation).
 
 - [x] Compare XCB and Xlib against LP03, input, display reporting and Vulkan lifetime requirements. Agree the client interface.
-- [ ] Service one Platform XCB connection per window lifetime on the Host thread. Advance preparation and established use through the same dispatch operation, including buffered work without socket readiness.
-- [ ] Establish title, geometry, mapping and visibility. Verify [ordinary and full-screen windowed creation](../modules/linux_host_wait_and_x11_window.md#initial-window-mode) on Windows and X11, including explicit ordinary fallback when full-screen cannot be confirmed.
-- [ ] Track client size, movement, focus, minimise, maximise and restore where supported by the window manager.
-- [ ] Keep confirmed geometry independent of drawability. Report initial Linux DPI as 96 with source `default_scale`.
-- [ ] Update shared consumers including Rendering for [both 64-bit revisions and notification interests](../modules/linux_host_wait_and_x11_window.md#publication-and-notification-interests). Verify Win32 publication and restore at unchanged size.
+- [x] Service one Platform XCB connection per window lifetime on the Host thread. Advance preparation and established use through the same dispatch operation, including buffered work without socket readiness.
+- [x] Establish title, geometry, mapping and visibility. Implement [ordinary and full-screen windowed creation](../modules/linux_host_wait_and_x11_window.md#initial-window-mode) and explicit ordinary fallback on Windows and X11. Verify both modes and fallback on X11.
+- [ ] Run the [visible Windows acceptance](../../tests/platform/run_native.py) for both initial modes and the interactive Host modal checks on a Windows desktop.
+- [x] Track client size, movement, focus, minimise, maximise and restore where supported by the window manager.
+- [x] Keep confirmed geometry independent of drawability. Report initial Linux DPI as 96 with source `default_scale`.
+- [x] Update shared consumers including Rendering for [both 64-bit revisions and notification interests](../modules/linux_host_wait_and_x11_window.md#publication-and-notification-interests). Verify Win32 publication and restore at unchanged size.
 - [x] Prevent offers before establishment. Exercise creator cancellation before and after descriptor exposure, including retirement before readiness.
-- [ ] Verify recoverable preparation failure, controlled shutdown on unexpected established loss, ordinary close and ordered replacement.
-- [ ] Use a second XCB client to verify the borrowed display name, native fields and fresh 128-bit window identity independently of Vulkan.
-- [ ] Exercise interactive create, resize and close with one and two requested workers. Verify headless loading and failed acquisition without a display.
+- [x] Verify recoverable preparation failure, controlled shutdown on unexpected established loss, ordinary close and ordered replacement.
+- [x] Use a second XCB client to verify the borrowed display name, native fields and fresh 128-bit window identity independently of Vulkan.
+- [x] Exercise interactive create, resize and close with one and two requested workers. Verify headless loading and failed acquisition without a display.
 
 ### LP05
 
@@ -231,7 +232,8 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 
 - [ ] Preserve portable GCC and Clang Debug and Release coverage as changes land.
 - [ ] Identify headless coverage for ELF lifecycle, filesystem, threading, audio and rendering.
-- [ ] Evaluate virtual X11 for automated creation, dispatch, input and shutdown tests.
+- [x] Exercise creation, dispatch and shutdown on an isolated X server.
+- [ ] Evaluate virtual X11 for input acquisition tests under LP06.
 - [ ] Record hardware runs for RADV presentation, physical displays, audio and controllers.
 - [ ] Record manual interactive behaviour, visible output and device changes separately.
 
@@ -274,3 +276,6 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 16 Dec 2026 | LP03 | Completed the [version-1 Host and module contract](../modules/host_pump_foundation.md#execution-boundary). Review covered renewal after failed calls, excluding deadlines after retirement and atomic fd 0 replacement. [One- and two-worker tests](../modules/host_timed_wait.md#lp03-validation--16-december-2026) verified idle parking, one hangup, replacement, simultaneous progress and shutdown while readable in all four local Linux builds. Interactive Windows tests and X11 remain separate. |
 | 17 Dec 2026 | LP04, LP09 | [Window contract](../modules/platform_first_window.md#command-and-descriptor-interface) updated at version 1. Windows supports both initial modes. Rendering uses drawability and the presentation revision. GCC Debug passed 42/42 CTests before review corrections. The rebuilt code passed 12,172 window checks, 458 controlled Vulkan device checks and two Input Host cases. Windows interactive behaviour and X11 remain to be qualified. |
 | 17 Dec 2026 | LP04 | [Delayed establishment and retirement](../modules/linux_host_wait_and_x11_window.md#portable-validation--17-december-2026) passed 13,851 window checks on GCC Debug. Focused Host services, preamble, input, availability, shutdown and shell tests passed, including four Input Host CTests and one- and two-worker shell and preparation runs. The delayed adapter exercises native loss without an X server. |
+| 17 Dec 2026 | LP04, LP09, LP16 | `f544cac` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49941171824) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49941171837) jobs. The Windows matrix includes controlled DPI, zero surface extent and constant-size capability regressions. |
+| 17 Dec 2026 | LP04, LP15 | [Native qualification](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026) covered 18 isolated Xephyr scenarios and scripted desktop runs. Both one and two effective workers exercised ordinary and 3840 × 2160 full-screen windowed creation, identity checks, close and replacement. Windows desktop and Linux Vulkan presentation remain untested here. |
+| 17 Dec 2026 | LP01, LP04, LP16 | All four external Linux builds passed 43/43 CTests with `DISPLAY` unset. Policy reported zero errors and warnings. Compiled source lists and binary dependencies matched the [private XCB boundary](../modules/linux_host_wait_and_x11_window.md#xcb-and-build-boundaries). Local isolated tests used Xephyr. Xvfb is configured for GitHub CI. |

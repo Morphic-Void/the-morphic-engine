@@ -1567,10 +1567,7 @@ void pump_platform_shell(tests::TTestContext& ctx)
                 services::ServiceRequest request;
                 TEST_EXPECT(ctx, facade.last.copy_payload_to(request));
                 const std::uint64_t expected = (step == 4u) ? 18u : ((step == 5u) ? 19u : 20u);
-                std::uint16_t opcode = 65535u;
-#if !MV_PLATFORM_WINDOWS
-                if (step == 7u) opcode = 16u;
-#endif
+                const std::uint16_t opcode = UINT16_MAX;
                 TEST_EXPECT(ctx, ((request.route.value == 17u) && (request.request.value == expected) &&
                     (request.opcode == opcode)));
                 result.request = request.request;

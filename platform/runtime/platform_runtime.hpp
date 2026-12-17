@@ -69,6 +69,7 @@ public:
     void enter_modal(const bool menu) noexcept;
     void leave_modal(const bool menu) noexcept;
     [[nodiscard]] bool maintain_native() noexcept;
+    [[nodiscard]] bool acquisition_stopping() const noexcept;
     [[nodiscard]] bool cancelling() const noexcept;
 
 private:
@@ -93,7 +94,6 @@ private:
     [[nodiscard]] bool owns(const SWindowUse& use, const services::SDispatchedCommand& command) const noexcept;
     [[nodiscard]] bool holder(const services::SDispatchedCommand& command, const bool controller) const noexcept;
     void close_use(SWindowUse& use, const services::EServiceStatus status) noexcept;
-    [[nodiscard]] bool acquisition_stopping() const noexcept;
     [[nodiscard]] bool check_acquisition(SWindowUse& use) noexcept;
     void native_result(const services::EServiceStatus status, const native::EWindowOperation operation) noexcept;
     void window_failure(const SWindowFailure& failure) noexcept;

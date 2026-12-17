@@ -289,6 +289,9 @@ private:
     }
     bool native_scenario() const noexcept
     {
+#if MV_PLATFORM_LINUX
+        if (!std::strncmp(m_selected, "x11-", 4u)) return true;
+#endif
         return scenario("platform-native-move") || scenario("platform-native-size") || scenario("platform-native-menu") ||
             scenario("platform-native-report") || scenario("platform-native-preparation");
     }
@@ -401,12 +404,6 @@ private:
         command.request = { request };
         command.opcode = opcode;
         if (opcode == 1u) command.payload_size = 1u;
-        if (opcode == static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window))
-        {
-            const platform::windows::SCreateWindowV1 create;
-            command.payload_size = sizeof(create);
-            std::memcpy(command.payload, &create, sizeof(create));
-        }
         m_expected_route = route;
         m_expected_request = command.request;
         m_opcode = opcode;
@@ -1018,6 +1015,9 @@ private:
                 else if (scenario("platform-native-menu")) mode = CNativeExecution::EMode::menu;
                 else if (scenario("platform-native-preparation")) mode = CNativeExecution::EMode::preparation;
                 else if (scenario("platform-native-report")) mode = CNativeExecution::EMode::report;
+#if MV_PLATFORM_LINUX
+                m_native.select(m_selected);
+#endif
                 if (!m_native.start(m_primary, mode)) return false;
                 next(EStage::native);
                 return true;
@@ -1047,10 +1047,7 @@ private:
                 const bool final = m_stage == EStage::shell_final;
                 const std::uint64_t request = final ? 20u : ((m_stage == EStage::shell_first) ? 18u : 19u);
                 const std::int32_t slot = final ? 30 : static_cast<std::int32_t>(request);
-                std::uint16_t opcode = 65535u;
-#if !MV_PLATFORM_WINDOWS
-                if (final) opcode = 16u;
-#endif
+                const std::uint16_t opcode = UINT16_MAX;
                 prepared = begin_service(m_primary.route, request, opcode, slot, services::EServiceStatus::unsupported);
                 break;
             }

@@ -120,6 +120,7 @@
     <ClInclude Include="..\tests\host_pump\report_execution.hpp" />
     <ClInclude Include="..\tests\host_pump\report_preparation_markers.hpp" />
     <ClInclude Include="..\tests\host_pump\native_execution.hpp" />
+    <ClInclude Include="..\tests\host_pump\x11_probe.hpp" />
     <ClInclude Include="..\tests\host_pump\fixture_types.hpp" />
     <ClInclude Include="..\tests\support\host_test_paths.hpp" />
     <ClInclude Include="..\tests\module_lifecycle\local_type_ids.hpp" />

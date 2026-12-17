@@ -56,8 +56,8 @@ jobs:
       - name: Check Vulkan header cache rejection and offline reuse
         run: python3 -B tests/vulkan_audit/test_acquisition.py
 
-      - name: Install isolated headless audio test runtime
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio
+      - name: Install XCB and isolated test runtimes
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio libxcb1-dev xvfb xauth
 
       - name: Record toolchain versions
         run: |
@@ -89,6 +89,9 @@ jobs:
         run: |
           python3 tests/audio/run_headless.py ctest --test-dir build/linux-ci --output-on-failure --no-tests=error \
             2>&1 | tee build/linux-ci/logs/tests.log
+          timeout 180s python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_x11.py \
+            --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/host-pump \
+            --mode isolated --server Xvfb --host-workers 2 2>&1 | tee build/linux-ci/logs/x11.log
 
       - name: Report CI outcome
         if: always()
