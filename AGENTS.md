@@ -16,7 +16,13 @@ Do not repeat passing validation matrices without a new change or unresolved con
 Commit only on explicit user instruction. If this work has an active coordinator,
 also obtain coordinator review and address findings before committing; permission
 to commit does not waive review. No coordinator means no coordinator review is
-required. The user performs pushes; do not push.
+required.
+
+By default, the user performs pushes. Codex may push when the user explicitly
+requests a push or includes pushing in the agreed task workflow. This instruction
+applies to the coordinator responsible for delivery and covers each push within
+the authorised scope without separate confirmation. Permission to commit alone
+does not authorise a push.
 
 ## Versioning and compatibility
 
