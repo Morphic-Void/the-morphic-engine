@@ -150,9 +150,14 @@ pair can still detect the invalidation. See the [interest examples](linux_host_w
 
 ## Registration, readiness and queue pressure
 
-1. Create/acquire prepares a stable descriptor through Host, retaining the accepted
-   acquisition until its terminal completion can be delivered. Native callbacks
-   may already publish resize/close state; no registered reader is assumed.
+1. Platform reserves the creator and the only window slot before calling the
+   adapter. Creation may finish immediately or continue in native dispatch
+   before a handle exists. Until establishment a second create gets `occupied`
+   and a valid secondary request gets `busy`. Confirm the descriptor, mode,
+   client extent and shown or minimised state before offering a borrow.
+   A secondary may then prepare and become ready while provider availability
+   still reads `preparing`. Creator readiness makes the provider ready.
+   A close gesture during preparation remains observable.
 2. The consumer observes `prepared`, validates the descriptor and reads its initial
    snapshot while acquisition is pending. It requests the existing Host notification
    registration and sends `window_ready` with the returned token.
@@ -208,6 +213,20 @@ storage until cleanup and terminal delivery finish. A late readiness request
 returns `closing` while the use remains, or `stale` after retirement, and never
 republishes a descriptor. A cancellation suppressed by Host still receives the
 provider's one terminal completion so the Host tombstone can drain.
+
+Platform tracks queued cancellation by route and request before reservation.
+An offer can already have reached the consumer when Platform receives a
+withdrawal or quiescence message. Settle the offer and check the exact returned
+borrow before applying that proof. Retire exposed uses even before readiness.
+Cancellation after a delivered success leaves the terminal result intact.
+
+During preparation a native failure completes the acquisition and releases
+the slot after cleanup. Unexpected loss after establishment starts controlled
+shutdown, including during registration. The first diagnostic records the
+operation, domain, service status and native code. Subsequent failures are
+logged separately. A creation, dispatch or destruction call taking at least
+100 ms of awake time also logs a warning on return. A blocked call can stall
+shutdown indefinitely.
 
 Other window commands start a five-second eligible budget when their reserved
 completion is accepted. Their synchronous policy transition normally completes

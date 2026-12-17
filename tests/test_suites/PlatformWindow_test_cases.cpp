@@ -40,6 +40,7 @@ namespace platform::runtime
 struct SPlatformTestAccess
 {
     static windows::CWindowPublication& window_publication(CPlatformRuntime& runtime) noexcept { return runtime.m_window.publication; }
+    static const SWindowRecord& window(const CPlatformRuntime& runtime) noexcept { return runtime.m_window; }
     static bool seed_released_native_window(CPlatformRuntime& runtime) noexcept
     {
         runtime.m_window.token.value = 1u;
@@ -134,12 +135,19 @@ struct SClock
 {
     std::uint64_t time{ 100u };
     bool failed{ false }, realtime{ false };
+    modules::CHostRestrictionPublication* changing{};
     static platform::threading::WaitError read(void* const context, std::uint64_t& value) noexcept
     {
         auto& clock = *static_cast<SClock*>(context);
         if (clock.realtime)
         {
             return platform::threading::query_awake_nanoseconds(value);
+        }
+        if (clock.changing)
+        {
+            modules::SHostRestrictionSnapshot sample;
+            sample.generation = 1u;
+            (void)clock.changing->publish(sample);
         }
         value = clock.time;
         return clock.failed ? platform::threading::WaitError{ platform::threading::EWaitError::native_failure, 1u } : platform::threading::WaitError{};
@@ -171,17 +179,28 @@ struct SNative
     std::uint64_t dispatch_cost{ 0u };
     bool fail_create{ false }, fail_destroy{ false }, pending_close{ false }, pending_events{ false };
     bool native_loss_requested{ false }, initially_minimised{};
+    bool delay{}, confirm{}, fail_dispatch{}, stop_during_dispatch{};
+    std::uint64_t deadline{ UINT64_MAX }, remaining{};
+    modules::CHostRestrictionPublication* retry_after_create{};
+    modules::CHostRestrictionPublication* retry_after_dispatch{};
     static inline SNative* current{ nullptr };
     static EServiceStatus create(platform::native::SWindow& window) noexcept
     {
         ++current->created;
-        window.handle = 71u;
-        window.instance = 72u;
+        window.class_atom = 1u; // Partial ownership even without a handle.
+        window.wake_at_ns = current->deadline;
 #if MV_PLATFORM_LINUX
         window.wait_source = { platform::threading::EOwnerWaitSourceKind::readable_descriptor, 0, 0u };
 #else
         window.wait_source.kind = platform::threading::EOwnerWaitSourceKind::owner_queue;
 #endif
+        if (current->delay)
+        {
+            if (current->pending_close) window.runtime->native_close();
+            return EServiceStatus::success;
+        }
+        window.handle = 71u;
+        window.instance = 72u;
         window.runtime->enter_native_callback();
         ++current->callbacks;
         observe_extent(*window.runtime, current->width, current->height, 144u, current->initially_minimised);
@@ -190,11 +209,31 @@ struct SNative
             window.runtime->native_close();
         }
         window.runtime->leave_native_callback();
+        window.established = !current->fail_create;
+        current->clock->changing = current->retry_after_create;
         return current->fail_create ? EServiceStatus::native_failure : EServiceStatus::success;
     }
     static bool dispatch(platform::native::SWindow& window, const std::uint64_t) noexcept
     {
         ++current->dispatches;
+        current->remaining = window.remaining_ns;
+        if (current->fail_dispatch)
+        {
+            window.domain = platform::native::EWindowDomain::connection;
+            window.operation = platform::native::EWindowOperation::dispatch;
+            window.error = 81u;
+            return false;
+        }
+        if (!window.established && current->confirm)
+        {
+            window.handle = 71u;
+            window.instance = 72u;
+            observe_extent(*window.runtime, current->width, current->height, 96u, false);
+            window.established = true;
+            window.wake_at_ns = UINT64_MAX;
+            current->clock->changing = current->retry_after_dispatch;
+            if (current->stop_during_dispatch) window.runtime->native_stop();
+        }
         window.work_pending = current->pending_events;
         if (current->clock)
         {
@@ -210,6 +249,7 @@ struct SNative
         ++current->callbacks;
         window.runtime->leave_native_callback();
         window.handle = window.instance = 0u;
+        window.class_atom = 0u;
         return true;
     }
     static const platform::native::SWindowAdapter& adapter() noexcept
@@ -248,12 +288,14 @@ struct SFixture
     SServiceRoute route, other_route;
     std::uint64_t sequence{ 0u }, other_sequence{ 0u };
     bool completion_busy{ false };
+    std::uint32_t accepted_completions{};
     bool prepare_busy{ false };
     bool post_busy{ false };
     bool transport_busy{ false };
     threading::CErasedPodMsg posted[2];
     unsigned posted_count{ 0u };
     std::uint64_t binding_cost{ 0u };
+    bool stop_when_binding{};
     std::atomic<unsigned> native_modes{ 0u }, cancel_requested{ 0u }, maintenance_calls{ 0u };
     modules::SExecutionProgress progress;
     bool callback_failed{ false }, expect_failure{ false };
@@ -281,7 +323,10 @@ struct SFixture
     static EServiceStatus MV_STD_ABI_CALL complete(void* const context, const ServiceReply* const reply) noexcept
     {
         auto& self = *static_cast<SFixture*>(context);
-        return self.completion_busy ? EServiceStatus::busy : self.router.complete(self.provider, *reply);
+        if (self.completion_busy) return EServiceStatus::busy;
+        const EServiceStatus status = self.router.complete(self.provider, *reply);
+        if (status == EServiceStatus::success) ++self.accepted_completions;
+        return status;
     }
     static EServiceStatus MV_STD_ABI_CALL commit(void* const context, const ServiceReply* const reply) noexcept
     {
@@ -309,6 +354,7 @@ struct SFixture
     {
         auto& self = *static_cast<SFixture*>(context);
         self.clock.time += self.binding_cost;
+        if (self.stop_when_binding) self.runtime->native_stop();
         return self.router.bind_borrow_notification(self.provider, borrow, registration, *endpoint);
     }
     static modules::SRestrictionEnterResult MV_STD_ABI_CALL enter(void* const context, const modules::SRestrictionReason reason) noexcept
@@ -394,6 +440,29 @@ struct SFixture
             tests::progress_service_outputs(router, *recipient);
         }
         router.progress();
+    }
+
+    void fault(const std::uint64_t generation) noexcept
+    {
+        modules::SInvocation invocation;
+        invocation.time_budget_ns = 2000000u;
+        invocation.wait_failure = { generation, { platform::threading::EOwnerWaitDomain::poll_events,
+            platform::threading::EOwnerWaitOperation::poll_source, 17u } };
+        TEST_EXPECT(tests, restrictions.begin_invocation(provider.instance, true));
+        invoke(invocation, progress);
+        TEST_EXPECT(tests, restrictions.end_invocation());
+    }
+
+    unsigned terminal_count(const std::uint64_t request) const noexcept
+    {
+        unsigned count{};
+        for (std::uint32_t i = 0u; i < client.pending(); ++i)
+        {
+            ServiceReply reply;
+            if (client.received(i).copy_payload_to(reply) && (reply.request.value == request) &&
+                (reply.notice == EServiceNotice::completed)) ++count;
+        }
+        return count;
     }
 
     void step(const unsigned turns = 256u) noexcept
@@ -1533,6 +1602,271 @@ void fifo_capacity_and_late_ready(TTestContext& ctx)
     TEST_EXPECT(ctx, ((f.clock.time == 100u) && (f.native.created == 1u) && !f.runtime->failed()));
 }
 
+void asynchronous_establishment(TTestContext& ctx)
+{
+    using platform::runtime::SPlatformTestAccess;
+    SFixture f{ ctx };
+    f.native.delay = f.native.pending_close = true;
+    f.native.deadline = f.clock.time + 7000000u;
+    const std::uint64_t created = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    const auto& record = SPlatformTestAccess::window(*f.runtime);
+    const SWindowToken token = record.token;
+    const std::uint64_t generation = f.progress.native_source.generation;
+    TEST_EXPECT(ctx, (generation && !record.native.handle && !record.confirmed && !f.progress.work_pending &&
+        (f.progress.next_wake_ns == 7000000u) && !f.prepared(created).borrow.value && !f.terminal_count(created)));
+    const std::uint64_t occupied = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
+    const std::uint64_t early = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ token }, true);
+    f.clock.time += 2000000u;
+    f.native.pending_events = true;
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(occupied, true) == EServiceStatus::occupied) &&
+        (f.terminal(early, true) == EServiceStatus::busy) && f.progress.work_pending &&
+        (f.native.remaining == 4998000000u) && !f.prepared(created).borrow.value));
+    f.native.pending_events = false;
+    f.native.confirm = true;
+    f.step();
+    const auto first = f.prepared(created);
+    TEST_EXPECT(ctx, (record.confirmed && !f.progress.work_pending && first.view.descriptor &&
+        (f.progress.native_source.generation == generation) && (f.progress.next_wake_ns == 4998000000u)));
+    if (!first.view.descriptor) return;
+    SWindowSnapshot snapshot;
+    TEST_EXPECT(ctx, ((record.publication.read(snapshot) == EWindowRead::success) &&
+        (snapshot.phase == EWindowPhase::close_pending) && (snapshot.close_request == 1u)));
+    const std::uint64_t acquired = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ token }, true);
+    f.step();
+    f.ready(acquired, true);
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(acquired, true) == EServiceStatus::success) && !f.terminal_count(created)));
+    f.router.cancel_request(f.client, { f.route, { created } });
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(created) == EServiceStatus::cancelled) && (f.terminal_count(created) == 1u) &&
+        (record.snapshot.phase == EWindowPhase::closing) && !f.native.destroyed));
+    f.release(first);
+    f.step();
+    TEST_EXPECT(ctx, (!f.native.destroyed && f.progress.native_source.generation));
+    f.release(f.prepared(acquired, true), true);
+    f.step();
+    TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && !f.progress.native_source.generation));
+}
+
+void preparation_failures(TTestContext& ctx)
+{
+    using platform::runtime::SPlatformTestAccess;
+    for (unsigned scenario = 0u; scenario < 5u; ++scenario)
+    {
+        SFixture f{ ctx };
+        f.native.delay = true;
+        const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step();
+        const std::uint64_t generation = f.progress.native_source.generation;
+        TEST_EXPECT(ctx, (generation && (f.progress.next_wake_ns == 5000000000u)));
+        EServiceStatus expected = EServiceStatus::native_failure;
+        if (scenario == 0u)
+        {
+            f.fault(generation);
+            const auto& failure = SPlatformTestAccess::window(*f.runtime).failure;
+            TEST_EXPECT(ctx, ((failure.domain == platform::native::EWindowDomain::poll_events) &&
+                (failure.code == 17u) && (failure.operation == platform::native::EWindowOperation::wait_source)));
+        }
+        else if (scenario == 1u)
+        {
+            f.clock.time += 5000000000u;
+            f.native.confirm = true;
+            expected = EServiceStatus::timed_out;
+        }
+        else if (scenario == 2u)
+        {
+            f.router.cancel_request(f.client, { f.route, { request } });
+            f.native.confirm = true;
+            expected = EServiceStatus::cancelled;
+        }
+        else if (scenario == 3u) f.native.fail_dispatch = true;
+        else
+        {
+            f.native.confirm = f.native.stop_during_dispatch = true;
+            expected = EServiceStatus::closing;
+        }
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(request) == expected) && (f.terminal_count(request) == 1u) &&
+            !f.prepared(request).borrow.value && !f.runtime->failed() && !f.progress.native_source.generation &&
+            (f.native.destroyed == 1u) && !SPlatformTestAccess::uses(*f.runtime)));
+        if (scenario == 4u) continue;
+        f.native.delay = f.native.fail_dispatch = false;
+        const std::uint64_t replacement = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step();
+        TEST_EXPECT(ctx, (f.prepared(replacement).borrow.value && (f.progress.native_source.generation > generation)));
+        f.fault(generation);
+        TEST_EXPECT(ctx, (!f.runtime->failed() && (f.progress.native_source.generation > generation)));
+        f.release(f.prepared(replacement));
+    }
+}
+
+void cancellation_boundaries(TTestContext& ctx)
+{
+    using platform::runtime::SPlatformTestAccess;
+    for (const bool secondary : { false, true })
+    {
+        SFixture f{ ctx };
+        if (secondary)
+        {
+            (void)f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
+            f.step();
+        }
+        const SWindowToken token = SPlatformTestAccess::window(*f.runtime).token;
+        const std::uint64_t request = secondary ?
+            f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ token }) :
+            f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.progress_routes(); // Delivered, still ahead of cancellation in the provider FIFO.
+        f.router.cancel_request(f.client, { f.route, { request } });
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(request) == EServiceStatus::cancelled) && (f.terminal_count(request) == 1u) &&
+            !f.prepared(request).borrow.value && (f.native.created == (secondary ? 1u : 0u)) &&
+            (SPlatformTestAccess::uses(*f.runtime) == (secondary ? 1u : 0u)) && !f.native.destroyed));
+    }
+    for (unsigned stage = 0u; stage < 3u; ++stage)
+    {
+        SFixture f{ ctx };
+        const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step(1u);
+        if (stage) f.step();
+        const auto prepared = f.prepared(request);
+        TEST_EXPECT(ctx, prepared.borrow.value);
+        if (!prepared.borrow.value) return;
+        if (stage)
+        {
+            f.ready(request);
+            f.completion_busy = stage == 2u;
+            f.step((stage == 1u) ? 1u : 4u);
+        }
+        f.router.cancel_request(f.client, { f.route, { request } });
+        if (!stage) f.release(prepared);
+        f.step();
+        if (stage)
+        {
+            TEST_EXPECT(ctx, !f.native.destroyed);
+            f.release(prepared);
+        }
+        f.completion_busy = false;
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal_count(request) == 1u) && (f.terminal(request) == EServiceStatus::cancelled) &&
+            (f.native.destroyed == 1u) && (f.native.created == 1u) && !SPlatformTestAccess::uses(*f.runtime)));
+    }
+    SFixture f{ ctx };
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    f.ready(request);
+    f.step();
+    f.router.cancel_request(f.client, { f.route, { request } });
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal_count(request) == 1u) && (f.terminal(request) == EServiceStatus::success) &&
+        !f.native.destroyed && (f.accepted_completions == 2u)));
+    f.release(f.prepared(request));
+    f.step();
+    TEST_EXPECT(ctx, (f.native.destroyed == 1u));
+}
+
+void pending_shutdown_and_binding(TTestContext& ctx)
+{
+    for (const bool exposed : { false, true })
+    {
+        SFixture f{ ctx };
+        f.native.delay = !exposed;
+        const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step();
+        const auto prepared = f.prepared(request);
+        TEST_EXPECT(ctx, ((prepared.borrow.value != 0u) == exposed));
+        modules::SInvocation event;
+        event.event = modules::EExecutionEvent::prepare_shutdown;
+        event.notification.preparation = 91u;
+        event.notification.aggregate = 92u;
+        f.invoke(event, f.progress);
+        event.event = modules::EExecutionEvent::membership_settled;
+        f.invoke(event, f.progress);
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(request) == EServiceStatus::closing) && (f.terminal_count(request) == 1u)));
+        if (exposed)
+        {
+            TEST_EXPECT(ctx, (!f.native.destroyed && (f.progress.disposition == modules::EPreparationDisposition::pending)));
+            f.clock.time += 5000000000u;
+            f.step();
+            TEST_EXPECT(ctx, (!f.native.destroyed && !f.progress.work_complete));
+            f.release(prepared);
+            f.step();
+        }
+        TEST_EXPECT(ctx, ((f.progress.disposition == modules::EPreparationDisposition::complete) &&
+            (f.native.destroyed == 1u) && !f.progress.native_source.generation));
+    }
+    SFixture f{ ctx };
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    const auto prepared = f.prepared(request);
+    f.stop_when_binding = true;
+    f.ready(request);
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(request) == EServiceStatus::closing) && (f.terminal_count(request) == 1u) &&
+        !f.native.destroyed && f.progress.stop_requested));
+    f.release(prepared);
+    f.step();
+    TEST_EXPECT(ctx, (f.native.destroyed == 1u));
+}
+
+void delayed_dispatch_retry(TTestContext& ctx)
+{
+    modules::CHostRestrictionPublication changing;
+    modules::SHostRestrictionSnapshot sample;
+    sample.generation = 1u;
+    TEST_EXPECT(ctx, changing.publish(sample));
+    SFixture f{ ctx };
+    f.execution.restriction = changing.reader();
+    f.native.delay = true;
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    const std::uint64_t generation = f.progress.native_source.generation;
+    f.native.retry_after_dispatch = &changing;
+    f.native.confirm = true;
+    f.step();
+    TEST_EXPECT(ctx, (f.progress.work_pending && (f.progress.native_source.generation == generation) &&
+        !f.prepared(request).borrow.value));
+    f.clock.changing = nullptr;
+    f.step();
+    TEST_EXPECT(ctx, (f.prepared(request).borrow.value && (f.progress.native_source.generation == generation) &&
+        (f.native.created == 1u)));
+    f.release(f.prepared(request));
+}
+
+void restriction_retry_and_source_loss(TTestContext& ctx)
+{
+    modules::CHostRestrictionPublication changing;
+    modules::SHostRestrictionSnapshot sample;
+    sample.generation = 1u;
+    TEST_EXPECT(ctx, changing.publish(sample));
+    SFixture f{ ctx };
+    f.execution.restriction = changing.reader();
+    f.native.retry_after_create = &changing;
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    TEST_EXPECT(ctx, ((f.native.created == 1u) && !f.native.dispatches && !f.prepared(request).borrow.value &&
+        f.progress.work_pending));
+    f.clock.changing = nullptr;
+    f.step();
+    const auto prepared = f.prepared(request);
+    TEST_EXPECT(ctx, ((f.native.created == 1u) && prepared.borrow.value && f.progress.native_source.generation));
+    if (!prepared.borrow.value) return;
+    f.expect_failure = true;
+    f.fault(f.progress.native_source.generation);
+    TEST_EXPECT(ctx, (f.callback_failed && f.runtime->failed() && !f.progress.native_source.generation &&
+        !f.native.destroyed));
+    f.step();
+    SWindowSnapshot snapshot;
+    const auto& view = *static_cast<const SWindowViewV1*>(prepared.view.descriptor);
+    TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::failed) && (snapshot.failure == 17u) &&
+        (snapshot.phase == EWindowPhase::closing) && !f.native.destroyed));
+    f.release(prepared);
+    f.step();
+    TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && !f.progress.native_source.generation));
+}
+
 void deadlines_and_partial_failure(TTestContext& ctx)
 {
     {
@@ -2014,6 +2348,12 @@ void run_platform_window_tests(tests::TTestContext& ctx)
     preparation_with_live_window(ctx);
     facade_output_pressure(ctx);
     fifo_capacity_and_late_ready(ctx);
+    asynchronous_establishment(ctx);
+    preparation_failures(ctx);
+    cancellation_boundaries(ctx);
+    pending_shutdown_and_binding(ctx);
+    delayed_dispatch_retry(ctx);
+    restriction_retry_and_source_loss(ctx);
     deadlines_and_partial_failure(ctx);
     controller_departure_and_cancel(ctx);
     shared_slice_and_loss(ctx);

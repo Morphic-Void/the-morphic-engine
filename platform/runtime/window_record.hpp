@@ -18,6 +18,14 @@
 namespace platform::runtime
 {
 
+struct SWindowFailure
+{
+    native::EWindowDomain domain{};
+    services::EServiceStatus reason{ services::EServiceStatus::success };
+    std::uint32_t code{};
+    native::EWindowOperation operation{};
+};
+
 struct SWindowRecord
 {
     [[nodiscard]] bool request_close() noexcept;
@@ -30,7 +38,16 @@ struct SWindowRecord
     native::SWindow native;
     windows::SWindowSnapshot snapshot, published;
     windows::CWindowPublication publication;
-    bool destruction_failed{ false };
+    SWindowFailure failure;
+    threading::SOwnerWaitSource source;
+    std::int32_t creator{ -1 };
+    bool confirmed{}, result_pending{}, destruction_failed{};
+
+    [[nodiscard]] bool dispatchable() const noexcept
+    {
+        return token.value && !result_pending && !destruction_failed && (failure.operation == native::EWindowOperation::none) &&
+            (confirmed || (snapshot.phase != windows::EWindowPhase::closing));
+    }
 };
 
 struct SWindowUse
@@ -40,6 +57,7 @@ struct SWindowUse
     std::uint32_t interests{ windows::k_all_interests };
     services::SDispatchedCommand acquisition;
     services::SServiceBorrow borrow;
+    services::ServiceBorrowControl early_control;
     services::SNotificationRegistration registration;
     ::threading::SNotificationEndpoint notification;
     modules::CHostEligibleBudget budget;
@@ -47,7 +65,7 @@ struct SWindowUse
     std::int32_t completion{ -1 };
     std::uint64_t closing_awake{ 0u };
     bool ready{ false }, closing{ false }, retirement_started{ false };
-    bool diagnosed{ false }, clock_failed{ false };
+    bool diagnosed{}, clock_failed{}, retry_budget{};
 };
 
 struct SWindowAvailabilityUse

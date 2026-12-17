@@ -6,7 +6,8 @@ The [Linux parity working list](../backlog/linux_parity.md#lp03) tracks progress
 This record distinguishes the implementation at `bff2e67` from decisions made
 during investigation. LP03 is implemented and tested with a synthetic source.
 LP04 has a [shared window contract](platform_first_window.md#command-and-descriptor-interface)
-and Windows implementation. Asynchronous establishment and X11 follow separately.
+with Windows support and [asynchronous establishment](platform_first_window.md#registration-readiness-and-queue-pressure).
+Native X11 integration remains in progress.
 
 Target native Linux x86-64, GCC and Clang, C++17, Debug and Release. Preserve
 headless operation and Windows behaviour except for the agreed shared window
@@ -526,6 +527,23 @@ another thread or force thread termination. Revisit isolation if required.
   An unmap alone cannot establish minimisation. Real configure coordinates
   may be parent-relative after reparenting. Use reliable root coordinates
   when available.
+
+## Portable validation · 17 December 2026
+
+The GCC Debug [window fixture](../../tests/test_suites/PlatformWindow_test_cases.cpp)
+uses the Host router and a delayed adapter. It exercised a wait source before
+handle allocation, buffered work, restriction read retries across creation and
+dispatch, deadline expiry, creator and secondary cancellation, close before
+readiness, held borrows during shutdown and a late source fault after replacement.
+A matching fault before establishment failed only the acquisition. The same
+fault after establishment failed the callback and kept the descriptor alive
+until quiescence. The fixture also crossed cancellation with registration,
+pending completion delivery and previously delivered success.
+
+Review caught a potential dispatch before creation on a transient restriction
+read. Creation now uses the accepted budget anchor and holds a completed native
+step until the budget can be checked. A late dispatch failure can withdraw
+the only wait source. Flush its terminal completion before returning to Host.
 
 ## Proposed validation
 

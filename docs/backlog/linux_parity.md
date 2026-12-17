@@ -26,7 +26,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP01 Build integration](#lp01) | High | CMake and Ninja build all production modules | Review pending |
 | [LP02 Foundation](#lp02) | High | Linux implementations vary by facility | Review pending |
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
-| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Shared contract and Windows implementation |
+| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Shared contract, Windows and asynchronous preparation |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
 | [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Open |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
@@ -110,7 +110,7 @@ and [implementation scope](../modules/linux_host_wait_and_x11_window.md#scope-fo
 - [ ] Track client size, movement, focus, minimise, maximise and restore where supported by the window manager.
 - [ ] Keep confirmed geometry independent of drawability. Report initial Linux DPI as 96 with source `default_scale`.
 - [ ] Update shared consumers including Rendering for [both 64-bit revisions and notification interests](../modules/linux_host_wait_and_x11_window.md#publication-and-notification-interests). Verify Win32 publication and restore at unchanged size.
-- [ ] Prevent offers before establishment. Exercise creator cancellation before and after descriptor exposure, including retirement before readiness.
+- [x] Prevent offers before establishment. Exercise creator cancellation before and after descriptor exposure, including retirement before readiness.
 - [ ] Verify recoverable preparation failure, controlled shutdown on unexpected established loss, ordinary close and ordered replacement.
 - [ ] Use a second XCB client to verify the borrowed display name, native fields and fresh 128-bit window identity independently of Vulkan.
 - [ ] Exercise interactive create, resize and close with one and two requested workers. Verify headless loading and failed acquisition without a display.
@@ -273,3 +273,4 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 16 Dec 2026 | LP03 | `6917551` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49917124838) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49917124598) jobs after the alignment fix. |
 | 16 Dec 2026 | LP03 | Completed the [version-1 Host and module contract](../modules/host_pump_foundation.md#execution-boundary). Review covered renewal after failed calls, excluding deadlines after retirement and atomic fd 0 replacement. [One- and two-worker tests](../modules/host_timed_wait.md#lp03-validation--16-december-2026) verified idle parking, one hangup, replacement, simultaneous progress and shutdown while readable in all four local Linux builds. Interactive Windows tests and X11 remain separate. |
 | 17 Dec 2026 | LP04, LP09 | [Window contract](../modules/platform_first_window.md#command-and-descriptor-interface) updated at version 1. Windows supports both initial modes. Rendering uses drawability and the presentation revision. GCC Debug passed 42/42 CTests before review corrections. The rebuilt code passed 12,172 window checks, 458 controlled Vulkan device checks and two Input Host cases. Windows interactive behaviour and X11 remain to be qualified. |
+| 17 Dec 2026 | LP04 | [Delayed establishment and retirement](../modules/linux_host_wait_and_x11_window.md#portable-validation--17-december-2026) passed 13,851 window checks on GCC Debug. Focused Host services, preamble, input, availability, shutdown and shell tests passed, including four Input Host CTests and one- and two-worker shell and preparation runs. The delayed adapter exercises native loss without an X server. |

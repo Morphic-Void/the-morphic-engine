@@ -93,6 +93,12 @@ private:
     [[nodiscard]] bool owns(const SWindowUse& use, const services::SDispatchedCommand& command) const noexcept;
     [[nodiscard]] bool holder(const services::SDispatchedCommand& command, const bool controller) const noexcept;
     void close_use(SWindowUse& use, const services::EServiceStatus status) noexcept;
+    [[nodiscard]] bool acquisition_stopping() const noexcept;
+    [[nodiscard]] bool check_acquisition(SWindowUse& use) noexcept;
+    void native_result(const services::EServiceStatus status, const native::EWindowOperation operation) noexcept;
+    void window_failure(const SWindowFailure& failure) noexcept;
+    void record_failure(const SWindowFailure& failure) noexcept;
+    void log_native_duration(const std::uint64_t start, const native::EWindowOperation operation) noexcept;
     void progress_uses() noexcept;
     [[nodiscard]] bool availability_command(const services::SDispatchedCommand& dispatched) noexcept;
     void availability_message(const ::threading::CErasedPodMsg& message) noexcept;
@@ -125,14 +131,20 @@ private:
     void service_async(const std::uint64_t time_budget_ns, modules::SExecutionProgress& progress) noexcept;
     void begin_stop(modules::SExecutionProgress& progress) noexcept;
     [[nodiscard]] bool local_resources_settled() const noexcept;
-    void progress(modules::SExecutionProgress& progress) const noexcept;
+    void progress(modules::SExecutionProgress& progress) noexcept;
     [[nodiscard]] modules::SRestrictionScope enter_native(const std::uint32_t reason) noexcept;
     void leave_native(const modules::SRestrictionScope scope) noexcept;
 
     const modules::SExecutionContext m_context;
     const modules::CCommunication m_communication;
     services::CProviderClient m_services;
-    services::SDispatchedCommand m_pending_commands[256];
+    struct SPendingCommand
+    {
+        services::SDispatchedCommand dispatched;
+        bool cancelled{};
+    };
+
+    SPendingCommand m_pending_commands[256];
     std::uint32_t m_command_head{ 0u }, m_command_count{ 0u };
     const native::SWindowAdapter& m_adapter;
     platform::threading::SAwakeClock m_clock;

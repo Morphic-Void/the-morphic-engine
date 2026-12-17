@@ -177,7 +177,7 @@ bool CPlatformRuntime::holder(const services::SDispatchedCommand& command, const
     for (auto slot = m_uses.first_live(); slot >= 0; slot = m_uses.next_live(slot))
     {
         const auto& use = *m_uses.get_object(slot);
-        if (!use.closing && owns(use, command) && (!controller || use.view.controller))
+        if (!use.closing && use.borrow.value && owns(use, command) && (!controller || use.view.controller))
         {
             return true;
         }
@@ -188,80 +188,246 @@ bool CPlatformRuntime::holder(const services::SDispatchedCommand& command, const
 void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, const bool create, const std::int32_t completion,
     const windows::EWindowMode mode, const std::uint32_t interests) noexcept
 {
-    const auto slot = m_uses.emplace(m_clock);
+    const std::int32_t slot = m_uses.emplace(m_clock);
     if (slot < 0)
     {
         complete(completion, EServiceStatus::allocation_failed);
         return;
     }
     ++m_use_count;
-    auto& use = *m_uses.get_object(slot);
+    SWindowUse& use = *m_uses.get_object(slot);
     use.interests = interests;
     use.acquisition = command;
     use.completion = completion;
-    const auto budget = use.budget.start(m_context.execution->restriction, 5000000000u);
+    const modules::EBudgetStatus budget = use.budget.start(m_context.execution->restriction, 5000000000u);
     if ((budget != modules::EBudgetStatus::running) && (budget != modules::EBudgetStatus::restricted))
     {
         close_use(use, EServiceStatus::native_failure);
         return;
     }
-    if (create)
-    {
-        m_window.token.value = m_next_window;
-        m_next_window = (m_next_window == UINT64_MAX) ? 0u : (m_next_window + 1u);
-        m_window.snapshot = {};
-        m_window.native.creation = { mode, windows::EWindowMode::windowed,
-            static_cast<std::uint32_t>(mode != windows::EWindowMode::windowed) };
-        m_window.native.kind = windows::ENativeWindow::windows;
-        m_window.native.x11 = {};
-        m_window.destruction_failed = false;
-        m_creator_ready = false;
-        m_availability_failure = 0u;
-        availability_changed();
-        const auto scope = enter_native(0u);
-        if (!scope.value)
-        {
-            close_use(use, EServiceStatus::native_failure);
-            return;
-        }
-        m_window.native.wait_source = {};
-        const auto status = m_adapter.create(m_window.native);
-        if (m_window.native.wait_source.kind != threading::EOwnerWaitSourceKind::none)
-        {
-            m_window.native.wait_source.generation = ++m_source_generation;
-        }
-        leave_native(scope);
-        if (status != EServiceStatus::success)
-        {
-            m_availability_failure = static_cast<std::uint32_t>(status);
-            close_window();
-            close_use(use, status);
-            return;
-        }
-    }
-    use.view.provider = m_context.instance;
-    use.view.window = m_window.token;
     use.view.controller = create ? 1u : 0u;
-    use.view.kind = m_window.native.kind;
-    use.view.creation = m_window.native.creation;
-    use.view.x11 = m_window.native.x11;
-    if (use.view.kind == windows::ENativeWindow::windows)
+    if (!create)
     {
-        use.view.native_window = m_window.native.handle;
-        use.view.native_instance = m_window.native.instance;
+        use.view = m_uses.get_object(m_window.creator)->view;
+        use.view.controller = 0u;
+        return;
     }
-    use.view.state = &m_window.publication;
-    if (!use.view.is_valid())
+
+    m_window.token.value = m_next_window;
+    m_next_window = (m_next_window == UINT64_MAX) ? 0u : (m_next_window + 1u);
+    m_window.creator = slot;
+    m_window.snapshot = {};
+    m_window.failure = {};
+    const native::SWindow fresh;
+    m_window.native = fresh;
+    m_window.native.runtime = this;
+    m_window.native.creation = { mode, windows::EWindowMode::windowed,
+        static_cast<std::uint32_t>(mode != windows::EWindowMode::windowed) };
+    m_creator_ready = false;
+    m_availability_failure = 0u;
+    availability_changed();
+    m_window.native.remaining_ns = use.budget.anchor().duration_ns;
+    if (acquisition_stopping())
+    {
+        close_use(use, EServiceStatus::closing);
+        return;
+    }
+    const modules::SRestrictionScope scope = enter_native(0u);
+    if (!scope.value)
     {
         close_use(use, EServiceStatus::native_failure);
         return;
     }
+    const EServiceStatus status = m_adapter.create(m_window.native);
+    leave_native(scope);
+    log_native_duration(use.budget.anchor().awake_start_ns, native::EWindowOperation::create);
+    native_result(status, native::EWindowOperation::create);
+}
+
+static debug_system::CInlineText16 operation_name(const native::EWindowOperation operation) noexcept
+{
+    using native::EWindowOperation;
+    using debug_system::CInlineText16;
+    switch (operation)
+    {
+        case EWindowOperation::create: return CInlineText16{ "create" };
+        case EWindowOperation::dispatch: return CInlineText16{ "dispatch" };
+        case EWindowOperation::destroy: return CInlineText16{ "destroy" };
+        case EWindowOperation::wait_source: return CInlineText16{ "wait source" };
+        case EWindowOperation::establish: return CInlineText16{ "establish" };
+        case EWindowOperation::budget: return CInlineText16{ "budget" };
+        case EWindowOperation::callback: return CInlineText16{ "callback" };
+        case EWindowOperation::connect: return CInlineText16{ "connect" };
+        case EWindowOperation::map: return CInlineText16{ "map" };
+        case EWindowOperation::identity: return CInlineText16{ "identity" };
+        case EWindowOperation::geometry: return CInlineText16{ "geometry" };
+        case EWindowOperation::none: return CInlineText16{ "none" };
+    }
+    return CInlineText16{ "unknown" };
+}
+
+void CPlatformRuntime::record_failure(const SWindowFailure& failure) noexcept
+{
+    if (m_window.failure.operation == native::EWindowOperation::none)
+    {
+        m_window.failure = failure;
+    }
+    const std::uint32_t domain = static_cast<std::uint32_t>(failure.domain);
+    const std::uint32_t reason = static_cast<std::uint32_t>(failure.reason);
+    if (m_window.confirmed || m_window.destruction_failed)
+    {
+        MV_LOG(error, "Platform window {} operation {} domain {} status {} code {}",
+            m_window.token.value, operation_name(failure.operation), domain, reason, failure.code);
+    }
+    else
+    {
+        MV_LOG(warning, "Platform window {} acquisition {} domain {} status {} code {}",
+            m_window.token.value, operation_name(failure.operation), domain, reason, failure.code);
+    }
+}
+
+void CPlatformRuntime::window_failure(const SWindowFailure& failure) noexcept
+{
+    record_failure(failure);
+    m_window.source = {};
+    if (m_window.confirmed)
+    {
+        native_failure(failure.code);
+        return;
+    }
+    m_availability_failure = static_cast<std::uint32_t>(failure.reason);
+    if (m_window.creator >= 0)
+    {
+        close_use(*m_uses.get_object(m_window.creator), failure.reason);
+    }
+    close_window();
+}
+
+void CPlatformRuntime::log_native_duration(const std::uint64_t start, const native::EWindowOperation operation) noexcept
+{
+    std::uint64_t now{};
+    if ((m_clock.read(now).code == threading::EWaitError::none) && (now >= start) &&
+        ((now - start) >= 100000000u))
+    {
+        MV_LOG(warning, "Platform window {} native {} took {} awake ns",
+            m_window.token.value, operation_name(operation), (now - start));
+    }
+}
+
+bool CPlatformRuntime::acquisition_stopping() const noexcept
+{
+    const std::atomic<std::uint32_t>* const stop = m_context.execution->stop.requested;
+    return cancelling() || m_host_stop || (stop && stop->load(std::memory_order_acquire));
+}
+
+bool CPlatformRuntime::check_acquisition(SWindowUse& use) noexcept
+{
+    if (use.closing) return false;
+    if (acquisition_stopping())
+    {
+        close_use(use, EServiceStatus::closing);
+        return false;
+    }
+    const modules::SEligibleBudgetObservation budget = use.budget.observe();
+    use.retry_budget = budget.status == modules::EBudgetStatus::retry;
+    if (use.retry_budget)
+    {
+        return false;
+    }
+    if ((budget.status == modules::EBudgetStatus::expired) || (budget.status == modules::EBudgetStatus::failed))
+    {
+        const EServiceStatus status = (budget.status == modules::EBudgetStatus::expired) ?
+            EServiceStatus::timed_out : EServiceStatus::native_failure;
+        if (use.view.controller && !m_window.confirmed)
+        {
+            window_failure({ native::EWindowDomain::platform, status, 0u, native::EWindowOperation::budget });
+        }
+        else close_use(use, status);
+        return false;
+    }
+    if (use.view.controller) m_window.native.remaining_ns = budget.remaining_ns;
+    return true;
+}
+
+void CPlatformRuntime::native_result(const EServiceStatus status, const native::EWindowOperation operation) noexcept
+{
+    native::SWindow& window = m_window.native;
+    m_window.result_pending = false;
+    if (m_window.failure.operation != native::EWindowOperation::none)
+    {
+        if (status != EServiceStatus::success)
+        {
+            record_failure({ window.domain, status, window.error, operation });
+        }
+        return;
+    }
+    if ((status != EServiceStatus::success) || (m_window.confirmed && !window.established))
+    {
+        const EServiceStatus reason = (status == EServiceStatus::success) ? EServiceStatus::native_failure : status;
+        const native::EWindowOperation failed = (window.operation != native::EWindowOperation::none) ?
+            window.operation : operation;
+        window_failure({ window.domain, reason, window.error, failed });
+        return;
+    }
+    //  The Host authenticates the owner. The runtime assigns a generation on
+    //  each new loan, including a descriptor reused after a withdrawal.
+    threading::SOwnerWaitSource source = window.wait_source;
+    source.generation = 0u;
+    if (source.kind != threading::EOwnerWaitSourceKind::none)
+    {
+        if ((source.kind == m_window.source.kind) && (source.descriptor == m_window.source.descriptor))
+        {
+            source.generation = m_window.source.generation;
+        }
+        else if (m_source_generation != UINT64_MAX) source.generation = ++m_source_generation;
+    }
+    if (source.validate() != threading::EWaitError::none)
+    {
+        window_failure({ native::EWindowDomain::platform, EServiceStatus::native_failure, 0u, native::EWindowOperation::wait_source });
+        return;
+    }
+    m_window.source = source;
+    if (!m_window.confirmed)
+    {
+        SWindowUse& creator = *m_uses.get_object(m_window.creator);
+        if (!check_acquisition(creator))
+        {
+            //  Hold the completed native step across a transient restriction
+            //  read. Do not call the adapter again until this result settles.
+            m_window.result_pending = !creator.closing;
+            return;
+        }
+    }
+    if (m_window.confirmed || !window.established)
+    {
+        return;
+    }
+    windows::SWindowViewV1& view = m_uses.get_object(m_window.creator)->view;
+    view.provider = m_context.instance;
+    view.window = m_window.token;
+    view.kind = window.kind;
+    view.creation = window.creation;
+    view.x11 = window.x11;
+    if (view.kind == windows::ENativeWindow::windows)
+    {
+        view.native_window = window.handle;
+        view.native_instance = window.instance;
+    }
+    view.state = &m_window.publication;
+    const windows::SWindowSnapshot& snapshot = m_window.snapshot;
+    if (!view.is_valid() || !snapshot.extent_valid || (snapshot.mode != view.creation.established) ||
+        ((snapshot.visibility != windows::EVisibility::shown) && (snapshot.visibility != windows::EVisibility::minimised)))
+    {
+        window_failure({ native::EWindowDomain::platform, EServiceStatus::native_failure, 0u, native::EWindowOperation::establish });
+        return;
+    }
+    m_window.confirmed = true;
     publish();
 }
 
 EServiceStatus CPlatformRuntime::ready(const services::SDispatchedCommand& command, const windows::SWindowReady& request) noexcept
 {
-    auto* const use = find(request.borrow);
+    SWindowUse* const use = find(request.borrow);
     if (!use || (request.window.value != m_window.token.value))
     {
         return EServiceStatus::stale;
@@ -278,18 +444,20 @@ EServiceStatus CPlatformRuntime::ready(const services::SDispatchedCommand& comma
     {
         return (use->registration.value == request.registration.value) ? EServiceStatus::success : EServiceStatus::stale;
     }
-    const auto budget = use->budget.observe().status;
-    if (budget == modules::EBudgetStatus::retry)
+    if (!check_acquisition(*use))
     {
-        return EServiceStatus::busy;
-    }
-    if ((budget == modules::EBudgetStatus::expired) || (budget == modules::EBudgetStatus::failed))
-    {
-        close_use(*use, ((budget == modules::EBudgetStatus::expired) ? EServiceStatus::timed_out : EServiceStatus::native_failure));
-        return EServiceStatus::closing;
+        return use->closing ? EServiceStatus::closing : EServiceStatus::busy;
     }
     const EServiceStatus status = m_services.bind_borrow_notification(use->borrow, request.registration, &use->notification);
-    if (status != EServiceStatus::success) return status;
+    if (status != EServiceStatus::success)
+    {
+        return status;
+    }
+    if (acquisition_stopping())
+    {
+        close_use(*use, EServiceStatus::closing);
+        return EServiceStatus::closing;
+    }
     use->registration = request.registration;
     if (!use->notification.signal())
     {
@@ -346,7 +514,8 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
     windows::SAcquireWindowV1 secondary;
     if (acquisition && (rejection == EServiceStatus::success))
     {
-        if (m_stopping) rejection = EServiceStatus::closing;
+        if (m_pending_commands[m_command_head].cancelled) rejection = EServiceStatus::cancelled;
+        else if (m_stopping) rejection = EServiceStatus::closing;
         else if (create && (!payload(command, creation) || !creation.is_valid()))
         {
             rejection = EServiceStatus::invalid_request;
@@ -370,6 +539,10 @@ bool CPlatformRuntime::command(const services::SDispatchedCommand& dispatched) n
         else if (!create && (m_window.snapshot.phase == EWindowPhase::closing))
         {
             rejection = EServiceStatus::closing;
+        }
+        else if (!create && !m_window.confirmed)
+        {
+            rejection = EServiceStatus::busy;
         }
         else if (m_use_count == 32u)
         {
@@ -491,7 +664,29 @@ bool CPlatformRuntime::message(const ::threading::CErasedPodMsg& message) noexce
     services::ServiceRequestCancelled cancelled;
     if (message.copy_payload_to(control))
     {
-        auto* const use = find(control.borrow);
+        SWindowUse* use = find(control.borrow);
+        //  A prepared reply may reach the consumer before the provider has
+        //  collected its offer result. Never discard an early quiescence proof.
+        if (!use && control.borrow.value)
+        {
+            for (auto slot = m_uses.first_live(); slot >= 0; slot = m_uses.next_live(slot))
+            {
+                SWindowUse& candidate = *m_uses.get_object(slot);
+                const services::ServiceRequest& request = candidate.acquisition.command;
+                if (!candidate.borrow.value && (request.route.value == control.route.value) &&
+                    (request.request.value == control.request.value) &&
+                    m_services.preparing({ request.route, request.request, {} }))
+                {
+                    services::ServiceBorrowControl& early = candidate.early_control;
+                    if (!early.borrow.value || ((early.borrow.value == control.borrow.value) &&
+                        (control.control == services::EServiceBorrowControl::consumer_quiescent)))
+                    {
+                        early = control;
+                    }
+                    return true;
+                }
+            }
+        }
         if (!use || (control.route.value != use->acquisition.command.route.value) ||
             (control.request.value != use->acquisition.command.request.value))
         {
@@ -505,6 +700,15 @@ bool CPlatformRuntime::message(const ::threading::CErasedPodMsg& message) noexce
     }
     else if (message.copy_payload_to(cancelled))
     {
+        for (std::uint32_t i = 0u; i < m_command_count; ++i)
+        {
+            SPendingCommand& pending = m_pending_commands[(m_command_head + i) & 255u];
+            const services::ServiceRequest& request = pending.dispatched.command;
+            if ((request.route.value == cancelled.route.value) && (request.request.value == cancelled.request.value))
+            {
+                pending.cancelled = true;
+            }
+        }
         for (auto slot = m_uses.first_live(); slot >= 0; slot = m_uses.next_live(slot))
         {
             auto& use = *m_uses.get_object(slot);
@@ -528,37 +732,29 @@ void CPlatformRuntime::progress_uses() noexcept
         {
             close_use(use, EServiceStatus::closing);
         }
-        if (!use.closing && !use.ready)
-        {
-            const auto budget = use.budget.observe().status;
-            if (budget == modules::EBudgetStatus::expired)
-            {
-                close_use(use, EServiceStatus::timed_out);
-            }
-            else if (budget == modules::EBudgetStatus::failed)
-            {
-                close_use(use, EServiceStatus::native_failure);
-            }
-            else if (!use.borrow.value && (budget != modules::EBudgetStatus::retry))
-            {
-                const services::SServiceBorrowOffer offer{ use.acquisition.command.route, use.acquisition.command.request,
-                    { &use.view, sizeof(use.view), 1u } };
-                const EServiceStatus status = m_services.prepare_borrow(&offer, &use.borrow);
-                if ((status != EServiceStatus::success) && (status != EServiceStatus::busy))
-                {
-                    close_use(use, status);
-                }
-            }
-        }
-        const services::SServiceBorrowOffer pending_offer{ use.acquisition.command.route, use.acquisition.command.request,
+        const bool eligible = !use.ready && check_acquisition(use);
+        const services::SServiceBorrowOffer offer{ use.acquisition.command.route, use.acquisition.command.request,
             { &use.view, sizeof(use.view), 1u } };
-        if (!use.borrow.value && m_services.preparing(pending_offer))
+        if (!use.borrow.value && ((eligible && m_window.confirmed) || m_services.preparing(offer)))
         {
-            const EServiceStatus status = m_services.prepare_borrow(&pending_offer, &use.borrow);
-            if (status == EServiceStatus::busy)
+            const EServiceStatus status = m_services.prepare_borrow(&offer, &use.borrow);
+            if ((status != EServiceStatus::success) && (status != EServiceStatus::busy))
             {
-                slot = next;
-                continue;
+                close_use(use, status);
+            }
+            if (use.early_control.borrow.value && !m_services.preparing(offer))
+            {
+                if (use.borrow.value != use.early_control.borrow.value)
+                {
+                    native_failure(UINT32_MAX);
+                    return;
+                }
+                close_use(use, EServiceStatus::closing);
+                if (use.early_control.control == services::EServiceBorrowControl::consumer_quiescent)
+                {
+                    use.quiescence = use.early_control.quiescence;
+                }
+                use.early_control = {};
             }
         }
         if (use.closing)
@@ -585,11 +781,13 @@ void CPlatformRuntime::progress_uses() noexcept
             }
             const bool cleanup = !use.borrow.value || (use.quiescence == services::EServiceQuiescence::never_published) ||
                 (use.quiescence == services::EServiceQuiescence::relinquished);
-            if (cleanup && m_services.retire_bindings(use.borrow) && (use.completion < 0) && !m_callback_depth && !m_native_depth)
+            if (cleanup && !m_services.preparing(offer) && m_services.retire_bindings(use.borrow) &&
+                (use.completion < 0) && !m_callback_depth && !m_native_depth)
             {
                 use.notification = {};
                 if (!use.borrow.value || (m_services.finish_borrow_retirement(use.borrow) == EServiceStatus::success))
                 {
+                    if (slot == m_window.creator) m_window.creator = -1;
                     (void)m_uses.erase(slot);
                     --m_use_count;
                 }
@@ -637,6 +835,7 @@ void CPlatformRuntime::close_window(const std::uint32_t failure) noexcept
     {
         return;
     }
+    m_window.result_pending = false;
     m_window.close(failure);
     publish();
 }
@@ -645,7 +844,8 @@ void CPlatformRuntime::native_observation(const windows::SWindowObservation& val
 {
     if (!value.dpi)
     {
-        native_failure(UINT32_MAX);
+        window_failure({ native::EWindowDomain::platform, EServiceStatus::native_failure, 0u,
+            native::EWindowOperation::geometry });
         return;
     }
     m_window.observe(value);
@@ -659,6 +859,11 @@ void CPlatformRuntime::native_close() noexcept
 
 void CPlatformRuntime::native_failure(const std::uint32_t error) noexcept
 {
+    if (m_window.token.value && (m_window.failure.operation == native::EWindowOperation::none))
+    {
+        record_failure({ m_window.native.domain, EServiceStatus::native_failure, error, native::EWindowOperation::callback });
+    }
+    m_window.source = {};
     m_failed = m_stopping = true;
     close_window(error ? error : UINT32_MAX);
 }
@@ -745,7 +950,7 @@ bool CPlatformRuntime::maintain_native() noexcept
     {
         native_failure(UINT32_MAX);
     }
-    if (result.cancel_native) m_cancel_native = true;
+    if (result.cancel_native || result.shutdown_requested) m_cancel_native = true;
     m_maintaining = false;
     return cancelling();
 }
@@ -757,21 +962,27 @@ void CPlatformRuntime::progress_window() noexcept
     {
         return;
     }
+    m_window.source = {};
     if (m_window.native.live())
     {
-        const auto scope = enter_native(2u);
+        std::uint64_t start{};
+        const bool timed = m_clock.read(start).code == threading::EWaitError::none;
+        const modules::SRestrictionScope scope = enter_native(2u);
         if (!scope.value) return;
         const bool destroyed = m_adapter.destroy(m_window.native);
         leave_native(scope);
+        if (timed) log_native_duration(start, native::EWindowOperation::destroy);
         if (!destroyed || m_window.native.live())
         {
             m_window.destruction_failed = true;
+            record_failure({ m_window.native.domain, EServiceStatus::native_failure, m_window.native.error, native::EWindowOperation::destroy });
             native_failure(m_window.native.error);
             return;
         }
     }
     m_window.native.wait_source = {};
     m_window.token = {};
+    m_window.confirmed = false;
     m_creator_ready = false;
     availability_changed();
 }
@@ -823,7 +1034,7 @@ bool CPlatformRuntime::local_resources_settled() const noexcept
     return true;
 }
 
-void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noexcept
+void CPlatformRuntime::progress(modules::SExecutionProgress& progress) noexcept
 {
     progress = {};
     progress.ready = (m_report_ready && !m_stopping && !m_failed) ? 1u : 0u;
@@ -835,8 +1046,8 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noe
             local_resources_settled();
         progress.disposition = prepared ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
     }
-    progress.work_pending = (m_window.native.handle && m_window.native.work_pending && !m_window.destruction_failed) ? 1u : 0u;
-    if (m_configuration_runnable) progress.work_pending = 1u;
+    progress.work_pending = (m_window.dispatchable() && m_window.native.work_pending) ? 1u : 0u;
+    if (m_window.result_pending || m_configuration_runnable) progress.work_pending = 1u;
     if (m_desktop.runnable()) progress.work_pending = 1u;
     if (m_controllers.work_pending) progress.work_pending = 1u;
     for (const TInstance<CInputConnection>& connection : m_inputs)
@@ -847,9 +1058,35 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) const noe
             progress.work_pending = 1u;
         }
     }
-    if (m_window.native.handle && !m_window.destruction_failed)
+    const auto schedule = [&](const std::uint64_t deadline)
     {
-        progress.native_source = m_window.native.wait_source;
+        std::uint64_t now{};
+        if ((deadline != UINT64_MAX) && (m_clock.read(now).code == threading::EWaitError::none))
+        {
+            progress.next_wake_ns = std::min(progress.next_wake_ns, ((deadline > now) ? (deadline - now) : 0u));
+        }
+    };
+    if (m_window.dispatchable() || m_window.result_pending)
+    {
+        progress.native_source = m_window.source;
+        schedule(m_window.native.wake_at_ns);
+    }
+    for (auto slot = m_uses.first_live(); slot >= 0; slot = m_uses.next_live(slot))
+    {
+        SWindowUse& use = *m_uses.get_object(slot);
+        if (use.closing)
+        {
+            if (!use.diagnosed && (use.closing_awake <= (UINT64_MAX - 5000000000u)))
+            {
+                schedule(use.closing_awake + 5000000000u);
+            }
+        }
+        else if (!use.ready)
+        {
+            if (use.retry_budget) progress.work_pending = 1u;
+            const modules::SEligibleBudgetObservation budget = use.budget.observe();
+            progress.next_wake_ns = std::min(progress.next_wake_ns, budget.remaining_ns);
+        }
     }
     progress.stop_requested = m_host_stop ? 1u : 0u;
     progress.error_code = m_failed ? 1u : 0u;
@@ -966,7 +1203,7 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
     std::uint64_t start = 0u;
     const bool clock_valid = m_clock.read(start).code == platform::threading::EWaitError::none;
     if (!clock_valid) native_failure(UINT32_MAX);
-    const auto limit = (time_budget_ns < 2000000u) ? time_budget_ns : 2000000u;
+    const std::uint64_t limit = (time_budget_ns < 2000000u) ? time_budget_ns : 2000000u;
     const auto remaining = [&]() noexcept -> std::uint64_t
     {
         std::uint64_t now = 0u;
@@ -978,24 +1215,29 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
         return ((now - start) < limit) ? (limit - (now - start)) : 0u;
     };
     flush_completions();
+    if (m_window.result_pending)
+    {
+        native_result(EServiceStatus::success, native::EWindowOperation::dispatch);
+    }
     progress_uses();
     progress_inputs();
     const auto dispatch = [&]() noexcept
     {
-        if (!m_window.native.handle || m_window.destruction_failed)
+        if (!m_window.dispatchable()) return;
+        if (!m_window.confirmed && !check_acquisition(*m_uses.get_object(m_window.creator)))
         {
             return;
         }
         const std::uint64_t available = remaining();
         const std::uint64_t budget = std::min(available >> 1u, UINT64_C(500000));
         if (!budget) return;
-        const auto scope = enter_native(1u);
+        const std::uint64_t before = start + (limit - available);
+        const modules::SRestrictionScope scope = enter_native(1u);
         if (!scope.value) return;
-        if (!m_adapter.dispatch(m_window.native, budget))
-        {
-            native_failure(m_window.native.error);
-        }
+        const bool success = m_adapter.dispatch(m_window.native, budget);
         leave_native(scope);
+        log_native_duration(before, native::EWindowOperation::dispatch);
+        native_result((success ? EServiceStatus::success : EServiceStatus::native_failure), native::EWindowOperation::dispatch);
     };
     m_native_first = !m_native_first;
     if (!m_native_first) progress_controllers(std::min((remaining() >> 1u), UINT64_C(500000)));
@@ -1004,7 +1246,7 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
     bool command_blocked = false;
     for (std::uint32_t count = 0u; (count < 64u) && m_command_count && remaining(); ++count)
     {
-        if (!command(m_pending_commands[m_command_head]))
+        if (!command(m_pending_commands[m_command_head].dispatched))
         {
             command_blocked = true;
             break;
@@ -1015,12 +1257,14 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
     }
     progress_uses();
     progress_inputs();
-    flush_completions();
     if (!m_native_first) dispatch();
     if (m_native_first) progress_controllers(std::min(remaining(), UINT64_C(500000)));
     if (m_native_first) progress_mappers(remaining());
     progress_uses();
     progress_inputs();
+    //  Late dispatch can close a pending acquisition and withdraw its only
+    //  wait source. Submit that terminal before the Host can park.
+    flush_completions();
     progress_window();
     progress_configurations(remaining());
     service_report_child();
@@ -1048,7 +1292,7 @@ void CPlatformRuntime::receive(const ::threading::CErasedPodMsg& incoming) noexc
             m_failed = true;
             return;
         }
-        m_pending_commands[(m_command_head + m_command_count) & 255u] = *dispatched.descriptor;
+        m_pending_commands[(m_command_head + m_command_count) & 255u].dispatched = *dispatched.descriptor;
         ++m_command_count;
     }
     else (void)message(incoming);
@@ -1057,6 +1301,12 @@ void CPlatformRuntime::receive(const ::threading::CErasedPodMsg& incoming) noexc
 modules::EExecutionStatus CPlatformRuntime::handle(const modules::SInvocation& invocation, modules::SExecutionProgress& result) noexcept
 {
     const bool failed_before = m_failed;
+    //  The preamble has already matched the execution and endpoint.
+    if (invocation.wait_failure.generation && (invocation.wait_failure.generation == m_window.source.generation))
+    {
+        window_failure({ native::EWindowDomain::poll_events, EServiceStatus::native_failure,
+            invocation.wait_failure.diagnostic.native_error, native::EWindowOperation::wait_source });
+    }
     result = {};
     switch (invocation.event)
     {

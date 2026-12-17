@@ -195,6 +195,7 @@ struct SNative
         value.mode = platform::windows::EWindowMode::windowed;
         value.visibility = platform::windows::EVisibility::shown;
         window.runtime->native_observation(value);
+        window.established = true;
         return EServiceStatus::success;
     }
     static bool dispatch(platform::native::SWindow& window, const std::uint64_t) noexcept

@@ -238,6 +238,7 @@ static LRESULT CALLBACK window_proc(const HWND handle, const UINT message, const
 
 static services::EServiceStatus create(SWindow& window) noexcept
 {
+    window.domain = EWindowDomain::win32;
     window.desktop = {};
     window.error = 0u;
     if (!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
