@@ -193,6 +193,7 @@ private:
     std::uint64_t m_next_device{ 1u };
     std::uint32_t m_controller_turn{};
     bool m_controllers_started{}, m_controller_eligible{ true };
+    bool m_input_runnable{};
     bool m_native_capture{}, m_releasing_capture{}, m_desktop_eligible{ true };
     std::uint64_t m_capture_epoch{};
     TUnorderedCollection<SInputInstallation> m_input_installations;

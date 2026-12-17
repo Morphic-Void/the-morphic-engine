@@ -3,7 +3,7 @@
 Baseline **16 December 2026** at `bff2e67`. The [LP03 and LP04 design record](../modules/linux_host_wait_and_x11_window.md)
 collects the Foundation findings, agreed decisions and proposed validation.
 LP03 is implemented. LP04 has [native X11 evidence](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026).
-The rest of this list is proposed work, subject to [current scope](current_scope_backlog.md).
+LP06 is in progress. See [current scope](current_scope_backlog.md) for the broader plan.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
 Use Windows behaviour as the reference wherever the platforms have equivalent
@@ -28,7 +28,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
 | [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Linux matrix and X11 desktop passed locally |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
-| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Open |
+| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Preparation checked on Xephyr |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
 | [LP08 Vulkan surfaces](#lp08) | Critical | Window session and surface creation unsupported | Open |
 | [LP09 Rendering and presentation](#lp09) | Critical | Native Core checks passed, presentation outstanding | Open |
@@ -129,10 +129,17 @@ with the [unsupported capture adapter](../../platform/native/unsupported/report_
 
 ### LP06
 
-**Desktop keyboard and mouse.** Preserve [desktop acquisition semantics](../modules/desktop_input.md)
-and the [portable mapper](../modules/input_mapping.md).
+**Desktop keyboard and mouse.** The [LP06 design record](../modules/linux_x11_desktop_input.md)
+describes the extension of [desktop acquisition](../modules/desktop_input.md)
+through the [portable mapper](../modules/input_mapping.md). Require XI2.1 and
+XKB for one logical desktop per window. Preserve window-only operation when
+either server capability is unavailable.
 
-- [ ] Compare core X11 input, XInput2, XKB and text input facilities against the desktop contract. Preserve Host-thread ownership and ordering of Platform's event stream.
+- [x] Compare core X11 input, XInput2, XKB and text input facilities against the desktop contract.
+- [x] Review the design with the user and incorporate the agreed simplifications.
+- [x] Confirm the design and authorise implementation with coordinator review for each section.
+- [x] Negotiate XI2.1 and XKB, check both event selections and retain the window after preparation failure.
+- [ ] Preserve Host-thread ownership and ordering of Platform's event stream.
 - [ ] Map physical keys, layouts, modifiers, locks, repeat and Unicode text.
 - [ ] Cover movement, buttons, both scroll axes, capture, release and applicable relative motion.
 - [ ] Verify initial held controls, focus recovery, movement and resizing, event ordering, timestamps and overflow.
@@ -279,3 +286,6 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 17 Dec 2026 | LP04, LP09, LP16 | `f544cac` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49941171824) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49941171837) jobs. The Windows matrix includes controlled DPI, zero surface extent and constant-size capability regressions. |
 | 17 Dec 2026 | LP04, LP15 | [Native qualification](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026) covered 18 isolated Xephyr scenarios and scripted desktop runs. Both one and two effective workers exercised ordinary and 3840 × 2160 full-screen windowed creation, identity checks, close and replacement. Windows desktop and Linux Vulkan presentation remain untested here. |
 | 17 Dec 2026 | LP01, LP04, LP16 | All four external Linux builds passed 43/43 CTests with `DISPLAY` unset. Policy reported zero errors and warnings. Compiled source lists and binary dependencies matched the [private XCB boundary](../modules/linux_host_wait_and_x11_window.md#xcb-and-build-boundaries). Local isolated tests used Xephyr. Xvfb is configured for GitHub CI. |
+| 17 Dec 2026 | LP06 | [Design for review](../modules/linux_x11_desktop_input.md#decision-register) at `0596cd7`. Agreed XI2.1 and XKB with window-only fallback and one logical desktop. Workstation dependencies verified by Linux System Administrator. Design only at this stage. |
+| 17 Dec 2026 | LP06 | [Revised design](../modules/linux_x11_desktop_input.md#decision-register) incorporates the six agreed simplifications to keyboard refresh, Compose fallback, cutover, capture, epoch reuse and validation. The user confirmed the design and authorised implementation, review and delivery in sections. |
+| 17 Dec 2026 | LP01, LP06 | [Preparation](../modules/linux_x11_desktop_input.md#desktop-preparation) passed focused GCC Debug and isolated Xephyr checks. Review added deadline propagation, prompt multi-page cleanup and XI1-only fallback. Native delivery remains gated. |

@@ -78,6 +78,8 @@ ordering are unchanged by this source-layout reconfiguration.
   cancellation, bounded work and connection integration.
 - [Desktop input acquisition](modules/desktop_input.md): bounded ingestion, Windows
   keyboard/text/mouse acquisition, native cutover, pointer packets and capture.
+- [Linux X11 desktop input](modules/linux_x11_desktop_input.md) records the LP06
+  decisions, implementation progress and validation plan.
 - [Controller acquisition](modules/controller_input.md): device catalogue, exclusive
   assignment, four independent pipes, source clocks and Windows GameInput acceptance.
 - [Audio implementation and validation](modules/audio_module_validation.md), with

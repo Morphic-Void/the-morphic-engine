@@ -353,7 +353,8 @@ waiting. Subsequent increments deliver [input connections](input_connections.md)
 [GameInput controllers](controller_input.md), [direct POD connections](direct_pod_connections.md)
 and [Host timed waiting](host_timed_wait.md), with their own validation records.
 [LP04](linux_host_wait_and_x11_window.md#x11-implementation) adds native Linux
-window support. Display inventory, desktop acquisition and Linux Vulkan
+window support. [LP06](linux_x11_desktop_input.md) extends the same XCB
+stream for desktop acquisition. Display inventory and Linux Vulkan
 presentation remain separate work. See the [Linux parity list](../backlog/linux_parity.md).
 
 ## Implementation evidence, 4 November 2026

@@ -29,6 +29,8 @@ enum class EWindowOperation : std::uint32_t
     none, create, dispatch, destroy, wait_source, establish, budget, callback, connect, map, identity, geometry
 };
 
+enum class EDesktopAttachment { idle, preparing, complete, retiring };
+
 struct SWindowBackend;
 
 //  The adapter owns these native references. The runtime retains this record
@@ -52,6 +54,8 @@ struct SWindow
     EWindowOperation operation{};
     threading::SOwnerWaitSource wait_source;
     SDesktop desktop;
+    EDesktopAttachment attachment{};
+    services::EServiceStatus desktop_status{};
     [[nodiscard]] bool live() const noexcept { return backend || handle || class_atom; }
 };
 
@@ -67,6 +71,8 @@ struct SWindowAdapter
     //  Optional nonblocking readiness check. Entering an idle restriction
     //  would itself notify subscribers and wake Host for another turn.
     bool(*readable)(const SWindow& window) noexcept{ nullptr };
+    //  Dispatch completes preparation and retirement on the window stream.
+    bool deferred_desktop{};
 };
 
 [[nodiscard]] const SWindowAdapter& window_adapter() noexcept;

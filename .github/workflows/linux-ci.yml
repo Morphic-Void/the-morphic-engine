@@ -57,7 +57,10 @@ jobs:
         run: python3 -B tests/vulkan_audit/test_acquisition.py
 
       - name: Install XCB and isolated test runtimes
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio libxcb1-dev xvfb xauth
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio libxcb1-dev xvfb xauth pkg-config \
+            libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libx11-data
 
       - name: Record toolchain versions
         run: |

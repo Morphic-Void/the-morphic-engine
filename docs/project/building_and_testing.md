@@ -453,8 +453,10 @@ heuristic without affinity or dedicated processor reservations.
 ## Linux X11 window acceptance
 
 Install the development dependencies described in [Linux CI](linux_ci.md#x11-window-checks)
-in the build environment. Run from the checkout with a matching engine and
-fixture build. Adapt the path to your build tree. CTest already runs the
+in the build environment. The [LP06 adapter](../modules/linux_x11_desktop_input.md)
+adds private XI2 and XKB dependencies to the binaries used for headless and
+window tests. Run from the checkout with a matching engine and fixture build.
+Adapt the path to your build tree. CTest already runs the
 headless cases. The following example uses the repository's isolated audio
 harness and leaves separate logs for each case.
 
@@ -483,6 +485,15 @@ Each run starts the real Host with the pump fixture and Platform. Inspect
 `process-result.json` for effective workers and the debug logs for the
 established mode and fallback flag. The [qualification record](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026)
 distinguishes verified window behaviour from visual or graphics acceptance.
+
+### X11 desktop preparation
+
+On Linux, `"$b/bin/MorphicTests" --platform-input-native` uses the selected
+X server to create a private test window. It exercises master pairing,
+checked selection failure and reacquisition. Run it on an authenticated
+isolated server. It does not drive a Host consumer or inject keystrokes.
+The [LP06 record](../modules/linux_x11_desktop_input.md#implementation-record)
+tracks coverage beyond preparation.
 
 ## Audio acceptance and headless Linux
 

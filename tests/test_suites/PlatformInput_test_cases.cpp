@@ -29,6 +29,9 @@
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
 #include "platform/native/windows/input_windows.hpp"
+#elif MV_PLATFORM_LINUX
+#include "platform/native/x11/input_x11.hpp"
+#include <xcb/xcb.h>
 #endif
 
 namespace platform::runtime
@@ -90,6 +93,12 @@ struct SPlatformInputTestAccess
             installation.subjects[index] = index + 1u;
         }
         return true;
+    }
+    static void desktop_plan(CPlatformRuntime& runtime, const SInputPlan& plan) noexcept
+    {
+        SInputInstallation& installation = *runtime.m_input_installations.get_object(runtime.m_input_installations.first_live());
+        installation.plan = &plan;
+        installation.binding_count = plan.bindings.size();
     }
     static CInputConnection* connection(CPlatformRuntime& runtime, const input::EConnection kind) noexcept
     {
@@ -179,7 +188,8 @@ struct SClock
 
 struct SNative
 {
-    unsigned destroyed{ 0u };
+    unsigned retired{}, destroyed{};
+    EServiceStatus preparation{ EServiceStatus::busy };
     std::uint64_t committed_at_failure{};
     bool fail_dispatch{ false };
     bool captured{}, revoke_during_capture{}, fail_release{};
@@ -218,6 +228,22 @@ struct SNative
     {
         static const platform::native::SWindowAdapter adapter{ &create, &dispatch, &destroy };
         return adapter;
+    }
+    static bool prepare_dispatch(platform::native::SWindow& window, const std::uint64_t budget) noexcept
+    {
+        using platform::native::EDesktopAttachment;
+        window.work_pending = false;
+        if ((window.attachment == EDesktopAttachment::preparing) && (current->preparation != EServiceStatus::busy))
+        {
+            window.desktop_status = current->preparation;
+            window.attachment = EDesktopAttachment::complete;
+        }
+        if (window.attachment == EDesktopAttachment::retiring)
+        {
+            ++current->retired;
+            window.attachment = EDesktopAttachment::idle;
+        }
+        return dispatch(window, budget);
     }
     static bool capture(platform::native::SWindow& window, const bool acquire) noexcept
     {
@@ -1891,6 +1917,59 @@ void installation_shutdown_retention(TTestContext& ctx)
         !SPlatformInputTestAccess::configuration_storage(*fixture.runtime)));
 }
 
+void deferred_desktop(TTestContext& ctx)
+{
+    static const platform::native::SWindowAdapter adapter{
+        &SNative::create, &SNative::prepare_dispatch, &SNative::destroy, nullptr, nullptr, true };
+    platform::runtime::SInputPlan plan;
+    for (unsigned i = 0u; i < (8u << platform::runtime::k_input_page_shift); ++i)
+    {
+        TEST_EXPECT(ctx, plan.bindings.push({}));
+    }
+    SFixture fixture{ ctx, true, adapter };
+    SPlatformInputTestAccess::desktop_plan(*fixture.runtime, plan);
+    const std::uint64_t token = fixture.window();
+    unsigned retired{};
+    for (const EServiceStatus result : { EServiceStatus::unsupported, EServiceStatus::native_failure, EServiceStatus::timed_out })
+    {
+        fixture.native.preparation = EServiceStatus::busy;
+        const std::uint64_t request = fixture.submit(ECommand::acquire_desktop, SAcquireDesktop{ { token }, { 1u }, 1u, 1u });
+        for (unsigned i = 0u; i < 64u; ++i) fixture.step();
+        TEST_EXPECT(ctx, !fixture.prepared(request).borrow.value);
+        TEST_EXPECT(ctx, (!fixture.progress.work_pending && (fixture.progress.next_wake_ns == 5000000000u)));
+        fixture.clock.time += 3000000000u;
+        fixture.step();
+        TEST_EXPECT(ctx, (!fixture.progress.work_pending && (fixture.progress.next_wake_ns == 2000000000u)));
+        SPlatformInputTestAccess::late_dispatch(*fixture.runtime);
+        if (result == EServiceStatus::timed_out) fixture.clock.time += 2000000001u;
+        else fixture.native.preparation = result;
+        fixture.step();
+        for (unsigned i = 0u; (i < 64u) && SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop); ++i)
+        {
+            TEST_EXPECT(ctx, fixture.progress.work_pending);
+            fixture.step();
+        }
+        TEST_EXPECT(ctx, !SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop));
+        ++retired;
+        TEST_EXPECT(ctx, (fixture.terminal(request) == result));
+        TEST_EXPECT(ctx, !fixture.prepared(request).borrow.value);
+        TEST_EXPECT(ctx, ((fixture.native.retired == retired) && !fixture.native.destroyed));
+    }
+    fixture.native.preparation = EServiceStatus::success;
+    SUse desktop;
+    if (desktop.acquire(fixture, EConnection::desktop, false, {}, 1u, 1u, k_default_device, token))
+    {
+        TEST_EXPECT(ctx, (fixture.progress.next_wake_ns == 5000000000u));
+        desktop.ready(fixture);
+        TEST_EXPECT(ctx, (fixture.progress.next_wake_ns == 5000000000u));
+        fixture.clock.time += 5000000001u;
+        fixture.step();
+        fixture.step();
+        TEST_EXPECT(ctx, (fixture.terminal(desktop.acquisition) == EServiceStatus::timed_out));
+        TEST_EXPECT(ctx, (!fixture.progress.work_pending && (fixture.native.retired == retired)));
+    }
+}
+
 void native_freeze_focus_loss(TTestContext& ctx)
 {
     SFixture fixture{ ctx, true, SNative::desktop_adapter() };
@@ -3235,6 +3314,7 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     concurrent_merge_and_recovery(ctx, true);
     notification_failure_and_closure(ctx);
     local_cancellation_survives_overflow(ctx);
+    deferred_desktop(ctx);
     native_freeze_focus_loss(ctx);
     capture_authority(ctx);
     capture_failure_cleanup(ctx);
@@ -3279,6 +3359,54 @@ int run_platform_input_native(const bool interactive)
     tests::TTestContext ctx;
     desktop_native_acceptance(ctx, interactive);
     return ctx.report(interactive ? "DesktopInputInteractive" : "DesktopInputNativeMessages");
+#elif MV_PLATFORM_LINUX
+    if (interactive) return 2;
+    using namespace platform::native;
+    tests::TTestContext ctx;
+    xcb_connection_t* const connection = xcb_connect(nullptr, nullptr);
+    if (xcb_connection_has_error(connection))
+    {
+        xcb_disconnect(connection);
+        return 2;
+    }
+    SWindow window;
+    window.x11.client = xcb_generate_id(connection);
+    const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+    xcb_create_window(connection, 0u, window.x11.client, root, 0, 0, 16u, 16u, 0u,
+        XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT, 0u, nullptr);
+    SX11Input input;
+    const xcb_window_t client = window.x11.client;
+    const xcb_window_t unused = xcb_generate_id(connection);
+    for (const bool reject_selection : { false, true, false })
+    {
+        window.attachment = EDesktopAttachment::preparing;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while ((window.attachment == EDesktopAttachment::preparing) && (std::chrono::steady_clock::now() < deadline))
+        {
+            //  Force BadWindow on XISelectEvents alone, after pairing.
+            if (reject_selection && (input.step == SX11Input::EStep::keyboard_info)) window.x11.client = unused;
+            const bool advanced = input.advance(window, connection);
+            window.x11.client = client;
+            if (!advanced) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            xcb_flush(connection);
+        }
+        TEST_EXPECT(ctx, (window.attachment == EDesktopAttachment::complete));
+        if (reject_selection)
+        {
+            TEST_EXPECT(ctx, ((window.desktop_status == services::EServiceStatus::native_failure) &&
+                input.selected && !input.keymap && !input.state));
+        }
+        else
+        {
+            TEST_EXPECT(ctx, (input.selected && input.opcode && input.xkb_event && input.keymap && input.state));
+        }
+        TEST_EXPECT(ctx, !xcb_connection_has_error(connection));
+        window.attachment = EDesktopAttachment::retiring;
+        TEST_EXPECT(ctx, input.advance(window, connection));
+        TEST_EXPECT(ctx, (!input.selected && !input.keymap && !input.state && !input.pending));
+    }
+    xcb_disconnect(connection);
+    return ctx.report("X11DesktopPreparation");
 #else
     (void)interactive;
     return 2;

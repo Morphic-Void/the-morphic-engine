@@ -26,11 +26,17 @@ before these files exist.
 
 ## X11 window checks
 
-The Linux build needs the system XCB development package (`libxcb1-dev`
-on Ubuntu). Platform, the Input Platform fixture and MorphicTests privately
-link XCB for the native adapter. The pump consumer fixtures also link it
-to verify the window independently. Headless runs require the runtime
-library. Host, Foundation and Framework have no XCB dependency.
+The Linux build needs system XCB and XKB development files. On Ubuntu
+use `pkg-config`, `libxcb1-dev`, `libxcb-xinput-dev`, `libxcb-xkb-dev`,
+`libxkbcommon-dev` and `libxkbcommon-x11-dev`. CI also installs
+`xkb-data` for layouts and `libx11-data` for Compose tables.
+Platform, the Input Platform fixture and MorphicTests link the [native adapter](../modules/linux_x11_desktop_input.md#portability-and-dependencies)
+privately. Its shared libraries must be installed even on headless hosts.
+The pump consumer fixtures use XCB to verify the window independently.
+Host, Foundation and Framework have no XCB dependency.
+
+Desktop acquisition requires XInput 2.1 or newer and XKB on the server.
+A server without either extension can still host a window.
 
 `MorphicX11Headless` runs through CTest with missing and invalid display
 names. Each CI job also runs [isolated X11 acceptance](../../tests/host_pump/run_x11.py)
@@ -134,7 +140,9 @@ On Ubuntu, the build tools can be installed with:
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential clang cmake ninja-build python3
+sudo apt-get install build-essential clang cmake ninja-build python3 pkg-config \
+  libxcb1-dev libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+  xkb-data libx11-data
 ```
 
 From a checkout with the SuiteUTF and Basis Universal submodules initialized:

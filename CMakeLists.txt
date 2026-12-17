@@ -136,6 +136,12 @@ foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicTests Morphi
     target_link_libraries(${target} PRIVATE "${MORPHIC_XCB_LIBRARY}")
 endforeach()
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(X11_INPUT REQUIRED IMPORTED_TARGET xcb-xinput xcb-xkb xkbcommon xkbcommon-x11)
+foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicTests)
+    target_link_libraries(${target} PRIVATE PkgConfig::X11_INPUT)
+endforeach()
+
 target_include_directories(MorphicPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
 target_include_directories(MorphicInputPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
 target_compile_definitions(MorphicInputPlatform PRIVATE MV_INPUT_ACCEPTANCE=1)

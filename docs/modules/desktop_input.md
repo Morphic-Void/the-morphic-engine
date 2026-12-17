@@ -4,7 +4,8 @@ Contract accepted and implementation authorised 8 November 2026. This increment
 connects native desktop acquisition to the [portable mapper](input_mapping.md),
 [input connections](input_connections.md) and existing Host pump. Windows is the
 first backend. Shared observations, ingestion, recovery and public records remain
-platform-neutral. Native Linux, Android and macOS acquisition are later work.
+platform-neutral. [LP06](linux_x11_desktop_input.md) covers native Linux X11
+acquisition. Android and macOS acquisition remain deferred.
 
 ## Ownership and readiness
 

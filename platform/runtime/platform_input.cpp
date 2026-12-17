@@ -194,7 +194,15 @@ bool CPlatformRuntime::input_command(const services::SDispatchedCommand& dispatc
                         return true;
                     }
                     connection.mapper().eligible(m_input_focus && !m_modal_depth[0] && !m_modal_depth[1]);
-                    if (desktop && m_adapter.capture) m_desktop.attach(connection, m_window.token.value);
+                    if (desktop && (m_adapter.deferred_desktop || m_adapter.capture))
+                    {
+                        m_desktop.attach(connection, m_window.token.value);
+                        if (m_adapter.deferred_desktop)
+                        {
+                            m_window.native.attachment = native::EDesktopAttachment::preparing;
+                            m_window.native.work_pending = true;
+                        }
+                    }
                     const modules::EBudgetStatus budget = connection.budget.start(m_context.execution->restriction, 5000000000u);
                     if ((budget != modules::EBudgetStatus::running) && (budget != modules::EBudgetStatus::restricted))
                     {
@@ -415,6 +423,7 @@ void CPlatformRuntime::input_message(const ::threading::CErasedPodMsg& message) 
 
 void CPlatformRuntime::progress_inputs() noexcept
 {
+    m_input_runnable = false;
     if (m_native_capture && (!m_inputs[0] || !m_inputs[0]->snapshot().capture_grant ||
         (m_inputs[0]->snapshot().phase == EPhase::closing))) release_native_capture();
     for (TInstance<CInputConnection>& owned : m_inputs)
@@ -433,8 +442,24 @@ void CPlatformRuntime::progress_inputs() noexcept
             {
                 close_input(connection, ((budget == modules::EBudgetStatus::expired) ? EServiceStatus::timed_out : EServiceStatus::native_failure));
             }
-            else if (!connection.borrow.value && connection.mapper().prepared() && (budget != modules::EBudgetStatus::retry))
+            else if (budget == modules::EBudgetStatus::retry)
             {
+                m_input_runnable = true;
+            }
+            else if (!connection.borrow.value && connection.mapper().prepared())
+            {
+                if ((connection.view.kind == EConnection::desktop) && m_adapter.deferred_desktop)
+                {
+                    if (m_window.native.attachment != native::EDesktopAttachment::complete)
+                    {
+                        continue;
+                    }
+                    if (m_window.native.desktop_status != EServiceStatus::success)
+                    {
+                        close_input(connection, m_window.native.desktop_status);
+                        continue;
+                    }
+                }
                 const services::SServiceBorrowOffer offer{ connection.acquisition.command.route, connection.acquisition.command.request,
                     { &connection.view, sizeof(connection.view), 4u } };
                 const EServiceStatus status = m_services.prepare_borrow(&offer, &connection.borrow);
@@ -490,7 +515,19 @@ void CPlatformRuntime::progress_inputs() noexcept
         {
             connection.notification = {};
             if ((connection.view.kind == EConnection::desktop) && m_native_capture) continue;
-            if (!connection.mapper().clear_step()) continue;
+            if ((connection.view.kind == EConnection::desktop) &&
+                (m_window.native.attachment != native::EDesktopAttachment::idle) &&
+                (m_window.failure.operation == native::EWindowOperation::none))
+            {
+                m_window.native.attachment = native::EDesktopAttachment::retiring;
+                m_window.native.work_pending = true;
+                continue;
+            }
+            if (!connection.mapper().clear_step())
+            {
+                m_input_runnable = true;
+                continue;
+            }
             if (!connection.borrow.value || (m_services.finish_borrow_retirement(connection.borrow) == EServiceStatus::success))
             {
                 if (connection.view.kind == EConnection::desktop)

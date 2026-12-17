@@ -11,6 +11,7 @@
 #include "platform/platform_defines.hpp"
 #if MV_PLATFORM_LINUX
 #include "native/window.hpp"
+#include "native/x11/input_x11.hpp"
 #include "runtime/platform_runtime.hpp"
 #include "platform/threading/awake_clock.hpp"
 #include <cerrno>
@@ -44,6 +45,7 @@ enum class EStage { atoms, placement, estimate, observing };
 
 struct SWindowBackend
 {
+    SX11Input input;
     xcb_connection_t* connection{};
     xcb_generic_event_t* event{};
     xcb_generic_error_t* reply_error{};
@@ -546,7 +548,9 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         const bool start_batch = !b.count && ((b.stage == EStage::atoms) ||
             (b.estimating && (expired || b.estimate_ready)) ||
             ((b.stage == EStage::observing) && (expired || b.dirty)));
-        if (!reply && !b.event && !start_batch)
+        const bool retiring = window.attachment == EDesktopAttachment::retiring;
+        const bool preparing = !b.count && (window.attachment == EDesktopAttachment::preparing);
+        if (!reply && !b.event && !start_batch && !preparing && !retiring)
         {
             return true;
         }
@@ -554,6 +558,19 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         {
             window.work_pending = true;
             return true;
+        }
+        //  Finish a window reply batch before polling desktop replies.
+        //  Either poll can move socket traffic into XCB's internal queues.
+        if (preparing || retiring)
+        {
+            if (b.input.advance(window, b.connection))
+            {
+                if (!flush(window)) return false;
+                continue;
+            }
+            if (!healthy(window)) return false;
+            if (!b.event) b.event = xcb_poll_for_queued_event(b.connection);
+            if (!b.event && !start_batch) return true;
         }
         if (b.event && !start_batch && (!reply || ((b.event->full_sequence - b.sequences[b.next]) >= 0x80000000u)))
         {
@@ -629,6 +646,7 @@ static bool destroy(SWindow& window) noexcept
         std::free(b.event);
         std::free(b.reply_error);
         for (void* const reply : b.replies) std::free(reply);
+        b.input.release();
         //  The dedicated connection uses DestroyAll close-down mode.
         //  Disconnect also releases unread replies and queued events.
         if (b.connection) xcb_disconnect(b.connection);
@@ -648,7 +666,7 @@ static bool readable(const SWindow& window) noexcept
 
 const SWindowAdapter& window_adapter() noexcept
 {
-    static const SWindowAdapter adapter{ &create, &dispatch, &destroy, nullptr, &readable };
+    static const SWindowAdapter adapter{ &create, &dispatch, &destroy, nullptr, &readable, true };
     return adapter;
 }
 

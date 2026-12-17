@@ -139,6 +139,7 @@ void CPlatformRuntime::flush_completions() noexcept
             if (connection && (connection->completion == index))
             {
                 connection->completion = -1;
+                if (connection->snapshot().phase == input::EPhase::closing) m_input_runnable = true;
             }
         }
         if (m_preparation.completion == index) m_preparation.completion = -1;
@@ -1050,7 +1051,13 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) noexcept
     }
     progress.work_pending = (m_window.dispatchable() && m_window.native.work_pending) ? 1u : 0u;
     if (m_window.result_pending || m_configuration_runnable) progress.work_pending = 1u;
-    if (m_desktop.runnable()) progress.work_pending = 1u;
+    if (m_input_runnable || m_desktop.runnable()) progress.work_pending = 1u;
+    if (m_inputs[0] && (m_inputs[0]->snapshot().phase == input::EPhase::reserved))
+    {
+        const modules::SEligibleBudgetObservation budget = m_inputs[0]->budget.observe();
+        if (budget.status == modules::EBudgetStatus::retry) progress.work_pending = 1u;
+        else progress.next_wake_ns = std::min(progress.next_wake_ns, budget.remaining_ns);
+    }
     if (m_controllers.work_pending) progress.work_pending = 1u;
     for (const TInstance<CInputConnection>& connection : m_inputs)
     {
