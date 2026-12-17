@@ -176,9 +176,10 @@ Use the public installation/acquisition/reader/notification/retirement path in a
 Windows acceptance harness. Separate injected native-message evidence from actual
 physical layouts, AltGr, dead keys, capture interaction and cross-monitor DPI.
 
-Windows x64/Win32 builds validate native layout; Linux continues exercising shared
-ingestion and protocol tests. Validation results belong in the implementation
-report; this contract alone does not claim hardware acceptance.
+Windows x64/Win32 builds validate native layout. Linux exercises shared
+ingestion and protocol tests and has [X11 acquisition and capture](linux_x11_desktop_input.md#native-capture-and-delivery).
+The linked implementation records distinguish injected events from
+physical input.
 
 ### Running the harness
 

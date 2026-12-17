@@ -340,9 +340,10 @@ the master pairing and selects XI and XKB events. A later reply orders the
 two checked selections before keymap and state import. Extension discovery
 and xkbcommon setup can still block inside a native dispatch call.
 
-The initial section deliberately returns `unsupported` after successful
-preparation while native delivery is under construction. This prevents
-offering an inert endpoint. Window-only use stays available.
+The first section kept successful preparation gated while native delivery
+was under construction. With capture integrated, acquisition can proceed
+to the reader handshake after preparation. Missing server capabilities
+still return `unsupported` and leave window-only use available.
 
 On 17 December 2026, GCC Debug passed 39,084 PlatformInput checks,
 including the five-second eligible deadline, time remaining after three
@@ -438,3 +439,34 @@ and actual reselection with reused IDs. A separate isolated probe created
 and removed a master, changed a slave attachment and used XTEST motion.
 It confirmed the XCB event layout and a zero source ID during detach.
 Physical scrolling remains unqualified.
+
+### Native capture and delivery
+
+The [runtime](../../platform/runtime/platform_input.cpp) retains the
+command completion and checks authority when issuing a grab and when
+receiving the reply. A change affecting only text leaves the request
+valid. The [X11 adapter](../../platform/native/x11/input_x11.cpp) keeps
+the requested master ID until ownership is settled, even if the active
+pair changes. Grab denial ends the command without closing the desktop.
+An unauthorised success still needs a checked ungrab.
+
+An explicit release removes the grant before native cleanup. A later
+focus reply orders the ungrab check. Until that check finishes, another
+grab cannot begin and the desktop cannot retire normally. Unexpected
+loss of a confirmed grab cancels actions and preserves text. Ordinary
+crossings leave the grant intact.
+
+If native cleanup fails, the failure closes the window and starts
+controlled shutdown. The non-reusable window retains unresolved ownership
+until its dedicated connection disconnects. Quiescent input can retire
+so its consumer can then relinquish the window. No timeout substitutes
+for consumer quiescence.
+
+On 17 December 2026 GCC Debug passed 41,841 PlatformInput checks,
+including delayed grants across focus loss, replacement, request
+cancellation, text enablement and closure. The text test confirmed a
+pending text marker at grant time and checked the grant after reader
+acknowledgement. Deterministic cases covered connection and release
+failure. Authenticated Xephyr passed 462 checks. A competing XCB client
+verified exclusion, release, denial, reacquisition and release at
+retirement. These checks used the Platform fixture before Host acceptance.

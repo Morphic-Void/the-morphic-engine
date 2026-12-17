@@ -66,6 +66,8 @@ public:
     void desktop_discontinuity() noexcept;
     [[nodiscard]] bool desktop_text_enabled() const noexcept;
     void desktop_text_overflow() noexcept;
+    [[nodiscard]] bool begin_capture() noexcept;
+    void capture_reply(const bool success) noexcept;
     void desktop_capture_lost() noexcept;
     void native_stop() noexcept;
     void native_failure(const std::uint32_t error) noexcept;
@@ -115,6 +117,8 @@ private:
     void progress_inputs() noexcept;
     void progress_mappers(const std::uint64_t budget_ns) noexcept;
     void input_eligibility() noexcept;
+    [[nodiscard]] bool capture_authorised() const noexcept;
+    void finish_capture(const services::EServiceStatus result) noexcept;
     void release_native_capture() noexcept;
     [[nodiscard]] bool configuration_command(const services::SDispatchedCommand& command, const std::int32_t completion) noexcept;
     void configuration_message(const ::threading::CErasedPodMsg& message) noexcept;
@@ -201,6 +205,9 @@ private:
     bool m_input_runnable{};
     bool m_native_capture{}, m_releasing_capture{}, m_desktop_eligible{ true };
     std::uint64_t m_capture_epoch{};
+    input::SSetCapture m_capture_request;
+    std::int32_t m_capture_completion{ -1 };
+    services::EServiceStatus m_capture_status{ services::EServiceStatus::success };
     TUnorderedCollection<SInputInstallation> m_input_installations;
     struct SConfiguration
     {

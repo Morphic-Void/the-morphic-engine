@@ -492,7 +492,9 @@ On Linux, `"$b/bin/MorphicTests" --platform-input-native` uses the selected
 X server to create a private test window. It exercises master pairing,
 checked selection failure, reacquisition, baseline replies, keymap refresh
 and reselection after simulated master removal. Run it on an authenticated
-isolated server. It does not drive a Host consumer or inject keystrokes.
+isolated server. The capture case also requires the isolated harness
+to identify its server. It changes focus and checks competing pointer
+grabs. The probe does not drive a Host consumer or inject keystrokes.
 The ordinary PlatformInput suite also compiles US and German XKB layouts
 without a server, so headless test environments need the layout data.
 The [LP06 record](../modules/linux_x11_desktop_input.md#implementation-record)

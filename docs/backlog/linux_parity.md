@@ -28,7 +28,7 @@ tested and remaining gaps. Link longer design and validation records here.
 | [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
 | [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Linux matrix and X11 desktop passed locally |
 | [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
-| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Keyboard, pointer and source recovery tested |
+| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Native delivery enabled, Host acceptance pending |
 | [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
 | [LP08 Vulkan surfaces](#lp08) | Critical | Window session and surface creation unsupported | Open |
 | [LP09 Rendering and presentation](#lp09) | Critical | Native Core checks passed, presentation outstanding | Open |
@@ -142,7 +142,8 @@ either server capability is unavailable.
 - [x] Preserve Host-thread ownership and ordering of Platform's event stream.
 - [x] Map physical keys, layouts, modifiers, locks, repeat and Unicode text.
 - [x] Cover signed movement, five buttons, both scroll axes and source changes.
-- [ ] Cover capture, release and motion outside the client. Raw relative mode remains deferred.
+- [x] Confirm capture and release against an independent client.
+- [ ] Check captured motion outside the client. Raw relative mode remains deferred.
 - [ ] Verify initial held controls, focus recovery, movement and resizing, event ordering, timestamps and overflow.
 - [ ] Test source replacement and shutdown through [real Host consumers](../modules/input_host_integration.md).
 
@@ -293,3 +294,4 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 17 Dec 2026 | LP04, LP06 | [Ordered recovery](../modules/linux_x11_desktop_input.md#ordering-and-recovery) passed GCC Debug and Xephyr checks. Text retargeting under continuous motion preserved the drag and grant in the mapper fixture. Native keyboard and mouse delivery are still pending. |
 | 17 Dec 2026 | LP06 | [Keyboard and text](../modules/linux_x11_desktop_input.md#keyboard-and-text-implementation) passed focused GCC Debug and Xephyr checks. Review consolidated XKB state, rejected unmatched repeats before composition and checked held modifier reinterpretation with an active drag. |
 | 17 Dec 2026 | LP06 | [Pointer and device changes](../modules/linux_x11_desktop_input.md#pointer-and-device-changes) passed deterministic and isolated checks. Review protected post-selection events and reset history across uncaptured crossings. Real device detach in Xephyr disclosed a zero source ID. |
+| 17 Dec 2026 | LP06 | [Capture and retirement](../modules/linux_x11_desktop_input.md#native-capture-and-delivery) enabled X11 desktop acquisition. GCC Debug and authenticated Xephyr passed, including competing-client ownership, delayed replies and a text barrier during acquisition. |

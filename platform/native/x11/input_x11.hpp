@@ -121,7 +121,6 @@ struct SX11Pointer
 {
     static constexpr unsigned k_sources = 256u;
     SX11Scroll sources[k_sources]{};
-    bool captured{};
 
     void gap() noexcept;
     bool classes(const unsigned source, const void* const data, const unsigned count,
@@ -133,6 +132,15 @@ struct SX11Pointer
 };
 
 inline constexpr unsigned k_x11_buttons[]{ 1u, 3u, 2u, 8u, 9u };
+
+struct SX11Capture
+{
+    std::uint16_t device{};
+    unsigned ungrab{};
+
+    unsigned begin(SWindow& window, xcb_connection_t* const connection, const std::uint16_t pointer) noexcept;
+    unsigned settle(SWindow& window, xcb_connection_t* const connection, const void* const reply) noexcept;
+};
 
 struct SX11Input
 {

@@ -125,6 +125,10 @@ struct SPlatformInputTestAccess
         return connection.m_publication;
     }
     static void late_dispatch(CPlatformRuntime& runtime) noexcept { runtime.m_native_first = true; }
+#if MV_PLATFORM_LINUX
+    static xcb_window_t client(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.x11.client; }
+#endif
+    static native::ECaptureOperation capture(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.capture; }
     static std::uintptr_t handle(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.handle; }
     static const native::SDesktop& desktop(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.desktop; }
     static CInputConnection* connection(CPlatformRuntime& runtime, const input::SConnectionToken token) noexcept { return runtime.find_input(token); }
@@ -198,7 +202,8 @@ struct SNative
     EServiceStatus preparation{ EServiceStatus::busy };
     std::uint64_t committed_at_failure{};
     bool fail_dispatch{ false };
-    bool captured{}, revoke_during_capture{}, fail_release{};
+    bool captured{}, revoke_during_capture{}, fail_release{}, deny_grab{};
+    unsigned grabs{}, releases{};
     static inline SNative* current{ nullptr };
     static EServiceStatus create(platform::native::SWindow& window) noexcept
     {
@@ -227,6 +232,7 @@ struct SNative
     static bool destroy(platform::native::SWindow& window) noexcept
     {
         ++current->destroyed;
+        current->captured = false;
         window.handle = window.instance = 0u;
         return true;
     }
@@ -288,6 +294,33 @@ struct SNative
         platform::runtime::SInputObservation baseline;
         window.runtime->desktop_quiet(baseline, window.runtime->desktop_epoch());
         return dispatch(window, budget);
+    }
+    static bool capture_dispatch(platform::native::SWindow& window, const std::uint64_t budget) noexcept
+    {
+        using platform::native::ECaptureOperation;
+        if (!prepare_dispatch(window, budget)) return false;
+        platform::runtime::SInputObservation baseline;
+        window.runtime->desktop_quiet(baseline, window.runtime->desktop_epoch());
+        if (window.runtime->begin_capture())
+        {
+            if (window.capture == ECaptureOperation::acquiring) ++current->grabs;
+            else ++current->releases;
+        }
+        if (current->reply)
+        {
+            current->reply = false;
+            const bool grabbing = window.capture == ECaptureOperation::acquiring;
+            const bool success = grabbing ? !current->deny_grab : !current->fail_release;
+            if (success) current->captured = grabbing;
+            window.runtime->capture_reply(success);
+            if (!grabbing && !success) window.runtime->native_failure(7u);
+        }
+        return true;
+    }
+    static const platform::native::SWindowAdapter& capture_adapter() noexcept
+    {
+        static const platform::native::SWindowAdapter adapter{ &create, &capture_dispatch, &destroy, nullptr, nullptr, true, true };
+        return adapter;
     }
     static const platform::native::SWindowAdapter& desktop_adapter() noexcept
     {
@@ -724,6 +757,7 @@ struct SFixture
         const std::uint64_t request = submit(static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window),
             &create, sizeof(create), second, true);
         step();
+        for (unsigned turn = 0u; !prepared(request).borrow.value && (turn < 10000u); ++turn) step();
         const SPreparedServiceBorrow borrow = prepared(request);
         TEST_EXPECT(tests, (borrow.view.descriptor != nullptr));
         if (!borrow.view.descriptor) return 0u;
@@ -2237,7 +2271,7 @@ void x11_pointer(TTestContext& ctx)
     TEST_EXPECT(ctx, mouse.crossing(window, &enter, 2u));
     packet.values[2].integral = 88;
     TEST_EXPECT(ctx, (observe().raw[0].kind == EActionKind::pointer));
-    mouse.captured = true;
+    window.capture = ECaptureOperation::held;
     TEST_EXPECT(ctx, mouse.crossing(window, &enter, 2u));
     packet.values[2].integral = 89;
     wheel(-0.5f, 0.0f);
@@ -2583,7 +2617,7 @@ void capture_authority(TTestContext& ctx)
     TEST_EXPECT(ctx, ((fixture.terminal(grant) == EServiceStatus::success) && fixture.native.captured &&
         (connection.snapshot().capture_grant == grant)));
     const std::uint64_t stale = fixture.submit(ECommand::release_capture,
-        SReleaseCapture{ desktop.view->connection, acquire.transition, grant + 1u });
+        SReleaseCapture{ desktop.view->connection, acquire.transition, (grant + 1u) });
     fixture.step();
     TEST_EXPECT(ctx, ((fixture.terminal(stale) == EServiceStatus::stale) && fixture.native.captured));
     const std::uint64_t text_generation = connection.snapshot().text_generation;
@@ -2607,6 +2641,169 @@ void capture_authority(TTestContext& ctx)
     fixture.step();
     TEST_EXPECT(ctx, ((fixture.terminal(reentrant) == EServiceStatus::stale) &&
         !connection.snapshot().capture_grant && !fixture.native.captured));
+}
+
+void deferred_capture(TTestContext& ctx)
+{
+    enum class ECase { release, loss, focus, replacement, revoke, close, cancel, disconnect, failed_release };
+
+    for (const ECase scenario : { ECase::release, ECase::loss, ECase::focus, ECase::replacement,
+        ECase::revoke, ECase::close, ECase::cancel, ECase::disconnect, ECase::failed_release })
+    {
+        SFixture fixture{ ctx, true, SNative::capture_adapter() };
+        SNative& native = fixture.native;
+        native.preparation = EServiceStatus::success;
+        const std::uint64_t creator = fixture.sequence;
+        SUse desktop;
+        if (!desktop.acquire(fixture, EConnection::desktop))
+        {
+            return;
+        }
+        desktop.activate(fixture);
+        const auto pump = [&fixture]()
+        {
+            for (unsigned turn = 0u; turn < 8u; ++turn) fixture.step();
+        };
+        pump();
+        CInputConnection& connection = *SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop);
+        const SInputSnapshot& state = connection.snapshot();
+        const SSetCapture acquire{ desktop.view->connection, state.transition, state.action_generation };
+        if (scenario == ECase::release)
+        {
+            const std::uint64_t denied = fixture.submit(ECommand::set_capture, acquire);
+            pump();
+            native.deny_grab = native.reply = true;
+            pump();
+            TEST_EXPECT(ctx, ((fixture.terminal(denied) == EServiceStatus::native_failure) && !state.capture_grant &&
+                (state.phase == EPhase::active) && !native.releases));
+            native.deny_grab = false;
+        }
+        const std::uint64_t grant = fixture.submit(ECommand::set_capture, acquire);
+        pump();
+        const unsigned grabs = native.grabs;
+        const std::uint64_t overlap = fixture.submit(ECommand::set_capture, acquire);
+        pump();
+        TEST_EXPECT(ctx, (grabs && (native.grabs == grabs) && !state.capture_grant &&
+            (fixture.terminal(grant) == EServiceStatus::unavailable) && (fixture.terminal(overlap) == EServiceStatus::busy)));
+        if (scenario == ECase::disconnect)
+        {
+            fixture.expect_failure = native.fail_dispatch = true;
+            pump();
+            TEST_EXPECT(ctx, (fixture.terminal(grant) == EServiceStatus::native_failure));
+            continue;
+        }
+        if (scenario == ECase::focus) fixture.runtime->input_focus(false);
+        if (scenario == ECase::replacement) fixture.runtime->desktop_discontinuity();
+        if (scenario == ECase::close)
+        {
+            desktop.reader.close();
+            fixture.release(desktop.borrow);
+            pump();
+        }
+        if (scenario == ECase::cancel)
+        {
+            fixture.router.cancel_request(fixture.client, { fixture.route, { grant } });
+            pump();
+        }
+        if (scenario == ECase::release)
+        {
+            const std::uint64_t generation = state.text_generation;
+            const std::uint64_t enable = fixture.submit(ECommand::enable_text,
+                STextTarget{ acquire.connection, acquire.transition, 7u });
+            pump();
+            TEST_EXPECT(ctx, ((fixture.terminal(enable) == EServiceStatus::success) &&
+                (state.text_generation == (generation + 1u)) && (state.pending == k_text) && !state.capture_grant));
+        }
+        native.reply = true;
+        pump();
+        if ((scenario == ECase::focus) || (scenario == ECase::replacement) ||
+            (scenario == ECase::close) || (scenario == ECase::cancel))
+        {
+            const bool cancelled = scenario == ECase::cancel;
+            TEST_EXPECT(ctx, (native.captured && (native.releases == 1u) && !native.retired &&
+                (fixture.terminal(grant) == (cancelled ? EServiceStatus::cancelled : EServiceStatus::unavailable)) &&
+                SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop)));
+            if (cancelled)
+            {
+                //  The router can report cancellation immediately. The
+                //  provider still owns cleanup until the fence completes.
+                const std::uint64_t retry = fixture.submit(ECommand::set_capture, acquire);
+                pump();
+                TEST_EXPECT(ctx, ((fixture.terminal(retry) == EServiceStatus::busy) && (native.grabs == grabs)));
+            }
+            native.reply = true;
+            pump();
+            TEST_EXPECT(ctx, (!native.captured && (fixture.terminal(grant) ==
+                (cancelled ? EServiceStatus::cancelled : EServiceStatus::stale))));
+            if (scenario == ECase::close)
+            {
+                TEST_EXPECT(ctx, ((native.retired == 1u) && !SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop)));
+            }
+            else
+            {
+                const std::uint64_t expected = cancelled ? acquire.action_generation : (acquire.action_generation + 1u);
+                TEST_EXPECT(ctx, (!state.capture_grant && (state.action_generation == expected)));
+            }
+            continue;
+        }
+        TEST_EXPECT(ctx, ((fixture.terminal(grant) == EServiceStatus::success) && native.captured && (state.capture_grant == grant)));
+        if (scenario == ECase::release)
+        {
+            TEST_EXPECT(ctx, (state.pending == k_text));
+            desktop.drain(fixture);
+            desktop.acknowledge(fixture);
+            pump();
+            TEST_EXPECT(ctx, (!state.pending && !state.ingress_pending && (state.capture_grant == grant)));
+        }
+        if (scenario == ECase::revoke)
+        {
+            fixture.runtime->desktop_discontinuity();
+            pump();
+            TEST_EXPECT(ctx, (!state.capture_grant && native.captured && (native.releases == 1u) &&
+                (state.capture_revocations == 1u)));
+            native.reply = true;
+            pump();
+            TEST_EXPECT(ctx, (!native.captured && (state.action_generation == (acquire.action_generation + 1u)) &&
+                (state.capture_revocations == 1u) && (native.grabs == grabs)));
+            continue;
+        }
+        if (scenario == ECase::loss)
+        {
+            const std::uint64_t text_generation = state.text_generation;
+            native.captured = false;
+            fixture.runtime->desktop_capture_lost();
+            pump();
+            TEST_EXPECT(ctx, (!state.capture_grant && (state.capture_reason == ECaptureReason::lost) &&
+                (state.pending == k_actions) && (state.text_generation == text_generation) && !native.releases));
+            continue;
+        }
+        const std::uint64_t stale = fixture.submit(ECommand::release_capture,
+            SReleaseCapture{ acquire.connection, acquire.transition, (grant + 1u) });
+        pump();
+        TEST_EXPECT(ctx, ((fixture.terminal(stale) == EServiceStatus::stale) && (state.capture_grant == grant) && !native.releases));
+        const std::uint64_t release = fixture.submit(ECommand::release_capture,
+            SReleaseCapture{ acquire.connection, acquire.transition, grant });
+        pump();
+        TEST_EXPECT(ctx, (!state.capture_grant && native.captured && (native.releases == 1u) &&
+            (fixture.terminal(release) == EServiceStatus::unavailable)));
+        fixture.expect_failure = native.fail_release = (scenario == ECase::failed_release);
+        native.reply = true;
+        pump();
+        TEST_EXPECT(ctx, ((native.captured == native.fail_release) &&
+            (fixture.terminal(release) == (native.fail_release ? EServiceStatus::native_failure : EServiceStatus::success))));
+        if (native.fail_release)
+        {
+            desktop.reader.close();
+            fixture.release(desktop.borrow);
+            pump();
+            TEST_EXPECT(ctx, (native.captured && !native.retired && !native.destroyed &&
+                !SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop) &&
+                (SPlatformInputTestAccess::capture(*fixture.runtime) == platform::native::ECaptureOperation::failed)));
+            fixture.release(fixture.prepared(creator), false, true);
+            pump();
+            TEST_EXPECT(ctx, (!native.captured && (native.destroyed == 1u)));
+        }
+    }
 }
 
 void capture_failure_cleanup(TTestContext& ctx)
@@ -3706,6 +3903,83 @@ void desktop_native_acceptance(TTestContext& ctx, const bool interactive)
 }
 #endif
 
+#if MV_PLATFORM_LINUX
+void isolated_capture(TTestContext& ctx, xcb_connection_t* const competitor, const std::uint16_t pointer)
+{
+    //  Only the authenticated nested-server harness opts into changing
+    //  focus or taking ownership. Ordinary native probes stay passive.
+    const char* const isolated = std::getenv("MORPHIC_TEST_ISOLATED_X11");
+    const char* const display = std::getenv("DISPLAY");
+    if (!isolated || !display || std::strcmp(isolated, display) || !std::getenv("XAUTHORITY"))
+    {
+        return;
+    }
+    SFixture fixture{ ctx, true, platform::native::window_adapter() };
+    const std::uint64_t token = fixture.window();
+    if (!token) return;
+    const xcb_window_t client = SPlatformInputTestAccess::client(*fixture.runtime);
+    xcb_generic_error_t* const focus = xcb_request_check(competitor,
+        xcb_set_input_focus_checked(competitor, XCB_INPUT_FOCUS_PARENT, client, XCB_CURRENT_TIME));
+    TEST_EXPECT(ctx, !focus);
+    std::free(focus);
+    const auto wait = [&fixture](const auto& done)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        do
+        {
+            fixture.step();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < until);
+        return false;
+    };
+    SUse desktop;
+    if (!desktop.acquire(fixture, EConnection::desktop, false, {}, 1u, 1u, k_default_device, token))
+    {
+        return;
+    }
+    desktop.activate(fixture);
+    CInputConnection& owner = *SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop);
+    const SInputSnapshot& state = owner.snapshot();
+    TEST_EXPECT(ctx, wait([&]() { return !state.pending && !state.ingress_pending; }));
+    const auto compete = [&]()
+    {
+        constexpr std::uint32_t mask = XCB_INPUT_XI_EVENT_MASK_MOTION;
+        const auto cookie = xcb_input_xi_grab_device(competitor, client, XCB_CURRENT_TIME, XCB_NONE, pointer,
+            XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, false, 1u, &mask);
+        auto* const reply = xcb_input_xi_grab_device_reply(competitor, cookie, nullptr);
+        const int result = reply ? reply->status : -1;
+        std::free(reply);
+        return result;
+    };
+    const SSetCapture acquire{ desktop.view->connection, state.transition, state.action_generation };
+    const auto request = [&](const ECommand command, const auto& payload, const EServiceStatus expected)
+    {
+        const std::uint64_t id = fixture.submit(command, payload);
+        TEST_EXPECT(ctx, wait([&]() { return fixture.terminal(id) != EServiceStatus::unavailable; }));
+        TEST_EXPECT(ctx, (fixture.terminal(id) == expected));
+        return id;
+    };
+    const std::uint64_t grant = request(ECommand::set_capture, acquire, EServiceStatus::success);
+    TEST_EXPECT(ctx, ((state.capture_grant == grant) && (compete() == XCB_GRAB_STATUS_ALREADY_GRABBED)));
+    request(ECommand::release_capture, SReleaseCapture{ acquire.connection, acquire.transition, grant }, EServiceStatus::success);
+    TEST_EXPECT(ctx, (!state.capture_grant && (compete() == XCB_GRAB_STATUS_SUCCESS)));
+    request(ECommand::set_capture, acquire, EServiceStatus::native_failure);
+    TEST_EXPECT(ctx, ((state.phase == EPhase::active) && !state.capture_grant));
+    xcb_generic_error_t* const error = xcb_request_check(competitor,
+        xcb_input_xi_ungrab_device_checked(competitor, XCB_CURRENT_TIME, pointer));
+    TEST_EXPECT(ctx, !error);
+    std::free(error);
+    request(ECommand::set_capture, acquire, EServiceStatus::success);
+    desktop.reader.close();
+    fixture.release(desktop.borrow);
+    TEST_EXPECT(ctx, wait([&]() { return !SPlatformInputTestAccess::connection(*fixture.runtime, EConnection::desktop); }));
+    TEST_EXPECT(ctx, (compete() == XCB_GRAB_STATUS_SUCCESS));
+    xcb_input_xi_ungrab_device(competitor, XCB_CURRENT_TIME, pointer);
+    xcb_flush(competitor);
+}
+#endif
+
 void availability_desktop_discovery(TTestContext& ctx)
 {
     using namespace platform::windows;
@@ -3832,6 +4106,7 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     deferred_desktop(ctx);
     native_freeze_focus_loss(ctx);
     capture_authority(ctx);
+    deferred_capture(ctx);
     capture_failure_cleanup(ctx);
     controller_catalogue_and_claims(ctx);
     controller_source_history(ctx);
@@ -3893,6 +4168,7 @@ int run_platform_input_native(const bool interactive)
     SX11Input input;
     const xcb_window_t client = window.x11.client;
     const xcb_window_t unused = xcb_generate_id(connection);
+    bool tested_capture{};
     for (const bool reject_selection : { false, true, false })
     {
         window.attachment = EDesktopAttachment::preparing;
@@ -3918,6 +4194,11 @@ int run_platform_input_native(const bool interactive)
         }
         if (input.keys.translation)
         {
+            if (!tested_capture)
+            {
+                isolated_capture(ctx, connection, input.pointer);
+                tested_capture = true;
+            }
             unsigned requests[2]{};
             TEST_EXPECT(ctx, (input.begin_sample(connection, client, 7u, true, requests) == 2u));
             auto* const keys = xcb_query_keymap_reply(connection, { requests[0] }, nullptr);

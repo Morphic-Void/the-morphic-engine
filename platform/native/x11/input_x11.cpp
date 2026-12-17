@@ -35,16 +35,59 @@ struct SMask
 };
 static_assert(sizeof(SMask) == 8u);
 
+static constexpr std::uint32_t k_pointer_mask = XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS | XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE |
+    XCB_INPUT_XI_EVENT_MASK_MOTION | XCB_INPUT_XI_EVENT_MASK_ENTER | XCB_INPUT_XI_EVENT_MASK_LEAVE;
+
+unsigned SX11Capture::begin(SWindow& window, xcb_connection_t* const connection, const std::uint16_t pointer) noexcept
+{
+    if (window.capture == ECaptureOperation::acquiring)
+    {
+        //  Retain the requested device even if the active pair changes
+        //  before the server reports whether it granted ownership.
+        device = pointer;
+        return xcb_input_xi_grab_device(connection, window.x11.client, XCB_CURRENT_TIME, XCB_NONE, device,
+            XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, false, 1u, &k_pointer_mask).sequence;
+    }
+    ungrab = xcb_input_xi_ungrab_device_checked(connection, XCB_CURRENT_TIME, device).sequence;
+    return xcb_get_input_focus(connection).sequence;
+}
+
+unsigned SX11Capture::settle(SWindow& window, xcb_connection_t* const connection, const void* const reply) noexcept
+{
+    if (window.capture == ECaptureOperation::acquiring)
+    {
+        const auto* const result = static_cast<const xcb_input_xi_grab_device_reply_t*>(reply);
+        const bool granted = result && (result->status == XCB_GRAB_STATUS_SUCCESS);
+        if (!granted) device = 0u;
+        window.runtime->capture_reply(granted);
+        return 0u;
+    }
+    xcb_generic_error_t* const error = xcb_request_check(connection, { ungrab });
+    unsigned failure{};
+    if (error)
+    {
+        const auto* const xi = xcb_get_extension_data(connection, &xcb_input_id);
+        //  A removed master can no longer carry a grab. Other errors
+        //  leave cleanup unresolved until the dedicated stream disconnects.
+        if (!xi || !xi->present || (error->error_code != (xi->first_error + XCB_INPUT_DEVICE)))
+        {
+            failure = error->error_code;
+        }
+        std::free(error);
+    }
+    if (!failure) device = 0u;
+    window.runtime->capture_reply(!failure);
+    return failure;
+}
+
 static void select_pair(SX11Input& input, xcb_connection_t* const connection,
     const xcb_window_t client, const bool enable) noexcept
 {
     constexpr unsigned keys = XCB_INPUT_XI_EVENT_MASK_KEY_PRESS | XCB_INPUT_XI_EVENT_MASK_KEY_RELEASE;
-    constexpr unsigned pointer = XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS | XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE |
-        XCB_INPUT_XI_EVENT_MASK_MOTION | XCB_INPUT_XI_EVENT_MASK_ENTER | XCB_INPUT_XI_EVENT_MASK_LEAVE;
     constexpr unsigned changes = XCB_INPUT_XI_EVENT_MASK_HIERARCHY | XCB_INPUT_XI_EVENT_MASK_DEVICE_CHANGED;
     const SMask masks[]{
         { { XCB_INPUT_DEVICE_ALL, 1u }, (enable ? changes : 0u) },
-        { { input.pointer, 1u }, (enable ? pointer : 0u) },
+        { { input.pointer, 1u }, (enable ? k_pointer_mask : 0u) },
         { { input.keyboard, 1u }, (enable ? keys : 0u) }
     };
     if (enable)
@@ -345,7 +388,18 @@ bool SX11Input::event(SWindow& window, const void* const data, xcb_connection_t*
     }
     if ((ge.event_type == XCB_INPUT_ENTER) || (ge.event_type == XCB_INPUT_LEAVE))
     {
-        return mouse.crossing(window, data, pointer);
+        if (!mouse.crossing(window, data, pointer))
+        {
+            return false;
+        }
+        const auto& crossing = *static_cast<const xcb_input_enter_event_t*>(data);
+        if ((window.capture == ECaptureOperation::held) && (crossing.deviceid == pointer) &&
+            (crossing.event == window.x11.client) && (crossing.mode == XCB_INPUT_NOTIFY_MODE_UNGRAB))
+        {
+            window.runtime->desktop_capture_lost();
+            mouse.gap();
+        }
+        return true;
     }
     if ((ge.event_type < XCB_INPUT_KEY_PRESS) || (ge.event_type > XCB_INPUT_MOTION))
     {
@@ -558,8 +612,7 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
                 break;
             }
             keys.prepare_compose(context);
-            //  Initial acquisition remains gated until capture is integrated.
-            finish(recovering ? EServiceStatus::success : EServiceStatus::unsupported);
+            finish(EServiceStatus::success);
             break;
         }
     }

@@ -166,7 +166,10 @@ bool SX11Pointer::crossing(const SWindow& window, const void* const data, const 
     }
     //  Grab and ungrab crossings can delimit a delivery gap too. Only a
     //  confirmed Morphic grab guarantees continued outside-client motion.
-    if (!captured && (event.deviceid == pointer) && (event.event == window.x11.client)) gap();
+    if ((window.capture != ECaptureOperation::held) && (event.deviceid == pointer) && (event.event == window.x11.client))
+    {
+        gap();
+    }
     return true;
 }
 

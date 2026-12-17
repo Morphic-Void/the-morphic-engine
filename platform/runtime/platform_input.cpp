@@ -18,6 +18,7 @@ namespace platform::runtime
 
 using namespace input;
 using services::EServiceStatus;
+using native::ECaptureOperation;
 
 template<typename T>
 static bool input_payload(const services::ServiceRequest& command, T& value) noexcept
@@ -294,11 +295,27 @@ bool CPlatformRuntime::input_command(const services::SDispatchedCommand& dispatc
                 {
                     SSetCapture request;
                     if (!input_payload(command, request)) status = EServiceStatus::invalid_request;
-                    else if ((connection->view.kind != EConnection::desktop) || !m_adapter.capture) status = EServiceStatus::unsupported;
+                    else if (m_adapter.deferred_capture && m_pending_commands[m_command_head].cancelled)
+                    {
+                        status = EServiceStatus::cancelled;
+                    }
+                    else if ((connection->view.kind != EConnection::desktop) || (!m_adapter.capture && !m_adapter.deferred_capture))
+                    {
+                        status = EServiceStatus::unsupported;
+                    }
                     else if ((request.transition != connection->snapshot().transition) ||
                         (request.action_generation != connection->snapshot().action_generation)) status = EServiceStatus::stale;
                     else if ((connection->snapshot().phase != EPhase::active) || connection->snapshot().pending ||
-                        connection->snapshot().ingress_pending || !m_desktop_eligible || connection->snapshot().capture_grant) status = EServiceStatus::busy;
+                        connection->snapshot().ingress_pending || !m_desktop_eligible || connection->snapshot().capture_grant ||
+                        (m_window.native.capture != ECaptureOperation::idle)) status = EServiceStatus::busy;
+                    else if (m_adapter.deferred_capture)
+                    {
+                        m_capture_request = request;
+                        m_capture_completion = completion;
+                        m_window.native.capture = ECaptureOperation::acquire;
+                        m_window.native.work_pending = true;
+                        return true;
+                    }
                     else
                     {
                         const std::uint64_t epoch = m_capture_epoch;
@@ -337,12 +354,21 @@ bool CPlatformRuntime::input_command(const services::SDispatchedCommand& dispatc
                 {
                     SReleaseCapture request;
                     if (!input_payload(command, request) || !request.grant) status = EServiceStatus::invalid_request;
-                    else if ((connection->view.kind != EConnection::desktop) || !m_adapter.capture) status = EServiceStatus::unsupported;
+                    else if ((connection->view.kind != EConnection::desktop) || (!m_adapter.capture && !m_adapter.deferred_capture))
+                    {
+                        status = EServiceStatus::unsupported;
+                    }
                     else if ((request.transition != connection->snapshot().transition) ||
                         (request.grant != connection->snapshot().capture_grant)) status = EServiceStatus::stale;
                     else
                     {
                         connection->capture(0u, ECaptureReason::released);
+                        if (m_adapter.deferred_capture)
+                        {
+                            m_capture_completion = completion;
+                            release_native_capture();
+                            return true;
+                        }
                         release_native_capture();
                         if (m_native_capture) status = EServiceStatus::native_failure;
                     }
@@ -373,6 +399,7 @@ void CPlatformRuntime::close_input(CInputConnection& connection, const EServiceS
         connection.clock_failed = m_clock.read(connection.closing_awake).code != platform::threading::EWaitError::none;
     }
     connection.close();
+    if ((connection.view.kind == EConnection::desktop) && m_adapter.deferred_capture) release_native_capture();
     complete(connection.completion, status);
 }
 
@@ -382,6 +409,14 @@ void CPlatformRuntime::input_message(const ::threading::CErasedPodMsg& message) 
     services::ServiceRequestCancelled cancelled;
     const bool borrow_control = message.copy_payload_to(control);
     const bool cancellation = !borrow_control && message.copy_payload_to(cancelled);
+    if (cancellation && (m_capture_completion >= 0))
+    {
+        const services::ServiceReply& reply = m_completions[m_capture_completion].reply;
+        if ((reply.route.value == cancelled.route.value) && (reply.request.value == cancelled.request.value))
+        {
+            m_capture_status = EServiceStatus::cancelled;
+        }
+    }
     for (TInstance<CInputConnection>& owned : m_inputs)
     {
         if (!owned) continue;
@@ -424,8 +459,19 @@ void CPlatformRuntime::input_message(const ::threading::CErasedPodMsg& message) 
 void CPlatformRuntime::progress_inputs() noexcept
 {
     m_input_runnable = false;
-    if (m_native_capture && (!m_inputs[0] || !m_inputs[0]->snapshot().capture_grant ||
-        (m_inputs[0]->snapshot().phase == EPhase::closing))) release_native_capture();
+    if (m_adapter.deferred_capture && (m_window.failure.operation != native::EWindowOperation::none) &&
+        (m_window.native.capture != ECaptureOperation::idle) && (m_window.native.capture != ECaptureOperation::failed))
+    {
+        //  Dispatch cannot resume on a failed stream. No new grant is
+        //  possible and disconnect owns any unresolved native cleanup.
+        m_window.native.capture = ECaptureOperation::failed;
+        finish_capture(EServiceStatus::native_failure);
+    }
+    if ((m_native_capture || (m_window.native.capture == ECaptureOperation::held)) &&
+        (!m_inputs[0] || !m_inputs[0]->snapshot().capture_grant || (m_inputs[0]->snapshot().phase == EPhase::closing)))
+    {
+        release_native_capture();
+    }
     for (TInstance<CInputConnection>& owned : m_inputs)
     {
         if (!owned) continue;
@@ -514,7 +560,14 @@ void CPlatformRuntime::progress_inputs() noexcept
         if (cleanup && m_services.retire_bindings(connection.borrow) && (connection.completion < 0) && !m_native_depth && !m_callback_depth && !m_modal_depth[0] && !m_modal_depth[1])
         {
             connection.notification = {};
-            if ((connection.view.kind == EConnection::desktop) && m_native_capture) continue;
+            //  Failed ownership stays with the closing, non-reusable
+            //  window through disconnect. A consumer may need input
+            //  retirement before it can relinquish that window.
+            if ((connection.view.kind == EConnection::desktop) && (m_native_capture ||
+                ((m_window.native.capture != ECaptureOperation::idle) && (m_window.native.capture != ECaptureOperation::failed))))
+            {
+                continue;
+            }
             if ((connection.view.kind == EConnection::desktop) &&
                 (m_window.native.attachment != native::EDesktopAttachment::idle) &&
                 (m_window.failure.operation == native::EWindowOperation::none))
@@ -629,8 +682,98 @@ void CPlatformRuntime::input_eligibility() noexcept
     }
 }
 
+bool CPlatformRuntime::capture_authorised() const noexcept
+{
+    if (!m_inputs[0] || (m_capture_completion < 0) || (m_capture_status != EServiceStatus::success) ||
+        acquisition_stopping() || !m_desktop_eligible ||
+        (m_window.native.attachment != native::EDesktopAttachment::complete))
+    {
+        return false;
+    }
+    const CInputConnection& connection = *m_inputs[0];
+    const SInputSnapshot& state = connection.snapshot();
+    return (connection.view.connection.value == m_capture_request.connection.value) &&
+        (connection.acquisition.command.route.value == m_completions[m_capture_completion].reply.route.value) &&
+        (state.phase == EPhase::active) && !state.capture_grant && (state.transition == m_capture_request.transition) &&
+        (state.action_generation == m_capture_request.action_generation) && !((state.pending | state.ingress_pending) & k_actions);
+}
+
+void CPlatformRuntime::finish_capture(const EServiceStatus result) noexcept
+{
+    complete(m_capture_completion, result);
+    m_capture_completion = -1;
+    m_capture_request = {};
+    m_capture_status = EServiceStatus::success;
+}
+
+bool CPlatformRuntime::begin_capture() noexcept
+{
+    ECaptureOperation& operation = m_window.native.capture;
+    if (operation == ECaptureOperation::release)
+    {
+        operation = ECaptureOperation::releasing;
+        return true;
+    }
+    if (operation != ECaptureOperation::acquire)
+    {
+        return false;
+    }
+    if (!capture_authorised())
+    {
+        operation = ECaptureOperation::idle;
+        finish_capture((m_capture_status == EServiceStatus::success) ? EServiceStatus::stale : m_capture_status);
+        return false;
+    }
+    operation = ECaptureOperation::acquiring;
+    return true;
+}
+
+void CPlatformRuntime::capture_reply(const bool success) noexcept
+{
+    ECaptureOperation& operation = m_window.native.capture;
+    if (operation == ECaptureOperation::releasing)
+    {
+        //  On failure retain native ownership with the window until its
+        //  dedicated connection is destroyed by controlled shutdown.
+        operation = success ? ECaptureOperation::idle : ECaptureOperation::failed;
+        finish_capture(success ? m_capture_status : EServiceStatus::native_failure);
+        return;
+    }
+    if (operation != ECaptureOperation::acquiring)
+    {
+        return;
+    }
+    if (!capture_authorised() && (m_capture_status == EServiceStatus::success)) m_capture_status = EServiceStatus::stale;
+    if (!success)
+    {
+        operation = ECaptureOperation::idle;
+        finish_capture((m_capture_status == EServiceStatus::success) ? EServiceStatus::native_failure : m_capture_status);
+        return;
+    }
+    operation = ECaptureOperation::held;
+    if (m_capture_status == EServiceStatus::success)
+    {
+        CInputConnection& connection = *m_inputs[0];
+        connection.capture(m_completions[m_capture_completion].reply.request.value, ECaptureReason::none);
+        if ((connection.snapshot().phase == EPhase::active) && connection.snapshot().capture_grant)
+        {
+            finish_capture(EServiceStatus::success);
+            return;
+        }
+        m_capture_status = EServiceStatus::delivery_failed;
+    }
+    //  A late grant still belongs to us until the checked ungrab settles.
+    release_native_capture();
+}
+
 void CPlatformRuntime::release_native_capture() noexcept
 {
+    if (m_window.native.capture == ECaptureOperation::held)
+    {
+        m_window.native.capture = ECaptureOperation::release;
+        m_window.native.work_pending = true;
+        return;
+    }
     if (!m_native_capture || m_releasing_capture || !m_adapter.capture) return;
     m_releasing_capture = true;
     const modules::SRestrictionScope scope = enter_native(1u);
@@ -682,6 +825,7 @@ void CPlatformRuntime::desktop_discontinuity() noexcept
     {
         m_inputs[0]->mapper().discontinuity();
         m_desktop.synchronise();
+        release_native_capture();
     }
 }
 
@@ -695,6 +839,7 @@ void CPlatformRuntime::desktop_capture_lost() noexcept
     if (m_capture_epoch == UINT64_MAX) native_failure(UINT32_MAX);
     else ++m_capture_epoch;
     m_native_capture = false;
+    if (m_window.native.capture == ECaptureOperation::held) m_window.native.capture = ECaptureOperation::idle;
     if (!m_releasing_capture && m_inputs[0] && m_inputs[0]->snapshot().capture_grant)
     {
         m_inputs[0]->capture_lost();

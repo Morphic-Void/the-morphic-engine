@@ -41,11 +41,12 @@ static constexpr const char* k_names[atom_count]{
     "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT"
 };
 
-enum class EStage { atoms, placement, estimate, observing, sampling };
+enum class EStage { atoms, placement, estimate, observing, sampling, capture };
 
 struct SWindowBackend
 {
     SX11Input input;
+    SX11Capture capture;
     SX11Focus focus;
     bool prefer_refresh{};
     xcb_connection_t* connection{};
@@ -424,6 +425,14 @@ static bool advance(SWindow& window, const std::uint64_t now) noexcept
             b.reset();
             return map_client(window, now);
         }
+        case EStage::capture:
+        {
+            const unsigned error = b.capture.settle(window, b.connection, b.replies[0]);
+            b.reset();
+            b.stage = EStage::observing;
+            window.desktop_waiting = false;
+            return !error || failure(window, EWindowDomain::protocol, EWindowOperation::dispatch, error);
+        }
         case EStage::sampling:
         {
             const SX11Sample& sample = b.input.sample;
@@ -599,10 +608,12 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
             window.wake_at_ns = UINT64_MAX;
         }
         const bool expired = b.expired;
+        const bool capture = !b.count && (b.stage == EStage::observing) &&
+            ((window.capture == ECaptureOperation::acquire) || (window.capture == ECaptureOperation::release));
         const bool sample = !b.count && (b.stage == EStage::observing) && !expired &&
             (!b.dirty || !b.prefer_refresh) && window.runtime->desktop_cutover_pending();
         const bool selection_wait = (window.attachment == EDesktopAttachment::preparing) && b.input.selected;
-        const bool start_batch = !selection_wait && !b.count && (sample || (b.stage == EStage::atoms) ||
+        const bool start_batch = !selection_wait && !b.count && (capture || sample || (b.stage == EStage::atoms) ||
             (b.estimating && (expired || b.estimate_ready)) ||
             ((b.stage == EStage::observing) && (expired || b.dirty)));
         const bool retiring = window.attachment == EDesktopAttachment::retiring;
@@ -620,6 +631,15 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         if (!retiring && b.input.keys.commit.pending())
         {
             b.input.drain(window);
+            continue;
+        }
+        if (capture)
+        {
+            if (!window.runtime->begin_capture()) continue;
+            b.stage = EStage::capture;
+            window.desktop_waiting = true;
+            b.sequences[b.count++] = b.capture.begin(window, b.connection, b.input.pointer);
+            if (!flush(window)) return false;
             continue;
         }
         //  Finish a window reply batch before polling desktop replies.
@@ -653,6 +673,13 @@ static bool dispatch(SWindow& window, const std::uint64_t budget_ns) noexcept
         }
         else if (reply)
         {
+            if (b.reply_error && (b.stage == EStage::capture))
+            {
+                //  A failed grab denies just that command. An error on
+                //  the fence also orders the earlier checked ungrab.
+                std::free(b.reply_error);
+                b.reply_error = nullptr;
+            }
             if (b.reply_error)
             {
                 if (b.stage == EStage::sampling)
@@ -758,7 +785,7 @@ static bool readable(const SWindow& window) noexcept
 
 const SWindowAdapter& window_adapter() noexcept
 {
-    static const SWindowAdapter adapter{ &create, &dispatch, &destroy, nullptr, &readable, true };
+    static const SWindowAdapter adapter{ &create, &dispatch, &destroy, nullptr, &readable, true, true };
     return adapter;
 }
 
