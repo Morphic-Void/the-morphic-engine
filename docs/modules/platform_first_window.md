@@ -6,11 +6,11 @@
   implementation evidence and deferred Platform scope.
 -->
 
-# Platform shell and first Windows window
+# Platform window service
 
-Implemented and committed as `f55d514` following `078b595`, 4 November 2026, after
-coordinator and user review. This document records the first-window interfaces,
-ownership and validation limits.
+The first Windows implementation landed in `f55d514` on 4 November 2026.
+This reference includes the [LP04 changes](linux_host_wait_and_x11_window.md)
+to the version-1 service, ownership and validation limits.
 The later [common endpoint refactor](host_pump_foundation.md) replaces the original
 pump input arrays and consumed-prefix handling with ordinary endpoint FIFOs and
 asynchronous provider exchanges. References to prefixes and older test counts
@@ -40,12 +40,14 @@ Support one live application window at a time, including a closing window. A
 second create returns `occupied`; acquiring another use of the existing window
 is supported. Native output selection and multiple windows remain deferred.
 
-Creation has an empty payload. It selects the already agreed fixed defaults:
-decorated, resizable, windowed, title `Morphic Engine`, default native placement,
-1280 by 720 logical client units at 96 units/inch, reduced as necessary to fit
-the monitor work area including decoration. Preserve the requested aspect ratio
-when fitting. This is a named implementation default, not a configuration format;
-schema-selected policies will supply the later configuration interface.
+The controller requests ordinary or full-screen windowed creation. Default
+construction requests a decorated, resizable `Morphic Engine` window with
+a 1280 × 720 logical client at 96 units per inch. Scale down proportionally
+to fit the available work area. Full-screen windowed covers the monitor
+without changing display mode. If that cannot be confirmed, report fallback
+only after establishing an ordinary window. The immutable creation result
+records both modes and the fallback flag. Later changes affect the snapshot.
+Interactive mode switching and exclusive presentation remain deferred.
 
 Host and the native acceptance harnesses declare Per-Monitor V2 awareness in
 their executable manifests, preserving the agreed process default. The adapter
@@ -56,13 +58,13 @@ visibility, resolves actual monitor DPI/work area, adjusts the client/non-client
 extent, then shows the window. `WM_DPICHANGED` applies the suggested placement.
 Snapshot pixel size comes from the actual client rectangle. Logical size is the
 nearest integer to pixel size * 96 / DPI; all values share one snapshot revision.
-Minimised pixel extent is zero. Paint is acknowledged without graphics ownership.
+Minimisation preserves the last reliable geometry and scale. Paint is acknowledged without graphics ownership.
 
 ## Header and ownership structure
 
 The public window headers now belong to the shared `MorphicFramework` project.
-Their contents and `platform::windows` namespace are unchanged; native and runtime
-implementation remains in Platform. See the [Framework boundary](platform_host_pumped_design.md#shared-framework-contracts).
+Shared types use `platform::windows`. Native and runtime implementation remains
+in Platform. See the [Framework boundary](platform_host_pumped_design.md#shared-framework-contracts).
 
 | Location | Responsibility |
 | --- | --- |
@@ -98,46 +100,64 @@ parameters have matching const decoration in declarations and definitions.
 
 | Opcode | Request | Result |
 | --- | --- | --- |
-| 16 `create_window` | Empty; fixed initial policy. | Prepared borrow containing a window descriptor, then terminal success after readiness. |
-| 17 `acquire_window` | Exact provider instance is implied by route; `SWindowToken` (`u64`). | Separate prepared borrow and readiness, with no controller authority. |
+| 16 `create_window` | `SCreateWindowV1` (16 bytes) with size, version, initial mode and interests. | Prepared borrow containing a window descriptor, then terminal success after readiness. |
+| 17 `acquire_window` | `SAcquireWindowV1` (24 bytes) with token, size, version, interests and zero reserved word. | Separate prepared borrow and readiness, with no controller authority. |
 | 19 `request_close` | `SWindowToken`. Any authenticated holder of a use may request ordinary close. | Terminal status; creates/coalesces durable close intent, not accepted closure. |
 | 20 `answer_close` | Window token, nonzero close-request sequence (`u64` each), decision (`u32`, reject=0/accept=1), reserved zero (`u32`). | Only the exact controller may answer the current pending sequence; stale replies cannot affect later requests. |
 | 22 `window_ready` | Window token, Host borrow token, notification registration token (three `u64`). | Binds notification for that exact use and completes acquisition; idempotent with the same valid tokens. |
 
-Opcode 18 is reserved: release uses generic `ReleaseServiceBorrow` and
-`ServiceBorrowQuiescent`, not a parallel domain release command. Configuration,
-mode and input opcodes remain unsupported in this increment.
+Opcode 18 is reserved. Release uses generic `ReleaseServiceBorrow` and
+`ServiceBorrowQuiescent`. The initial mode belongs in the create request.
+Interactive switching remains outside the contract.
 
-`SWindowViewV1` has immutable size/version, native kind (`windows=1`), provider
-instance, window token, controlling-client flag, native window and instance
-values (`uintptr_t`), and a pointer to the read-only state publication. All fields
-are fixed before `prepare_borrow` and remain unchanged through retirement. Native
-handle values are capabilities borrowed for native integration, never authority
-to destroy, subclass, reparent or dispatch the window. Clients create and own all
-graphics resources independently. Validate kind/version/size before reading.
+Check payload sizes and version 1 even for default creation. Each use selects
+presentation, geometry, focus and visibility interests independently. The default
+is all four. Zero selects lifecycle signals only. Unknown bits are invalid.
+Readiness, close intent and resolution, closing and failure always signal.
+A matching publication signals each applicable use once, regardless of the
+number of matching categories. All uses read the same full snapshot.
 
-`SWindowSnapshot` supplies revision, logical/client pixel extents, DPI, minimised
-flag, phase (`open`, `close_pending`, `closing`), close-request sequence and
-failure code. The pending sequence stays present until answered or superseded by
+Validate the size, version, provider, token, authority, creation result and
+native tag in `SWindowViewV1` before use. Windows supplies pointer-sized
+window and instance handles. The [X11 fields](linux_host_wait_and_x11_window.md#borrowed-native-descriptor)
+identify a window to an independent connection. Native data remains fixed
+through retirement. Consumers own their graphics objects and may never destroy,
+subclass, reparent or dispatch Platform's window.
+
+`SWindowSnapshot` separates confirmed client extent from signed desktop origin,
+with independent validity. It includes logical dimensions, effective DPI and
+source, current mode, visibility, focus and both maximisation axes. A shown
+client with a confirmed nonzero extent is drawable. Lifecycle, failure and
+surface checks still apply. Focus loss alone does not suspend drawing.
+
+The snapshot also carries the phase, close-request sequence and failure.
+The pending sequence stays present until answered or superseded by
 unconditional closing. Rejection clears pending phase but retains the last issued
 sequence; a new intent advances it. Multiple OS close requests while pending
 coalesce to that sequence. Closing is sticky, and state remains readable until
 the consumer stops access for quiescence. No `closed` snapshot permits reads after
 retirement. Exhausted revisions/sequences fail closed without wrapping identities.
 
-The Host thread is the only writer. Every shared payload word is atomic `u32`,
-including split 64-bit sequence fields. Use an odd/even sequentially consistent
-revision protocol and four bounded read attempts, returning success/retry/failed.
-No ordinary mutable field participates in a concurrent snapshot read, including
-on Win32. No native operation, allocation, logging or notification runs within an
-incomplete publication. Reentrant native callbacks serialise complete writes on
-the same Host thread. Publication exhaustion reserves a terminal failed snapshot.
+The Host thread is the only writer. The [publication](../../framework/platform/window_state.hpp)
+uses an aligned lock-free 64-bit odd/even sequence and atomic payload words.
+Readers try four times and return success, retry or failure. The last publication
+reserves a terminal failure. Notifications follow a complete write. Duplicate
+observations cause no publication. Compare revisions within one window only.
+`revision` advances on each meaningful publication. `presentation_revision`
+takes that value initially and on changes to extent, drawability or mode and
+on explicit presentation invalidation. A reader that misses a minimise/restore
+pair can still detect the invalidation. See the [interest examples](linux_host_wait_and_x11_window.md#publication-and-notification-interests).
 
 ## Registration, readiness and queue pressure
 
-1. Create/acquire prepares a stable descriptor through Host, retaining the accepted
-   acquisition until its terminal completion can be delivered. Native callbacks
-   may already publish resize/close state; no registered reader is assumed.
+1. Platform reserves the creator and the only window slot before calling the
+   adapter. Creation may finish immediately or continue in native dispatch
+   before a handle exists. Until establishment a second create gets `occupied`
+   and a valid secondary request gets `busy`. Confirm the descriptor, mode,
+   client extent and shown or minimised state before offering a borrow.
+   A secondary may then prepare and become ready while provider availability
+   still reads `preparing`. Creator readiness makes the provider ready.
+   A close gesture during preparation remains observable.
 2. The consumer observes `prepared`, validates the descriptor and reads its initial
    snapshot while acquisition is pending. It requests the existing Host notification
    registration and sends `window_ready` with the returned token.
@@ -193,6 +213,20 @@ storage until cleanup and terminal delivery finish. A late readiness request
 returns `closing` while the use remains, or `stale` after retirement, and never
 republishes a descriptor. A cancellation suppressed by Host still receives the
 provider's one terminal completion so the Host tombstone can drain.
+
+Platform tracks queued cancellation by route and request before reservation.
+An offer can already have reached the consumer when Platform receives a
+withdrawal or quiescence message. Settle the offer and check the exact returned
+borrow before applying that proof. Retire exposed uses even before readiness.
+Cancellation after a delivered success leaves the terminal result intact.
+
+During preparation a native failure completes the acquisition and releases
+the slot after cleanup. Unexpected loss after establishment starts controlled
+shutdown, including during registration. The first diagnostic records the
+operation, domain, service status and native code. Subsequent failures are
+logged separately. A creation, dispatch or destruction call taking at least
+100 ms of awake time also logs a warning on return. A blocked call can stall
+shutdown indefinitely.
 
 Other window commands start a five-second eligible budget when their reserved
 completion is accepted. Their synchronous policy transition normally completes

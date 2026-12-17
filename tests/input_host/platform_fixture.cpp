@@ -645,7 +645,14 @@ static EServiceStatus create_window(native::SWindow& window) noexcept
 {
     window.handle = 1u;
     window.instance = 1u;
-    window.runtime->native_extent(800u, 600u, 96u, false);
+    platform::windows::SWindowObservation value;
+    value.pixel_width = 800u;
+    value.pixel_height = 600u;
+    value.extent_valid = 1u;
+    value.mode = platform::windows::EWindowMode::windowed;
+    value.visibility = platform::windows::EVisibility::shown;
+    window.runtime->native_observation(value);
+    window.established = true;
     window.runtime->input_focus(true);
     return EServiceStatus::success;
 }

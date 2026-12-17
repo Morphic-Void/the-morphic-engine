@@ -262,7 +262,7 @@ private:
     }
     bool supported() const noexcept
     {
-        return scenario("facility") || rejected() || activation_failure() || pump_failure() ||
+        return scenario("linux-owner") || scenario("duplicate-owner") || scenario("facility") || rejected() || activation_failure() || pump_failure() ||
             borrow_scenario() || notification_scenario() || modal_scenario() || scenario("normal") || scenario("mixed") ||
             scenario("ordered-unload") || scenario("ordered-shutdown") ||
             scenario("empty-provider") || scenario("cleanup-credits") || scenario("inbox-full") ||
@@ -272,7 +272,8 @@ private:
     }
     bool activation_failure() const noexcept
     {
-        return scenario("activation-failed") || scenario("activation-null") || scenario("activation-timeout") ||
+        return scenario("linux-malformed") || scenario("linux-failed") ||
+            scenario("activation-failed") || scenario("activation-null") || scenario("activation-timeout") ||
             scenario("unauthorised-native-stop") || scenario("unauthorised-native-events");
     }
     bool modal_scenario() const noexcept
@@ -291,7 +292,15 @@ private:
         return scenario("platform-native-move") || scenario("platform-native-size") || scenario("platform-native-menu") ||
             scenario("platform-native-report") || scenario("platform-native-preparation");
     }
-    module_ids::id_type provider_module() const noexcept { return (scenario("platform-shell") || native_scenario()) ? module_ids::platform : module_ids::rendering; }
+    bool duplicate_owner_request() const noexcept
+    {
+        return scenario("duplicate-owner") && (m_stage == EStage::duplicate);
+    }
+    module_ids::id_type provider_module() const noexcept
+    {
+        return (scenario("platform-shell") || native_scenario() || duplicate_owner_request()) ?
+            module_ids::platform : module_ids::rendering;
+    }
     void fail(const char* const reason, const platform::threading::WaitError error = {}) noexcept
     {
         if (m_failed) return;
@@ -346,11 +355,11 @@ private:
         transition.action = (scenario("platform-native-preparation") && !self && (action == modules::EModuleAction::ensure)) ?
             modules::EModuleAction::acquire : action;
         transition.module = self ? module_ids::executive : provider_module();
-        transition.expected = self ? m_own_instance : m_provider_instance;
+        if (!duplicate_owner_request()) transition.expected = self ? m_own_instance : m_provider_instance;
         if (action != modules::EModuleAction::unload)
         {
             const char* const name = self ? "executive.pump-replacement" :
-                ((scenario("platform-shell") || native_scenario()) ? "platform.native" : "rendering.pump-provider");
+                ((provider_module() == module_ids::platform) ? "platform.native" : "rendering.pump-provider");
             if (!transition.selector.select_name(name, std::strlen(name)))
             {
                 return false;
@@ -392,6 +401,12 @@ private:
         command.request = { request };
         command.opcode = opcode;
         if (opcode == 1u) command.payload_size = 1u;
+        if (opcode == static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window))
+        {
+            const platform::windows::SCreateWindowV1 create;
+            command.payload_size = sizeof(create);
+            std::memcpy(command.payload, &create, sizeof(create));
+        }
         m_expected_route = route;
         m_expected_request = command.request;
         m_opcode = opcode;
@@ -797,6 +812,11 @@ private:
                         next(scenario("ordered-unload") ? EStage::unload : EStage::self_stop);
                         break;
                     }
+                    if (scenario("linux-owner"))
+                    {
+                        next(EStage::wait_stop);
+                        break;
+                    }
                     next(activation_failure() ? EStage::wait_stop : (rejected() ? EStage::self_stop :
                         ((m_replacement || native_scenario()) ? EStage::open : EStage::duplicate)));
                     if (m_replacement) MV_LOG(info, "Pump fixture: independent provider survived Executive replacement");
@@ -804,6 +824,12 @@ private:
                 }
                 case EStage::duplicate:
                 {
+                    if (duplicate_owner_request())
+                    {
+                        MV_LOG(info, "Pump fixture: second native owner rejected while first had no source");
+                        next(EStage::self_stop);
+                        break;
+                    }
                     ++m_shell_duplicates;
                     next((scenario("platform-shell") && (m_shell_duplicates < 2u)) ? EStage::duplicate : EStage::open);
                     break;
@@ -1082,7 +1108,9 @@ private:
             }
             case EStage::duplicate:
             {
-                prepared = begin_module(modules::EModuleAction::ensure, modules::EModuleStatus::success);
+                const modules::EModuleStatus expected = duplicate_owner_request() ?
+                    modules::EModuleStatus::installation_failed : modules::EModuleStatus::success;
+                prepared = begin_module(modules::EModuleAction::ensure, expected);
                 break;
             }
             case EStage::open:

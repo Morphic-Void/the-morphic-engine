@@ -31,6 +31,33 @@ enum class EWindowCommand : std::uint16_t
 
 struct SWindowToken { std::uint64_t value{ 0u }; };
 
+struct SCreateWindowV1
+{
+    std::uint32_t size{ sizeof(SCreateWindowV1) }, version{ 1u };
+    EWindowMode mode{ EWindowMode::windowed };
+    std::uint32_t interests{ k_all_interests };
+
+    [[nodiscard]] bool is_valid() const noexcept
+    {
+        return (size == sizeof(SCreateWindowV1)) && (version == 1u) && !(interests & ~k_all_interests) &&
+            ((mode == EWindowMode::windowed) || (mode == EWindowMode::fullscreen_windowed));
+    }
+};
+static_assert(sizeof(SCreateWindowV1) == 16u);
+
+struct SAcquireWindowV1
+{
+    SWindowToken window;
+    std::uint32_t size{ sizeof(SAcquireWindowV1) }, version{ 1u };
+    std::uint32_t interests{ k_all_interests }, reserved{};
+
+    [[nodiscard]] bool is_valid() const noexcept
+    {
+        return (size == sizeof(SAcquireWindowV1)) && (version == 1u) && !(interests & ~k_all_interests) && !reserved;
+    }
+};
+static_assert(sizeof(SAcquireWindowV1) == 24u);
+
 struct SWindowRequest { SWindowToken window; };
 
 struct SAnswerClose
@@ -82,7 +109,32 @@ struct SWindowAvailabilityViewV1
 //  Native window access
 //==============================================================================
 
-enum class ENativeWindow : std::uint32_t { windows = 1u };
+enum class ENativeWindow : std::uint32_t { windows = 1u, x11 = 2u };
+
+struct SCreationResult
+{
+    EWindowMode requested{ EWindowMode::windowed }, established{ EWindowMode::windowed };
+    std::uint32_t fallback{};
+
+    [[nodiscard]] bool is_valid() const noexcept
+    {
+        return ((requested == EWindowMode::windowed) || (requested == EWindowMode::fullscreen_windowed)) &&
+            ((established == requested) || (established == EWindowMode::windowed)) &&
+            (fallback == (requested != established));
+    }
+};
+
+struct SX11Window
+{
+    const char* display{};
+    std::uint32_t length{}, screen{}, root{}, client{}, visual{};
+    std::uint32_t identity[4]{};
+
+    [[nodiscard]] bool identified() const noexcept
+    {
+        return identity[0] || identity[1] || identity[2] || identity[3];
+    }
+};
 
 struct SWindowViewV1
 {
@@ -92,15 +144,29 @@ struct SWindowViewV1
     std::uint32_t controller{ 0u };
     modules::SModuleInstance provider;
     SWindowToken window;
+    SCreationResult creation;
+    SX11Window x11;
     std::uintptr_t native_window{ 0u }, native_instance{ 0u };
     const CWindowPublication* state{ nullptr };
 };
 
 inline bool SWindowViewV1::is_valid() const noexcept
 {
-    return (size == sizeof(SWindowViewV1)) && (version == 1u) && (kind == ENativeWindow::windows) &&
-        (controller <= 1u) && provider.value && window.value && native_window && native_instance && state;
+    if ((size != sizeof(SWindowViewV1)) || (version != 1u) || (controller > 1u) ||
+        !provider.value || !window.value || !state || !creation.is_valid())
+    {
+        return false;
+    }
+    if (kind == ENativeWindow::windows)
+    {
+        return native_window && native_instance && !x11.display && !x11.length && !x11.screen &&
+            !x11.root && !x11.client && !x11.visual && !x11.identified();
+    }
+    return (kind == ENativeWindow::x11) && !native_window && !native_instance && x11.display &&
+        x11.length && (std::strlen(x11.display) == x11.length) && (x11.screen <= INT32_MAX) &&
+        x11.root && x11.client && (x11.root != x11.client) && x11.visual && x11.identified();
 }
+static_assert(sizeof(SWindowViewV1) == ((sizeof(void*) == 8u) ? 120u : 96u));
 
 static_assert((sizeof(SAnswerClose) == 24u) && (sizeof(SWindowReady) == 24u));
 static_assert(std::is_trivially_copyable_v<SWindowViewV1>);

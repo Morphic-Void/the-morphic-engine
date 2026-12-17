@@ -27,10 +27,22 @@ Missing native signal/release variants are rejected. Response is measured after
 the notification returns, with a separate reserve before the native timeout;
 producer scheduling before notification is not charged to that response. The
 publication completion bound is a watchdog. Producers are joined before destruction.
-The tests provide an opportunity to park, not proof of the exact native park
-boundary, and durable test data has its own release/acquire synchronization.
-Exact reset/acknowledgement/park/timeout interleavings and backend failures remain
-in the audit. These are thread-message checks, not visible-window acceptance.
+These portable checks give the thread an opportunity to park. The Windows
+checks cover thread messages only. Visible-window acceptance runs separately.
+
+The [Linux tests](../../tests/test_suites/OwnerWait_linux_test_cases.cpp) added
+for LP03 use linker wrappers in MorphicTests with a thread-local probe.
+They exercise the same Core code as Host. Gates force publication between
+drain and acknowledgement, before parking and on return from timeout. They
+also hold a final producer between publication and its write across a drain
+or release, then join it before destruction. Gate synchronisation means these
+tests cannot independently prove the pending word's memory ordering.
+
+Real pipes and eventfds cover simultaneous activity, descriptor zero, borrowing,
+counter saturation and all three poll fault flags. Scripted interruptions and
+clock values check remaining time against one deadline. Injected failures cover
+creation, read, write, polling, clock reads and preservation of the first
+aggregate error. The wrappers control syscall boundaries outside the kernel.
 
 ## Package and subscription
 

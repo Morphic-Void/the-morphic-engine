@@ -328,12 +328,12 @@ queue or dropped completion. Rejection uses reserved control/result capacity.
 Contract 1/version 1 is defined in
 [`framework/platform/window.hpp`](../../framework/platform/window.hpp), namespace
 `platform::windows`. The [first-window reference](platform_first_window.md) defines
-its fixed defaults and lifecycle. These are the implemented provider-scoped opcodes:
+the creation defaults and lifecycle. These are the implemented provider-scoped opcodes:
 
 | Command | Opcode | Payload |
 | --- | ---: | --- |
-| `create_window` | 16 | Empty; no configuration, dimensions or policy payload. |
-| `acquire_window` | 17 | `SWindowRequest`: window token. |
+| `create_window` | 16 | `SCreateWindowV1` selects the initial mode and notification interests. |
+| `acquire_window` | 17 | `SAcquireWindowV1` identifies the window by token and selects interests for this use. |
 | `request_close` | 19 | `SWindowRequest`: window token; any holder may request close intent. |
 | `answer_close` | 20 | `SAnswerClose`: window, close-request ID, accept value and zero reserved field; requires controller authority. |
 | `window_ready` | 22 | `SWindowReady`: window, generic borrow and notification registration. |
@@ -393,13 +393,12 @@ use the durable [controller catalogue](controller_input.md), with revision-check
 enumeration and borrow-bound notification. No notification may silently discard a resource
 withdrawal obligation under delivery pressure.
 
-Native views are tagged, versioned borrowed descriptors containing window ID,
-Windows window/instance handles, drawable/logical extent state and its revision.
-Keep Windows types out of Core. Stable identity/handle fields are immutable while
-the use exists; changing extent/state uses a coherent snapshot. Renderers release
-all graphics objects before asserting `ServiceBorrowQuiescent`. A descriptor is not an ownership
-transfer and cannot outlive its use. Future Linux fields require a new supported
-descriptor variant, not reinterpretation of a Windows pointer.
+The [window view](../../framework/platform/window.hpp) carries the provider and window identity, close
+authority, immutable creation outcome and a pointer to coherent state. Its tag
+selects Windows window and instance handles or the X11 display name, screen,
+root, client, visual and 128-bit identity. The native fields are borrowed
+through quiescence. Keep native SDK types out of Core. See the
+[descriptor lifetime and verification rules](linux_host_wait_and_x11_window.md#borrowed-native-descriptor).
 
 Input prepared results return a connection token and borrowed `SInputEndpointV4`
 pointer plus size/version; check it fits the envelope on x86/x64. The descriptor

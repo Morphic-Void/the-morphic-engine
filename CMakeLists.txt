@@ -146,6 +146,10 @@ target_include_directories(MorphicTests PRIVATE
 
 target_link_libraries(MorphicRendering PRIVATE BasisUniversal)
 target_link_libraries(MorphicTests PRIVATE BasisUniversal)
+# Drive the actual Core owner wait through controlled Linux syscall boundaries.
+# The wrappers pass through outside the selected native test thread.
+target_link_options(MorphicTests PRIVATE "LINKER:--wrap=eventfd" "LINKER:--wrap=eventfd_read"
+    "LINKER:--wrap=eventfd_write" "LINKER:--wrap=ppoll" "LINKER:--wrap=clock_gettime")
 set(vulkan_headers_check "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/acquire_vulkan_headers.py" --verify)
 execute_process(COMMAND ${vulkan_headers_check} COMMAND_ERROR_IS_FATAL ANY)
 add_custom_target(MorphicVulkanHeadersCheck COMMAND ${vulkan_headers_check} VERBATIM)
@@ -190,7 +194,7 @@ set_tests_properties(MorphicOrdinary PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURC
 add_test(NAME MorphicOwnerWaitNative COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/owner_wait/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/owner-wait")
-set_tests_properties(MorphicOwnerWaitNative PROPERTIES TIMEOUT 120)
+set_tests_properties(MorphicOwnerWaitNative PROPERTIES TIMEOUT 180)
 add_test(NAME MorphicThreadPackage COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/thread_package/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/thread-package")

@@ -43,7 +43,9 @@ public:
 
     //  Native adapter callbacks only record state, publish and perform bounded
     //  maintenance. Record erasure and native destruction stay in outer pump.
-    void native_extent(const std::uint32_t width, const std::uint32_t height, const std::uint32_t dpi, const bool minimised) noexcept;
+    [[nodiscard]] windows::SWindowObservation observation() const noexcept { return m_window.snapshot; }
+    void native_observation(const windows::SWindowObservation& value) noexcept;
+    void invalidate_presentation() noexcept { publish(true); }
     void native_close() noexcept;
     void input_focus(const bool focused) noexcept;
     [[nodiscard]] EInputAdmission input_observation(const input::SConnectionToken token, const SInputObservation& observation) noexcept;
@@ -82,7 +84,8 @@ private:
     void complete(const std::int32_t slot, const services::EServiceStatus status) noexcept;
     void flush_completions() noexcept;
     [[nodiscard]] bool command(const services::SDispatchedCommand& command) noexcept;
-    void acquire(const services::SDispatchedCommand& command, const bool create, const std::int32_t completion) noexcept;
+    void acquire(const services::SDispatchedCommand& command, const bool create, const std::int32_t completion,
+        const windows::EWindowMode mode, const std::uint32_t interests) noexcept;
     [[nodiscard]] services::EServiceStatus ready(const services::SDispatchedCommand& command, const windows::SWindowReady& request) noexcept;
     [[nodiscard]] bool message(const ::threading::CErasedPodMsg& message) noexcept;
     void receive(const ::threading::CErasedPodMsg& message) noexcept;
@@ -90,6 +93,12 @@ private:
     [[nodiscard]] bool owns(const SWindowUse& use, const services::SDispatchedCommand& command) const noexcept;
     [[nodiscard]] bool holder(const services::SDispatchedCommand& command, const bool controller) const noexcept;
     void close_use(SWindowUse& use, const services::EServiceStatus status) noexcept;
+    [[nodiscard]] bool acquisition_stopping() const noexcept;
+    [[nodiscard]] bool check_acquisition(SWindowUse& use) noexcept;
+    void native_result(const services::EServiceStatus status, const native::EWindowOperation operation) noexcept;
+    void window_failure(const SWindowFailure& failure) noexcept;
+    void record_failure(const SWindowFailure& failure) noexcept;
+    void log_native_duration(const std::uint64_t start, const native::EWindowOperation operation) noexcept;
     void progress_uses() noexcept;
     [[nodiscard]] bool availability_command(const services::SDispatchedCommand& dispatched) noexcept;
     void availability_message(const ::threading::CErasedPodMsg& message) noexcept;
@@ -116,20 +125,26 @@ private:
     [[nodiscard]] services::EServiceStatus select_device(const std::uint64_t requested, std::uint64_t& device,
         const CInputConnection* const owner = nullptr) const noexcept;
     [[nodiscard]] services::EServiceStatus assign_device(CInputConnection& connection, const std::uint64_t device) noexcept;
-    void publish() noexcept;
+    void publish(const bool invalidate = false) noexcept;
     void close_window(const std::uint32_t failure = 0u) noexcept;
     void progress_window() noexcept;
     void service_async(const std::uint64_t time_budget_ns, modules::SExecutionProgress& progress) noexcept;
     void begin_stop(modules::SExecutionProgress& progress) noexcept;
     [[nodiscard]] bool local_resources_settled() const noexcept;
-    void progress(modules::SExecutionProgress& progress) const noexcept;
+    void progress(modules::SExecutionProgress& progress) noexcept;
     [[nodiscard]] modules::SRestrictionScope enter_native(const std::uint32_t reason) noexcept;
     void leave_native(const modules::SRestrictionScope scope) noexcept;
 
     const modules::SExecutionContext m_context;
     const modules::CCommunication m_communication;
     services::CProviderClient m_services;
-    services::SDispatchedCommand m_pending_commands[256];
+    struct SPendingCommand
+    {
+        services::SDispatchedCommand dispatched;
+        bool cancelled{};
+    };
+
+    SPendingCommand m_pending_commands[256];
     std::uint32_t m_command_head{ 0u }, m_command_count{ 0u };
     const native::SWindowAdapter& m_adapter;
     platform::threading::SAwakeClock m_clock;
@@ -210,6 +225,7 @@ private:
     modules::SRestrictionScope m_modal[2][8]{};
     std::uint32_t m_modal_depth[2]{};
     std::uint64_t m_next_window{ 1u };
+    std::uint64_t m_source_generation{};
     std::uint64_t m_next_input{ 1u };
     std::uint32_t m_mapper_turn{};
     bool m_input_focus{ true };

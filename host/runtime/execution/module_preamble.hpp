@@ -23,6 +23,15 @@ namespace threading { class CThreadResources; }
 namespace host
 {
 
+//  Snapshot for one synchronous owner wait. Neither identity alone nor an
+//  unchanged descriptor number establishes continuity across callbacks.
+struct SNativeWaitBorrow
+{
+    modules::SModuleInstance instance;
+    services::SClientToken endpoint;
+    platform::threading::SOwnerWaitSource source;
+};
+
 class CModulePreamble
 {
 public:
@@ -48,7 +57,12 @@ public:
     [[nodiscard]] bool failed() const noexcept { return m_failed; }
     [[nodiscard]] bool stopping() const noexcept { return m_stopping; }
     [[nodiscard]] bool destroying() const noexcept { return m_destroying; }
-    [[nodiscard]] bool native_events_active() const noexcept { return m_progress.native_events_active != 0u; }
+    [[nodiscard]] SNativeWaitBorrow native_wait() const noexcept
+    {
+        return { m_context.instance, m_context.endpoint, m_progress.native_source };
+    }
+    void withdraw_native_wait() noexcept { m_progress.native_source = {}; }
+    void source_failed(const SNativeWaitBorrow& borrow, const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept;
     [[nodiscard]] bool application_stop_requested() const noexcept { return m_application_stop; }
     [[nodiscard]] const modules::SExecutionContext& context() const noexcept { return m_context; }
 
@@ -89,8 +103,8 @@ private:
 
     [[nodiscard]] bool enter_module_invocation() noexcept;
     void leave_module_invocation() noexcept;
-    [[nodiscard]] bool invoke(const modules::SInvocation& invocation) noexcept;
-    void observe(const modules::EExecutionStatus status, const modules::SExecutionProgress& progress) noexcept;
+    [[nodiscard]] bool invoke(modules::SInvocation& invocation) noexcept;
+    [[nodiscard]] bool observe(const modules::SExecutionProgress& progress) noexcept;
     void fail(const threading::EEndpointFailure reason) noexcept;
     [[nodiscard]] std::uint64_t remaining_budget() noexcept;
     [[nodiscard]] bool service_async() noexcept;
@@ -136,6 +150,12 @@ private:
     const modules::CCommunication m_communication;
     modules::SExecutionContext m_context;
     modules::SExecutionProgress m_progress;
+    modules::SNativeWaitFailure m_wait_failure;
+    //  History never grants permission to wait. A failed invocation can
+    //  leave a live resource that a later cleanup callback explicitly renews.
+    std::uint64_t m_last_source_generation{};
+    std::int32_t m_last_source_descriptor{ -1 };
+    bool m_source_renewable{}, m_invocation_failed{};
     TModuleFifo<threading::CErasedPodMsg> m_self;
     platform::threading::SAwakeClock m_clock;
     platform::threading::CPlatformThreadId m_native_owner;

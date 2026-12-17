@@ -58,6 +58,10 @@ public:
     static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation,
         modules::SExecutionProgress* const progress) noexcept
     {
+        if (!runtime || !modules::valid_execution_call(invocation, progress))
+        {
+            return modules::EExecutionStatus::invalid_argument;
+        }
         using modules::EExecutionEvent;
         using modules::EExecutionStatus;
         TObservedWorker& self = *modules::TExecutionInstance<TObservedWorker>::get(runtime);
@@ -164,6 +168,10 @@ public:
     static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation,
         modules::SExecutionProgress* const progress) noexcept
     {
+        if (!runtime || !modules::valid_execution_call(invocation, progress))
+        {
+            return modules::EExecutionStatus::invalid_argument;
+        }
         using modules::EExecutionEvent;
         using modules::EExecutionStatus;
         CObservedCoordinator& self = *modules::TExecutionInstance<CObservedCoordinator>::get(runtime);

@@ -121,7 +121,8 @@ private:
     void run() noexcept;
     void run_turn() noexcept;
     void wait_for_work() noexcept;
-    void fail_wait(const platform::threading::WaitError error) noexcept;
+    void fail_wait(const platform::threading::EWaitError code,
+        const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept;
     void begin_emergency_shutdown() noexcept;
     void apply_host_stop() noexcept;
     void check_shutdown_deadline() noexcept;
@@ -138,6 +139,7 @@ private:
     CHostCadence m_cadence;
     bool m_wait_failed{ false }, m_turn_pending{ false }, m_native_stop_requested{ false };
     std::uint64_t m_wait_count{ 0u }, m_turn_count{ 0u };
+    std::uint64_t m_native_timeouts{}, m_native_wakes{}, m_source_failures{};
     TInstance<debug_system::CDebugServiceState> m_debug_service_owner;
     debug_system::CDebugServiceState* m_debug_service{ nullptr };
     bool m_debug_service_installed{ false };

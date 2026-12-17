@@ -41,7 +41,7 @@ public:
     modules::SModuleInstance provider() const noexcept { return m_provider; }
     platform::windows::SWindowToken window() const noexcept { return m_window; }
     VkResult native_result() const noexcept { return m_native; }
-    SSurfaceBinding binding() const noexcept { return { m_provider.value, m_window.value, m_surface_generation, m_snapshot.revision }; }
+    SSurfaceBinding binding() const noexcept { return { m_provider.value, m_window.value, m_surface_generation, m_snapshot.presentation_revision }; }
     bool current_binding(SSurfaceBinding& binding) noexcept;
     platform::windows::EWindowRead current_observation(platform::windows::SWindowSnapshot& snapshot,
         SSurfaceBinding& binding) noexcept;

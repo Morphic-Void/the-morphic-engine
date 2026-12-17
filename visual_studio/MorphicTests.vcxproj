@@ -138,6 +138,7 @@
     <ClCompile Include="..\tests\test_suites\TimedWait_test_suite.cpp" />
     <ClCompile Include="..\tests\test_suites\HostWait_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\OwnerWait_native_test_cases.cpp" />
+    <ClCompile Include="..\tests\test_suites\OwnerWait_linux_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\ThreadPackage_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\ConnectionRetention_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\LifecycleRetention_test_cases.cpp" />

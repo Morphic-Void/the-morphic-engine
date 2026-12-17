@@ -35,13 +35,17 @@ CModulePreamble::CModulePreamble(threading::CEndpointResources& resources, CModu
 
 void CModulePreamble::fail(const threading::EEndpointFailure reason) noexcept
 {
-    m_failed = true;
+    withdraw_native_wait();
+    m_invocation_failed = m_failed = true;
     m_resources.fail(reason);
     request_stop(modules::EExecutionStop::execution_failure);
 }
 
 bool CModulePreamble::enter_module_invocation() noexcept
 {
+    //  Even provisioning and destroy can enter the owning image. Once
+    //  withdrawn, only a successful handle return can lend a source again.
+    withdraw_native_wait();
     if (t_invocation || (m_native_owner != platform::threading::query_current_thread_id()) ||
         !m_binding.prepare_host_call(m_resources.thread_id, &m_context))
     {
@@ -171,38 +175,71 @@ std::uint32_t CModulePreamble::run_serviced(threading::CThreadResources& resourc
     return m_failed ? 1u : 0u;
 }
 
-void CModulePreamble::observe(const modules::EExecutionStatus status, const modules::SExecutionProgress& progress) noexcept
+void CModulePreamble::source_failed(const SNativeWaitBorrow& borrow,
+    const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept
 {
-    if ((status != modules::EExecutionStatus::success) || (progress.ready > 1u) ||
-        (progress.work_pending > 1u) || (progress.direct_input > 1u) || (progress.work_complete > 1u) ||
-        (progress.native_events_active > 1u) || (progress.stop_requested > 1u) ||
-        (progress.work_complete && !m_stopping) ||
-        ((progress.native_events_active || progress.stop_requested) && !(m_execution.flags & modules::k_execution_native_events)))
+    const platform::threading::SOwnerWaitSource& source = m_progress.native_source;
+    if ((source.kind != platform::threading::EOwnerWaitSourceKind::readable_descriptor) ||
+        (borrow.instance.value != m_context.instance.value) || (borrow.endpoint.value != m_context.endpoint.value) ||
+        (borrow.source.kind != source.kind) || (borrow.source.descriptor != source.descriptor) ||
+        (borrow.source.generation != source.generation))
     {
-        fail(threading::EEndpointFailure::execution_failed);
         return;
     }
-    if (progress.ready && !m_ready && !m_stopping && !m_failed)
+    m_wait_failure = { source.generation, diagnostic };
+    m_source_renewable = false;
+    withdraw_native_wait();
+}
+
+bool CModulePreamble::observe(const modules::SExecutionProgress& progress) noexcept
+{
+    const platform::threading::SOwnerWaitSource& source = progress.native_source;
+    //  Validation permits a single nonempty kind on each platform.
+    const bool renewal = m_source_renewable && (source.generation == m_last_source_generation) &&
+        (source.descriptor == m_last_source_descriptor);
+    if ((progress.size != sizeof(progress)) || (progress.version != 1u) || (progress.ready > 1u) ||
+        (progress.work_pending > 1u) || (progress.direct_input > 1u) || (progress.work_complete > 1u) ||
+        (progress.stop_requested > 1u) || (progress.disposition > modules::EPreparationDisposition::complete) ||
+        (progress.work_complete && (!m_stopping || source.generation)) ||
+        (source.validate() != platform::threading::EWaitError::none) ||
+        (source.generation && !renewal && (source.generation <= m_last_source_generation)) ||
+        ((source.generation || progress.stop_requested) && !(m_execution.flags & modules::k_execution_native_events)))
     {
-        m_ready = m_ready_pending = true;
+        return false;
     }
-    m_progress = progress;
-    m_progress.ready = m_ready ? 1u : 0u;
-    m_application_stop = m_application_stop || (progress.stop_requested != 0u);
-    m_next_wake = UINT64_MAX;
+    //  Serviced workers publish their current delay directly to the epoch
+    //  wait. Only pumped callbacks share an outstanding Host deadline.
+    if (m_resources.thread_id != thread_ids::host) m_next_wake = UINT64_MAX;
     if (progress.next_wake_ns != UINT64_MAX)
     {
         std::uint64_t now = 0u;
         if (m_clock.read(now).code != platform::threading::EWaitError::none)
         {
-            fail(threading::EEndpointFailure::execution_failed);
-            return;
+            return false;
         }
-        m_next_wake = (progress.next_wake_ns < (UINT64_MAX - now)) ? (now + progress.next_wake_ns) : UINT64_MAX;
+        if (progress.next_wake_ns < (UINT64_MAX - now))
+        {
+            const std::uint64_t due = now + progress.next_wake_ns;
+            if (due < m_next_wake) m_next_wake = due;
+        }
     }
+    if (progress.ready && !m_ready && !m_stopping && !m_failed)
+    {
+        m_ready = m_ready_pending = true;
+    }
+    m_source_renewable = source.generation != 0u;
+    if (m_source_renewable)
+    {
+        m_last_source_generation = source.generation;
+        m_last_source_descriptor = source.descriptor;
+    }
+    m_progress = progress;
+    m_progress.ready = m_ready ? 1u : 0u;
+    m_application_stop = m_application_stop || (progress.stop_requested != 0u);
+    return true;
 }
 
-bool CModulePreamble::invoke(const modules::SInvocation& invocation) noexcept
+bool CModulePreamble::invoke(modules::SInvocation& invocation) noexcept
 {
     if (!m_execution.handle)
     {
@@ -210,12 +247,15 @@ bool CModulePreamble::invoke(const modules::SInvocation& invocation) noexcept
         return true;
     }
     if (!enter_module_invocation()) return false;
+    invocation.wait_failure = m_wait_failure;
+    m_wait_failure = {};
     modules::SExecutionProgress progress;
+    m_invocation_failed = false;
     const modules::EExecutionStatus status = m_execution.handle(m_runtime, &invocation, &progress);
     leave_module_invocation();
-    observe(status, progress);
-    if (status != modules::EExecutionStatus::success)
+    if ((status != modules::EExecutionStatus::success) || m_invocation_failed || !observe(progress))
     {
+        fail(threading::EEndpointFailure::execution_failed);
         return false;
     }
     if (!m_failed && m_preparation.preparation && !m_prepare_pending && !m_prepare_returned)
@@ -265,6 +305,12 @@ bool CModulePreamble::service_async() noexcept
     }
     modules::SInvocation invocation;
     invocation.event = modules::EExecutionEvent::service_async;
+    //  Early engine wakes and intervening lifecycle callbacks must not
+    //  postpone an existing deadline. Consume it on a due service pass.
+    if ((m_resources.thread_id == thread_ids::host) && (m_next_wake <= m_turn_start))
+    {
+        m_next_wake = UINT64_MAX;
+    }
     invocation.time_budget_ns = remaining_budget();
     const bool success = invoke(invocation);
     m_async_since_work = true;
@@ -393,8 +439,9 @@ void CModulePreamble::process(const std::uint64_t time_budget_ns) noexcept
         m_context.execution->notification.clear_pending();
     }
     if (m_resources.control_state.exit_requested()) request_stop(modules::EExecutionStop::requested);
-    if (m_resources.failure.load(std::memory_order_acquire) != threading::EEndpointFailure::none)
+    if (!m_failed && (m_resources.failure.load(std::memory_order_acquire) != threading::EEndpointFailure::none))
     {
+        withdraw_native_wait();
         m_failed = true;
         request_stop(modules::EExecutionStop::execution_failure);
     }
@@ -565,7 +612,7 @@ bool CModulePreamble::work_pending() noexcept
         return false;
     }
     if (m_channel.lifecycle.to_preamble.readable_count() || (m_stopping && !m_stop_notified) ||
-        m_progress.work_pending || capacity_ready() || m_participation_pending || m_seal_seen ||
+        m_wait_failure.generation || m_progress.work_pending || capacity_ready() || m_participation_pending || m_seal_seen ||
         (m_admission_seen && !m_admission_notified && (m_host_dispatched >= m_admission_frontier)))
     {
         return true;
@@ -621,6 +668,11 @@ bool CModulePreamble::work_pending() noexcept
 
 void CModulePreamble::limit_wait(std::uint64_t& remaining) noexcept
 {
+    //  No more callbacks can consume deadlines once the owner has retired.
+    if (m_destroyed || m_retained)
+    {
+        return;
+    }
     std::uint64_t now = 0u;
     if (m_clock.read(now).code != platform::threading::EWaitError::none)
     {

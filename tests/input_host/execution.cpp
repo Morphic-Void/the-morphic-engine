@@ -412,7 +412,11 @@ void CInputExecution::advance_setup() noexcept
             else if (operation.done)
             {
                 if (setup == ESetup::input_route) input_route = operation.opened.route;
-                if (setup == ESetup::window_route) window_route = operation.opened.route;
+                if (setup == ESetup::window_route)
+                {
+                    window_route = operation.opened.route;
+                    window_provider = operation.opened.provider;
+                }
                 if (setup == ESetup::control_route) control_route = operation.opened.route;
                 clear_operation();
                 if (setup == ESetup::control_route) next_setup(secondary ? ESetup::input_route : ESetup::control_acquire);
@@ -491,7 +495,9 @@ void CInputExecution::advance_setup() noexcept
                     const platform::windows::EWindowCommand command = availability ? platform::windows::EWindowCommand::acquire_availability :
                         platform::windows::EWindowCommand::create_window;
                     if (availability) MV_LOG(info, "Input availability acquiring observer after {}", availability_after);
-                    started = begin_acquire(borrow, window_route, static_cast<std::uint16_t>(command), nullptr, 0u);
+                    const platform::windows::SCreateWindowV1 create;
+                    started = begin_acquire(borrow, window_route, static_cast<std::uint16_t>(command),
+                        (availability ? nullptr : &create), (availability ? 0u : sizeof(create)));
                 }
                 else if (setup == ESetup::catalogue_acquire)
                 {
@@ -522,6 +528,7 @@ void CInputExecution::advance_setup() noexcept
                         }
                         availability_view = static_cast<const platform::windows::SWindowAvailabilityViewV1*>(descriptor.descriptor);
                         if (!availability_view->is_valid() || (availability_view->consumer.value != instance.value) ||
+                            (availability_view->provider.value != window_provider.value) ||
                             (availability_view->provider.value != module_instances[module_ids::ops::decode_id(module_ids::platform).raw_value()].value))
                         {
                             availability_view = nullptr;
@@ -537,6 +544,13 @@ void CInputExecution::advance_setup() noexcept
                         break;
                     }
                     const auto& view = *static_cast<const platform::windows::SWindowViewV1*>(descriptor.descriptor);
+                    if (!view.is_valid() || !view.controller || (view.kind != platform::windows::ENativeWindow::windows) ||
+                        (view.provider.value != window_provider.value) ||
+                        (view.creation.requested != platform::windows::EWindowMode::windowed))
+                    {
+                        fail();
+                        break;
+                    }
                     window = view.window;
                     native_window = view.native_window;
                     next_setup(ESetup::window_notification);

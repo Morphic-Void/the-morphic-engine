@@ -29,6 +29,7 @@
 #include "tests/host_pump/fixture_types.hpp"
 #include "tests/host_pump/facility_execution.hpp"
 #include "tests/host_pump/ordered_shutdown.hpp"
+#include "tests/host_pump/descriptor_execution.hpp"
 #include <cstdlib>
 #include <cstring>
 
@@ -80,6 +81,13 @@ public:
             }
             case modules::EExecutionEvent::message:
             {
+#if MV_PLATFORM_LINUX
+                if (scenario("linux-owner") && (invocation.source.kind == connections::SSource::EKind::self))
+                {
+                    m_failed |= !m_descriptor.message(invocation, m_communication);
+                    break;
+                }
+#endif
                 if (!invocation.source.is_host() || !invocation.message || !receive(*invocation.message))
                 {
                     m_failed = true;
@@ -220,7 +228,37 @@ public:
         progress.work_complete = complete();
         progress.next_wake_ns = m_next_wake;
         progress.stop_requested = (!m_stop && scenario("unauthorised-native-stop")) ? 1u : 0u;
-        progress.native_events_active = (!m_stop && scenario("unauthorised-native-events")) ? 1u : 0u;
+        if (!m_stop && scenario("unauthorised-native-events"))
+        {
+#if MV_PLATFORM_LINUX
+            progress.native_source = { platform::threading::EOwnerWaitSourceKind::readable_descriptor, 0, 1u };
+#else
+            progress.native_source = { platform::threading::EOwnerWaitSourceKind::owner_queue, -1, 1u };
+#endif
+        }
+#if MV_PLATFORM_LINUX
+        if (scenario("linux-owner"))
+        {
+            m_failed |= !m_descriptor.progress(invocation, m_communication, progress);
+        }
+        if (!m_stop && (scenario("linux-malformed") || scenario("linux-failed")))
+        {
+            progress.native_source = { platform::threading::EOwnerWaitSourceKind::readable_descriptor, 0, 1u };
+            if (invocation.event == modules::EExecutionEvent::service_async)
+            {
+                if (scenario("linux-malformed"))
+                {
+                    MV_LOG(info, "Descriptor owner: malformed renewal after successful start");
+                    progress.native_source.generation = 0u;
+                }
+                else
+                {
+                    MV_LOG(info, "Descriptor owner: failed renewal after successful start");
+                    m_failed = true;
+                }
+            }
+        }
+#endif
         if (complete() && !m_stopped_logged)
         {
             m_stopped_logged = true;
@@ -267,6 +305,9 @@ private:
     modules::CCommunication m_communication;
     services::CProviderClient m_services;
     COrderedShutdown m_ordered;
+#if MV_PLATFORM_LINUX
+    CDescriptorExecution m_descriptor;
+#endif
     const modules::SHostExecutionContext* const m_execution;
     const modules::SModuleInstance m_instance;
     const services::SClientToken m_endpoint;
@@ -1348,6 +1389,10 @@ private:
     static modules::EExecutionStatus MV_STD_ABI_CALL child_handle(void* const runtime, const modules::SInvocation* const invocation,
         modules::SExecutionProgress* const progress) noexcept
     {
+        if (!runtime || !modules::valid_execution_call(invocation, progress))
+        {
+            return modules::EExecutionStatus::invalid_argument;
+        }
         SExtra& child = *static_cast<SExtra*>(runtime);
         if (invocation->event == modules::EExecutionEvent::stop)
         {

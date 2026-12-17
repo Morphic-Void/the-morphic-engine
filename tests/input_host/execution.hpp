@@ -156,6 +156,7 @@ private:
     platform::system::CPerfCountConversion conversion;
     SOperation operation;
     SRoute input_route, window_route, control_route;
+    modules::SModuleInstance window_provider;
     SShared* shared{};
     services::SServiceBorrow control_borrow;
     platform::windows::SWindowToken window;

@@ -41,6 +41,7 @@ bool CPumpedClient::enter() noexcept
 {
     if ((t_invocation != nullptr) || !m_maintenance.restrictions().begin_invocation(m_client.instance, true))
     {
+        m_client.preamble->withdraw_native_wait();
         m_failed = true;
         m_retained = m_activated;
         return false;
@@ -56,6 +57,7 @@ void CPumpedClient::leave() noexcept
     t_invocation = nullptr;
     if (!m_maintenance.restrictions().end_invocation())
     {
+        m_client.preamble->withdraw_native_wait();
         m_call_failed = true;
         m_failed = true;
         m_client.stop_requested = true;
@@ -80,7 +82,6 @@ void CPumpedClient::observe() noexcept
     m_failed = m_failed || m_call_failed || preamble.failed();
     m_retained = m_retained || preamble.retained();
     m_work_pending = preamble.work_pending();
-    m_native_events = preamble.native_events_active();
     m_native_stop = m_native_stop || preamble.application_stop_requested();
     if (preamble.destroyed())
     {
@@ -95,12 +96,28 @@ void CPumpedClient::observe() noexcept
     else if (preamble.ready()) m_client.phase = EClientPhase::ready;
 }
 
+SNativeWaitBorrow CPumpedClient::native_wait() const noexcept
+{
+    if (!owns_native_events() || stopped() || m_retained || m_client.invocation_active)
+    {
+        return {};
+    }
+    return m_client.preamble->native_wait();
+}
+
+void CPumpedClient::source_failed(const SNativeWaitBorrow& borrow,
+    const platform::threading::SOwnerWaitDiagnostic diagnostic) noexcept
+{
+    m_client.preamble->source_failed(borrow, diagnostic);
+}
+
 void CPumpedClient::activate() noexcept
 {
     const auto budget = m_activation_budget.start(m_client.host_execution.restriction, 5000000000u);
     if ((budget == modules::EBudgetStatus::failed) || (budget == modules::EBudgetStatus::retry))
     {
         m_failed = true;
+        m_client.preamble->withdraw_native_wait();
         m_client.phase = EClientPhase::stopped;
         m_deactivated = true;
         return;
@@ -109,6 +126,7 @@ void CPumpedClient::activate() noexcept
     {
         m_failed = true;
         m_client.phase = EClientPhase::stopped;
+        m_client.preamble->withdraw_native_wait();
         m_deactivated = !m_activated;
         return;
     }
@@ -156,6 +174,10 @@ void CPumpedClient::pump() noexcept
 
 void CPumpedClient::limit_wait(std::uint64_t& remaining) noexcept
 {
+    if (stopped() || m_retained || m_deactivated)
+    {
+        return;
+    }
     if (m_client.preamble) m_client.preamble->limit_wait(remaining);
     if (m_client.phase != EClientPhase::starting) return;
     const modules::SEligibleBudgetObservation budget = m_activation_budget.observe();

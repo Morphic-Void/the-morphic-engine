@@ -26,6 +26,8 @@ Each case runs in a separate process with a 20-second timeout, logs and a JSON
 result record. Direct `--owner-wait-native=<case>` selectors are intended for
 diagnosis; use the harness for bounded validation. The cases are `signal`,
 `release`, `publication`, and, on Windows, `message` and `signal-messages`.
+Linux adds `linux-boundaries`, `linux-descriptors`, `linux-deadline` and
+`linux-failures`. CMake links syscall wrappers into MorphicTests only.
 Unsupported message selectors fail explicitly on other platforms. See the
 [coverage reference](runtime_test_coverage.md#owner-wait) for coverage and limitations.
 
@@ -520,6 +522,20 @@ maintenance and window-runtime behaviour. See the
 [Host foundation](../modules/host_pump_foundation.md) and
 [first-window evidence](../modules/platform_first_window.md#implementation-evidence-4-november-2026)
 for the delivered coverage and checkpoint-specific limits.
+
+The default pump runs reject incompatible invocation and progress layouts and
+a competing native owner. Linux also runs `linux-owner`, `linux-malformed`
+and `linux-failed`. The [descriptor fixture](../modules/host_timed_wait.md#lp03-validation--16-december-2026)
+uses a private pipe in an isolated child with stdin reserved for fd 0.
+It needs no display. To run just these cases against an existing Linux build
+with the usual headless audio environment, use the following command from the
+repository root. Set `build` to the CMake build directory.
+
+```bash
+python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_tests.py \
+    --engine "$build/bin/MorphicEngine" --output-directory "$build/host-pump" \
+    --host-workers 2 --cases linux-owner linux-malformed linux-failed
+```
 
 The default pump cases include `ordered-unload` and `ordered-shutdown`, which
 check coordinator-owned child stop order through real modules. To run just these

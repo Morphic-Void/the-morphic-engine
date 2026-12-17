@@ -44,6 +44,7 @@ void lose_surface(const bool lost) noexcept;
 void presentation_setup() noexcept;
 void headless_setup() noexcept;
 void session_capability(const unsigned variant) noexcept;
+void zero_surface_extent(const bool zero) noexcept;
 void pipeline_dispatch(const PFN_vkGetDeviceProcAddr resolver) noexcept;
 }
 
@@ -158,6 +159,11 @@ struct SSessionTestAccess
         return message;
     }
     static std::int32_t slot(const CSessionPrep& session) noexcept { return session.m_slot; }
+    static bool refresh_paused(const CSessionOwner& session) noexcept
+    {
+        return session.m_refresh && (session.m_phase == CSessionOwner::EPhase::observe) &&
+            session.m_wait_revision && (session.m_wait_revision == session.m_binding.revision);
+    }
     static bool outdated_paused(const CSessionOwner& session) noexcept
     {
         return session.m_paused_outdated && session.m_wait_revision;
@@ -3813,7 +3819,7 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
             until([&]() { return session_tests::presents() == 1u; });
             TEST_EXPECT(test, session_tests::mapped_queues(1u, 2u));
             device_tests::session_capability(0u);
-            bridge.change(bridge.context, 10u);
+            bridge.change(bridge.context, 11u);
             until([&]() { return session_tests::presents() == 2u; });
             TEST_EXPECT(test, session_tests::mapped_queues(1u, 1u));
             device_tests::session_capability(1u);
@@ -3902,9 +3908,35 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
     else if ((scenario == 37u) || (scenario == 38u))
     {
         const unsigned before = session_tests::presents();
-        bridge.change(bridge.context, (scenario == 37u) ? 10u : 11u);
+        const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+        const platform::windows::SWindowSnapshot initial = window.snapshot();
+        if (scenario == 37u) bridge.change(bridge.context, 10u);
+        else
+        {
+            device_tests::zero_surface_extent(true);
+            bridge.change(bridge.context, 11u);
+            until([&]() { return SSessionTestAccess::refresh_paused(native); });
+            const unsigned draws = session_tests::draws(), submits = session_tests::submits();
+            for (unsigned step = 0u; step < 160u; ++step) turn();
+            TEST_EXPECT(test, (window.snapshot().drawable() && (session_tests::draws() == draws) &&
+                (session_tests::submits() == submits) && (session_tests::presents() == before) &&
+                (SSessionTestAccess::result(native).graphics_completed == before) &&
+                (SSessionTestAccess::result(native).presentation_released == before)));
+            device_tests::zero_surface_extent(false);
+            bridge.change(bridge.context, 11u);
+        }
         until([&]() { return session_tests::presents() >= (before + 2u); });
+        TEST_EXPECT(test, ((window.snapshot().pixel_width == initial.pixel_width) &&
+            (window.snapshot().pixel_height == initial.pixel_height) &&
+            ((window.binding().revision == initial.presentation_revision) == (scenario == 37u))));
+        if (scenario == 38u)
+        {
+            device_tests::zero_surface_extent(true);
+            bridge.change(bridge.context, 11u);
+            until([&]() { return SSessionTestAccess::refresh_paused(native); });
+        }
         TEST_EXPECT(test, session.stop());
+        device_tests::zero_surface_extent(false);
     }
     else if (closing)
     {
@@ -4017,7 +4049,8 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
     {
         bridge.change(bridge.context, 1u);
         for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
-        TEST_EXPECT(test, window.ready() && window.snapshot().minimised);
+        TEST_EXPECT(test, window.ready() && (window.snapshot().visibility == platform::windows::EVisibility::minimised) &&
+            window.snapshot().pixel_width && !window.snapshot().drawable());
     }
     const auto prepare = [&](const std::uint64_t correlation)
     {

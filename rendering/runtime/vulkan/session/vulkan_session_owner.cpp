@@ -364,6 +364,15 @@ bool CSessionOwner::query(bool& continuation) noexcept
     }
     else if (configuration.format.format != m_bundle->recipe.colour) finish(ESessionOutcome::needs_prepare);
     else if (configuration.images > 16u) finish(ESessionOutcome::limit);
+    else if (configuration.drawable_pending)
+    {
+        //  Keep retiring work on an existing swapchain while waiting for
+        //  drawability or a new surface observation, even at unchanged size.
+        m_wait_revision = binding.revision;
+        m_query_attempts = 0u;
+        m_phase = EPhase::observe;
+        return true;
+    }
     else if (m_refresh)
     {
         m_refresh = false;
@@ -372,16 +381,11 @@ bool CSessionOwner::query(bool& continuation) noexcept
         m_binding = binding;
         // The native session binds both queue handles and the swapchain sharing mode.
         if ((queues.graphics != m_result.graphics_family) || (queues.present != m_result.present_family) ||
-            (!configuration.drawable_pending && !same_configuration(configuration, m_configuration)))
+            !same_configuration(configuration, m_configuration))
         {
             m_rebuilding = true;
             m_native.close();
         }
-    }
-    else if (configuration.drawable_pending || !evidence.capabilities.maxImageExtent.width || !evidence.capabilities.maxImageExtent.height)
-    {
-        m_phase = EPhase::observe;
-        return true;
     }
     else if (m_paused_outdated && m_have_rebuilt && (queues.graphics == m_result.graphics_family) &&
         (queues.present == m_result.present_family) && same_configuration(configuration, m_last_rebuilt))
@@ -517,7 +521,7 @@ bool CSessionOwner::progress(bool& continuation) noexcept
         else if ((read != platform::windows::EWindowRead::success) || !same_binding(binding, m_request.binding)) close();
         else
         {
-            admission = !snapshot.minimised && snapshot.pixel_width && snapshot.pixel_height;
+            admission = snapshot.drawable();
             if ((m_phase == EPhase::native) && admission &&
                 ((snapshot.pixel_width != m_snapshot.pixel_width) || (snapshot.pixel_height != m_snapshot.pixel_height)))
             {
@@ -548,10 +552,11 @@ bool CSessionOwner::progress(bool& continuation) noexcept
     if (m_phase == EPhase::observe)
     {
         if (!admission) return true;
-        if (m_paused_outdated && (binding.revision == m_wait_revision))
+        if (binding.revision == m_wait_revision)
         {
             return true;
         }
+        m_wait_revision = 0u;
         m_snapshot = snapshot;
         m_binding = binding;
         const SAccess& access = m_owner.m_owner.m_active->access();

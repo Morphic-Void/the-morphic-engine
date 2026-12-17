@@ -22,6 +22,20 @@ serviced wait loop. Invocation views expire on return. Handler success reports
 valid progress for that invocation; a previously latched fatal state stays fatal,
 while later successful cleanup callbacks can still advance retirement.
 
+The [version-1 execution contract](../../framework/module/module_execution.hpp)
+requires a 232-byte `SInvocation` and an 80-byte `SExecutionProgress`.
+Host checks both advertised sizes before creation and initialises both records
+for each call. Module adapters check the invocation layout first, then the
+progress buffer. The preamble validates the returned progress before accepting
+any of it. Rebuild all modules and fixtures together. Older layouts with the
+same version number fail the size checks.
+
+Only the designated Host-thread execution can lend a [native wait source](host_timed_wait.md#scheduling-contract)
+or request application stop. The preamble revokes the loan before entering
+module code. A matching descriptor fault accompanies the next invocation,
+including a lifecycle callback. Host continues fair service on every turn,
+even when ordinary work keeps it from parking.
+
 Execution adapters use `modules::TExecutionInstance<T>` from
 `framework/module/TExecutionInstance.hpp`. `create(...)` selects the ambient
 memory context; `create_in(context, ...)` selects an explicit context. Both

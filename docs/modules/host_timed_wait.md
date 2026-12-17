@@ -25,11 +25,29 @@ The current module ABI is version-1 `SExecutionV1`, exported as
 `morphic_module_execution_v1`. Host drives both pumped and serviced preambles.
 The `k_execution_native_events` flag reserves exclusive native-event ownership
 before creating a pumped context; a second owner is rejected before callbacks.
-`SExecutionProgress::native_events_active` enables native waiting while that
-owner can service events. `stop_requested` is a durable application-stop request.
-Both fields require the native-owner capability; ordinary providers gain no
-whole-Host stop authority. Boolean progress fields are validated. Historical
-pump layouts are unsupported and all affected consumers must be rebuilt.
+`SExecutionProgress::native_source` lends one typed source until owner re-entry.
+The [preamble](../../host/runtime/execution/module_preamble.cpp) withdraws it
+before each invocation, including lifecycle callbacks and destruction. Only
+successful, validated progress grants a new loan. A failed call leaves no loan.
+The exclusive role survives gaps and stopping. The same capability gates the
+durable application-stop request in `stop_requested`.
+
+For each execution, new sources use increasing nonzero generations without
+wrap. The same live source can renew its generation, including through a
+successful cleanup callback after a failed invocation. Returning `none` or
+receiving a source fault retires that generation. Replacement requires a fresh
+generation even when the descriptor number is reused. Windows Platform assigns
+its queue source a generation independent of the window token.
+
+Host matches a source failure to the module instance, endpoint, kind, descriptor
+and generation. It excludes the source before the next turn and passes the
+generation and diagnostic once in `SInvocation::wait_failure`. Stale failures
+have no effect. Only the owner services the resource and decides how to recover.
+
+Each pumped delay in `next_wake_ns` can shorten the outstanding deadline.
+An early callback cannot postpone it. A service pass starting at or after
+the deadline consumes it. Retained or inactive pumps cease to limit waiting.
+Serviced workers continue to use the latest delay with their epoch wait.
 
 The wait is shortened to the earliest applicable Host-owned deadline. Existing
 Host-eligible budgets retain restriction exclusions; a paused budget does not
@@ -53,7 +71,7 @@ its participants. No payload or ownership travels in the wake itself.
 
 Producers publish durable state before signalling. A coalesced pending word is
 acknowledged once at the beginning of an owner cycle, before all durable checks.
-On Windows the native event is reset before that acknowledgement. Nothing clears
+Windows resets its event and Linux drains its eventfd before acknowledgement. Nothing clears
 the wake between the final checks and parking. A concurrent publication therefore
 either participates in the acquired checks or leaves a durable pending wake.
 Delayed native signals and spurious returns are harmless hints. Publication and
@@ -68,11 +86,27 @@ existing nonblocking cleanup path remains available when waiting has failed.
 
 ## Native integration and portability
 
-Low-level wait words keep their existing engine-only role. A separate owner wait
-interface hides native handles and can integrate a native event loop. Windows
-uses one aggregate event plus message-queue readiness; Linux currently uses its
-existing timed wait-word backend because native window creation is unsupported.
-No helper thread or Windows wake window is introduced.
+Low-level wait words retain their engine-only role, including private futexes
+on Linux. [COwnerWait](../../foundation/platform/threading/owner_wait.hpp)
+accepts one typed source per call. An empty source selects only the aggregate
+wake. A nonempty source needs a nonzero generation and a supported kind.
+Windows combines an aggregate event with optional message-queue readiness.
+
+Linux keeps one nonblocking, close-on-exec eventfd even when running headlessly.
+Every publication updates the pending word. Only the first pending publication
+writes the counter. One read drains it before acknowledgement. Release stays
+set and signals independently. A saturated counter already has a wake pending.
+
+`ppoll` watches this counter and optionally one borrowed readable descriptor
+(including zero). Foundation never drains or closes the borrow. After interruption
+it recomputes the timeout from the same awake deadline. At expiry it probes
+without blocking and rechecks pending work and release. Pending engine work also
+allows a nonblocking probe of the borrow. A source hangup, error or invalid
+descriptor returns `source_failure` with the full poll flags, even with data
+ready. This leaves the aggregate usable for cleanup. Aggregate and clock errors
+take the Host wait failure path with the operation, domain and native code.
+The first aggregate error is stored atomically. Its eight-byte diagnostic
+requires eight-byte alignment for native compare-exchange with Clang on x86-64.
 
 Windows subscribes to native readiness only while a viable Platform pump owns
 native event servicing. Selected thread-queue activity must be consumed or given
@@ -108,6 +142,30 @@ delayed native signals, deadline preservation, cadence overruns, capacity wakes,
 idle providers, stop/terminal publication, and target lifetime. Exercise Windows
 native activity and modal maintenance and Linux operation without a native UI.
 Measure idle wait behaviour separately from deterministic correctness tests.
+
+## LP03 validation — 16 December 2026
+
+The final version-1 build passed 42/42 CTests in each external Linux x86-64
+tree with GCC 13 and Clang 18, Debug and Release. The [Foundation cases](../project/runtime_test_coverage.md#owner-wait)
+cover the wake races and failures. [Preamble tests](../../tests/test_suites/ModulePreamble_test_cases.cpp)
+check withdrawal inside callbacks, invalid and failed returns, renewal during
+stop, stale identities and generations, fault delivery on a lifecycle event,
+earliest deadlines and exclusion after destruction or refusal.
+
+The [Host fixture](../../tests/host_pump/descriptor_execution.hpp) ran with
+one and two effective background workers in each tree. Host parked through
+idle intervals and detected one pipe hangup. The owner replaced fd 0 atomically,
+then serviced 2,048 self messages and 255 one-byte reads in each run. At least
+64 service slices made progress on both streams. The owner requested shutdown
+with one byte still readable and closed the pipe on stop before unloading.
+These counts describe the fixture. They establish bounded interleaving under
+this workload without measuring general latency or CPU usage.
+
+The [pump harness](../project/building_and_testing.md#acceptance-and-lifecycle-harnesses)
+also checks duplicate ownership during an empty loan, rejection of earlier
+layouts, malformed progress and failed renewal. The ordinary modal cases
+exercise simulated restrictions. Visible Windows interaction requires a
+separate desktop run. Linux XCB and buffered event dispatch belong to LP04.
 
 ## Initial validation — 6 November 2026
 

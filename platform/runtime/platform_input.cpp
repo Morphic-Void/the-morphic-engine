@@ -151,6 +151,10 @@ bool CPlatformRuntime::input_command(const services::SDispatchedCommand& dispatc
         {
             status = EServiceStatus::closing;
         }
+        else if (desktop && !m_window.confirmed)
+        {
+            status = EServiceStatus::busy;
+        }
         else if (owned)
         {
             status = (owned->snapshot().phase == EPhase::closing) ? EServiceStatus::closing :

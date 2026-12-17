@@ -197,6 +197,10 @@ private:
         static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation,
             modules::SExecutionProgress* const progress) noexcept
         {
+            if (!runtime || !modules::valid_execution_call(invocation, progress))
+            {
+                return modules::EExecutionStatus::invalid_argument;
+            }
             auto& peer = *static_cast<SPeer*>(runtime);
             auto& tokens = peer.owner->m_peer_token;
             if (invocation->event == modules::EExecutionEvent::prepare_shutdown)

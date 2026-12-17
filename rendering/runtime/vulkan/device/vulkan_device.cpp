@@ -205,7 +205,7 @@ EDeviceOutcome choose_surface_configuration(const SAuditFacts& facts, const SAud
         selected.extent.width = std::clamp(window.pixel_width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
         selected.extent.height = std::clamp(window.pixel_height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
     }
-    selected.drawable_pending = window.minimised || !window.pixel_width || !window.pixel_height || !selected.extent.width || !selected.extent.height;
+    selected.drawable_pending = !window.drawable() || !selected.extent.width || !selected.extent.height;
     if (!selected.drawable_pending)
     {
         const VkPhysicalDeviceLimits& limits = device.properties.limits;

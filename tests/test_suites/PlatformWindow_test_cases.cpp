@@ -40,6 +40,7 @@ namespace platform::runtime
 struct SPlatformTestAccess
 {
     static windows::CWindowPublication& window_publication(CPlatformRuntime& runtime) noexcept { return runtime.m_window.publication; }
+    static const SWindowRecord& window(const CPlatformRuntime& runtime) noexcept { return runtime.m_window; }
     static bool seed_released_native_window(CPlatformRuntime& runtime) noexcept
     {
         runtime.m_window.token.value = 1u;
@@ -103,6 +104,10 @@ namespace platform::windows
 {
 struct SWindowTestAccess
 {
+    static void seed(CWindowPublication& publication, const std::uint64_t sequence) noexcept
+    {
+        publication.m_revision.store(sequence);
+    }
     static void retry(CWindowPublication& publication) noexcept { publication.m_revision.fetch_xor(1u); }
 };
 
@@ -130,6 +135,7 @@ struct SClock
 {
     std::uint64_t time{ 100u };
     bool failed{ false }, realtime{ false };
+    modules::CHostRestrictionPublication* changing{};
     static platform::threading::WaitError read(void* const context, std::uint64_t& value) noexcept
     {
         auto& clock = *static_cast<SClock*>(context);
@@ -137,11 +143,33 @@ struct SClock
         {
             return platform::threading::query_awake_nanoseconds(value);
         }
+        if (clock.changing)
+        {
+            modules::SHostRestrictionSnapshot sample;
+            sample.generation = 1u;
+            (void)clock.changing->publish(sample);
+        }
         value = clock.time;
         return clock.failed ? platform::threading::WaitError{ platform::threading::EWaitError::native_failure, 1u } : platform::threading::WaitError{};
     }
     platform::threading::SAwakeClock source() noexcept { return { this, &read }; }
 };
+
+static void observe_extent(platform::runtime::CPlatformRuntime& runtime, const std::uint32_t width, const std::uint32_t height,
+    const std::uint32_t dpi, const bool minimised) noexcept
+{
+    SWindowObservation value = runtime.observation();
+    if (!minimised || (width && height))
+    {
+        value.pixel_width = width;
+        value.pixel_height = height;
+        value.extent_valid = 1u;
+        value.dpi = dpi;
+    }
+    value.visibility = minimised ? EVisibility::minimised : EVisibility::shown;
+    value.mode = EWindowMode::windowed;
+    runtime.native_observation(value);
+}
 
 struct SNative
 {
@@ -150,27 +178,62 @@ struct SNative
     SClock* clock{ nullptr };
     std::uint64_t dispatch_cost{ 0u };
     bool fail_create{ false }, fail_destroy{ false }, pending_close{ false }, pending_events{ false };
-    bool native_loss_requested{ false };
+    bool native_loss_requested{ false }, initially_minimised{};
+    bool delay{}, confirm{}, fail_dispatch{}, stop_during_dispatch{};
+    std::uint64_t deadline{ UINT64_MAX }, remaining{};
+    modules::CHostRestrictionPublication* retry_after_create{};
+    modules::CHostRestrictionPublication* retry_after_dispatch{};
     static inline SNative* current{ nullptr };
     static EServiceStatus create(platform::native::SWindow& window) noexcept
     {
         ++current->created;
+        window.class_atom = 1u; // Partial ownership even without a handle.
+        window.wake_at_ns = current->deadline;
+#if MV_PLATFORM_LINUX
+        window.wait_source = { platform::threading::EOwnerWaitSourceKind::readable_descriptor, 0, 0u };
+#else
+        window.wait_source.kind = platform::threading::EOwnerWaitSourceKind::owner_queue;
+#endif
+        if (current->delay)
+        {
+            if (current->pending_close) window.runtime->native_close();
+            return EServiceStatus::success;
+        }
         window.handle = 71u;
         window.instance = 72u;
-        window.native_events = true;
         window.runtime->enter_native_callback();
         ++current->callbacks;
-        window.runtime->native_extent(current->width, current->height, 144u, false);
+        observe_extent(*window.runtime, current->width, current->height, 144u, current->initially_minimised);
         if (current->pending_close)
         {
             window.runtime->native_close();
         }
         window.runtime->leave_native_callback();
+        window.established = !current->fail_create;
+        current->clock->changing = current->retry_after_create;
         return current->fail_create ? EServiceStatus::native_failure : EServiceStatus::success;
     }
     static bool dispatch(platform::native::SWindow& window, const std::uint64_t) noexcept
     {
         ++current->dispatches;
+        current->remaining = window.remaining_ns;
+        if (current->fail_dispatch)
+        {
+            window.domain = platform::native::EWindowDomain::connection;
+            window.operation = platform::native::EWindowOperation::dispatch;
+            window.error = 81u;
+            return false;
+        }
+        if (!window.established && current->confirm)
+        {
+            window.handle = 71u;
+            window.instance = 72u;
+            observe_extent(*window.runtime, current->width, current->height, 96u, false);
+            window.established = true;
+            window.wake_at_ns = UINT64_MAX;
+            current->clock->changing = current->retry_after_dispatch;
+            if (current->stop_during_dispatch) window.runtime->native_stop();
+        }
         window.work_pending = current->pending_events;
         if (current->clock)
         {
@@ -186,6 +249,7 @@ struct SNative
         ++current->callbacks;
         window.runtime->leave_native_callback();
         window.handle = window.instance = 0u;
+        window.class_atom = 0u;
         return true;
     }
     static const platform::native::SWindowAdapter& adapter() noexcept
@@ -224,12 +288,14 @@ struct SFixture
     SServiceRoute route, other_route;
     std::uint64_t sequence{ 0u }, other_sequence{ 0u };
     bool completion_busy{ false };
+    std::uint32_t accepted_completions{};
     bool prepare_busy{ false };
     bool post_busy{ false };
     bool transport_busy{ false };
     threading::CErasedPodMsg posted[2];
     unsigned posted_count{ 0u };
     std::uint64_t binding_cost{ 0u };
+    bool stop_when_binding{};
     std::atomic<unsigned> native_modes{ 0u }, cancel_requested{ 0u }, maintenance_calls{ 0u };
     modules::SExecutionProgress progress;
     bool callback_failed{ false }, expect_failure{ false };
@@ -257,7 +323,10 @@ struct SFixture
     static EServiceStatus MV_STD_ABI_CALL complete(void* const context, const ServiceReply* const reply) noexcept
     {
         auto& self = *static_cast<SFixture*>(context);
-        return self.completion_busy ? EServiceStatus::busy : self.router.complete(self.provider, *reply);
+        if (self.completion_busy) return EServiceStatus::busy;
+        const EServiceStatus status = self.router.complete(self.provider, *reply);
+        if (status == EServiceStatus::success) ++self.accepted_completions;
+        return status;
     }
     static EServiceStatus MV_STD_ABI_CALL commit(void* const context, const ServiceReply* const reply) noexcept
     {
@@ -285,6 +354,7 @@ struct SFixture
     {
         auto& self = *static_cast<SFixture*>(context);
         self.clock.time += self.binding_cost;
+        if (self.stop_when_binding) self.runtime->native_stop();
         return self.router.bind_borrow_notification(self.provider, borrow, registration, *endpoint);
     }
     static modules::SRestrictionEnterResult MV_STD_ABI_CALL enter(void* const context, const modules::SRestrictionReason reason) noexcept
@@ -370,6 +440,29 @@ struct SFixture
             tests::progress_service_outputs(router, *recipient);
         }
         router.progress();
+    }
+
+    void fault(const std::uint64_t generation) noexcept
+    {
+        modules::SInvocation invocation;
+        invocation.time_budget_ns = 2000000u;
+        invocation.wait_failure = { generation, { platform::threading::EOwnerWaitDomain::poll_events,
+            platform::threading::EOwnerWaitOperation::poll_source, 17u } };
+        TEST_EXPECT(tests, restrictions.begin_invocation(provider.instance, true));
+        invoke(invocation, progress);
+        TEST_EXPECT(tests, restrictions.end_invocation());
+    }
+
+    unsigned terminal_count(const std::uint64_t request) const noexcept
+    {
+        unsigned count{};
+        for (std::uint32_t i = 0u; i < client.pending(); ++i)
+        {
+            ServiceReply reply;
+            if (client.received(i).copy_payload_to(reply) && (reply.request.value == request) &&
+                (reply.notice == EServiceNotice::completed)) ++count;
+        }
+        return count;
     }
 
     void step(const unsigned turns = 256u) noexcept
@@ -763,22 +856,29 @@ struct SRenderingSessionProbe
             fixture.native.height = 576u;
             return;
         }
-        if (action == 0u) fixture.runtime->native_extent(1280u, 720u, 96u, false);
-        else if (action == 1u) fixture.runtime->native_extent(0u, 0u, 96u, true);
+        if (action == 0u) observe_extent(*fixture.runtime, 1280u, 720u, 96u, false);
+        else if (action == 1u) observe_extent(*fixture.runtime, 0u, 0u, 96u, true);
         else if (action == 2u) fixture.runtime->native_close();
         else if ((action == 10u) || (action == 11u))
         {
             SWindowSnapshot snapshot;
             TEST_EXPECT(fixture.tests, (platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime).read(snapshot) == EWindowRead::success));
-            if (action == 10u) fixture.runtime->native_extent(snapshot.pixel_width, snapshot.pixel_height, 144u, false);
+            if (action == 10u)
+            {
+                observe_extent(*fixture.runtime, snapshot.pixel_width, snapshot.pixel_height,
+                    ((snapshot.dpi == 144u) ? 96u : 144u), false);
+                const std::uint64_t before = snapshot.presentation_revision;
+                TEST_EXPECT(fixture.tests, (platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime).read(snapshot) ==
+                    EWindowRead::success));
+                TEST_EXPECT(fixture.tests, (before == snapshot.presentation_revision));
+            }
             else
             {
-                ++snapshot.logical_width;
-                TEST_EXPECT(fixture.tests, platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime).publish(snapshot));
+                fixture.runtime->invalidate_presentation();
             }
         }
-        else if (action == 12u) fixture.runtime->native_extent(1600u, 900u, 96u, false);
-        else if (action == 13u) fixture.runtime->native_extent(1920u, 1080u, 144u, false);
+        else if (action == 12u) observe_extent(*fixture.runtime, 1600u, 900u, 96u, false);
+        else if (action == 13u) observe_extent(*fixture.runtime, 1920u, 1080u, 144u, false);
         else
         {
             fixture.router.close_provider_admission(fixture.provider);
@@ -950,7 +1050,7 @@ void availability_startup_and_replacement(TTestContext& ctx)
         std::uint64_t created{};
         if (order)
         {
-            created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+            created = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
             f.step();
             f.ready(created, true);
             f.step();
@@ -976,7 +1076,7 @@ void availability_startup_and_replacement(TTestContext& ctx)
         TEST_EXPECT(ctx, (view->state->read(snapshot) == EWindowRead::success));
         if (!order)
         {
-            created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+            created = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
             f.step();
             TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::preparing)));
             f.ready(created, true);
@@ -984,20 +1084,23 @@ void availability_startup_and_replacement(TTestContext& ctx)
         }
         TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready)));
         const std::uint64_t first_window = snapshot.window, revision = snapshot.revision;
+        const std::uint64_t first_source = f.progress.native_source.generation;
         const SPreparedServiceBorrow window = f.prepared(created, true);
         const std::uint64_t denied = f.submit(EWindowCommand::request_close, SWindowRequest{ { first_window } });
         f.step();
         TEST_EXPECT(ctx, (f.terminal(denied) == EServiceStatus::invalid_request));
         f.release(window, true);
         f.step(); f.step();
+        TEST_EXPECT(ctx, (first_source && !f.progress.native_source.generation));
         //  The observer remains protected while the actual native window retires.
         TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && (view->state->read(snapshot) == EWindowRead::success) &&
             (snapshot.state == EWindowAvailability::no_window) && !snapshot.window && (snapshot.revision > revision)));
         registered.reader.clear_pending();
-        const std::uint64_t replacement = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+        const std::uint64_t replacement = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
         f.step();
         f.ready(replacement, true);
         f.step();
+        TEST_EXPECT(ctx, (f.progress.native_source.generation > first_source));
         //  Coalesced wake is rechecked against current state, never an old token.
         registered.reader.clear_pending();
         TEST_EXPECT(ctx, ((view->state->read(snapshot) == EWindowRead::success) && (snapshot.state == EWindowAvailability::ready) &&
@@ -1027,7 +1130,7 @@ void availability_capacity_and_authentication(TTestContext& ctx)
     f.step();
     TEST_EXPECT(ctx, ((f.terminal(foreign, true) == EServiceStatus::invalid_request) && (f.terminal(stale) == EServiceStatus::stale)));
     request.acquisition.value = acquisitions[0];
-    const std::uint64_t created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+    const std::uint64_t created = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
     f.step();
     f.ready(created, true);
     const std::uint64_t ready = f.submit(EWindowCommand::availability_ready, request);
@@ -1083,7 +1186,7 @@ void availability_cancel_and_provider_retirement(TTestContext& ctx)
     for (unsigned phase = 0u; phase < 2u; ++phase)
     {
         SFixture f{ ctx };
-        const std::uint64_t created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+        const std::uint64_t created = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
         f.step();
         f.ready(created, true);
         f.step();
@@ -1175,7 +1278,7 @@ void availability_notification_failure(TTestContext& ctx)
             failed_registration.reader.clear_pending();
             predicate.release_control();
         }
-        const std::uint64_t created = f.submit(EWindowCommand::create_window, nullptr, 0u, true);
+        const std::uint64_t created = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
         f.step();
         f.ready(created, true);
         f.step();
@@ -1196,11 +1299,182 @@ void availability_notification_failure(TTestContext& ctx)
     }
 }
 
+void window_publication_limits(TTestContext& ctx)
+{
+    CWindowPublication state;
+    SWindowSnapshot value, read;
+    TEST_EXPECT(ctx, (state.read(read) == EWindowRead::retry));
+    SWindowTestAccess::seed(state, (static_cast<std::uint64_t>(UINT32_MAX - 1u) << 1u));
+    value.close_request = UINT64_MAX;
+    value.origin_x = -2000;
+    TEST_EXPECT(ctx, state.publish(value, true));
+    TEST_EXPECT(ctx, state.publish(value, false));
+    TEST_EXPECT(ctx, ((state.read(read) == EWindowRead::success) && (read.revision > UINT32_MAX) &&
+        (read.presentation_revision == UINT32_MAX) && (read.origin_x == -2000) && (read.close_request == UINT64_MAX)));
+    SWindowTestAccess::retry(state);
+    TEST_EXPECT(ctx, (state.read(read) == EWindowRead::retry));
+    SWindowTestAccess::seed(state, (UINT64_MAX - 3u));
+    TEST_EXPECT(ctx, !state.publish(value, true));
+    TEST_EXPECT(ctx, ((state.read(read) == EWindowRead::failed) && (read.phase == EWindowPhase::closing) &&
+        (read.presentation_revision == read.revision) && (read.revision == (UINT64_MAX >> 1u))));
+    TEST_EXPECT(ctx, !state.publish(value, false));
+
+    SWindowViewV1 view;
+    view.provider.value = view.window.value = 1u;
+    view.state = &state;
+    view.kind = ENativeWindow::x11;
+    view.x11 = { ":91", 3u, 0u, 1u, 2u, 3u, { 0u, 1u, 0u, 0u } };
+    TEST_EXPECT(ctx, view.is_valid());
+    view.native_instance = 1u;
+    TEST_EXPECT(ctx, !view.is_valid());
+    view.native_instance = 0u;
+    ++view.x11.length;
+    TEST_EXPECT(ctx, !view.is_valid());
+    --view.x11.length;
+    view.x11.identity[1] = 0u;
+    TEST_EXPECT(ctx, !view.is_valid());
+}
+
+void filtered_observations(TTestContext& ctx)
+{
+    for (const std::uint32_t interests : { k_focus, k_visibility, k_geometry, k_all_interests })
+    {
+        SFixture f{ ctx };
+        SCreateWindowV1 create;
+        create.interests = interests;
+        const std::uint64_t created = f.submit(EWindowCommand::create_window, create);
+        f.step();
+        const auto first = f.prepared(created);
+        TEST_EXPECT(ctx, first.view.descriptor);
+        if (!first.view.descriptor) return;
+        const auto& view = *static_cast<const SWindowViewV1*>(first.view.descriptor);
+        const auto registered = f.registration(first);
+        (void)f.submit(EWindowCommand::window_ready, SWindowReady{ view.window, first.borrow, registered.registration });
+        f.step();
+        SWindowObservation value = f.runtime->observation();
+        const auto check = [&](const std::uint32_t category)
+        {
+            registered.reader.clear_pending();
+            f.runtime->native_observation(value);
+            TEST_EXPECT(ctx, (registered.reader.pending() == ((interests & category) != 0u)));
+            registered.reader.clear_pending();
+            f.runtime->native_observation(value);
+            TEST_EXPECT(ctx, !registered.reader.pending());
+        };
+        value.focus = EObservation::no;
+        check(k_focus);
+        value.maximised_x = EObservation::yes;
+        check(k_visibility);
+        value.origin_valid = 1u;
+        check(k_geometry);
+        value.origin_y = -200;
+        check(k_geometry);
+        value.dpi_source = EDpiSource::window;
+        check(k_geometry);
+        value.mode = EWindowMode::fullscreen_windowed;
+        check(k_visibility);
+        SWindowSnapshot snapshot;
+        TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::success) && snapshot.drawable() &&
+            (snapshot.mode == EWindowMode::fullscreen_windowed) && (view.creation.established == EWindowMode::windowed)));
+        f.release(first);
+    }
+}
+
+void window_interests(TTestContext& ctx)
+{
+    SFixture f{ ctx };
+    SCreateWindowV1 create;
+    create.interests = UINT32_MAX;
+    const std::uint64_t invalid = f.submit(EWindowCommand::create_window, create);
+    const std::uint64_t empty = f.submit(EWindowCommand::create_window);
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(invalid) == EServiceStatus::invalid_request) &&
+        (f.terminal(empty) == EServiceStatus::invalid_request) && !f.native.created));
+    create.interests = 0u;
+    create.mode = EWindowMode::fullscreen_windowed;
+    f.native.initially_minimised = true;
+    const std::uint64_t created = f.submit(EWindowCommand::create_window, create);
+    f.step();
+    const auto first = f.prepared(created);
+    TEST_EXPECT(ctx, first.view.descriptor);
+    if (!first.view.descriptor) return;
+    const auto& view = *static_cast<const SWindowViewV1*>(first.view.descriptor);
+    TEST_EXPECT(ctx, (view.is_valid() && view.creation.fallback && (view.creation.requested == create.mode) &&
+        (view.creation.established == EWindowMode::windowed)));
+    SWindowSnapshot snapshot;
+    TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::success) && !snapshot.drawable() &&
+        snapshot.extent_valid && !snapshot.origin_valid && (snapshot.pixel_width == 1920u)));
+    SAcquireWindowV1 acquire{ view.window };
+    acquire.interests = UINT32_MAX;
+    const std::uint64_t bad = f.submit(EWindowCommand::acquire_window, acquire, true);
+    acquire.interests = k_presentation;
+    const std::uint64_t acquired = f.submit(EWindowCommand::acquire_window, acquire, true);
+    f.step();
+    TEST_EXPECT(ctx, (f.terminal(bad, true) == EServiceStatus::invalid_request));
+    const auto second = f.prepared(acquired, true);
+    TEST_EXPECT(ctx, second.view.descriptor);
+    if (!second.view.descriptor) return;
+    const auto& other = *static_cast<const SWindowViewV1*>(second.view.descriptor);
+    TEST_EXPECT(ctx, (other.is_valid() && !other.controller && (other.state == view.state) && other.creation.fallback));
+    const auto lifecycle = f.registration(first);
+    const auto presentation = f.registration(second, true);
+    (void)f.submit(EWindowCommand::window_ready, SWindowReady{ view.window, second.borrow, presentation.registration }, true);
+    (void)f.submit(EWindowCommand::window_ready, SWindowReady{ view.window, first.borrow, lifecycle.registration });
+    f.step();
+    TEST_EXPECT(ctx, (lifecycle.reader.pending() && presentation.reader.pending()));
+    lifecycle.reader.clear_pending();
+    presentation.reader.clear_pending();
+    SWindowObservation value = snapshot;
+    value.origin_valid = 1u;
+    value.origin_x = -50;
+    value.focus = EObservation::yes;
+    value.maximised_y = EObservation::no;
+    value.dpi = 120u;
+    f.runtime->native_observation(value);
+    f.runtime->native_observation(value);
+    const std::uint64_t initial = snapshot.revision;
+    TEST_EXPECT(ctx, (!lifecycle.reader.pending() && !presentation.reader.pending() &&
+        (view.state->read(snapshot) == EWindowRead::success) && (snapshot.revision == (initial + 1u)) &&
+        (snapshot.presentation_revision == initial) && (snapshot.logical_width == 1536u)));
+    value.pixel_width = 1601u;
+    f.runtime->native_observation(value);
+    TEST_EXPECT(ctx, (presentation.reader.pending() && (view.state->read(snapshot) == EWindowRead::success) &&
+        !snapshot.drawable() && (snapshot.logical_width == 1281u)));
+    value.visibility = EVisibility::shown;
+    f.runtime->native_observation(value);
+    //  Clear after a coalesced update, then recheck the durable revision.
+    presentation.reader.clear_pending();
+    TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::success) && snapshot.drawable() &&
+        (snapshot.presentation_revision == (initial + 3u))));
+    observe_extent(*f.runtime, 0u, 0u, 96u, true);
+    TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::success) && !snapshot.drawable() &&
+        (snapshot.pixel_width == 1601u) && (snapshot.dpi == 120u) && (snapshot.origin_x == -50)));
+    f.runtime->native_observation(value);
+    TEST_EXPECT(ctx, (!lifecycle.reader.pending() && presentation.reader.pending() &&
+        (view.state->read(snapshot) == EWindowRead::success) && snapshot.drawable() &&
+        (snapshot.presentation_revision == (initial + 5u))));
+    presentation.reader.clear_pending();
+    f.runtime->invalidate_presentation();
+    TEST_EXPECT(ctx, (presentation.reader.pending() && !lifecycle.reader.pending()));
+    presentation.reader.clear_pending();
+    f.runtime->native_close();
+    TEST_EXPECT(ctx, (presentation.reader.pending() && lifecycle.reader.pending()));
+    lifecycle.reader.clear_pending();
+    (void)f.submit(EWindowCommand::answer_close, SAnswerClose{ view.window, 1u, 0u, 0u });
+    f.step();
+    TEST_EXPECT(ctx, lifecycle.reader.pending());
+    lifecycle.reader.clear_pending();
+    f.runtime->native_failure(7u);
+    TEST_EXPECT(ctx, (lifecycle.reader.pending() && (view.state->read(snapshot) == EWindowRead::failed)));
+    f.release(second, true);
+    f.release(first);
+}
+
 void coherent_state_and_close(TTestContext& ctx)
 {
     SFixture f{ ctx };
     f.native.pending_close = true;
-    const auto created = f.submit(EWindowCommand::create_window);
+    const auto created = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
     f.step();
     const auto first = f.prepared(created);
     TEST_EXPECT(ctx, (first.view.descriptor && (f.native.created == 1u)));
@@ -1215,7 +1489,7 @@ void coherent_state_and_close(TTestContext& ctx)
     const auto ready = f.submit(EWindowCommand::window_ready, SWindowReady{ view.window, first.borrow, initial.registration });
     f.step();
     TEST_EXPECT(ctx, (initial.reader.pending() && (f.terminal(created) == EServiceStatus::success) && (f.terminal(ready) == EServiceStatus::success)));
-    const auto acquired = f.submit(EWindowCommand::acquire_window, SWindowRequest{ view.window }, true);
+    const auto acquired = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ view.window }, true);
     f.step();
     const auto second = f.prepared(acquired, true);
     f.ready(acquired, true);
@@ -1225,7 +1499,7 @@ void coherent_state_and_close(TTestContext& ctx)
     f.step();
     TEST_EXPECT(ctx, ((f.terminal(foreign, true) == EServiceStatus::invalid_request) && (f.terminal(rejected) == EServiceStatus::success)));
     initial.reader.clear_pending();
-    f.runtime->native_extent(800u, 600u, 96u, false);
+    observe_extent(*f.runtime, 800u, 600u, 96u, false);
     f.runtime->native_close();
     f.runtime->native_close();
     TEST_EXPECT(ctx, (initial.reader.pending() && (view.state->read(snapshot) == EWindowRead::success) && (snapshot.close_request == 2u)));
@@ -1245,7 +1519,7 @@ void coherent_state_and_close(TTestContext& ctx)
 void preparation_with_live_window(TTestContext& ctx)
 {
     SFixture fixture{ ctx };
-    const std::uint64_t created = fixture.submit(EWindowCommand::create_window);
+    const std::uint64_t created = fixture.submit(EWindowCommand::create_window, SCreateWindowV1{});
     fixture.step();
     const auto borrow = fixture.prepared(created);
     TEST_EXPECT(ctx, borrow.view.descriptor);
@@ -1283,7 +1557,7 @@ void facade_output_pressure(TTestContext& ctx)
 {
     SFixture f{ ctx };
     f.transport_busy = true;
-    const std::uint64_t created = f.submit(EWindowCommand::create_window);
+    const std::uint64_t created = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
     f.step(2u);
     TEST_EXPECT(ctx, (!f.prepared(created).view.descriptor && !f.runtime->failed()));
     TEST_EXPECT(ctx, (f.progress.work_pending == 0u));
@@ -1298,7 +1572,7 @@ void facade_output_pressure(TTestContext& ctx)
 void fifo_capacity_and_late_ready(TTestContext& ctx)
 {
     SFixture f{ ctx };
-    const auto created = f.submit(EWindowCommand::create_window);
+    const auto created = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
     f.step();
     const auto prepared = f.prepared(created);
     if (!prepared.view.descriptor)
@@ -1310,11 +1584,11 @@ void fifo_capacity_and_late_ready(TTestContext& ctx)
     std::uint64_t acquisitions[32]{ created };
     for (unsigned index = 1u; index < 32u; ++index)
     {
-        acquisitions[index] = f.submit(EWindowCommand::acquire_window, SWindowRequest{ window });
+        acquisitions[index] = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ window });
     }
     f.step();
     TEST_EXPECT(ctx, (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 32u));
-    const auto excess = f.submit(EWindowCommand::acquire_window, SWindowRequest{ window });
+    const auto excess = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ window });
     for (const auto acquisition : acquisitions)
     {
         f.ready(acquisition);
@@ -1328,19 +1602,284 @@ void fifo_capacity_and_late_ready(TTestContext& ctx)
     TEST_EXPECT(ctx, ((f.clock.time == 100u) && (f.native.created == 1u) && !f.runtime->failed()));
 }
 
+void asynchronous_establishment(TTestContext& ctx)
+{
+    using platform::runtime::SPlatformTestAccess;
+    SFixture f{ ctx };
+    f.native.delay = f.native.pending_close = true;
+    f.native.deadline = f.clock.time + 7000000u;
+    const std::uint64_t created = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    const auto& record = SPlatformTestAccess::window(*f.runtime);
+    const SWindowToken token = record.token;
+    const std::uint64_t generation = f.progress.native_source.generation;
+    TEST_EXPECT(ctx, (generation && !record.native.handle && !record.confirmed && !f.progress.work_pending &&
+        (f.progress.next_wake_ns == 7000000u) && !f.prepared(created).borrow.value && !f.terminal_count(created)));
+    const std::uint64_t occupied = f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
+    const std::uint64_t early = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ token }, true);
+    f.clock.time += 2000000u;
+    f.native.pending_events = true;
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(occupied, true) == EServiceStatus::occupied) &&
+        (f.terminal(early, true) == EServiceStatus::busy) && f.progress.work_pending &&
+        (f.native.remaining == 4998000000u) && !f.prepared(created).borrow.value));
+    f.native.pending_events = false;
+    f.native.confirm = true;
+    f.step();
+    const auto first = f.prepared(created);
+    TEST_EXPECT(ctx, (record.confirmed && !f.progress.work_pending && first.view.descriptor &&
+        (f.progress.native_source.generation == generation) && (f.progress.next_wake_ns == 4998000000u)));
+    if (!first.view.descriptor) return;
+    SWindowSnapshot snapshot;
+    TEST_EXPECT(ctx, ((record.publication.read(snapshot) == EWindowRead::success) &&
+        (snapshot.phase == EWindowPhase::close_pending) && (snapshot.close_request == 1u)));
+    const std::uint64_t acquired = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ token }, true);
+    f.step();
+    f.ready(acquired, true);
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(acquired, true) == EServiceStatus::success) && !f.terminal_count(created)));
+    f.router.cancel_request(f.client, { f.route, { created } });
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(created) == EServiceStatus::cancelled) && (f.terminal_count(created) == 1u) &&
+        (record.snapshot.phase == EWindowPhase::closing) && !f.native.destroyed));
+    f.release(first);
+    f.step();
+    TEST_EXPECT(ctx, (!f.native.destroyed && f.progress.native_source.generation));
+    f.release(f.prepared(acquired, true), true);
+    f.step();
+    TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && !f.progress.native_source.generation));
+}
+
+void preparation_failures(TTestContext& ctx)
+{
+    using platform::runtime::SPlatformTestAccess;
+    for (unsigned scenario = 0u; scenario < 5u; ++scenario)
+    {
+        SFixture f{ ctx };
+        f.native.delay = true;
+        const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step();
+        const std::uint64_t generation = f.progress.native_source.generation;
+        TEST_EXPECT(ctx, (generation && (f.progress.next_wake_ns == 5000000000u)));
+        EServiceStatus expected = EServiceStatus::native_failure;
+        if (scenario == 0u)
+        {
+            f.fault(generation);
+            const auto& failure = SPlatformTestAccess::window(*f.runtime).failure;
+            TEST_EXPECT(ctx, ((failure.domain == platform::native::EWindowDomain::poll_events) &&
+                (failure.code == 17u) && (failure.operation == platform::native::EWindowOperation::wait_source)));
+        }
+        else if (scenario == 1u)
+        {
+            f.clock.time += 5000000000u;
+            f.native.confirm = true;
+            expected = EServiceStatus::timed_out;
+        }
+        else if (scenario == 2u)
+        {
+            f.router.cancel_request(f.client, { f.route, { request } });
+            f.native.confirm = true;
+            expected = EServiceStatus::cancelled;
+        }
+        else if (scenario == 3u) f.native.fail_dispatch = true;
+        else
+        {
+            f.native.confirm = f.native.stop_during_dispatch = true;
+            expected = EServiceStatus::closing;
+        }
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(request) == expected) && (f.terminal_count(request) == 1u) &&
+            !f.prepared(request).borrow.value && !f.runtime->failed() && !f.progress.native_source.generation &&
+            (f.native.destroyed == 1u) && !SPlatformTestAccess::uses(*f.runtime)));
+        if (scenario == 4u) continue;
+        f.native.delay = f.native.fail_dispatch = false;
+        const std::uint64_t replacement = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step();
+        TEST_EXPECT(ctx, (f.prepared(replacement).borrow.value && (f.progress.native_source.generation > generation)));
+        f.fault(generation);
+        TEST_EXPECT(ctx, (!f.runtime->failed() && (f.progress.native_source.generation > generation)));
+        f.release(f.prepared(replacement));
+    }
+}
+
+void cancellation_boundaries(TTestContext& ctx)
+{
+    using platform::runtime::SPlatformTestAccess;
+    for (const bool secondary : { false, true })
+    {
+        SFixture f{ ctx };
+        if (secondary)
+        {
+            (void)f.submit(EWindowCommand::create_window, SCreateWindowV1{}, true);
+            f.step();
+        }
+        const SWindowToken token = SPlatformTestAccess::window(*f.runtime).token;
+        const std::uint64_t request = secondary ?
+            f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ token }) :
+            f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.progress_routes(); // Delivered, still ahead of cancellation in the provider FIFO.
+        f.router.cancel_request(f.client, { f.route, { request } });
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(request) == EServiceStatus::cancelled) && (f.terminal_count(request) == 1u) &&
+            !f.prepared(request).borrow.value && (f.native.created == (secondary ? 1u : 0u)) &&
+            (SPlatformTestAccess::uses(*f.runtime) == (secondary ? 1u : 0u)) && !f.native.destroyed));
+    }
+    for (unsigned stage = 0u; stage < 3u; ++stage)
+    {
+        SFixture f{ ctx };
+        const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step(1u);
+        if (stage) f.step();
+        const auto prepared = f.prepared(request);
+        TEST_EXPECT(ctx, prepared.borrow.value);
+        if (!prepared.borrow.value) return;
+        if (stage)
+        {
+            f.ready(request);
+            f.completion_busy = stage == 2u;
+            f.step((stage == 1u) ? 1u : 4u);
+        }
+        f.router.cancel_request(f.client, { f.route, { request } });
+        if (!stage) f.release(prepared);
+        f.step();
+        if (stage)
+        {
+            TEST_EXPECT(ctx, !f.native.destroyed);
+            f.release(prepared);
+        }
+        f.completion_busy = false;
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal_count(request) == 1u) && (f.terminal(request) == EServiceStatus::cancelled) &&
+            (f.native.destroyed == 1u) && (f.native.created == 1u) && !SPlatformTestAccess::uses(*f.runtime)));
+    }
+    SFixture f{ ctx };
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    f.ready(request);
+    f.step();
+    f.router.cancel_request(f.client, { f.route, { request } });
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal_count(request) == 1u) && (f.terminal(request) == EServiceStatus::success) &&
+        !f.native.destroyed && (f.accepted_completions == 2u)));
+    f.release(f.prepared(request));
+    f.step();
+    TEST_EXPECT(ctx, (f.native.destroyed == 1u));
+}
+
+void pending_shutdown_and_binding(TTestContext& ctx)
+{
+    for (const bool exposed : { false, true })
+    {
+        SFixture f{ ctx };
+        f.native.delay = !exposed;
+        const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+        f.step();
+        const auto prepared = f.prepared(request);
+        TEST_EXPECT(ctx, ((prepared.borrow.value != 0u) == exposed));
+        modules::SInvocation event;
+        event.event = modules::EExecutionEvent::prepare_shutdown;
+        event.notification.preparation = 91u;
+        event.notification.aggregate = 92u;
+        f.invoke(event, f.progress);
+        event.event = modules::EExecutionEvent::membership_settled;
+        f.invoke(event, f.progress);
+        f.step();
+        TEST_EXPECT(ctx, ((f.terminal(request) == EServiceStatus::closing) && (f.terminal_count(request) == 1u)));
+        if (exposed)
+        {
+            TEST_EXPECT(ctx, (!f.native.destroyed && (f.progress.disposition == modules::EPreparationDisposition::pending)));
+            f.clock.time += 5000000000u;
+            f.step();
+            TEST_EXPECT(ctx, (!f.native.destroyed && !f.progress.work_complete));
+            f.release(prepared);
+            f.step();
+        }
+        TEST_EXPECT(ctx, ((f.progress.disposition == modules::EPreparationDisposition::complete) &&
+            (f.native.destroyed == 1u) && !f.progress.native_source.generation));
+    }
+    SFixture f{ ctx };
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    const auto prepared = f.prepared(request);
+    f.stop_when_binding = true;
+    f.ready(request);
+    f.step();
+    TEST_EXPECT(ctx, ((f.terminal(request) == EServiceStatus::closing) && (f.terminal_count(request) == 1u) &&
+        !f.native.destroyed && f.progress.stop_requested));
+    f.release(prepared);
+    f.step();
+    TEST_EXPECT(ctx, (f.native.destroyed == 1u));
+}
+
+void delayed_dispatch_retry(TTestContext& ctx)
+{
+    modules::CHostRestrictionPublication changing;
+    modules::SHostRestrictionSnapshot sample;
+    sample.generation = 1u;
+    TEST_EXPECT(ctx, changing.publish(sample));
+    SFixture f{ ctx };
+    f.execution.restriction = changing.reader();
+    f.native.delay = true;
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    const std::uint64_t generation = f.progress.native_source.generation;
+    f.native.retry_after_dispatch = &changing;
+    f.native.confirm = true;
+    f.step();
+    TEST_EXPECT(ctx, (f.progress.work_pending && (f.progress.native_source.generation == generation) &&
+        !f.prepared(request).borrow.value));
+    f.clock.changing = nullptr;
+    f.step();
+    TEST_EXPECT(ctx, (f.prepared(request).borrow.value && (f.progress.native_source.generation == generation) &&
+        (f.native.created == 1u)));
+    f.release(f.prepared(request));
+}
+
+void restriction_retry_and_source_loss(TTestContext& ctx)
+{
+    modules::CHostRestrictionPublication changing;
+    modules::SHostRestrictionSnapshot sample;
+    sample.generation = 1u;
+    TEST_EXPECT(ctx, changing.publish(sample));
+    SFixture f{ ctx };
+    f.execution.restriction = changing.reader();
+    f.native.retry_after_create = &changing;
+    const std::uint64_t request = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
+    f.step();
+    TEST_EXPECT(ctx, ((f.native.created == 1u) && !f.native.dispatches && !f.prepared(request).borrow.value &&
+        f.progress.work_pending));
+    f.clock.changing = nullptr;
+    f.step();
+    const auto prepared = f.prepared(request);
+    TEST_EXPECT(ctx, ((f.native.created == 1u) && prepared.borrow.value && f.progress.native_source.generation));
+    if (!prepared.borrow.value) return;
+    f.expect_failure = true;
+    f.fault(f.progress.native_source.generation);
+    TEST_EXPECT(ctx, (f.callback_failed && f.runtime->failed() && !f.progress.native_source.generation &&
+        !f.native.destroyed));
+    f.step();
+    SWindowSnapshot snapshot;
+    const auto& view = *static_cast<const SWindowViewV1*>(prepared.view.descriptor);
+    TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::failed) && (snapshot.failure == 17u) &&
+        (snapshot.phase == EWindowPhase::closing) && !f.native.destroyed));
+    f.release(prepared);
+    f.step();
+    TEST_EXPECT(ctx, ((f.native.destroyed == 1u) && !f.progress.native_source.generation));
+}
+
 void deadlines_and_partial_failure(TTestContext& ctx)
 {
     {
         SFixture f{ ctx };
         f.native.fail_create = true;
-        const auto failed = f.submit(EWindowCommand::create_window);
+        const auto failed = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step(); f.step();
         TEST_EXPECT(ctx, ((f.terminal(failed) == EServiceStatus::native_failure) && !f.prepared(failed).borrow.value));
         TEST_EXPECT(ctx, ((f.native.created == 1u) && (f.native.destroyed == 1u)));
     }
     {
         SFixture f{ ctx };
-        const auto acquisition = f.submit(EWindowCommand::create_window);
+        const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step();
         const auto prepared = f.prepared(acquisition);
         if (!prepared.view.descriptor)
@@ -1358,7 +1897,7 @@ void deadlines_and_partial_failure(TTestContext& ctx)
     }
     {
         SFixture f{ ctx };
-        const auto acquisition = f.submit(EWindowCommand::create_window);
+        const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step();
         f.ready(acquisition);
         f.completion_busy = true;
@@ -1376,7 +1915,7 @@ void controller_departure_and_cancel(TTestContext& ctx)
 {
     {
         SFixture f{ ctx };
-        const auto acquisition = f.submit(EWindowCommand::create_window);
+        const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step();
         f.ready(acquisition); f.step();
         f.client.phase = host::EClientPhase::stopped;
@@ -1391,7 +1930,7 @@ void controller_departure_and_cancel(TTestContext& ctx)
     }
     {
         SFixture f{ ctx };
-        const auto acquisition = f.submit(EWindowCommand::create_window);
+        const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step();
         const auto prepared = f.prepared(acquisition);
         f.router.cancel_request(f.client, { f.route, { acquisition } });
@@ -1405,7 +1944,7 @@ void controller_departure_and_cancel(TTestContext& ctx)
 void shared_slice_and_loss(TTestContext& ctx)
 {
     SFixture f{ ctx };
-    const auto acquisition = f.submit(EWindowCommand::create_window);
+    const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
     f.step();
     f.ready(acquisition); f.step();
     const auto prepared = f.prepared(acquisition);
@@ -1436,7 +1975,7 @@ void command_slice_and_failure_retention(TTestContext& ctx)
 {
     {
         SFixture f{ ctx };
-        const auto first = f.submit(EWindowCommand::create_window);
+        const auto first = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step();
         const auto prepared = f.prepared(first);
         if (!prepared.view.descriptor)
@@ -1445,7 +1984,7 @@ void command_slice_and_failure_retention(TTestContext& ctx)
             return;
         }
         const auto window = static_cast<const SWindowViewV1*>(prepared.view.descriptor)->window;
-        const auto second = f.submit(EWindowCommand::acquire_window, SWindowRequest{ window });
+        const auto second = f.submit(EWindowCommand::acquire_window, SAcquireWindowV1{ window });
         f.step();
         f.ready(first); f.ready(second);
         f.binding_cost = 2000000u;
@@ -1458,7 +1997,7 @@ void command_slice_and_failure_retention(TTestContext& ctx)
     }
     {
         SFixture f{ ctx };
-        const auto acquisition = f.submit(EWindowCommand::create_window);
+        const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step(); f.ready(acquisition); f.step();
         const auto prepared = f.prepared(acquisition);
         f.expect_failure = true;
@@ -1471,7 +2010,7 @@ void command_slice_and_failure_retention(TTestContext& ctx)
     }
     {
         SFixture f{ ctx };
-        const auto acquisition = f.submit(EWindowCommand::create_window);
+        const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
         f.step(); f.ready(acquisition); f.step();
         const auto prepared = f.prepared(acquisition);
         f.expect_failure = true;
@@ -1480,7 +2019,7 @@ void command_slice_and_failure_retention(TTestContext& ctx)
         f.release(prepared); f.step(); f.step();
         TEST_EXPECT(ctx, (f.callback_failed && f.runtime->failed() && !f.runtime->stopped() && !f.native.destroyed &&
             (platform::runtime::SPlatformTestAccess::uses(*f.runtime) == 0u)));
-        TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_events_active));
+        TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_source.generation));
         f.native.fail_destroy = false;
         platform::runtime::SPlatformTestAccess::permit_test_cleanup_retry(*f.runtime);
     }
@@ -1490,35 +2029,37 @@ void native_progress(TTestContext& ctx)
 {
     SFixture f{ ctx };
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_events_active));
-    const std::uint64_t acquisition = f.submit(EWindowCommand::create_window);
+    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_source.generation));
+    const std::uint64_t acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
     f.step();
     f.ready(acquisition);
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_source.generation));
+    const platform::threading::SOwnerWaitSource source = f.progress.native_source;
+    TEST_EXPECT(ctx, (source.validate() == platform::threading::EWaitError::none));
     f.native.pending_events = true;
     f.step();
-    TEST_EXPECT(ctx, (f.progress.work_pending && f.progress.native_events_active));
+    TEST_EXPECT(ctx, (f.progress.work_pending && (f.progress.native_source.generation == source.generation)));
     f.native.pending_events = false;
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && f.progress.native_source.generation));
     modules::SExecutionProgress stopping;
     modules::SInvocation stop;
     stop.event = modules::EExecutionEvent::stop;
     TEST_EXPECT(ctx, f.restrictions.begin_invocation(f.provider.instance, true));
     f.invoke(stop, stopping);
     TEST_EXPECT(ctx, f.restrictions.end_invocation());
-    TEST_EXPECT(ctx, (stopping.native_events_active && stopping.work_pending));
+    TEST_EXPECT(ctx, (stopping.native_source.generation && stopping.work_pending));
     f.release(f.prepared(acquisition));
     f.step();
     f.step();
-    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_events_active));
+    TEST_EXPECT(ctx, (!f.progress.work_pending && !f.progress.native_source.generation));
 }
 
 void notification_pressure(TTestContext& ctx)
 {
     SFixture f{ ctx };
-    const auto acquisition = f.submit(EWindowCommand::create_window);
+    const auto acquisition = f.submit(EWindowCommand::create_window, SCreateWindowV1{});
     f.step(); f.ready(acquisition); f.step();
     const auto prepared = f.prepared(acquisition);
     if (!prepared.view.descriptor)
@@ -1655,7 +2196,9 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
     }
     SFixture f{ ctx, adapter };
     f.clock.realtime = true;
-    const auto acquisition = f.submit(EWindowCommand::create_window);
+    SCreateWindowV1 create;
+    if (scenario == 6u) create.mode = EWindowMode::fullscreen_windowed;
+    const auto acquisition = f.submit(EWindowCommand::create_window, create);
     f.step();
     const auto prepared = f.prepared(acquisition);
     TEST_EXPECT(ctx, (prepared.view.descriptor != nullptr));
@@ -1672,8 +2215,20 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
     SWindowSnapshot snapshot;
     TEST_EXPECT(ctx, (view.state->read(snapshot) == EWindowRead::success));
     TEST_EXPECT(ctx, ((snapshot.pixel_width == static_cast<unsigned>(client.right)) && (snapshot.pixel_height == static_cast<unsigned>(client.bottom))));
-    TEST_EXPECT(ctx, ((snapshot.logical_width <= 1280u) && (snapshot.logical_height <= 720u) &&
-        (outer.left >= monitor.rcWork.left) && (outer.top >= monitor.rcWork.top) && (outer.right <= monitor.rcWork.right) && (outer.bottom <= monitor.rcWork.bottom)));
+    TEST_EXPECT(ctx, (snapshot.drawable() && snapshot.origin_valid && (snapshot.dpi_source == EDpiSource::window) &&
+        (snapshot.dpi == GetDpiForWindow(handle)) && (view.creation.requested == create.mode) &&
+        (snapshot.mode == view.creation.established)));
+    if (scenario == 6u)
+    {
+        TEST_EXPECT(ctx, (!view.creation.fallback && (snapshot.mode == EWindowMode::fullscreen_windowed) &&
+            EqualRect(&outer, &monitor.rcMonitor)));
+    }
+    else
+    {
+        TEST_EXPECT(ctx, ((snapshot.logical_width <= 1280u) && (snapshot.logical_height <= 720u) &&
+            (outer.left >= monitor.rcWork.left) && (outer.top >= monitor.rcWork.top) &&
+            (outer.right <= monitor.rcWork.right) && (outer.bottom <= monitor.rcWork.bottom)));
+    }
     f.ready(acquisition);
     f.step();
     TEST_EXPECT(ctx, (f.terminal(acquisition) == EServiceStatus::success));
@@ -1686,7 +2241,17 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
         f.release(prepared);
         return;
     }
-    if (scenario == 5u)
+    if (scenario == 6u)
+    {
+        const std::uint64_t before = snapshot.presentation_revision;
+        (void)ShowWindow(handle, SW_MINIMIZE);
+        TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::success) && !snapshot.drawable() &&
+            (snapshot.visibility == EVisibility::minimised) && (snapshot.pixel_width == static_cast<unsigned>(client.right))));
+        (void)ShowWindow(handle, SW_RESTORE);
+        TEST_EXPECT(ctx, ((view.state->read(snapshot) == EWindowRead::success) && snapshot.drawable() &&
+            (snapshot.presentation_revision >= (before + 2u)) && (snapshot.pixel_width == static_cast<unsigned>(client.right))));
+    }
+    else if (scenario == 5u)
     {
         //  Windowless records share the subscribed queue and must be consumed.
         constexpr UINT thread_message = WM_APP + 171u;
@@ -1696,7 +2261,7 @@ void actual_native_window(TTestContext& ctx, const unsigned scenario)
         }
         PostQuitMessage(0);
         f.step();
-        TEST_EXPECT(ctx, (f.progress.work_pending && f.progress.native_events_active));
+        TEST_EXPECT(ctx, (f.progress.work_pending && f.progress.native_source.generation));
         for (unsigned index = 0u; (index < 16u) && !f.progress.stop_requested; ++index)
         {
             f.step();
@@ -1776,10 +2341,19 @@ void run_platform_window_tests(tests::TTestContext& ctx)
     availability_cancel_and_provider_retirement(ctx);
     availability_notification_failure(ctx);
     availability_exhaustion(ctx);
+    window_publication_limits(ctx);
+    filtered_observations(ctx);
+    window_interests(ctx);
     coherent_state_and_close(ctx);
     preparation_with_live_window(ctx);
     facade_output_pressure(ctx);
     fifo_capacity_and_late_ready(ctx);
+    asynchronous_establishment(ctx);
+    preparation_failures(ctx);
+    cancellation_boundaries(ctx);
+    pending_shutdown_and_binding(ctx);
+    delayed_dispatch_retry(ctx);
+    restriction_retry_and_source_loss(ctx);
     deadlines_and_partial_failure(ctx);
     controller_departure_and_cancel(ctx);
     shared_slice_and_loss(ctx);
@@ -1821,7 +2395,7 @@ int run_platform_native_tests()
 {
 #if MV_PLATFORM_WINDOWS
     tests::TTestContext ctx;
-    for (unsigned scenario = 0u; scenario < 6u; ++scenario)
+    for (unsigned scenario = 0u; scenario < 7u; ++scenario)
     {
         actual_native_window(ctx, scenario);
     }

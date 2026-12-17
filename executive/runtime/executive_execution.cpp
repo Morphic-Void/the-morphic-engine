@@ -1241,7 +1241,7 @@ modules::EExecutionStatus MV_STD_ABI_CALL CExecutiveExecution::create(const modu
 modules::EExecutionStatus MV_STD_ABI_CALL CExecutiveExecution::handle(void* const runtime,
     const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept
 {
-    if (!runtime || !invocation || !progress || (invocation->size != sizeof(*invocation)) || (invocation->version != 1u))
+    if (!runtime || !modules::valid_execution_call(invocation, progress))
     {
         return modules::EExecutionStatus::invalid_argument;
     }

@@ -43,15 +43,40 @@ void SWindowRecord::close(const std::uint32_t failure) noexcept
     if (failure && !snapshot.failure) snapshot.failure = failure;
 }
 
-void SWindowRecord::extent(const std::uint32_t width, const std::uint32_t height,
-    const std::uint32_t dpi, const bool minimised) noexcept
+void SWindowRecord::observe(const windows::SWindowObservation& observation) noexcept
 {
-    snapshot.pixel_width = minimised ? 0u : width;
-    snapshot.pixel_height = minimised ? 0u : height;
-    snapshot.dpi = dpi ? dpi : 96u;
-    snapshot.logical_width = static_cast<std::uint32_t>(((static_cast<std::uint64_t>(snapshot.pixel_width) * 96u) + (snapshot.dpi / 2u)) / snapshot.dpi);
-    snapshot.logical_height = static_cast<std::uint32_t>(((static_cast<std::uint64_t>(snapshot.pixel_height) * 96u) + (snapshot.dpi / 2u)) / snapshot.dpi);
-    snapshot.minimised = minimised ? 1u : 0u;
+    static_cast<windows::SWindowObservation&>(snapshot) = observation;
+    const auto logical = [&](const std::uint32_t pixels)
+    {
+        return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(pixels) * 96u) +
+            (snapshot.dpi >> 1u)) / snapshot.dpi);
+    };
+    snapshot.logical_width = logical(snapshot.pixel_width);
+    snapshot.logical_height = logical(snapshot.pixel_height);
+}
+
+std::uint32_t SWindowRecord::changes(const windows::SWindowSnapshot& previous) const noexcept
+{
+    const bool extent = (snapshot.pixel_width != previous.pixel_width) ||
+        (snapshot.pixel_height != previous.pixel_height) || (snapshot.extent_valid != previous.extent_valid);
+    std::uint32_t result{};
+    if (extent || (snapshot.drawable() != previous.drawable()) || (snapshot.mode != previous.mode))
+    {
+        result |= windows::k_presentation;
+    }
+    if (extent || (snapshot.origin_valid != previous.origin_valid) || (snapshot.origin_x != previous.origin_x) ||
+        (snapshot.origin_y != previous.origin_y) || (snapshot.dpi != previous.dpi) ||
+        (snapshot.dpi_source != previous.dpi_source))
+    {
+        result |= windows::k_geometry;
+    }
+    if (snapshot.focus != previous.focus) result |= windows::k_focus;
+    if ((snapshot.visibility != previous.visibility) || (snapshot.maximised_x != previous.maximised_x) ||
+        (snapshot.maximised_y != previous.maximised_y) || (snapshot.mode != previous.mode))
+    {
+        result |= windows::k_visibility;
+    }
+    return result;
 }
 
 }   //  namespace platform::runtime

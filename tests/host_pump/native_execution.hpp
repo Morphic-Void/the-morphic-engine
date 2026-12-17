@@ -51,6 +51,9 @@ public:
         request.route = opened.route;
         request.request = { 1u };
         request.opcode = create_opcode;
+        const platform::windows::SCreateWindowV1 create;
+        request.payload_size = sizeof(create);
+        std::memcpy(request.payload, &create, sizeof(create));
         prepare(EPost::create, 30, request);
         if (!deadline(10000u)) unsafe();
         return !m_failed;
@@ -137,7 +140,9 @@ public:
                             return;
                         }
                         const platform::windows::SWindowViewV1& window = *static_cast<const platform::windows::SWindowViewV1*>(view.descriptor);
-                        if (!window.is_valid() || (window.provider.value != m_opened.provider.value))
+                        if (!window.is_valid() || !window.controller || (window.kind != platform::windows::ENativeWindow::windows) ||
+                            (window.creation.requested != platform::windows::EWindowMode::windowed) ||
+                            (window.provider.value != m_opened.provider.value))
                         {
                             fail();
                             return;

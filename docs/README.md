@@ -62,10 +62,13 @@ ordering are unchanged by this source-layout reconfiguration.
 - [Host restriction and bounded maintenance](modules/host_restriction_maintenance.md):
   eligible budgets, modal bookkeeping and independent shutdown signalling.
 - [Host cadence and timed waiting](modules/host_timed_wait.md): aggregated wake,
-  anchored 120 Hz opportunities, Windows native readiness and Linux parking.
+  anchored 120 Hz opportunities, Windows queue readiness and Linux descriptor waiting.
 - [Platform shell and first Windows window](modules/platform_first_window.md):
   on-demand module, explicit window uses, durable state, close policy and native
-  acceptance evidence. Native Linux remains later work.
+  acceptance evidence.
+- [Linux parity working list](backlog/linux_parity.md) tracks native coverage and
+  outstanding work. The [Linux Host wait and X11 window design](modules/linux_host_wait_and_x11_window.md)
+  records the LP03 implementation and the agreed LP04 window design.
 - [Host-owned Platform report](modules/platform_report.md) covers current reads, whole-report updates, historical acquisition lifetime and native qualification.
 - [Portable input connections](modules/input_connections.md): typed streams,
   readiness, ordered recovery, reader helpers and synthetic validation.

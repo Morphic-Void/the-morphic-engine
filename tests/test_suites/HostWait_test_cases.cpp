@@ -80,14 +80,41 @@ void publication_boundaries(TTestContext& ctx)
     TEST_EXPECT(ctx, (owner.wait(immediate).status == EOwnerWaitStatus::released));
 }
 
+void source_validation(TTestContext& ctx)
+{
+    COwnerWait owner;
+    TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
+    const CWaitDeadline immediate = limit(ctx, 0u);
+    constexpr SOwnerWaitSource invalid[]{
+        { static_cast<EOwnerWaitSourceKind>(99u), -1, 0u },
+        { EOwnerWaitSourceKind::none, 0, 0u },
+        { EOwnerWaitSourceKind::none, -1, 1u },
+        { EOwnerWaitSourceKind::owner_queue, 0, 1u },
+        { EOwnerWaitSourceKind::owner_queue, -1, 0u },
+        { EOwnerWaitSourceKind::readable_descriptor, -1, 1u },
+        { EOwnerWaitSourceKind::readable_descriptor, 0, 0u }
+    };
+    for (const SOwnerWaitSource source : invalid)
+    {
+        TEST_EXPECT(ctx, (source.validate() == EWaitError::invalid_argument));
+        TEST_EXPECT(ctx, (owner.wait(immediate, source).status == EOwnerWaitStatus::invalid_argument));
+    }
+#if !MV_PLATFORM_WINDOWS
+    constexpr SOwnerWaitSource queue{ EOwnerWaitSourceKind::owner_queue, -1, 1u };
+    TEST_EXPECT(ctx, (owner.wait(immediate, queue).status == EOwnerWaitStatus::unsupported));
+#endif
+#if !MV_PLATFORM_LINUX
+    constexpr SOwnerWaitSource descriptor{ EOwnerWaitSourceKind::readable_descriptor, 0, 1u };
+    TEST_EXPECT(ctx, (owner.wait(immediate, descriptor).status == EOwnerWaitStatus::unsupported));
+#endif
+    TEST_EXPECT(ctx, (owner.error().code == EWaitError::none));
+}
+
 void adapters(TTestContext& ctx)
 {
     COwnerWait owner;
     TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
     const CWaitDeadline immediate = limit(ctx, 0u);
-#if !MV_PLATFORM_WINDOWS
-    TEST_EXPECT(ctx, (owner.wait(immediate, true).status == EOwnerWaitStatus::unsupported));
-#endif
     std::atomic<std::uint32_t> pending{ 0u }, stop{ 0u };
     threading::CNotification notification;
     TEST_EXPECT(ctx, notification.initialise(pending, owner.endpoint()));
@@ -197,8 +224,9 @@ void native_queue(TTestContext& ctx)
     TEST_EXPECT(ctx, PostThreadMessageW(GetCurrentThreadId(), wake_message, 0u, 0));
     TEST_EXPECT(ctx, PeekMessageW(&message, nullptr, wake_message, wake_message, PM_NOREMOVE));
     TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
-    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 1u), false).status == EOwnerWaitStatus::timed_out));
-    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 1000u), true).status == EOwnerWaitStatus::native_activity));
+    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 1u)).status == EOwnerWaitStatus::timed_out));
+    constexpr SOwnerWaitSource queue{ EOwnerWaitSourceKind::owner_queue, -1, 1u };
+    TEST_EXPECT(ctx, (owner.wait(limit(ctx, 1000u), queue).status == EOwnerWaitStatus::native_activity));
     TEST_EXPECT(ctx, PeekMessageW(&message, nullptr, wake_message, wake_message, PM_REMOVE));
     TEST_EXPECT(ctx, (message.message == wake_message));
 }
@@ -208,6 +236,7 @@ void native_queue(TTestContext& ctx)
 void run_host_wait_tests(TTestContext& ctx)
 {
     publication_boundaries(ctx);
+    source_validation(ctx);
     adapters(ctx);
     cadence(ctx);
 #if MV_PLATFORM_WINDOWS
