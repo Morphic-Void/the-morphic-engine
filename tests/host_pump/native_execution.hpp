@@ -7,7 +7,7 @@
 //  Reviewed and accepted by: Ritchie Brannan
 //  Date:    23 Nov 26
 //
-//  Visible Windows acceptance with retained window/notification/report custody.
+//  Visible native acceptance with retained window/notification/report custody.
 
 #pragma once
 
@@ -21,6 +21,8 @@
 #include <cstring>
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
+#elif MV_PLATFORM_LINUX
+#include "tests/host_pump/x11_probe.hpp"
 #endif
 
 namespace pump_tests
@@ -36,11 +38,14 @@ public:
     bool failed() const noexcept { return m_failed; }
     bool done() const noexcept { return m_done; }
     bool domain_complete() const noexcept { return !m_active || (!m_unsafe && m_done && m_report.domain_complete()); }
+#if MV_PLATFORM_LINUX
+    void select(const char* const scenario) noexcept { m_probe.scenario = scenario; }
+#endif
     bool start(const services::OpenServiceResult& opened, const EMode mode) noexcept
     {
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
         if (m_active || !m_execution || !opened.route.value || !opened.provider.value ||
-            !m_consumer.begin(opened.route, { 1u }, create_opcode))
+            !m_consumer.begin(opened.route, { m_request }, create_opcode))
         {
             return false;
         }
@@ -49,9 +54,12 @@ public:
         m_mode = mode;
         services::ServiceRequest request;
         request.route = opened.route;
-        request.request = { 1u };
+        request.request = { m_request };
         request.opcode = create_opcode;
-        const platform::windows::SCreateWindowV1 create;
+        platform::windows::SCreateWindowV1 create;
+#if MV_PLATFORM_LINUX
+        if (m_probe.full()) create.mode = platform::windows::EWindowMode::fullscreen_windowed;
+#endif
         request.payload_size = sizeof(create);
         std::memcpy(request.payload, &create, sizeof(create));
         prepare(EPost::create, 30, request);
@@ -87,6 +95,9 @@ public:
     void stop() noexcept
     {
         if (!m_stopping && m_active && !deadline(5000u)) m_unsafe = m_failed = true;
+#if MV_PLATFORM_LINUX
+        if (!m_probe.finish()) m_failed = true;
+#endif
         m_stopping = true;
         m_reader = {};
         m_report.stop();
@@ -95,7 +106,10 @@ public:
             if (!m_consumer.abandon_unsubmitted_notification(m_borrow)) m_unsafe = m_failed = true;
             m_post = EPost::none;
         }
-        if ((m_post == EPost::ready) || (m_post == EPost::deferred)) m_post = EPost::none;
+        if ((m_post == EPost::ready) || (m_post == EPost::deferred) || (m_post == EPost::answer))
+        {
+            m_post = EPost::none;
+        }
     }
     void receive(const threading::CErasedPodMsg& message) noexcept
     {
@@ -120,7 +134,7 @@ public:
                 unsafe();
                 return;
             }
-            if (reply.request.value == 1u)
+            if (reply.request.value == m_request)
             {
                 if (!m_submitted || (slot != 30) || !m_consumer.observe(reply))
                 {
@@ -130,7 +144,7 @@ public:
                 if (reply.notice == EServiceNotice::acknowledged) m_acknowledged = true;
                 if (reply.notice == EServiceNotice::prepared)
                 {
-                    m_borrow = m_consumer.borrow(m_opened.route, { 1u });
+                    m_borrow = m_consumer.borrow(m_opened.route, { m_request });
                     if (!m_stopping)
                     {
                         const SServiceView view = m_consumer.view(m_borrow);
@@ -140,8 +154,13 @@ public:
                             return;
                         }
                         const platform::windows::SWindowViewV1& window = *static_cast<const platform::windows::SWindowViewV1*>(view.descriptor);
-                        if (!window.is_valid() || !window.controller || (window.kind != platform::windows::ENativeWindow::windows) ||
+                        if (!window.is_valid() || !window.controller ||
+#if MV_PLATFORM_LINUX
+                            !m_probe.open(window) ||
+#else
+                            (window.kind != platform::windows::ENativeWindow::windows) ||
                             (window.creation.requested != platform::windows::EWindowMode::windowed) ||
+#endif
                             (window.provider.value != m_opened.provider.value))
                         {
                             fail();
@@ -155,14 +174,51 @@ public:
                 if (reply.notice == EServiceNotice::completed)
                 {
                     m_terminal = true;
+#if MV_PLATFORM_LINUX
+                    if ((reply.status == m_probe.expected()) && (reply.status != EServiceStatus::success) && !m_have_view)
+                    {
+                        MV_LOG(info, "X11 expected creation failure {}", static_cast<unsigned>(reply.status));
+                        m_stop_requested = true;
+                        if (!m_execution->stop.request()) fail();
+                        stop();
+                    }
+                    else if (reply.status != m_probe.expected())
+                    {
+                        MV_LOG(error, "X11 unexpected creation status {}", static_cast<unsigned>(reply.status));
+                        fail();
+                    }
+#else
                     if ((reply.status != EServiceStatus::success) && !m_stopping) fail();
+#endif
                 }
                 return;
             }
-            const bool ready = reply.request.value == 2u;
+#if MV_PLATFORM_LINUX
+            if (reply.request.value == answer_request)
+            {
+                if (!m_answer_sent || (slot != 33) || (reply.opcode != answer_opcode) ||
+                    (reply.status != EServiceStatus::success) || m_answer_complete)
+                {
+                    unsafe();
+                    return;
+                }
+                if ((reply.notice == EServiceNotice::acknowledged) && !m_answer_acknowledged)
+                {
+                    m_answer_acknowledged = true;
+                }
+                else if ((reply.notice == EServiceNotice::completed) && m_answer_acknowledged)
+                {
+                    m_answer_complete = true;
+                    MV_LOG(info, "X11 controller accepted close");
+                }
+                else unsafe();
+                return;
+            }
+#endif
+            const bool ready = reply.request.value == (m_request + 1u);
             bool& acknowledged = ready ? m_ready_acknowledged : m_deferred_acknowledged;
             bool& complete = ready ? m_ready_complete : m_deferred_complete;
-            if ((reply.request.value != (ready ? 2u : 3u)) || (slot != (ready ? 32 : 33)) ||
+            if ((reply.request.value != (ready ? (m_request + 1u) : 3u)) || (slot != (ready ? 32 : 33)) ||
                 (reply.opcode != (ready ? ready_opcode : UINT16_MAX)) ||
                 !(ready ? m_ready_sent : m_deferred_sent) || complete)
             {
@@ -203,7 +259,7 @@ public:
         }
         else if (message.copy_payload_to(control))
         {
-            if ((control.route.value != m_opened.route.value) || (control.request.value != 1u) ||
+            if ((control.route.value != m_opened.route.value) || (control.request.value != m_request) ||
                 ((control.control == EServiceBorrowControl::retired) && !m_quiescent_sent &&
                     (control.quiescence != EServiceQuiescence::never_published)) || !m_consumer.observe(control))
             {
@@ -212,6 +268,14 @@ public:
             }
             m_borrow = control.borrow;
             m_releasing = true;
+#if MV_PLATFORM_LINUX
+            if (m_probe.loss() && (m_probe.step == CX11Probe::EStep::loss)) m_stop_requested = true;
+            if (m_answer_sent)
+            {
+                stop();
+                return;
+            }
+#endif
             if (!m_stopping && !m_stop_requested) fail();
             else stop();
         }
@@ -227,7 +291,7 @@ public:
         if (m_report.failed()) fail();
         if (m_stopping && !m_submitted)
         {
-            m_done = m_consumer.abandon_unsubmitted(m_opened.route, { 1u });
+            m_done = m_consumer.abandon_unsubmitted(m_opened.route, { m_request });
             m_post = EPost::none;
             if (!m_done) unsafe();
             return;
@@ -241,7 +305,14 @@ public:
         if (remaining < next_wake) next_wake = remaining;
         if (!m_stopping && m_reader.is_valid())
         {
-            if (m_reader.failed()) fail();
+            if (m_reader.failed())
+            {
+#if MV_PLATFORM_LINUX
+                if (!m_probe.loss() || (m_probe.step != CX11Probe::EStep::loss)) fail();
+#else
+                fail();
+#endif
+            }
             else
             {
                 m_notified |= m_reader.pending();
@@ -266,7 +337,7 @@ public:
                     const EPost refused = m_post;
                     if (refused == EPost::create)
                     {
-                        m_done = m_consumer.abandon_unsubmitted(m_opened.route, { 1u });
+                        m_done = m_consumer.abandon_unsubmitted(m_opened.route, { m_request });
                         if (!m_done) unsafe();
                     }
                     else if ((refused != EPost::registration) && (refused != EPost::ready) && (refused != EPost::deferred)) unsafe();
@@ -275,6 +346,9 @@ public:
                     runnable = !m_unsafe && !m_done;
                     return;
                 }
+#if MV_PLATFORM_LINUX
+                if (m_post == EPost::answer) m_answer_sent = true;
+#endif
                 if (m_post == EPost::create) m_submitted = true;
                 if (m_post == EPost::registration) m_registration_sent = true;
                 if (m_post == EPost::ready) m_ready_sent = true;
@@ -288,6 +362,9 @@ public:
             }
             if (m_stopping && m_terminal && (!m_registration_sent || m_registration_complete) &&
                 (!m_ready_sent || m_ready_complete) && (!m_deferred_sent || m_deferred_complete) &&
+#if MV_PLATFORM_LINUX
+                (!m_answer_sent || m_answer_complete) &&
+#endif
                 (!m_borrow.value || m_consumer.retired(m_borrow)) && m_report.domain_complete())
             {
 #if MV_PLATFORM_WINDOWS
@@ -312,11 +389,32 @@ public:
                         return;
                     }
                 }
-                if (!m_consumer.forget(m_opened.route, { 1u })) unsafe();
+                if (!m_consumer.forget(m_opened.route, { m_request })) unsafe();
                 else
                 {
+#if MV_PLATFORM_LINUX
+                    MV_LOG(info, "X11 retired request {}", m_request);
+                    if (!m_stop_requested && (m_probe.step == CX11Probe::EStep::complete))
+                    {
+                        m_probe.replacement = true;
+                        m_probe.step = CX11Probe::EStep::initial;
+                        m_request += 3u;
+                        m_answer_sent = m_answer_acknowledged = m_answer_complete = false;
+                        m_active = m_stopping = m_have_view = m_notified = false;
+                        m_submitted = m_acknowledged = m_terminal = m_registration_prepared = false;
+                        m_registration_sent = m_registration_complete = m_ready_sent = false;
+                        m_ready_acknowledged = m_ready_complete = m_releasing = false;
+                        m_quiescent_prepared = m_quiescent_sent = false;
+                        m_borrow = {};
+                        if (!start(m_opened, m_mode)) unsafe();
+                        runnable = true;
+                        return;
+                    }
+                    m_done = true;
+#else
                     m_done = true;
                     if (m_stop_requested) MV_LOG(info, "Pump fixture: Platform native shutdown retired borrow and destroyed window");
+#endif
                 }
                 return;
             }
@@ -335,7 +433,7 @@ public:
             {
                 services::ServiceRequest request;
                 request.route = m_opened.route;
-                request.request = { 2u };
+                request.request = { (m_request + 1u) };
                 request.opcode = ready_opcode;
                 const platform::windows::SWindowReady payload{ m_window, m_borrow, m_consumer.registration(m_borrow) };
                 request.payload_size = sizeof(payload);
@@ -356,7 +454,7 @@ public:
             else if (m_stopping && !m_releasing && m_acknowledged && !m_terminal)
             {
                 services::CancelServiceRequest cancel;
-                if (!m_consumer.cancel(m_opened.route, { 1u }, cancel))
+                if (!m_consumer.cancel(m_opened.route, { m_request }, cancel))
                 {
                     unsafe();
                     return;
@@ -389,7 +487,7 @@ private:
     friend struct SNativeExecutionTestAccess;
     static constexpr std::uint16_t create_opcode = static_cast<std::uint16_t>(platform::windows::EWindowCommand::create_window);
     static constexpr std::uint16_t ready_opcode = static_cast<std::uint16_t>(platform::windows::EWindowCommand::window_ready);
-    enum class EPost : unsigned { none, create, registration, ready, deferred, cancel, release, quiesce };
+    enum class EPost : unsigned { none, create, registration, ready, deferred, cancel, release, quiesce, answer };
 
     enum class EPhase : unsigned { ready, report, modal_start, modal_observe, hold, moving, drain };
     const modules::CCommunication& m_communication;
@@ -401,6 +499,13 @@ private:
     platform::windows::SWindowToken m_window;
     threading::SNotificationReader m_reader;
     std::uintptr_t m_native_window{};
+    std::uint64_t m_request{ 1u };
+#if MV_PLATFORM_LINUX
+    static constexpr std::uint64_t answer_request = 3u;
+    static constexpr std::uint16_t answer_opcode = static_cast<std::uint16_t>(platform::windows::EWindowCommand::answer_close);
+    CX11Probe m_probe;
+    bool m_answer_sent{}, m_answer_acknowledged{}, m_answer_complete{};
+#endif
     EMode m_mode{ EMode::move };
     EPhase m_phase{ EPhase::ready };
     EPost m_post{ EPost::none };
@@ -595,6 +700,53 @@ private:
                 break;
             }
         }
+#elif MV_PLATFORM_LINUX
+        if (!m_terminal || !m_ready_complete || !m_notified)
+        {
+            return;
+        }
+        const auto* const view = static_cast<const platform::windows::SWindowViewV1*>(m_consumer.view(m_borrow).descriptor);
+        platform::windows::SWindowSnapshot value;
+        if (!view || !view->is_valid())
+        {
+            fail();
+            return;
+        }
+        const platform::windows::EWindowRead read = view->state->read(value);
+        if (read == platform::windows::EWindowRead::retry)
+        {
+            runnable = true;
+            return;
+        }
+        if ((read == platform::windows::EWindowRead::failed) && (m_probe.step == CX11Probe::EStep::loss) &&
+            (value.phase == platform::windows::EWindowPhase::closing) && value.failure)
+        {
+            MV_LOG(info, "X11 loss published failure {}", value.failure);
+            return;
+        }
+        if ((read != platform::windows::EWindowRead::success) || !m_probe.advance(value))
+        {
+            fail();
+            return;
+        }
+        if ((m_probe.step == CX11Probe::EStep::complete) && !m_answer_sent)
+        {
+            const platform::windows::SAnswerClose answer{ m_window, value.close_request, 1u };
+            services::ServiceRequest request;
+            request.route = m_opened.route;
+            request.request = { answer_request };
+            request.opcode = answer_opcode;
+            request.payload_size = sizeof(answer);
+            std::memcpy(request.payload, &answer, sizeof(answer));
+            prepare(EPost::answer, 33, request);
+            runnable = true;
+        }
+        if ((m_probe.step == CX11Probe::EStep::verification) && !m_stop_requested)
+        {
+            m_stop_requested = true;
+            if (!m_execution->stop.request()) fail();
+        }
+        (void)next_wake;
 #else
         (void)runnable;
         (void)next_wake;

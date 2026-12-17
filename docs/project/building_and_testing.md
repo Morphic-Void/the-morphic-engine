@@ -450,6 +450,40 @@ one thread of OS headroom at eight reported hardware threads and two at nine.
 Ten or more provide the preferred three threads of headroom. This is a sizing
 heuristic without affinity or dedicated processor reservations.
 
+## Linux X11 window acceptance
+
+Install the development dependencies described in [Linux CI](linux_ci.md#x11-window-checks)
+in the build environment. Run from the checkout with a matching engine and
+fixture build. Adapt the path to your build tree. CTest already runs the
+headless cases. The following example uses the repository's isolated audio
+harness and leaves separate logs for each case.
+
+```bash
+b=build/linux-ci
+python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_x11.py \
+  --engine "$b/bin/MorphicEngine" --output-directory "$b/host-pump" \
+  --mode isolated --server Xvfb --host-workers 2
+```
+
+For a nested server on an authorised X11 desktop, use `--server Xephyr`
+instead. Both options require xauth. Disruptive cases run only against a
+new private server. To exercise the current desktop, use the following
+command in the session owner's environment. Expect temporary windows,
+focus changes, movement, resize, maximise, minimise, restore and close.
+
+```bash
+for workers in 1 2; do
+  python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_x11.py \
+    --engine "$b/bin/MorphicEngine" --output-directory "$b/host-pump" \
+    --mode desktop --host-workers "$workers" || break
+done
+```
+
+Each run starts the real Host with the pump fixture and Platform. Inspect
+`process-result.json` for effective workers and the debug logs for the
+established mode and fallback flag. The [qualification record](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026)
+distinguishes verified window behaviour from visual or graphics acceptance.
+
 ## Audio acceptance and headless Linux
 
 The normal Executive now runs Rendering tests, then loads `MorphicAudio` and
@@ -553,8 +587,9 @@ the real adapter in process, while `tests/host_pump/run_tests.py --native` runs
 move/size/menu scenarios through the real Host and loaded Platform DLL. These
 tests require a desktop session, may move the pointer, and are excluded from
 ordinary/headless runs. A harness timeout terminates an isolated process; it is
-not proof of safe runtime unwind. Linux's portable shell returns `unsupported`
-for native window creation.
+not proof of safe runtime unwind. The Windows CI matrix also runs controlled
+Vulkan checks for DPI-only changes, zero surface extent and capability changes
+at a fixed window size. These checks require no desktop.
 
 The Executive runs 73 sequential and 32 concurrent acceptance operations
 across raw, baked-document, JSON, TGA and LDR/HDR texture asset services, followed

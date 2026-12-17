@@ -125,9 +125,15 @@ counts against the bounded count/time slice. A live idle window does not claim
 immediately runnable work, and failed native teardown cannot leave a stale
 pending flag driving an unbounded loop.
 
-Future Linux GUI drivers must integrate both native descriptors and buffered
-library events, including Wayland's prepare/read/cancel protocol. Android's
-`ALooper_pollOnce`/wake and an AppKit-compatible macOS main-loop driver may execute
+The [X11 adapter](linux_host_wait_and_x11_window.md#x11-implementation)
+renews a readable source from connection through retirement. Buffered events,
+available replies and due timers can require dispatch with an idle socket.
+When none of these apply, Platform probes the descriptor without blocking
+before entering native restriction. Repeated empty restriction transitions
+would notify observers and wake Host again. Foundation still owns the
+combined blocking wait.
+
+Android's `ALooper_pollOnce`/wake and an AppKit-compatible macOS main-loop driver may execute
 native callbacks while waiting. The common contract permits this under explicit
 callback authority and module lifetime protection. An ordinary Host turn cannot
 run recursively; work observed in a nested/modal loop stays pending. Protecting

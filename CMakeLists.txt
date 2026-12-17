@@ -131,6 +131,11 @@ target_include_directories(MorphicHost PRIVATE
     "${CMAKE_SOURCE_DIR}/host/module/types" "${CMAKE_SOURCE_DIR}/host")
 target_include_directories(MorphicExecutive PRIVATE "${CMAKE_SOURCE_DIR}/executive")
 target_include_directories(MorphicRendering PRIVATE "${CMAKE_SOURCE_DIR}/rendering" "${CMAKE_SOURCE_DIR}/rendering/module/types")
+find_library(MORPHIC_XCB_LIBRARY NAMES xcb REQUIRED)
+foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicTests MorphicPumpExecutive MorphicPumpReplacement)
+    target_link_libraries(${target} PRIVATE "${MORPHIC_XCB_LIBRARY}")
+endforeach()
+
 target_include_directories(MorphicPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
 target_include_directories(MorphicInputPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
 target_compile_definitions(MorphicInputPlatform PRIVATE MV_INPUT_ACCEPTANCE=1)
@@ -229,6 +234,11 @@ add_test(NAME MorphicSchemaPrepare COMMAND "${Python3_EXECUTABLE}"
 set_tests_properties(MorphicSchemaPrepare PROPERTIES TIMEOUT 320)
 # Controlled acceptance-fixture regressions are routine, but use independent
 # processes so each DLL bootstrap/installation has its own lifetime.
+add_test(NAME MorphicX11Headless COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_SOURCE_DIR}/tests/host_pump/run_x11.py" --engine "$<TARGET_FILE:MorphicHost>"
+    "--output-directory=${CMAKE_BINARY_DIR}/host-pump" --mode headless)
+set_tests_properties(MorphicX11Headless PROPERTIES TIMEOUT 60)
+
 foreach(fixture_case IN ITEMS pump-executive)
     add_test(NAME MorphicExecutionFixture-${fixture_case} COMMAND MorphicTests -t1
         "--${fixture_case}" "--log-tag=fixture-${fixture_case}"

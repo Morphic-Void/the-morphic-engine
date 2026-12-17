@@ -120,6 +120,24 @@ def verify_descriptor(case, runtime, events):
         raise RuntimeError(f"{case}: unexpected idle or traffic dispatch counts; inspect {runtime}")
 
 
+def create_runtime(args, case):
+    repository = Path(__file__).resolve().parents[2]
+    manifest = repository / "development/root-manifest.json"
+    runtime = Path(tempfile.mkdtemp(prefix=f"{case}-{args.host_workers}-", dir=args.output_directory)).resolve()
+    development = runtime / "development"
+    development.mkdir()
+    shutil.copyfile(manifest, development / "root-manifest.json")
+    for root in json.loads(manifest.read_text(encoding="utf-8"))["roots"].values():
+        (development / root["source"]).mkdir(parents=True, exist_ok=True)
+    config = runtime / "bootstrap.cfg"
+    shutil.copyfile(repository / "tests/host_pump/modules.json", runtime / "modules.json")
+    config.write_text("module-inventory=modules.json\n"
+                      "log-tag=pump\n"
+                      f"host-workers={args.host_workers}\n"
+                      "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")
+    return runtime, development, config
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
@@ -134,24 +152,11 @@ def main():
         args.cases = NATIVE_CASES if args.native else CASES
     if not args.native and any(case in NATIVE_CASES for case in args.cases):
         parser.error("Visible native cases require --native.")
-    repository = Path(__file__).resolve().parents[2]
     args.output_directory.mkdir(parents=True, exist_ok=True)
-    manifest = repository / "development/root-manifest.json"
     selected = [scenario for case in args.cases for scenario in
                 (PREPARATION_CASES if case == "platform-report-preparation" else (case,))]
     for case in selected:
-        runtime = Path(tempfile.mkdtemp(prefix=f"{case}-{args.host_workers}-", dir=args.output_directory)).resolve()
-        development = runtime / "development"
-        development.mkdir()
-        shutil.copyfile(manifest, development / "root-manifest.json")
-        for root in json.loads(manifest.read_text(encoding="utf-8"))["roots"].values():
-            (development / root["source"]).mkdir(parents=True, exist_ok=True)
-        config = runtime / "bootstrap.cfg"
-        shutil.copyfile(repository / "tests/host_pump/modules.json", runtime / "modules.json")
-        config.write_text("module-inventory=modules.json\n"
-                          "log-tag=pump\n"
-                          f"host-workers={args.host_workers}\n"
-                          "log-directory=development/logical-roots/test-logs\n", encoding="utf-8")
+        runtime, development, config = create_runtime(args, case)
         env = dict(os.environ, MORPHIC_PUMP_CASE=case)
         started = time.monotonic()
         result = None

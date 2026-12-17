@@ -31,6 +31,7 @@
     <Filter Include="Platform\src"><UniqueIdentifier>{65c02b7e-ae23-46a5-8404-5f795034e92f}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native"><UniqueIdentifier>{bba7e073-d35e-4be3-97ef-955fc5c22526}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\unsupported"><UniqueIdentifier>{2e90bff0-bfc4-481f-9afc-b0674cb9f41d}</UniqueIdentifier></Filter>
+    <Filter Include="Platform\src\native\x11"><UniqueIdentifier>{174a7299-ea09-4758-a4b0-0ee15e2ff223}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\windows"><UniqueIdentifier>{94da698c-4d58-47f8-85ce-16302dd752ba}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\runtime"><UniqueIdentifier>{3720017a-f249-4661-ae43-16b66344ad52}</UniqueIdentifier></Filter>
     <Filter Include="Tests"><UniqueIdentifier>{f5c71c93-b719-4de9-8234-df9b57175b35}</UniqueIdentifier></Filter>
@@ -397,6 +398,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\x11\window_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\unsupported\report_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
     <ClInclude Include="..\platform\native\window.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\windows\input_windows.hpp"><Filter>Platform\include\native\windows</Filter></ClInclude>

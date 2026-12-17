@@ -14,6 +14,7 @@
 #include "framework/platform/window.hpp"
 #include "framework/services/service_protocol.hpp"
 #include "native/desktop.hpp"
+#include "containers/ByteBuffers.hpp"
 #include "platform/threading/owner_wait.hpp"
 
 namespace platform::runtime { class CPlatformRuntime; }
@@ -36,6 +37,7 @@ struct SWindow
 {
     runtime::CPlatformRuntime* runtime{ nullptr };
     SWindowBackend* backend{};
+    CByteBuffer storage;
     windows::SCreationResult creation;
     windows::ENativeWindow kind{ windows::ENativeWindow::windows };
     windows::SX11Window x11;
@@ -62,6 +64,9 @@ struct SWindowAdapter
     bool(*destroy)(SWindow& window) noexcept{ nullptr };
     //  Optional desktop backend. A false result never authorises capture.
     bool(*capture)(SWindow& window, const bool acquire) noexcept{ nullptr };
+    //  Optional nonblocking readiness check. Entering an idle restriction
+    //  would itself notify subscribers and wake Host for another turn.
+    bool(*readable)(const SWindow& window) noexcept{ nullptr };
 };
 
 [[nodiscard]] const SWindowAdapter& window_adapter() noexcept;

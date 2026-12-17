@@ -218,8 +218,7 @@ void CPlatformRuntime::acquire(const services::SDispatchedCommand& command, cons
     m_window.creator = slot;
     m_window.snapshot = {};
     m_window.failure = {};
-    const native::SWindow fresh;
-    m_window.native = fresh;
+    m_window.native = native::SWindow{};
     m_window.native.runtime = this;
     m_window.native.creation = { mode, windows::EWindowMode::windowed,
         static_cast<std::uint32_t>(mode != windows::EWindowMode::windowed) };
@@ -309,8 +308,11 @@ void CPlatformRuntime::log_native_duration(const std::uint64_t start, const nati
     if ((m_clock.read(now).code == threading::EWaitError::none) && (now >= start) &&
         ((now - start) >= 100000000u))
     {
+        const native::EWindowOperation detail = m_window.native.operation;
+        const bool use_detail = (operation != native::EWindowOperation::destroy) &&
+            (detail != native::EWindowOperation::none);
         MV_LOG(warning, "Platform window {} native {} took {} awake ns",
-            m_window.token.value, operation_name(operation), (now - start));
+            m_window.token.value, operation_name(use_detail ? detail : operation), (now - start));
     }
 }
 
@@ -1232,6 +1234,11 @@ void CPlatformRuntime::service_async(const std::uint64_t time_budget_ns, modules
         const std::uint64_t budget = std::min(available >> 1u, UINT64_C(500000));
         if (!budget) return;
         const std::uint64_t before = start + (limit - available);
+        if (m_adapter.readable && !m_window.native.work_pending && (before < m_window.native.wake_at_ns) &&
+            !m_adapter.readable(m_window.native))
+        {
+            return;
+        }
         const modules::SRestrictionScope scope = enter_native(1u);
         if (!scope.value) return;
         const bool success = m_adapter.dispatch(m_window.native, budget);

@@ -5,9 +5,9 @@
 The [Linux parity working list](../backlog/linux_parity.md#lp03) tracks progress.
 This record distinguishes the implementation at `bff2e67` from decisions made
 during investigation. LP03 is implemented and tested with a synthetic source.
-LP04 has a [shared window contract](platform_first_window.md#command-and-descriptor-interface)
-with Windows support and [asynchronous establishment](platform_first_window.md#registration-readiness-and-queue-pressure).
-Native X11 integration remains in progress.
+LP04 implements the [shared contract](platform_first_window.md#command-and-descriptor-interface),
+Windows modes, [asynchronous establishment](platform_first_window.md#registration-readiness-and-queue-pressure)
+and [X11 windows](#x11-implementation).
 
 Target native Linux x86-64, GCC and Clang, C++17, Debug and Release. Preserve
 headless operation and Windows behaviour except for the agreed shared window
@@ -181,7 +181,7 @@ keeps the earliest pumped deadline until a due service pass. Each successful
 call still needs to renew its source and describe current runnable work.
 
 Preserve fair turns under sustained traffic in either direction. The
-[current pass](../../platform/runtime/platform_runtime.cpp#L930) alternates
+[current pass](../../platform/runtime/platform_runtime.cpp#L1199) alternates
 priority, budgets 2 ms and 64 commands, and allows native dispatch half the
 remaining time up to 500 µs. Windows also limits dispatch to 128 messages.
 These are cooperative reference points for X11. Keep ordinary waiting outside
@@ -200,10 +200,11 @@ error handling. XCB's explicit requests, queued events, replies and errors
 fit the Host pump. Platform takes responsibility for window-manager protocols.
 
 Link system `libxcb` directly and privately on Linux wherever the XCB adapter
-is built. The current window sources enter `MorphicPlatform`, `MorphicInputPlatform`
-and `MorphicTests`. With direct linking, loading those binaries requires the
-shared library even headlessly. Loading Platform needs no X server. Reconsider dynamic
-loading if deployment or CI warrants it. Keep SDK types out of shared
+is built. The adapter builds in `MorphicPlatform`, `MorphicInputPlatform` and
+`MorphicTests`. The independent test consumer also uses XCB in the pump
+fixtures. Loading those binaries requires the shared library even headlessly.
+Loading Platform needs no X server. Reconsider dynamic loading if deployment
+or CI warrants it. Keep SDK types out of shared
 contracts and XCB dependencies out of Foundation, Framework and Host.
 
 - [CMake](../../CMakeLists.txt) extracts Visual Studio source lists. Check
@@ -348,9 +349,9 @@ Frames and housekeeping alone cause no updates.
 
 A DPI change alone affects geometry. Preserve presentation invalidation
 across coalesced minimise and restore, even at the same size. [Rendering's
-surface binding](../../rendering/runtime/vulkan/device/vulkan_window.cpp#L282)
+surface binding](../../rendering/runtime/vulkan/device/vulkan_window.cpp#L284)
 should use the presentation revision. Preserve independent
-[capability invalidation](../../tests/vulkan_audit/ownership.cpp#L3812)
+[capability invalidation](../../tests/vulkan_audit/ownership.cpp#L3814)
 without requiring Platform to query Vulkan. Revalidate as needed. A revision
 change alone need not force a swapchain rebuild.
 
@@ -466,7 +467,7 @@ Late replies cannot revive a candidate.
 Platform's event connection or irrecoverable access failure stops admission,
 even if the creator is still registering. Expected destruction during
 cleanup is ordinary retirement.
-Publish failure and sticky closing where possible. Follow the [Platform failure path](../../platform/runtime/platform_runtime.cpp#L630)
+Publish failure and sticky closing where possible. Follow the [Platform failure path](../../platform/runtime/platform_runtime.cpp#L288)
 through [coordinator failure](../../host/runtime/host_endpoints.cpp#L1099) to
 [controlled emergency shutdown](../../host/runtime/host.cpp#L960). Give
 consumers the opportunity to retire resources. Defer automatic reconnection
@@ -487,7 +488,7 @@ an unrecoverable wait error or a broken deadline clock invokes
 
 **Cleanup and diagnostics.** Retain unresolved resources and supporting module
 bindings until safe release is proved. Neither expiry nor loss of server-side
-resources settles client-side obligations. Keep the [five-second cleanup diagnostic](../../platform/runtime/platform_runtime.cpp#L561)
+resources settles client-side obligations. Keep the [five-second cleanup diagnostic](../../platform/runtime/platform_runtime.cpp#L778)
 separate from the [Host emergency deadline](../../host/runtime/host.cpp#L917).
 Preserve the first substantive failure in a record containing the domain,
 portable reason, native code and operation. Log later failures separately.
@@ -528,6 +529,42 @@ another thread or force thread termination. Revisit isolation if required.
   may be parent-relative after reparenting. Use reliable root coordinates
   when available.
 
+## X11 implementation
+
+[Platform](../../platform/native/x11/window_x11.cpp) captures the display name
+in the same allocation as its private connection state. Each new lifetime
+starts a fresh connection and wait generation. Only Platform services this
+connection. The adapter resolves atoms and reads placement information in
+batches. It gives a supported frame estimate up to 100 ms and at most one
+eighth of the remaining budget. The client requests up to 1280 × 720
+pixels at 96 DPI. The manager can override size and position.
+
+The client advertises its title, class, normal window type, size and input
+hints and close protocol. A fresh `getrandom` identifier is written as four
+32-bit `CARDINAL` values to `_MORPHIC_WINDOW_ID`. Platform reads it back and
+checks root, visual, client state and geometry before lending the descriptor.
+The [test consumer](../../tests/host_pump/x11_probe.hpp) changes `DISPLAY`,
+connects by the retained name and checks the metadata and property separately.
+It exercises mismatched values, type, format, length and trailing data and
+settles an outstanding verification before acknowledging quiescence.
+
+For a supported full-screen request, set the state before mapping. Confirmation
+requires manager state and a post-map update to `_NET_WM_STATE` as well as the
+full-screen atom. Allow up to 750 ms and at most one quarter of the remaining
+budget. Replace an unconfirmed candidate with a fresh ordinary client on
+the same connection. Report fallback only once that client qualifies.
+A desktop without advertised support goes directly to ordinary creation.
+
+Dispatch limits a pass to 64 steps and the available cooperative time slice.
+The adapter retains a removed event across turns, polls pending replies and
+checks for newly queued events after socket reads. It flushes requests before
+returning. Timer expiry is consumed even if replies are outstanding. An
+unmap suspends drawing immediately. Recheck map state, geometry, root
+translation and manager properties before restoring drawability. Only
+manager evidence establishes minimisation. Teardown frees buffered data and
+disconnects after the lifetime checks. The server's default close-down mode
+destroys the connection's remaining resources.
+
 ## Portable validation · 17 December 2026
 
 The GCC Debug [window fixture](../../tests/test_suites/PlatformWindow_test_cases.cpp)
@@ -545,6 +582,28 @@ read. Creation now uses the accepted budget anchor and holds a completed native
 step until the budget can be checked. A late dispatch failure can withdraw
 the only wait source. Flush its terminal completion before returning to Host.
 
+## Native qualification · 17 December 2026
+
+| Environment | Observed result |
+|---|---|
+| External Linux builds, `DISPLAY` unset | GCC and Clang each passed 43/43 CTests in Debug and Release, including `MorphicX11Headless` and Host tests with one and two workers. Policy reported zero errors and warnings. All 11 Visual Studio extraction tests passed. In each build only Platform, Input Platform, MorphicTests and the two pump consumers linked XCB. |
+| GCC Debug, loaded Host and Platform, X11 desktop | Both one and two requested workers were effective. Both ordinary launches reported 1280 × 720 clients. Focus, movement, 512 × 320 resize, both maximisation axes and restoration were observed. Minimisation retained 512 × 320 while drawability was false. Restoring at that size advanced the presentation revision. |
+| Same desktop, full-screen windowed | Both worker counts established a 3840 × 2160 client at (0, 0), without fallback. Both modes exercised close intent, controller acceptance, retirement and replacement. The server reused the numeric XID. The independent consumer rejected the old identity and validated the new one. An outstanding verification settled during shutdown before quiescence. |
+| Missing and invalid `DISPLAY` | Ordinary shell operation stayed headless. Explicit creation returned `unavailable`. The consumer and Platform retired and unloaded. |
+| Disposable Xephyr, GCC Debug | The [runner](../../tests/host_pump/run_x11.py) exercised 18 scenarios across targeted runs. These included buffered close, a configure flood, no manager, manager-confirmed and declined full-screen, missing frame estimate, initial minimisation, close before mapping, malformed identity, stalled mapping, shutdown during verification, destruction and disconnect. |
+| Failure boundary | Before establishment, destruction and disconnect failed acquisition. A withheld map exhausted the five-second budget. After establishment, external destruction and connection loss produced a Platform failure and controlled Host shutdown. The runner required retirement and module unload with the expected failure exit. |
+| Suspended disposable server | With a frame reply outstanding, an idle restriction feedback loop initially used about 550 ms of Host CPU in 550 ms. With the readiness guard the observed Host CPU was 80 ms during a 550 ms suspension. Separately the connection handshake blocked until the external driver resumed the server. Platform logged about 1.715 s on return. |
+| Windows [CI for the shared contract](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/49941171837) | Debug and Release passed on x64 and Win32 at `f544cac`, including the aligned 64-bit publication and controlled Vulkan window tests. The hosted jobs exclude visible-window and interactive modal acceptance. |
+
+The test manager checks the title and class without counting transport
+padding. It verifies both `WM_NORMAL_HINTS` and the dimensions requested
+in `ConfigureWindow`, including placement within an offset work area.
+The [build guide](../project/building_and_testing.md#linux-x11-window-acceptance)
+gives repeatable commands. The desktop checks are scripted. No manual visual
+assessment, cross-monitor DPI test, Windows interactive modal run or Linux
+Vulkan presentation is claimed here. Display reporting, scaling and input
+acquisition remain separate.
+
 ## Proposed validation
 
 These are evidence goals. See the [progress log](../backlog/linux_parity.md#progress-log)
@@ -559,5 +618,5 @@ for completed checks and outstanding work.
 | Headless Linux | With the XCB runtime present and `DISPLAY` unset or invalid, exercise ordinary module use without connecting, explicit request failure and clean shutdown. |
 | Isolated X11 | Exercise buffered-only work, missing or slow manager, failed mapping, external destruction, disconnect and retirement without spinning. Use a disposable server and external test timeout for suspension and recovery. Distinguish an outstanding reply from a blocked library call. |
 | Independent X11 consumer | Verify the descriptor after a change to `DISPLAY`. Cover malformed or stale identity, replacement and shutdown during verification. |
-| Desktop and Host | Exercise ordinary and full-screen windowed launch, explicit fallback, placement, focus, move, resize, minimise, maximise, restore, close, retained borrows and shutdown. Request one and two workers and record effective counts. The [native](../../tests/platform/run_native.py) and [Host](../../tests/host_pump/run_tests.py) visible-window paths currently require Windows. |
+| Desktop and Host | Exercise ordinary and full-screen windowed launch, explicit fallback, placement, focus, move, resize, minimise, maximise, restore, close, retained borrows and shutdown. Request one and two workers and record effective counts. Use the [Windows](../../tests/platform/run_native.py) and [X11](../../tests/host_pump/run_x11.py) runners. |
 | Qualification | GCC and Clang Debug and Release, affected Windows x64 and Win32 paths including modal maintenance, policy, manifests and final contract layouts. Record visible-window evidence separately from Vulkan presentation. |

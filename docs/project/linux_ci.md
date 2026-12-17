@@ -24,6 +24,22 @@ logs, generated source manifests, compile commands, CMake configuration logs,
 CTest logs, test output, Host acceptance diagnostics, and policy reports. Checkout/setup failures may occur
 before these files exist.
 
+## X11 window checks
+
+The Linux build needs the system XCB development package (`libxcb1-dev`
+on Ubuntu). Platform, the Input Platform fixture and MorphicTests privately
+link XCB for the native adapter. The pump consumer fixtures also link it
+to verify the window independently. Headless runs require the runtime
+library. Host, Foundation and Framework have no XCB dependency.
+
+`MorphicX11Headless` runs through CTest with missing and invalid display
+names. Each CI job also runs [isolated X11 acceptance](../../tests/host_pump/run_x11.py)
+using Xvfb and xauth, requesting two workers. Its private test manager can
+delay mapping or destroy the test window. The runner only suspends or
+terminates a disposable server it started. The CI diagnostics include
+`logs/x11.log` and per-case results under `host-pump`. See the
+[desktop instructions](building_and_testing.md#linux-x11-window-acceptance).
+
 ## Build definitions
 
 The Visual Studio solution remains the Windows build entry point. The
