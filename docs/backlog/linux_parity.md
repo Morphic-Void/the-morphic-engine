@@ -1,9 +1,10 @@
 # Linux parity working list
 
-Baseline **16 December 2026** at `bff2e67`. The [LP03 and LP04 design record](../modules/linux_host_wait_and_x11_window.md)
-collects the Foundation findings, agreed decisions and proposed validation.
-LP03 is implemented. LP04 has [native X11 evidence](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026).
-LP06 has [production Host evidence](../modules/linux_x11_desktop_input.md#host-integration). See [current scope](current_scope_backlog.md) for the broader plan.
+Reviewed **17 December 2026** through `a237ba2`. The original baseline was
+`bff2e67`. Host waiting, X11 windows and desktop input now work together.
+The remaining native implementations are display capture, Vulkan XCB surface
+integration and controller acquisition. Physical input qualification remains
+open. See [current scope](current_scope_backlog.md) before starting work.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
 Use Windows behaviour as the reference wherever the platforms have equivalent
@@ -12,52 +13,47 @@ operation. Initial hardware qualification uses AMD RADV on a Radeon RX 7600.
 Explicit SteamOS support is planned separately. Wayland and Linux 32-bit
 builds are outside this initial scope.
 
+## Active programme
+
+The order below is proposed. Controller work can proceed independently of
+graphics. The [runtime testing audit](../project/runtime_test_instrumentation_audit.md)
+owns general engine failure and lifetime coverage.
+
+| Order | Area | Completion evidence |
+|---|---|---|
+| 1 | [LP05 Display reporting](#lp05) | Independently inspect a published native capture and demonstrate recapture and partial failure. |
+| 2 | [LP08 Vulkan surfaces](#lp08) | Rendering verifies the window, selects a presentation-capable device and retires the XCB surface safely. |
+| 3 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
+| 4 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
+
 ## Tracking progress
 
-Keep LP identifiers stable across discussions and changes. The table records
-the starting point and the current stage separately. An open checkbox can
-mean that existing behaviour still needs verification. When work advances,
-update the stage, check the relevant items and add a dated entry to the
-[progress log](#progress-log) with the decision, revision or evidence, scope
-tested and remaining gaps. Link longer design and validation records here.
+Keep LP identifiers stable. Check an item when its stated evidence exists.
+For reviews, first compare existing behaviour with the requirement. Record
+an intentional difference or a concrete gap before scheduling new code.
+Append dated evidence and limits to the [progress log](#progress-log).
+Earlier entries describe their own checkpoints.
 
-| Area | Priority | Baseline | Stage |
-|---|---|---|---|
-| [LP01 Build integration](#lp01) | High | CMake and Ninja build all production modules | Review pending |
-| [LP02 Foundation](#lp02) | High | Linux implementations vary by facility | Review pending |
-| [LP03 Host event waiting](#lp03) | Critical | Engine wakeups work, native events unsupported | Complete with synthetic source |
-| [LP04 X11 window](#lp04) | Critical | Portable shell, unsupported native adapter | Linux matrix and X11 desktop passed locally |
-| [LP05 Display reporting](#lp05) | High | Portable publication, unsupported native capture | Open |
-| [LP06 Desktop input](#lp06) | High | Portable mapper and synthetic coverage | Linux matrix and Host passed locally, physical checks open |
-| [LP07 Controllers](#lp07) | High | Portable processing, no native acquisition | Open |
-| [LP08 Vulkan surfaces](#lp08) | Critical | Window session and surface creation unsupported | Open |
-| [LP09 Rendering and presentation](#lp09) | Critical | Native Core checks passed, presentation outstanding | Open |
-| [LP10 Audio](#lp10) | Medium | Isolated headless backend exercised | Qualification pending |
-| [LP11 Module lifecycle](#lp11) | High | ELF loading and partial lifecycle coverage | Open |
-| [LP12 Filesystem and assets](#lp12) | Medium | Host acceptance available | Review pending |
-| [LP13 Threading and timing](#lp13) | High | Scheduling and suspend semantics differ | Review pending |
-| [LP14 Diagnostics](#lp14) | Medium | Native capabilities need comparison | Review pending |
-| [LP15 Test harnesses](#lp15) | High | Several Windows-specific acceptance paths | Headless and isolated X11 harnesses added |
-| [LP16 CI and qualification](#lp16) | High | Four Linux configurations passing at baseline | Xvfb acceptance configured |
-| [LP17 Deployment](#lp17) | Medium | Development builds available | Review pending |
-| [LP18 Documentation](#lp18) | Ongoing | Evidence distributed across module records | In progress |
-
-## Proposed sequence
-
-| Phase | Areas | Milestone |
+| Area | Disposition | Remaining responsibility |
 |---|---|---|
-| 1 | LP01, LP02, LP13 | Establish the native capability baseline, starting with dependencies of LP03 and LP04. |
-| 2 | LP03, LP04 | Host services and closes an engine-owned X11 window. |
-| 3 | LP06 | Keyboard and mouse reach existing input consumers. |
-| 4 | LP05 | Platform publishes a native display inventory. |
-| 5 | LP08 | Rendering creates a surface and selects a presentation-capable device. |
-| 6 | LP09 | Morphic renders visible output with Vulkan validation enabled. |
-| 7 | LP07, LP10 | Verify physical controller input and audio playback. |
-| 8 | LP11–LP14 | Close remaining native lifecycle, filesystem, timing and diagnostic gaps. |
-| 9 | LP15–LP18 | Establish repeatable qualification and deployment. |
-
-Develop tests and record evidence alongside each phase. Independent audits
-and lifecycle qualification can proceed separately from the graphical work.
+| [LP01 Build integration](#lp01) | Established | Reconcile residual project settings and fixture targets. |
+| [LP02 Foundation](#lp02) | Existing facilities | Specialist reviews below own the remaining comparisons. |
+| [LP03 Host event waiting](#lp03) | Complete | Exercised by LP04 and LP06. |
+| [LP04 X11 window](#lp04) | Linux complete | Windows interactive checks remain separate. |
+| [LP05 Display reporting](#lp05) | Implementation | Native capture and validation. |
+| [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
+| [LP07 Controllers](#lp07) | Implementation | Native backend and physical qualification. |
+| [LP08 Vulkan surfaces](#lp08) | Implementation | XCB surface and presentation support. |
+| [LP09 Rendering](#lp09) | Integration and qualification | Exercise shared rendering on Linux hardware. |
+| [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
+| [LP11 Module lifecycle](#lp11) | Coverage review | Identify uncovered ELF lifecycle cases. |
+| [LP12 Filesystem and assets](#lp12) | Semantic review | Compare native filesystem guarantees and evidence. |
+| [LP13 Threading and timing](#lp13) | Policy review | Scheduling, permissions, suspend and load. |
+| [LP14 Diagnostics](#lp14) | Capability review | Debugger, failure reporting and symbols. |
+| [LP15 Test harnesses](#lp15) | Distributed | Each feature owns its tests. |
+| [LP16 CI and qualification](#lp16) | Standing requirement | Record the environment and effective coverage. |
+| [LP17 Deployment](#lp17) | Separate, deferred | Distribution outside the development tree. |
+| [LP18 Documentation](#lp18) | Standing requirement | Update evidence with each delivery. |
 
 ## Work by area
 
@@ -66,20 +62,19 @@ and lifecycle qualification can proceed separately from the graphical work.
 **Build system and project integration.** Compare the [Visual Studio solution](../../MorphicEngine.sln)
 with [CMake](../../CMakeLists.txt) and the [Linux build definitions](../project/linux_ci.md).
 
-- [ ] Map projects, fixtures, dependencies, compiler definitions, optimisation and diagnostics.
-- [ ] Agree how native sources enter both project systems and verify generated source manifests.
+- [x] Establish guarded native sources in Visual Studio projects and filters, CMake source extraction and fixture manifest checks through LP04 and LP06.
+- [ ] Compare remaining project dependencies, compiler definitions, optimisation and diagnostics. Route lifecycle and rendering fixture differences to [LP11](#lp11) and [LP09](#lp09).
 - [x] Link system `libxcb` privately in [the adapter and test consumers](../modules/linux_host_wait_and_x11_window.md#xcb-and-build-boundaries). Check fixture manifests, header policy and external builds with both compilers. Add isolated X11 acceptance to Linux CI.
 - [x] Verify the reflection fatal harness from an external tree without a local CMake override (`bff2e67`).
 
 ### LP02
 
-**Foundation native facilities.** Audit [existing implementations](../../foundation/platform)
-before proposing changes. Start with the facilities used by the Host pump.
-
-- [ ] Trace process and thread identity, naming, priority and ownership.
-- [ ] Compare native paths, dynamic binding, unload behaviour and native error propagation.
-- [ ] Review clocks, performance counters, debugger facilities and unsupported operations.
-- [ ] Record which differences need changes and which belong in the platform contract.
+**Foundation native facilities.** Linux already supplies [process identity](../../foundation/platform/system),
+[thread identity, naming, lifetime and synchronisation](../../foundation/platform/threading),
+[native paths](../../foundation/platform/path) and [module binding](../../foundation/platform/module).
+Retire the duplicate general audit. Track binding and unload under [LP11](#lp11),
+paths under [LP12](#lp12), clocks and priorities under [LP13](#lp13), and
+native errors and debugging under [LP14](#lp14).
 
 ### LP03
 
@@ -87,7 +82,8 @@ before proposing changes. Start with the facilities used by the Host pump.
 accepts a borrowed descriptor. The [Host pump](../modules/host_pump_foundation.md)
 validates each loan and delivers faults through the owning execution.
 See [LP03 validation](../modules/host_timed_wait.md#lp03-validation--16-december-2026)
-for the synthetic workload and its limits. XCB integration belongs to LP04.
+for deterministic and synthetic coverage. [LP04](#lp04) and [LP06](#lp06)
+subsequently exercised the same wait with a real XCB connection.
 
 - [x] Agree ownership of the native event source and the boundaries between Foundation, Host and Platform.
 - [x] Combine one persistent `eventfd` per Linux owner wait with `ppoll` on the borrowed source. Preserve general futex waits.
@@ -98,8 +94,8 @@ for the synthetic workload and its limits. XCB integration belongs to LP04.
 
 ### LP04
 
-**First native X11 window.** Preserve the on-demand, Host-pumped
-[Platform service](../modules/platform_first_window.md). Linux uses the
+**First native X11 window.** The on-demand, Host-pumped
+[Platform service](../modules/platform_first_window.md) uses the
 [XCB adapter](../../platform/native/x11/window_x11.cpp).
 See the [window decisions](../modules/linux_host_wait_and_x11_window.md#lp04-agreed-design)
 and [implementation scope](../modules/linux_host_wait_and_x11_window.md#scope-for-implementation).
@@ -125,7 +121,7 @@ with the [unsupported capture adapter](../../platform/native/unsupported/report_
 - [ ] Establish reliable mode, refresh rate, scaling, physical dimension, identity and connection facts.
 - [ ] Assess correlation with Vulkan physical devices and document uncertain or unavailable matches.
 - [ ] Handle topology changes, recapture, partial results and query failures.
-- [ ] Publish through the Platform report schema and independently inspect native captures.
+- [ ] Reuse the existing publication and replay paths. Independently inspect native reports and compare replay with captured facts.
 
 ### LP06
 
@@ -161,7 +157,7 @@ and [current adapter](../../platform/native/unsupported/controllers_unsupported.
 ### LP08
 
 **Vulkan window-system integration.** Review the [window session](../../rendering/runtime/vulkan/device/vulkan_window.cpp)
-alongside LP04.
+using the window identity and lifetime established by [LP04](#lp04).
 
 - [ ] Enable the required instance extensions including `VK_KHR_xcb_surface`.
 - [ ] Revalidate the [borrowed descriptor](../modules/linux_host_wait_and_x11_window.md#borrowed-native-descriptor) on Rendering's own connection before surface creation. Keep both through dependent work and surface destruction. Disconnect before acknowledging quiescence.
@@ -174,7 +170,12 @@ alongside LP04.
 **Vulkan rendering and presentation.** Use the [rendering qualification record](../modules/rendering_vulkan.md)
 and [audit runner](../../tests/vulkan_audit/run_tests.py) as references.
 
-- [ ] Extend Linux native qualification beyond Core and verify engine compute readback on hardware.
+The shared renderer already handles swapchains, submission, completion and
+retirement. LP04 added drawability and presentation revisions. Linux Core
+bootstrap and audit passed on RADV. Software compute and the workstation
+smoke test leave engine compute readback on hardware to verify.
+
+- [ ] Extend the Linux audit beyond Core. Compare [rendering worker fixtures](../../tests/rendering_workers) with existing controlled coverage and qualify engine compute readback on hardware.
 - [ ] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion.
 - [ ] Cover resize, minimisation, zero extent, recreation, surface loss and device transitions.
 - [ ] Qualify shaders, pipelines and visible triangle output with required validation.
@@ -182,7 +183,9 @@ and [audit runner](../../tests/vulkan_audit/run_tests.py) as references.
 
 ### LP10
 
-**Audio.** Extend [audio validation](../modules/audio_module_validation.md) beyond isolated headless startup.
+**Audio.** The miniaudio backend and isolated headless startup already exist.
+Extend [audio validation](../modules/audio_module_validation.md) to physical
+output. Use observed failures to decide whether implementation changes are needed.
 
 - [ ] Exercise the desktop audio session and verify audible tone playback on physical output.
 - [ ] Test device startup, unavailability, supported recovery, callback timing and shutdown.
@@ -190,12 +193,13 @@ and [audit runner](../../tests/vulkan_audit/run_tests.py) as references.
 
 ### LP11
 
-**Module lifecycle and dynamic loading.** Map the [Windows lifecycle fixtures](../../tests/module_lifecycle)
-to ELF shared modules and distinguish their coverage from existing retention tests.
+**Module lifecycle and dynamic loading.** The [Host pump runner](../../tests/host_pump/run_tests.py)
+already covers activation failure, ordered unload, shutdown, replacement and
+borrow and notification retirement. LP04 and LP06 exercise production Platform
+unloading. A successful close alone cannot establish fresh module-local state.
 
-- [ ] Verify activation, dependency failure, service replacement and interruption.
-- [ ] Verify outstanding borrows, retained resources and worker termination before unloading.
-- [ ] Demonstrate actual unload, fresh module-local state and symbol isolation over repeated cycles with GCC and Clang.
+- [ ] Map [Windows lifecycle cases](../../tests/module_lifecycle/run_tests.ps1) to Linux evidence. Identify gaps in dependency failure, service interruption, replacement, outstanding borrows and worker termination before adding fixtures.
+- [ ] Verify actual ELF image removal, fresh state and symbol isolation over repeated cycles with GCC and Clang. Keep general [Host failure and shutdown](../project/runtime_test_instrumentation_audit.md#host-failure-and-shutdown) checks in the runtime audit.
 
 ### LP12
 
@@ -204,52 +208,54 @@ and [fault coverage](../../tests/host_file) against the development filesystem c
 
 - [ ] Review case sensitivity, Unicode paths, symbolic links, root containment and permissions.
 - [ ] Compare replacement, rename, open-file deletion, sharing and locking semantics.
-- [ ] Exercise large files, short reads, interrupted operations and native failure handling.
-- [ ] Verify concurrent asset access and asset and bundle persistence across restarts.
+- [ ] Reconcile the [sparse-file and permission cases](../../tests/host_file/native_cases.hpp) and [controlled faults](../../tests/host_file/run_faults.py) with native Linux evidence. Check short reads and interruptions separately. Preserve the [ReFS and WSL evidence limits](../assets/asynchronous_asset_services.md).
+- [ ] Compare [existing bundle save and reload acceptance](../modules/texture_codec.md) with concurrent access and persistence across process restarts.
 
 ### LP13
 
-**Threading, timing and scheduling.** Review [native threading](../../foundation/platform/threading)
-and [timed waits](../modules/host_timed_wait.md) alongside LP03.
+**Threading, timing and scheduling.** [LP03](#lp03) covers Linux owner wakeups,
+interruption and timeout races. Use [existing package and wait coverage](../project/runtime_test_coverage.md)
+for lifetime and joining. The runtime audit retains native join refusal and
+unproved interleavings.
 
-- [ ] Map process and thread priority requests, restricted permissions and processor-count assumptions.
-- [ ] Exercise wait words, wakeups, contention, interruptions, timeouts, shutdown and joining.
-- [ ] Compare monotonic, performance and awake clocks. Resolve how to handle suspend when both observed clocks exclude it.
-- [ ] Measure scheduling and wakeup behaviour under load and during native dispatch.
+- [ ] Decide which [process priorities](../../foundation/platform/system/process_priority.cpp) and [thread priorities](../../foundation/platform/threading/thread_priority.cpp) Linux should honour. Process priority currently returns failure. Normal and realtime thread mappings exist. Review restricted privileges and processor-count assumptions.
+- [ ] Resolve suspend handling where both [input timing clocks](../modules/input_host_integration.md) exclude suspend.
+- [ ] Assess contention and wakeup cost under sustained load. Functional fairness and short idle samples leave general performance unmeasured.
 
 ### LP14
 
-**Diagnostics and debugging.**
+**Diagnostics and debugging.** The [Linux paths](../../foundation/platform/system/debugger.cpp)
+return false for debugger attachment, write to standard error, trap on a
+debug break and abort on fail-fast termination.
 
-- [ ] Compare debugger detection, break behaviour, native errors and fatal termination.
-- [ ] Verify signal and abnormal-exit evidence, thread visibility, symbols and shared-module debugging.
-- [ ] Document core-dump investigation and compare Debug and Release diagnostics.
-- [ ] Evaluate useful sanitiser configurations. Refer machine setup to Linux Administration.
+- [ ] Decide whether attachment detection, break behaviour and native error reporting meet the Linux debugging requirements.
+- [ ] Compare [reflection fatal evidence](../../tools/tests/test_reflection_arena_fatal.py) and [endpoint exit checks](../../tools/tests/test_endpoint_fixture_fatal.py) with remaining signal, diagnostic and working-directory cases.
+- [ ] Verify thread names, symbols and shared-module debugging in Debug and Release. Document core-dump investigation and assess sanitiser use. Refer machine setup to Linux Administration.
 
 ### LP15
 
-**Native test harnesses and fixtures.** Prefer shared runners where the observable behaviour maps.
-
-- [ ] Compare lifecycle and [rendering worker](../../tests/rendering_workers) fixture targets and process checks.
-- [x] Extend [Host pump](../../tests/host_pump/run_tests.py) and [input observation](../../tests/input_host/run_tests.py) to native X11.
-- [ ] Add native report capture and replay and extend the Vulkan audit beyond Core.
-- [ ] Compare filesystem fault cases and verify fatal-process exit semantics and working-directory independence.
+**Native test harnesses.** Retire the separate harness backlog. The
+[Host window](../../tests/host_pump/run_x11.py) and [input](../../tests/input_host/run_tests.py)
+runners now support X11. Keep capture and replay with [LP05](#lp05), Vulkan
+audit and worker fixtures with [LP08](#lp08) and [LP09](#lp09), lifecycle
+with [LP11](#lp11), file faults with [LP12](#lp12) and fatal exits with [LP14](#lp14).
 
 ### LP16
 
-**CI and qualification.** Compare [Windows CI](../../.github/workflows/windows-ci.yml)
-and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
+**CI and qualification.** Maintain [Linux CI](../project/linux_ci.md) and
+[Windows CI](../../.github/workflows/windows-ci.yml) alongside feature work.
+The four Linux configurations run headless CTest plus isolated Xvfb window
+and production input scenarios. Record effective worker counts, especially
+when CI caps a two-worker request at one.
 
-- [ ] Preserve portable GCC and Clang Debug and Release coverage as changes land.
-- [ ] Identify headless coverage for ELF lifecycle, filesystem, threading, audio and rendering.
-- [x] Exercise creation, dispatch and shutdown on an isolated X server.
-- [x] Run desktop input acceptance on an isolated X server with the production Platform module.
-- [ ] Record hardware runs for RADV presentation, physical displays, audio and controllers.
-- [ ] Record manual interactive behaviour, visible output and device changes separately.
+Keep automated, physical and manual results distinct. Record outstanding
+desktop checks under [LP04](#lp04) and [LP06](#lp06), display changes under
+[LP05](#lp05), controllers under [LP07](#lp07), visible RADV output under
+[LP09](#lp09) and audio playback under [LP10](#lp10).
 
 ### LP17
 
-**Deployment and runtime dependencies.**
+**Deployment and runtime dependencies.** Defer these distribution checks to packaging work. External development builds alone do not establish a deployable installation.
 
 - [ ] Verify executable, shared-module and runtime library discovery outside the checkout and from arbitrary working directories.
 - [ ] Inventory Vulkan loader and driver, DXC, shader compiler, audio and X11 dependencies.
@@ -257,12 +263,10 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 
 ### LP18
 
-**Documentation and platform support contracts.**
-
-- [ ] Keep the capability table, design decisions and Windows-to-Linux mappings current.
-- [ ] Record intentional differences, unsupported operations and qualification limits.
-- [ ] Maintain build, test and hardware acceptance instructions and evidence.
-- [ ] Separate runtime requirements from workstation setup and installation.
+**Documentation and platform support contracts.** With each delivery update
+the affected decisions, platform differences, unsupported operations and
+qualification limits. Keep reproduction instructions and evidence with the
+feature. Separate runtime dependencies from workstation administration.
 
 ## Progress log
 
@@ -299,3 +303,4 @@ and [Linux CI](../../.github/workflows/linux-ci.yml) by behaviour covered.
 | 17 Dec 2026 | LP06, LP15, LP16 | [Host integration](../modules/linux_x11_desktop_input.md#host-integration) passed on authenticated Xephyr and the passive workstation desktop with one and two effective workers. Review preserved early quiescence and checked queued text before retargeting. Added Xvfb input runs to Linux CI. Physical input remains open. |
 | 17 Dec 2026 | LP06, LP16 | GCC and Clang Debug and Release each passed 43/43 CTests headlessly, then [isolated input acceptance](../project/building_and_testing.md#linux-x11-input-acceptance) with one and two effective workers. Private library checks passed. |
 | 17 Dec 2026 | LP06, LP16 | Final timestamp assertions passed in all four focused input builds and through the isolated reader with one and two workers. The [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50070729480) and [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50070728720) matrices passed the initial attachment commit `4b6dad0`. |
+| 17 Dec 2026 | LP03, LP04, LP06, LP16 | Final [LP03](https://github.com/Morphic-Void/the-morphic-engine/commit/6f440f3), [LP04](https://github.com/Morphic-Void/the-morphic-engine/commit/7ea8e94) and [LP06](https://github.com/Morphic-Void/the-morphic-engine/commit/a237ba2) revisions passed both CI matrices. Final LP06 [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50111284323) and [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50111284448) ran four jobs each. Xvfb input runs used one effective worker. Local Xephyr covered one and two. |

@@ -3,12 +3,13 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime testing audit: completed work and remaining coverage
 
-Updated 03 Dec 2026 through SchemaProcess acquired-output lifetime settlement.
-Completed batches are checked below;
-remaining requirements are unchecked. The [current coverage reference](runtime_test_coverage.md)
-defines what the tests actually establish. The [historical inventory](runtime_test_instrumentation_inventory.md)
-keeps all 136 original families and their current dispositions; completed batches
-must not be counted as complete replacement of every assertion in those families.
+Reviewed 17 December 2026 through `a237ba2`. This review adds Linux Host,
+window and input evidence to the 3 December SchemaProcess checkpoint.
+Checked items record specific outcomes. Unchecked items identify a missing
+guarantee or a comparison still needed. Keep the [coverage reference](runtime_test_coverage.md)
+and the [136-family inventory](runtime_test_instrumentation_inventory.md)
+for the original scope and archive provenance. The counts below belong to
+their respective checkpoints.
 
 ## Completed restoration work
 
@@ -46,13 +47,44 @@ must not be counted as complete replacement of every assertion in those families
   isolation and repeated cleanup. Endpoint lifecycle state is fixture-controlled;
   full Host generation of quiescence remains separate.
 
+## Host and Platform evidence since the restoration review
+
+Use the following evidence when comparing archived assertions. The
+[Linux parity plan](../backlog/linux_parity.md#active-programme) owns native
+feature delivery and physical qualification. This audit tracks the specific
+runtime guarantees that remain to be established.
+
+- [x] **LP03 owner wait (`6f440f3`).** [Linux boundary tests](runtime_test_coverage.md#owner-wait)
+  exercise drain, acknowledgement, park, delayed signal, interruption,
+  expiry and backend errors. The [Host fixture](../modules/host_timed_wait.md#lp03-validation--16-december-2026)
+  adds simultaneous progress, descriptor reuse, fault delivery and shutdown
+  while readable. LP04 and LP06 subsequently exercised a real XCB source.
+- [x] **LP04 window acquisition and retirement (`7ea8e94`).**
+  [Portable cases](../modules/linux_host_wait_and_x11_window.md#portable-validation--17-december-2026)
+  cover delayed establishment, cancellation and retirement. The
+  [X11 Host runner](../../tests/host_pump/run_x11.py) checks failed creation,
+  independent identity, shutdown during verification, quiescence and module
+  unload. Unexpected loss after establishment exercises controlled emergency
+  shutdown. Window creation failure and module provisioning refusal occur at
+  different boundaries.
+- [x] **LP06 desktop lifetime (`a237ba2`).** [Capture checks](../modules/linux_x11_desktop_input.md#native-capture-and-delivery)
+  cover competing grabs and release after a late grant. The
+  [Host and component cases](../modules/linux_x11_desktop_input.md#host-integration)
+  distinguish shutdown with unread input and actual module unload from the
+  controlled case where quiescence precedes the offer result. The
+  [mapper regression](../../tests/test_suites/InputMapper_test_cases.cpp)
+  preserves capture during text retargeting under continuous motion.
+- [x] **Existing Platform report integration.** The [pump runner](../../tests/host_pump/run_tests.py)
+  exercises injected publication, preparation finish and cancellation,
+  requester departure and shutdown. The [validation record](../modules/platform_report_validation.md)
+  distinguishes portable and injected evidence from native display capture.
+
 ## Reading the remaining work
 
-The unchecked items are unclosed contracts or review decisions. Some have broader
-surviving integration tests; that is not evidence that every removed boundary has
-been replaced. In particular, provider/platform and maintenance families still need
-case-by-case comparison before deciding what to add. No decision has been made to
-reimplement every archived test or introduce production fault hooks.
+For each archived case compare the trigger, state held at that point and
+observable outcome with the surviving test. Reuse matching evidence. Keep
+only the unmatched assertions open and record any obsolete premise separately.
+Successful retirement alone cannot show that premature retirement was refused.
 
 ## Host failure and shutdown
 
@@ -84,9 +116,10 @@ reimplement every archived test or introduce production fault hooks.
   maintenance, deferred retirement and retained-capture pressure remain to review.
 - [ ] Host retained ingress/output, fallback continuation, admission turns, replacement
   results, operation-owned results and reports need end-to-end lifetime checks.
-- [ ] Remaining coordinator child creation/failure and real DLL lifecycle scenarios
-  need integration coverage, including Audio, Rendering and Executive
-  startup/protocol interactions beyond the existing fixtures.
+- [ ] Compare remaining coordinator child creation/failure and Audio, Rendering
+  and Executive startup/protocol interactions with the existing ordered unload
+  and shutdown cases. Share the [LP11 fixture comparison](../backlog/linux_parity.md#lp11)
+  for ELF coverage. Keep any Windows DLL-specific guarantees explicit.
 - [ ] Subscription coverage still needs Host fan-out and quiet/resume behaviour
   through the complete Host driver.
 
@@ -127,15 +160,43 @@ reimplement every archived test or introduce production fault hooks.
 - [ ] The full Host's join/drain-before-settlement ordering remains distinct from
   the controlled SchemaPrepare fixture, which supplies that ordering correctly.
   Native join failure/refusal is not simulated by the worker-return cases.
-- [ ] Real provider DLL participation needs its refusal, borrow/notification/credit
-  cancellation, retirement and ownership-accounting scenarios reviewed.
-- [ ] Platform report handoff and capture stop/pressure/departure boundaries, together
-  with Host window-shutdown scope, remain to review.
+- [ ] Compare provider refusal, borrow, notification and credit cancellation,
+  retirement and ownership accounting with the specific Platform cases above.
+  A pointer capture grant is distinct from a Host notification pin. Keep
+  the independent [destruction gate](#host-failure-and-shutdown) open.
+
+### Platform boundaries still open
+
+The [report cases](runtime_test_instrumentation_inventory.md#platformreport)
+and [window case](runtime_test_instrumentation_inventory.md#platformwindow)
+at `845af6b` forced the following conditions. The integration evidence above
+establishes the broader outcomes. Retain these narrower questions wherever
+the current contract still applies. [LP05](../backlog/linux_parity.md#lp05)
+owns native capture and replay separately.
+
+- [ ] **Report handoff, phases 0–1.** Verify rejection with an allocation
+  failure receipt at each of the two allocation points, then provider idle
+  with no outstanding replies.
+- [ ] **Report handoff, phase 2.** With a full consumer ring, retain one
+  owed result without allocation or early exposure. Verify a single acquisition
+  after capacity returns and readable bytes after provider closure until
+  consumer retirement.
+- [ ] **Capture boundaries, scenarios 0–1.** Check stop before the provider
+  reads the request, correlation of the cancellation and interrupted receipt,
+  and retention while the provider reply path is full. Verify settlement
+  after publication independently of receipt consumption.
+- [ ] **Capture boundaries, scenario 2.** Verify a stopped provider stays
+  non-idle until its terminal and input-drain conditions hold. Requester
+  departure exercises the other side of the exchange.
+- [ ] **Window shutdown scope.** Check emergency stop during a live window
+  through the Host maintenance driver. Verify destruction occurs once,
+  callbacks finish, restrictions clear and the pump deactivates before
+  retirement. Compare [portable window checks](../../tests/test_suites/PlatformWindow_test_cases.cpp)
+  with LP04 and LP06 evidence before adding coverage. The archived fixture's
+  exact callback count needs a current contract justification.
 
 ## Native-operation coverage requiring a design decision
 
-- [x] [Linux owner wait](runtime_test_coverage.md#owner-wait) drain, acknowledgement,
-  park, delayed signal, timeout and backend failure boundaries covered in LP03.
 - [ ] Windows COwnerWait reset/acknowledgement/park interleavings, delayed native
   notification and publication at the final timeout decision lack deterministic
   checks. Isolated acquire/release evidence remains open on both platforms.
