@@ -169,6 +169,17 @@ inline void identity_permissions(platform_report_v1::PlatformNativeIdentity& row
     }
 }
 
+// These are qualifications of an admitted observation. Consumers decide
+// which known limitations they can tolerate for a particular use.
+enum class EQueryEvidence { observed, reduced_profile, unsupported, inapplicable, incomplete };
+
+[[nodiscard]] EQueryEvidence query_evidence(const platform_report_v1::PlatformQueryResult& query) noexcept;
+
+[[nodiscard]] inline constexpr bool expects_connection(const platform_report_v1::PlatformQueryProfile profile) noexcept
+{
+    return profile == platform_report_v1::PlatformQueryProfile::windows_desktop_discovery_v1;
+}
+
 enum class EIndex { fact_id, none };
 
 struct SCollection : schema::SCollectionName

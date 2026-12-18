@@ -150,15 +150,18 @@ struct SEntity
     std::uint32_t id{}, ordinal{};
     std::uint32_t counterpart{ UINT32_MAX }, known_queries{};
     SAtoms key, device_key;
-    CStringView native_paths[3];
-    bool valid{}, ambiguous{};
+    SAtoms historical;
+    bool valid{}, ambiguous{}, active_output{};
 };
 
 //==============================================================================
 //  Comparison records and snapshot tables
 //==============================================================================
 
-enum class EGlobalScope : std::uint8_t { none, layers, instance_extensions, validation_extensions };
+enum class EGlobalScope : std::uint8_t
+{
+    none, layers, instance_extensions, validation_extensions, topology, monitors, active_modes, inactive_modes
+};
 
 struct SRecord
 {
@@ -167,7 +170,7 @@ struct SRecord
     EGlobalScope global_scope{};
     std::uint32_t id{}, entity{ UINT32_MAX }, group{};
     SAtoms key, values;
-    bool known{ true }, coverage{}, absent_known{}, unresolved{};
+    bool known{ true }, coverage{}, unresolved{};
     bool masked{}, present{};
 };
 
@@ -177,7 +180,7 @@ struct STable
     std::uint32_t count{};
 };
 
-enum class ETable : std::uint8_t { devices, adapters, sources, displays, paths, catalogues, identities, queries, count };
+enum class ETable : std::uint8_t { devices, adapters, sources, displays, paths, catalogues, identities, queries, monitors, count };
 
 struct SId { std::uint32_t id{}, ordinal{}; };
 
@@ -198,6 +201,10 @@ struct SSnapshot
     TPodVector<SId> query_ids;
     TPodVector<std::uint32_t> rules;
     bool global_inventory[3]{};
+    std::uint32_t missing[std::extent_v<decltype(k_fields)>]{};
+    bool anonymous_displays{ true };
+    bool active_modes{ true }, inactive_modes{ true };
+    std::uint32_t unavailable_active{}, unavailable_inactive{};
     bool gpu_inventory{}, native_inventory{}, gpu_identity_complete{ true }, native_identity_complete{ true };
     std::uint32_t entity_first[6]{}, entity_count[6]{};
 };
@@ -224,6 +231,7 @@ struct SCompareState
     // Current canonical mode masks contain six bits. Accumulate their typed
     // multiplicities while visiting modes, avoiding one sorted mask row per mode.
     std::uint32_t mode_masks[64]{};
+    std::uint32_t preferred_cursor{};
 
     bool healthy() const noexcept
     {
@@ -272,6 +280,9 @@ struct SCompareState
     int compare_atoms(const SSnapshot& a, const SAtoms x, const SSnapshot& b, const SAtoms y) noexcept;
     bool setup(SSnapshot& snapshot) noexcept;
     bool entity(SSnapshot& snapshot, const unsigned table, const std::uint32_t row) noexcept;
+    bool observations(SSnapshot& snapshot, const EBaselineSubject subject, const schema::CDataValueView row) noexcept;
+    bool monitor_record(SSnapshot& snapshot, const schema::CDataValueView row) noexcept;
+    bool catalogue_inventory(SSnapshot& snapshot, const schema::CDataValueView row, const bool active) noexcept;
     bool records(SSnapshot& snapshot, const unsigned table, const std::uint32_t row) noexcept;
     bool record(SSnapshot& snapshot, const EBaselineSubject subject, const std::uint32_t entity, const std::uint32_t group,
         const schema::CDataValueView row, const EBaselineImpact impact, const bool known = true,
@@ -285,9 +296,9 @@ struct SCompareState
     bool query_key(SSnapshot& snapshot, const std::uint32_t id, bool& known, const unsigned depth = 0u) noexcept;
     bool query_reference(SSnapshot& snapshot, const std::uint32_t id, const std::uint32_t field) noexcept;
     bool known_scope(const SSnapshot& source, const SRecord& record, const SSnapshot& other) noexcept;
-    bool native_key(SSnapshot& snapshot, const schema::CDataValueView row, const bool adapter, bool& valid,
-        CStringView* const paths = nullptr, bool* const conflicting = nullptr) noexcept;
-    bool shared_native(const SEntity& left, const SEntity& right, bool& conflict) noexcept;
+    bool native_key(SSnapshot& snapshot, const schema::CDataValueView row, SEntity& entity) noexcept;
+    bool shared_native(const SSnapshot& a, const SEntity& left, const SSnapshot& b, const SEntity& right,
+        bool& conflict, bool& comparable) noexcept;
     bool sort_step(SSnapshot& snapshot) noexcept;
     bool difference(const SRecord* const old, const SRecord* const fresh, const EBaselineChange change) noexcept;
     bool values(const SSnapshot& snapshot, const SAtoms atoms, std::uint32_t& first, std::uint32_t& count) noexcept;
@@ -688,7 +699,8 @@ bool SCompareState::setup(SSnapshot& snapshot) noexcept
         { ETable::paths, platform::reports::collections::paths },
         { ETable::catalogues, platform::reports::collections::catalogues },
         { ETable::identities, platform::reports::collections::identities },
-        { ETable::queries, platform::reports::collections::queries }
+        { ETable::queries, platform::reports::collections::queries },
+        { ETable::monitors, platform::reports::collections::monitors }
     };
     static_assert(std::extent_v<decltype(bindings)> == static_cast<unsigned>(ETable::count));
     for (const SBinding& binding : bindings)
@@ -847,8 +859,7 @@ bool SCompareState::query_reference(SSnapshot& snapshot, const std::uint32_t id,
     return true;
 }
 
-bool SCompareState::native_key(SSnapshot& snapshot, const schema::CDataValueView row, const bool adapter, bool& valid,
-    CStringView* const paths, bool* const conflicting) noexcept
+bool SCompareState::native_key(SSnapshot& snapshot, const schema::CDataValueView row, SEntity& entity) noexcept
 {
     using namespace platform_report_v1;
     const schema::CDataBlockView& view = *snapshot.view;
@@ -857,87 +868,86 @@ bool SCompareState::native_key(SSnapshot& snapshot, const schema::CDataValueView
     {
         return fail();
     }
-    valid = false;
-    // Prefer paths with an actual persistent native meaning. LUIDs, CCD numbers,
-    // GDI source names and DXGI output names have no cross-process continuity.
-    for (const PlatformNativeIdentityKind kind : { PlatformNativeIdentityKind::windows_adapter_device_path,
-        PlatformNativeIdentityKind::windows_monitor_device_path, PlatformNativeIdentityKind::windows_monitor_interface_name })
+    // Keep every independent persistent text kind for conflict detection.
+    // Capture, session and system evidence cannot establish continuity.
+    entity.historical.first = static_cast<std::uint32_t>(snapshot.atoms.size());
+    for (std::uint32_t i = 0u; i < identities.count; ++i)
     {
-        if (adapter != (kind == PlatformNativeIdentityKind::windows_adapter_device_path))
+        schema::CDataValueView identity, text;
+        PlatformNativeIdentity value{};
+        if (!work() || !view.element(identities, i, identity) || !read_row(view, identity, value))
+        {
+            return fail();
+        }
+        if ((value.scope != PlatformIdentityScope::persistent) || !(value.permitted_uses & PlatformIdentityUses::historical))
         {
             continue;
         }
-        CStringView selected;
-        for (std::uint32_t i = 0u; i < identities.count; ++i)
+        schema::SDataTextView native;
+        if (!view.member(identity, CStringView{ "text" }, text) || !view.text(text, native) ||
+            native.absent || !native.stored_text.length() || !operation.bytes_work(native.stored_text.length()))
         {
-            schema::CDataValueView identity, text;
-            PlatformNativeIdentity value{};
-            schema::SDataTextView native;
-            if (!work() || !view.element(identities, i, identity) || !read_row(view, identity, value))
-            {
-                return fail();
-            }
-            if (value.kind != kind) continue;
-            if (!view.member(identity, CStringView{ "text" }, text) || !view.text(text, native))
-            {
-                return fail();
-            }
-            if (native.absent || !native.stored_text.length())
-            {
-                continue;
-            }
-            if (!operation.bytes_work(native.stored_text.length()))
-            {
-                return false;
-            }
-            if (selected.length() && !(selected == native.stored_text))
-            {
-                valid = false;
-                if (conflicting) *conflicting = true;
-                return true;
-            }
-            selected = native.stored_text;
+            return fail();
         }
-        if (selected.length())
+        SAtom item;
+        item.field = static_cast<unsigned>(EField::PlatformNativeIdentity_kind);
+        item.component = static_cast<unsigned>(value.kind);
+        item.kind = EBaselineValue::text;
+        item.text = native.stored_text;
+        if (!atom(snapshot, item)) return false;
+        ++entity.historical.count;
+    }
+    if (!entity.historical.count) return true;
+    SAtom* const begin = snapshot.atoms.data() + entity.historical.first;
+    if (!schema::detail::data_sort(begin, (begin + entity.historical.count),
+        [](const SAtom& a, const SAtom& b) noexcept { return a.component < b.component; }))
+    {
+        return false;
+    }
+    for (std::uint32_t i = 1u; i < entity.historical.count; ++i)
+    {
+        if (!work()) return false;
+        if ((begin[i].component == begin[i - 1u].component) && !(begin[i].text == begin[i - 1u].text))
         {
-            if (paths)
-            {
-                const unsigned index = (kind == PlatformNativeIdentityKind::windows_adapter_device_path) ? 0u :
-                    ((kind == PlatformNativeIdentityKind::windows_monitor_device_path) ? 1u : 2u);
-                paths[index] = selected;
-            }
-            if (valid) continue;
-            SAtom text;
-            text.kind = EBaselineValue::text;
-            text.text = selected;
-            if (!number(snapshot, static_cast<unsigned>(kind)) || !atom(snapshot, text))
-            {
-                return false;
-            }
-            valid = true;
+            entity.ambiguous = true;
+            return true;
         }
     }
+    // Use a deterministic representative. Retain the other kinds outside
+    // the key for the independent correspondence pass.
+    const SAtom representative = *begin;
+    entity.key.first = static_cast<std::uint32_t>(snapshot.atoms.size());
+    if (!number(snapshot, static_cast<unsigned>(entity.subject)) || !atom(snapshot, representative))
+    {
+        return false;
+    }
+    entity.valid = true;
     return true;
 }
 
-bool SCompareState::shared_native(const SEntity& left, const SEntity& right, bool& conflict) noexcept
+bool SCompareState::shared_native(const SSnapshot& a, const SEntity& left, const SSnapshot& b, const SEntity& right,
+    bool& conflict, bool& comparable) noexcept
 {
     bool shared{};
-    conflict = false;
-    for (unsigned i = 0u; i < 3u; ++i)
+    std::uint32_t i{}, j{};
+    while ((i < left.historical.count) && (j < right.historical.count))
     {
-        const CStringView a = left.native_paths[i], b = right.native_paths[i];
-        if (!a.length() || !b.length())
+        if (!work()) return false;
+        const SAtom& x = a.atoms[left.historical.first + i];
+        const SAtom& y = b.atoms[right.historical.first + j];
+        if (x.component == y.component)
         {
-            continue;
+            if (!operation.bytes_work(std::min(x.text.length(), y.text.length())))
+            {
+                return false;
+            }
+            comparable = true;
+            const bool same = x.text == y.text;
+            shared |= same;
+            conflict |= !same;
         }
-        if (!operation.bytes_work(std::min(a.length(), b.length())))
-        {
-            return false;
-        }
-        const bool same = a == b;
-        shared |= same;
-        conflict |= !same;
+        if (x.component <= y.component) ++i;
+        if (y.component <= x.component) ++j;
     }
     return shared;
 }
@@ -978,8 +988,7 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
     else if ((table_index == static_cast<unsigned>(ETable::adapters)) || (table_index == static_cast<unsigned>(ETable::displays)))
     {
         const bool adapter = table_index == static_cast<unsigned>(ETable::adapters);
-        bool conflicting{};
-        if (!native_key(snapshot, row, adapter, entity.valid, entity.native_paths, &conflicting))
+        if (!native_key(snapshot, row, entity))
         {
             return false;
         }
@@ -1016,17 +1025,19 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
             if (selected)
             {
                 entity.device_key = selected->key;
-                if (!entity.valid && !conflicting) entity.valid = append(snapshot, selected->key);
+                if (!entity.valid && !entity.ambiguous) entity.valid = append(snapshot, selected->key);
                 if (!healthy()) return false;
             }
         }
         if (!adapter)
         {
+            snapshot.anonymous_displays &= !entity.historical.count;
             PlatformDisplay display{};
             if (!read_row(view, row, display))
             {
                 return fail();
             }
+            entity.active_output = display.active == PlatformTruth::yes;
             entity.valid &= key(snapshot, EBaselineSubject::adapter, display.adapter_id);
         }
     }
@@ -1088,18 +1099,34 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
         {
             return fail();
         }
+        if (catalogue.scope == PlatformModeScope::display)
+        {
+            const SEntity* const output = find(snapshot, EBaselineSubject::display, catalogue.display_id);
+            if (!output) return fail();
+            entity.active_output = output->active_output;
+            if (provenance.status != PlatformQueryStatus::success)
+            {
+                if (entity.active_output)
+                {
+                    ++snapshot.unavailable_active;
+                    snapshot.active_modes = false;
+                }
+                else
+                {
+                    ++snapshot.unavailable_inactive;
+                    snapshot.inactive_modes = false;
+                }
+            }
+        }
         entity.known_queries = (provenance.status == PlatformQueryStatus::success) ? 1u : 0u;
         entity.valid = key(snapshot, EBaselineSubject::adapter, catalogue.adapter_id);
         if (catalogue.source_id) entity.valid &= key(snapshot, EBaselineSubject::source, catalogue.source_id);
         if (catalogue.display_id) entity.valid &= key(snapshot, EBaselineSubject::display, catalogue.display_id);
         if (!catalogue.source_id && !catalogue.display_id)
         {
-            bool identity{};
-            if (!native_key(snapshot, row, false, identity))
-            {
-                return false;
-            }
-            entity.valid &= identity;
+            // Without a source or display link the catalogue has no
+            // historically comparable endpoint in the admitted contract.
+            entity.valid = false;
         }
         if (!number(snapshot, static_cast<unsigned>(catalogue.scope)) ||
             !number(snapshot, static_cast<unsigned>(provenance.kind)) || !number(snapshot, static_cast<unsigned>(provenance.api)) ||
@@ -1122,9 +1149,9 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
         for (std::size_t i = 0u; i < snapshot.entities.size(); ++i)
         {
             SEntity& other = snapshot.entities[i];
-            bool conflict{};
+            bool conflict{}, comparable{};
             if ((other.subject == entity.subject) && other.valid &&
-                (!compare_atoms(snapshot, other.key, snapshot, entity.key) || shared_native(other, entity, conflict)))
+                (!compare_atoms(snapshot, other.key, snapshot, entity.key) || shared_native(snapshot, other, snapshot, entity, conflict, comparable)))
             {
                 entity.ambiguous = other.ambiguous = true;
             }
@@ -1160,6 +1187,28 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
 bool SCompareState::known_scope(const SSnapshot& source, const SRecord& record, const SSnapshot& other) noexcept
 {
     if (!work()) return false;
+    if (record.global_scope >= EGlobalScope::topology)
+    {
+        if ((source.platform.query_profile != other.platform.query_profile) ||
+            (other.platform.discovery != platform_report_v1::PlatformDiscovery::captured))
+        {
+            return false;
+        }
+        if (record.global_scope == EGlobalScope::monitors)
+        {
+            return other.platform.monitors.collection_id >= 0;
+        }
+        if (!other.anonymous_displays) return false;
+        if (record.global_scope == EGlobalScope::active_modes)
+        {
+            return other.active_modes;
+        }
+        if (record.global_scope == EGlobalScope::inactive_modes)
+        {
+            return other.inactive_modes;
+        }
+        return !other.missing[record.group];
+    }
     if (record.global_scope != EGlobalScope::none)
     {
         return other.global_inventory[static_cast<unsigned>(record.global_scope) - 1u];
@@ -1207,7 +1256,6 @@ bool SCompareState::record(SSnapshot& snapshot, const EBaselineSubject subject, 
     record.unresolved = unresolved || !known;
     record.masked = (observation & 1u) != 0u;
     record.present = (observation & 2u) != 0u;
-    record.absent_known = (subject == EBaselineSubject::device) ? snapshot.gpu_inventory : snapshot.native_inventory;
     record.key.first = static_cast<std::uint32_t>(snapshot.atoms.size());
     if (entity_index != UINT32_MAX)
     {
@@ -1280,7 +1328,6 @@ bool SCompareState::masked_records(SSnapshot& snapshot, const EBaselineSubject s
     const std::uint32_t first = first_field(view.types()->name(declaration.name));
     if (!first) return fail();
     result.has_unresolved |= !coverage.complete() || !known;
-    if (!coverage.complete()) snapshot.native_inventory = false;
     for (std::uint32_t i = 0u; i < type.count; ++i)
     {
         const std::uint32_t field = first + i;
@@ -1296,6 +1343,185 @@ bool SCompareState::masked_records(SSnapshot& snapshot, const EBaselineSubject s
         {
             return false;
         }
+    }
+    return true;
+}
+
+// No historical identity is available. Compare each independently supported
+// observation as a multiset. A missing optional value blocks absence claims
+// for that field only, leaving independent geometry and other facts intact.
+bool SCompareState::observations(SSnapshot& snapshot, const EBaselineSubject subject, const schema::CDataValueView row) noexcept
+{
+    using namespace platform_report_v1;
+    using F = EField;
+    const schema::CDataBlockView& view = *snapshot.view;
+    const auto observe = [&](const schema::CDataValueView parent, const F field, const bool known = true,
+        const EBaselineImpact impact = EBaselineImpact::surface_configuration) noexcept
+    {
+        const unsigned index = static_cast<unsigned>(field);
+        if (!known)
+        {
+            ++snapshot.missing[index];
+            return true;
+        }
+        schema::CDataValueView value;
+        return view.member(parent, CStringView{ k_fields[index].name }, value) &&
+            record(snapshot, EBaselineSubject::report, UINT32_MAX, index, value, impact, true, false, false, {}, true, EGlobalScope::topology);
+    };
+    if (subject == EBaselineSubject::display)
+    {
+        PlatformDisplay display{};
+        return read_row(view, row, display) &&
+            observe(row, F::PlatformDisplay_active) &&
+            observe(row, F::PlatformDisplay_available, (display.available != PlatformTruth::unknown)) &&
+            observe(row, F::PlatformDisplay_primary, (display.primary != PlatformTruth::unknown)) &&
+            observe(row, F::PlatformDisplay_non_desktop, (display.non_desktop != PlatformTruth::unknown)) &&
+            observe(row, F::PlatformDisplay_connection, (display.connection.value != PlatformConnection::unknown)) &&
+            observe(row, F::PlatformDisplay_label, (display.label.string_value_id >= 0), EBaselineImpact::informational) &&
+            observe(row, F::PlatformDisplay_millimetres) && observe(row, F::PlatformDisplay_estimated_millidpi);
+    }
+    if (subject == EBaselineSubject::source)
+    {
+        PlatformDisplaySource source{};
+        PlatformQueryResult transform{};
+        schema::CDataValueView matrix;
+        if (!read_row(view, row, source) || !observe(row, F::PlatformDisplaySource_desktop))
+        {
+            return false;
+        }
+        if (source.current_settings.query_id &&
+            !observe(row, F::PlatformDisplaySource_current_settings, baseline_fields(source.current_settings).complete()))
+        {
+            return false;
+        }
+        if (!source.transform.query_id) return true;
+        return query(snapshot, source.transform.query_id, transform) && view.member(row, CStringView{ "transform" }, matrix) &&
+            observe(matrix, F::PlatformTransform_reflect_x) && observe(matrix, F::PlatformTransform_reflect_y) &&
+            observe(row, F::PlatformDisplaySource_transform, (transform.status == PlatformQueryStatus::success));
+    }
+    PlatformDisplayPath path{};
+    schema::CDataValueView signal;
+    if (!read_row(view, row, path) || !view.member(row, CStringView{ "signal" }, signal))
+    {
+        return false;
+    }
+    const SBaselineFields coverage = baseline_fields(path.signal);
+    for (const F field : { F::PlatformSignalState_extent, F::PlatformSignalState_scan, F::PlatformSignalState_rotation,
+        F::PlatformSignalState_scaling, F::PlatformSignalState_physical_refresh, F::PlatformSignalState_reported_refresh,
+        F::PlatformSignalState_virtual_refresh })
+    {
+        const unsigned bit = known_bit(field);
+        if ((path.signal.applicable_fields & bit) && !observe(signal, field, ((coverage.known & bit) != 0u)))
+        {
+            return false;
+        }
+    }
+    return observe(signal, F::PlatformSignalState_timing, true, EBaselineImpact::informational);
+}
+
+// Membership is an unordered set of local links. Without historical endpoint
+// keys only its cardinality and active membership can be compared. Neither
+// names nor optional property values identify a monitor or a member.
+bool SCompareState::monitor_record(SSnapshot& snapshot, const schema::CDataValueView row) noexcept
+{
+    const schema::CDataBlockView& view = *snapshot.view;
+    schema::SDataRangeView members;
+    if (!member_range(view, row, "members", members))
+    {
+        return fail();
+    }
+    std::uint32_t active{};
+    for (std::uint32_t i = 0u; i < members.count; ++i)
+    {
+        schema::CDataValueView link;
+        std::uint32_t id{};
+        if (!work() || !view.element(members, i, link) || !scalar(snapshot, link, "display_id", id))
+        {
+            return fail();
+        }
+        const SEntity* const member = find(snapshot, EBaselineSubject::display, id);
+        if (!member) return fail();
+        if (member->active_output) ++active;
+    }
+    if (!record(snapshot, EBaselineSubject::report, UINT32_MAX, static_cast<unsigned>(EField::PlatformReportHeader_monitors),
+        row, EBaselineImpact::surface_configuration, true, false, false, {}, false, EGlobalScope::monitors))
+    {
+        return false;
+    }
+    SRecord& monitor = snapshot.records[snapshot.records.size() - 1u];
+    if (!number(snapshot, members.count, static_cast<unsigned>(EField::PlatformLogicalMonitor_members)) ||
+        !number(snapshot, active, static_cast<unsigned>(EField::PlatformDisplay_active)))
+    {
+        return false;
+    }
+    monitor.values.count = static_cast<std::uint32_t>(snapshot.atoms.size()) - monitor.values.first;
+    monitor.key.count += monitor.values.count;
+    return true;
+}
+
+// Resolve active and preferred membership to values while visiting one
+// compact mode per turn. Ordinals alone change when another mode is inserted.
+bool SCompareState::catalogue_inventory(SSnapshot& snapshot, const schema::CDataValueView row, const bool active) noexcept
+{
+    using namespace platform_report_v1;
+    const schema::CDataBlockView& view = *snapshot.view;
+    PlatformModeCatalogue list{};
+    schema::SDataRangeView modes, preferred;
+    if (!read_row(view, row, list) || !member_range(view, row, "modes", modes) || !member_range(view, row, "preferred", preferred))
+    {
+        return fail();
+    }
+    if (modes.absent) return true;
+    if (!subrow)
+    {
+        preferred_cursor = 0u;
+        // One multiset entry per catalogue preserves grouping when two
+        // displays exchange only part of their respective mode lists.
+        SRecord list_record;
+        list_record.subject = EBaselineSubject::report;
+        list_record.group = static_cast<unsigned>(EField::PlatformModeCatalogue_modes);
+        list_record.global_scope = active ? EGlobalScope::active_modes : EGlobalScope::inactive_modes;
+        list_record.key.first = static_cast<std::uint32_t>(snapshot.atoms.size());
+        if (!number(snapshot, static_cast<unsigned>(list_record.subject)) || !number(snapshot, list_record.group) ||
+            !number(snapshot, active, static_cast<unsigned>(EField::PlatformDisplay_active)) || !count_records(1u) ||
+            !snapshot.records.push_back(list_record))
+        {
+            return fail(schema::EDataOperationReason::allocation_failed);
+        }
+    }
+    SRecord& item = snapshot.records[snapshot.records.size() - 1u];
+    if (subrow == modes.count)
+    {
+        item.key.count = static_cast<std::uint32_t>(snapshot.atoms.size()) - item.key.first;
+        return true;
+    }
+    schema::CDataValueView mode;
+    PlatformDisplayModeValue value{};
+    if (!view.element(modes, subrow++, mode) || !snapshot.readers->modes.read(view, mode, value))
+    {
+        return fail();
+    }
+    bool selected{};
+    if (preferred_cursor < preferred.count)
+    {
+        schema::CDataValueView entry;
+        PlatformModeReference ref{};
+        if (!view.element(preferred, preferred_cursor, entry) || !read_row(view, entry, ref))
+        {
+            return fail();
+        }
+        selected = ref.ordinal == subrow;
+        if (selected) ++preferred_cursor;
+    }
+    const bool known = baseline_fields(value, list).complete();
+    if (active) snapshot.active_modes &= known;
+    else snapshot.inactive_modes &= known;
+    item.unresolved |= !known;
+    if (!fields(snapshot, mode, item.group) ||
+        !number(snapshot, (list.active_ordinal == subrow), static_cast<unsigned>(EField::PlatformModeCatalogue_active_ordinal)) ||
+        !number(snapshot, selected, static_cast<unsigned>(EField::PlatformModeCatalogue_preferred)))
+    {
+        return false;
     }
     return true;
 }
@@ -1340,6 +1566,30 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
                 EBaselineImpact::surface_configuration, true, true, !snapshot.native_inventory))
             {
                 return false;
+            }
+            if (snapshot.platform_header)
+            {
+                const unsigned group = static_cast<unsigned>(EField::PlatformReportHeader_mode_catalogues);
+                if (!number(snapshot, snapshot.unavailable_active, group) || !number(snapshot, snapshot.unavailable_inactive, group))
+                {
+                    return false;
+                }
+                if (snapshot.anonymous_displays)
+                {
+                    if (!work(std::extent_v<decltype(k_fields)>))
+                    {
+                        return false;
+                    }
+                    for (unsigned field = 1u; field < std::extent_v<decltype(k_fields)>; ++field)
+                    {
+                        if (snapshot.missing[field] && !number(snapshot, snapshot.missing[field], field))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                SRecord& coverage = snapshot.records[snapshot.records.size() - 1u];
+                coverage.values.count = static_cast<std::uint32_t>(snapshot.atoms.size()) - coverage.values.first;
             }
         }
         static constexpr const char* lists[]{ "layers", "extensions", "queries", "associations" };
@@ -1500,6 +1750,10 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
     {
         return fail();
     }
+    if (table_index == static_cast<unsigned>(ETable::monitors))
+    {
+        return monitor_record(snapshot, row);
+    }
     const EBaselineSubject subject = table_subject(table_index);
     std::uint32_t id{};
     if (!scalar(snapshot, row, "id", id)) return fail();
@@ -1513,6 +1767,22 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
     if (!entity_pointer->valid || entity_pointer->ambiguous)
     {
         result.has_unresolved = true;
+        // When no display carries historical evidence, compare observations
+        // as unordered report inventories. No member gains a counterpart.
+        if (snapshot.anonymous_displays && (subject == EBaselineSubject::catalogue))
+        {
+            PlatformModeCatalogue list{};
+            if (!read_row(view, row, list)) return fail();
+            if (list.scope == PlatformModeScope::display)
+            {
+                return catalogue_inventory(snapshot, row, entity_pointer->active_output);
+            }
+        }
+        if (snapshot.anonymous_displays && ((subject == EBaselineSubject::source) ||
+            (subject == EBaselineSubject::display) || (subject == EBaselineSubject::path)))
+        {
+            return observations(snapshot, subject, row);
+        }
         SRecord unknown;
         unknown.subject = subject;
         unknown.id = id;
@@ -1721,11 +1991,10 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
             {
                 return fail();
             }
-            const bool known = baseline_fields(value, provenance.api).complete();
+            const bool known = baseline_fields(value, catalogue).complete();
             if (!known)
             {
                 result.has_unresolved = true;
-                snapshot.native_inventory = false;
                 snapshot.entities[entity].known_queries = 0u;
             }
             if ((value.known_fields >= std::extent_v<decltype(mode_masks)>) ||
@@ -1841,6 +2110,10 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
             return fail();
         }
         PlatformQueryResult query_value{};
+        if (state && !query_id)
+        {
+            continue;
+        }
         const bool known = (!provenance && !state) || (query_id && query(snapshot, query_id, query_value) &&
             (query_value.status == PlatformQueryStatus::success));
         const bool label = (selected == EField::PlatformAdapter_label) || (selected == EField::PlatformDisplay_label);
@@ -1851,28 +2124,22 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
             {
                 PlatformDesktopState desktop{};
                 if (!read_row(view, value, desktop)) return fail();
-                coverage = baseline_fields(desktop, query_value.api);
-                const PlatformQueryApi expected = (selected == EField::PlatformDisplaySource_desktop) ?
-                    PlatformQueryApi::windows_ccd : PlatformQueryApi::windows_gdi_settings;
-                if (query_value.api != expected) coverage.required = UINT32_MAX;
+                coverage = baseline_fields(desktop);
             }
             else if (selected == EField::PlatformDisplayPath_signal)
             {
                 PlatformSignalState signal{};
-                std::uint32_t flags{};
-                if (!read_row(view, value, signal) || !scalar(snapshot, row, "native_flags", flags))
+                if (!read_row(view, value, signal))
                 {
                     return fail();
                 }
-                coverage = baseline_fields(signal, query_value.native_flags, flags);
-                if (query_value.api != PlatformQueryApi::windows_ccd) coverage.required = UINT32_MAX;
+                coverage = baseline_fields(signal);
             }
             else
             {
                 PlatformDesktopImageState image{};
                 if (!read_row(view, value, image)) return fail();
                 coverage = baseline_fields(image);
-                if (query_value.api != PlatformQueryApi::windows_ccd) coverage.required = UINT32_MAX;
             }
             if (!masked_records(snapshot, subject, entity, field, value, coverage, known))
             {
@@ -1891,7 +2158,6 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
             {
                 return fail();
             }
-            if (!observation && known) snapshot.native_inventory = false;
             if (!record(snapshot, subject, entity, field, value,
                 (label ? EBaselineImpact::informational : EBaselineImpact::surface_configuration), known,
                 false, !observation, {}, false, EGlobalScope::none, ((truth || connection) ? (observation ? 3u : 1u) : 0u)))
@@ -2166,14 +2432,20 @@ bool CBaselineComparison::advance() noexcept
                 }
                 SEntity& a = old.entities[old.entity_first[table] + state.left];
                 SEntity& b = fresh.entities[fresh.entity_first[table] + state.right++];
-                bool conflict{};
-                const bool shared = state.shared_native(a, b, conflict);
+                bool conflict{}, comparable{};
+                const bool shared = state.shared_native(old, a, fresh, b, conflict, comparable);
                 const bool same = a.valid && b.valid && !state.compare_atoms(old, a.key, fresh, b.key);
                 bool shared_device{};
                 if (a.device_key.count && b.device_key.count)
                 {
+                    comparable = true;
                     shared_device = !state.compare_atoms(old, a.device_key, fresh, b.device_key);
                     if (same) conflict |= !shared_device;
+                }
+                if (a.valid && b.valid && !comparable)
+                {
+                    old.native_identity_complete = fresh.native_identity_complete = false;
+                    state.result.has_unresolved = true;
                 }
                 if (((shared || same) && conflict) || ((shared || shared_device) && !same))
                 {
@@ -2224,7 +2496,7 @@ bool CBaselineComparison::advance() noexcept
                 break;
             }
             state.row = 0u;
-            if (++state.table == 8u)
+            if (++state.table == static_cast<unsigned>(ETable::count))
             {
                 state.table = 0u;
                 if (++state.side == 2u)
@@ -2310,7 +2582,9 @@ bool CBaselineComparison::advance() noexcept
                     const SSnapshot& other = (order < 0) ? fresh : old;
                     const SSnapshot& source = (order < 0) ? old : fresh;
                     const bool device = (row->subject == EBaselineSubject::device) || (row->subject == EBaselineSubject::environment);
-                    const bool absence = (row->global_scope == EGlobalScope::none) &&
+                    const bool matched_list = (row->subject == EBaselineSubject::catalogue) && (row->entity != UINT32_MAX) &&
+                        (source.entities[row->entity].counterpart != UINT32_MAX);
+                    const bool absence = !matched_list && (row->global_scope == EGlobalScope::none) &&
                         (device ? (other.gpu_inventory && other.gpu_identity_complete) :
                             (other.native_inventory && other.native_identity_complete));
                     // A successful empty inventory proves that every prior unit

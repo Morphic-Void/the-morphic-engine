@@ -121,7 +121,7 @@ the existing worker and [unsupported Linux adapter](../../platform/native/unsupp
 
 - [x] Investigate RandR, Linux device information and Vulkan correlation. Agree the discovery scope and portable coverage and identity semantics.
 - [x] Agree the six simplifications and decisions H–J. Authorise implementation and independent review in seven sections.
-- [ ] Extend the report contract and remove native discovery assumptions from Rendering's baseline comparison.
+- [x] Extend the report contract and remove native discovery assumptions from Rendering's baseline comparison.
 - [ ] Capture providers, sources, displays, logical monitors and active paths on a [separate reporting connection](../modules/linux_host_wait_and_x11_window.md#x11-connection-ownership). Isolate capture failures.
 - [ ] Establish reliable mode, refresh rate, scaling, physical dimension, identity and connection facts.
 - [ ] Correlate Vulkan devices in the Core audit and preserve ambiguous and unavailable matches through validation and replay.
@@ -313,3 +313,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP05 | Ritchie approved [H–J](../modules/linux_x11_display_reporting.md#decision-register) on mixed mode timing, baseline adoption and reply deadlines. Implementation, review and delivery authorised in seven sections. |
 | 18 Dec 2026 | LP05 | [Portable contract](../modules/platform_report_validation.md#lp05-portable-contract--18-december-2026) passed 510 GCC Debug checks, injected Host capture and focused Vulkan regressions. Independent review verified rejection of the prior version-1 layout. Native Linux capture and Rendering policy follow separately. |
 | 18 Dec 2026 | LP05, LP16 | [Windows CI for `581851c`](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50195882445) hit MSVC C2026 in all four builds. Split the Platform declaration into four adjacent literals. Independent comparison confirmed all 18,906 schema bytes unchanged. The layout and baseline inventory checks passed. |
+| 18 Dec 2026 | LP05 | [Rendering baseline policy](../modules/rendering_vulkan.md#baseline-adoption) passed focused GCC Debug checks across 42 audit cases including 303 assertions in 18 synthetic RandR scenarios. Review separated lost properties and transforms from known changes in geometry and monitor membership. Windows limitations and historical loading were exercised on Linux. |

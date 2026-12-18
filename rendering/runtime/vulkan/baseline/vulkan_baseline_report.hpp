@@ -24,19 +24,17 @@ struct SBaselineUsability
     std::uint32_t query{};
 };
 
-// API-specific observation coverage, independent of native correspondence.
+// Portable observation coverage, independent of native correspondence.
 struct SBaselineFields
 {
     std::uint32_t required{}, known{};
     bool complete() const noexcept { return (known & required) == required; }
 };
-SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopState& value,
-    const platform_report_v1::PlatformQueryApi api) noexcept;
-SBaselineFields baseline_fields(const platform_report_v1::PlatformSignalState& value,
-    const std::uint32_t profile, const std::uint32_t path_flags) noexcept;
+SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopState& value) noexcept;
+SBaselineFields baseline_fields(const platform_report_v1::PlatformSignalState& value) noexcept;
 SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopImageState& value) noexcept;
 SBaselineFields baseline_fields(const platform_report_v1::PlatformDisplayModeValue& value,
-    const platform_report_v1::PlatformQueryApi api) noexcept;
+    const platform_report_v1::PlatformModeCatalogue& catalogue) noexcept;
 
 bool copy_audit_block(const CByteConstView bytes, CBakedDocumentBlock& output,
     schema::SDataOperationDiagnostic& diagnostic, const schema::SDataOperationLimits limits = {}) noexcept;

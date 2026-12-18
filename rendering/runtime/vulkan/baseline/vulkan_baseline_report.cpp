@@ -155,21 +155,11 @@ EBaselineValidation CBaselineReport::open(const CByteConstView bytes,
     return EBaselineValidation::valid;
 }
 
-SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopState& value,
-    const platform_report_v1::PlatformQueryApi api) noexcept
+SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopState& value) noexcept
 {
     using namespace platform_report_v1;
     using namespace PlatformDesktopFields;
-    SBaselineFields result{ UINT32_MAX, value.known_fields };
-    if (api == PlatformQueryApi::windows_ccd)
-    {
-        result.required = rectangle | format;
-        if ((value.format.native_code >= 1u) && (value.format.native_code <= 4u)) result.required |= depth;
-    }
-    else if (api == PlatformQueryApi::windows_gdi_settings)
-    {
-        result.required = rectangle | depth | refresh | rotation | scaling;
-    }
+    SBaselineFields result{ value.expected_fields, value.known_fields };
     if (value.format.value == PlatformFormat::unknown) result.known &= ~format;
     if (value.refresh.precision == PlatformRefreshPrecision::unknown) result.known &= ~refresh;
     if (value.rotation.value == PlatformRotation::unknown) result.known &= ~rotation;
@@ -177,14 +167,11 @@ SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopState& 
     return result;
 }
 
-SBaselineFields baseline_fields(const platform_report_v1::PlatformSignalState& value,
-    const std::uint32_t profile, const std::uint32_t path_flags) noexcept
+SBaselineFields baseline_fields(const platform_report_v1::PlatformSignalState& value) noexcept
 {
     using namespace platform_report_v1;
     using namespace PlatformSignalFields;
-    SBaselineFields result{ extent | physical_refresh | reported_refresh | scan | rotation | scaling, value.known_fields };
-    // QDC_VIRTUAL_REFRESH_RATE_AWARE and DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE.
-    if ((profile & 0x40u) && (path_flags & 0x10u)) result.required |= virtual_refresh;
+    SBaselineFields result{ value.expected_fields, value.known_fields };
     if (value.reported_refresh.precision == PlatformRefreshPrecision::unknown) result.known &= ~reported_refresh;
     if (value.physical_refresh.precision == PlatformRefreshPrecision::unknown) result.known &= ~physical_refresh;
     if (value.virtual_refresh.precision == PlatformRefreshPrecision::unknown) result.known &= ~virtual_refresh;
@@ -196,17 +183,15 @@ SBaselineFields baseline_fields(const platform_report_v1::PlatformSignalState& v
 
 SBaselineFields baseline_fields(const platform_report_v1::PlatformDesktopImageState& value) noexcept
 {
-    return { value.known_fields ? 7u : 0u, value.known_fields };
+    return { value.expected_fields, value.known_fields };
 }
 
 SBaselineFields baseline_fields(const platform_report_v1::PlatformDisplayModeValue& value,
-    const platform_report_v1::PlatformQueryApi api) noexcept
+    const platform_report_v1::PlatformModeCatalogue& catalogue) noexcept
 {
     using namespace platform_report_v1;
     using namespace PlatformModeFields;
-    SBaselineFields result{ UINT32_MAX, value.known_fields };
-    if (api == PlatformQueryApi::windows_gdi_settings) result.required = extent | depth | refresh | scan | rotation;
-    else if (api == PlatformQueryApi::windows_dxgi) result.required = extent | refresh | scan | scaling;
+    SBaselineFields result{ platform::reports::mode_expected(catalogue, value), value.known_fields };
     if (value.refresh.precision == PlatformRefreshPrecision::unknown) result.known &= ~refresh;
     if (value.scan.value == PlatformScan::unknown) result.known &= ~scan;
     if (value.rotation.value == PlatformRotation::unknown) result.known &= ~rotation;
@@ -214,10 +199,11 @@ SBaselineFields baseline_fields(const platform_report_v1::PlatformDisplayModeVal
     return result;
 }
 
-static bool required_facts(const schema::CDataBlockView& checked, const schema::SDataRangeView queries) noexcept
+static bool required_facts(const schema::CDataBlockView& checked, const schema::SDataRangeView queries,
+    const platform_report_v1::PlatformQueryProfile profile) noexcept
 {
     using namespace platform_report_v1;
-    struct SQuery { std::uint32_t id{}, flags{}; PlatformQueryApi api{}; bool success{}; };
+    struct SQuery { std::uint32_t id{}; bool success{}; };
     TPodVector<SQuery> index;
     if (!index.resize(queries.count)) return false;
     for (std::uint32_t i = 0u; i < queries.count; ++i)
@@ -228,7 +214,7 @@ static bool required_facts(const schema::CDataBlockView& checked, const schema::
         {
             return false;
         }
-        index[i] = { value.id, value.native_flags, value.api, value.status == PlatformQueryStatus::success };
+        index[i] = { value.id, value.status == PlatformQueryStatus::success };
     }
     if (index.size() && !schema::detail::data_sort(index.data(), (index.data() + index.size()),
         [](const SQuery a, const SQuery b) noexcept { return a.id < b.id; }))
@@ -267,10 +253,7 @@ static bool required_facts(const schema::CDataBlockView& checked, const schema::
             {
                 PlatformDisplaySource value{};
                 if (!row_value(checked, row, value) ||
-                    (query(value.desktop.query_id).api != PlatformQueryApi::windows_ccd) ||
-                    (query(value.current_settings.query_id).api != PlatformQueryApi::windows_gdi_settings) ||
-                    !baseline_fields(value.desktop, query(value.desktop.query_id).api).complete() ||
-                    !baseline_fields(value.current_settings, query(value.current_settings.query_id).api).complete())
+                    !baseline_fields(value.desktop).complete() || !baseline_fields(value.current_settings).complete())
                 {
                     return false;
                 }
@@ -284,10 +267,7 @@ static bool required_facts(const schema::CDataBlockView& checked, const schema::
             {
                 PlatformDisplayPath value{};
                 if (!row_value(checked, row, value)) return false;
-                const SQuery provenance = query(value.signal.query_id);
-                if ((provenance.api != PlatformQueryApi::windows_ccd) ||
-                    (query(value.desktop_image.query_id).api != PlatformQueryApi::windows_ccd) ||
-                    !baseline_fields(value.signal, provenance.flags, value.native_flags).complete() ||
+                if (!baseline_fields(value.signal).complete() ||
                     !baseline_fields(value.desktop_image).complete())
                 {
                     return false;
@@ -302,13 +282,12 @@ static bool required_facts(const schema::CDataBlockView& checked, const schema::
                 {
                     return false;
                 }
-                const SQuery provenance = query(catalogue.query_id);
                 for (std::uint32_t j = 0u; j < range.count; ++j)
                 {
                     schema::CDataValueView mode;
                     PlatformDisplayModeValue value{};
                     if (!schema::detail::data_work() || !checked.element(range, j, mode) || !row_value(checked, mode, value) ||
-                        !baseline_fields(value, provenance.api).complete())
+                        !baseline_fields(value, catalogue).complete())
                     {
                         return false;
                     }
@@ -318,7 +297,8 @@ static bool required_facts(const schema::CDataBlockView& checked, const schema::
             {
                 PlatformDisplay value{};
                 if (!row_value(checked, row, value) || (value.active == PlatformTruth::unknown) ||
-                    (value.available == PlatformTruth::unknown) || (value.connection.value == PlatformConnection::unknown))
+                    (value.available == PlatformTruth::unknown) || (platform::reports::expects_connection(profile) &&
+                        (value.connection.value == PlatformConnection::unknown)))
                 {
                     return false;
                 }
@@ -438,14 +418,15 @@ static SBaselineUsability usability(const schema::CDataBlockView& checked, const
             return result;
         }
         result.query = query.id;
+        using Evidence = platform::reports::EQueryEvidence;
+        const Evidence evidence = platform::reports::query_evidence(query);
         const bool root = query.id == platform.inventory_query_id;
         const bool check = query.id == platform.consistency_query_id;
         if (unsupported)
         {
             if (root)
             {
-                inventory = (query.status == PlatformQueryStatus::unsupported) &&
-                    (query.reason == PlatformQueryReason::api_not_supported);
+                inventory = evidence == Evidence::unsupported;
                 if (!inventory) return result;
             }
             else if ((query.status != PlatformQueryStatus::blocked) && (query.status != PlatformQueryStatus::not_applicable))
@@ -455,13 +436,10 @@ static SBaselineUsability usability(const schema::CDataBlockView& checked, const
             consistency |= check;
             continue;
         }
-        if (query.status == PlatformQueryStatus::success)
+        if (evidence == Evidence::observed)
         {
-            if (query.reason != PlatformQueryReason::none)
-            {
-                return result;
-            }
-            if ((root || check) && (query.native_flags != 0x51u))
+            if ((query.id == platform.provider_query_id) &&
+                (platform::reports::collection_coverage(query, platform.adapters.count) != platform::reports::ECollectionCoverage::complete))
             {
                 return result;
             }
@@ -474,16 +452,7 @@ static SBaselineUsability usability(const schema::CDataBlockView& checked, const
             (query.kind == PlatformQueryKind::desktop_annotation) || (query.kind == PlatformQueryKind::adapter_description) ||
             (query.kind == PlatformQueryKind::output_description);
         if (!subsidiary) return result;
-        const bool unavailable = (query.status == PlatformQueryStatus::unsupported) &&
-            (query.reason == PlatformQueryReason::api_not_supported) &&
-            ((query.kind == PlatformQueryKind::adapter_description) || (query.kind == PlatformQueryKind::output_description)) &&
-            (query.api == PlatformQueryApi::windows_dxgi) && (query.subject_kind == PlatformSubjectKind::adapter) && query.subject_id &&
-            (query.error_domain == PlatformErrorDomain::hresult) && (query.native_error == 0x887a0004u) &&
-            query.call_count && query.attempts && !query.blocked_by_query_id && !query.returned_count;
-        const bool inapplicable = (query.status == PlatformQueryStatus::not_applicable) &&
-            (query.reason == PlatformQueryReason::none) && (query.error_domain == PlatformErrorDomain::none) &&
-            !query.native_error && !query.call_count && !query.attempts && !query.blocked_by_query_id;
-        if (!unavailable && !inapplicable)
+        if ((evidence != Evidence::unsupported) && (evidence != Evidence::inapplicable))
         {
             return result;
         }
@@ -497,7 +466,7 @@ static SBaselineUsability usability(const schema::CDataBlockView& checked, const
     {
         return result;
     }
-    if (inspect_required && !unsupported && !required_facts(checked, range))
+    if (inspect_required && !unsupported && !required_facts(checked, range, platform.query_profile))
     {
         return result;
     }

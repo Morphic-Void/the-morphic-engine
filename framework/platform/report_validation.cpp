@@ -23,6 +23,42 @@ namespace platform::reports
 
 using namespace platform_report_v1;
 
+EQueryEvidence query_evidence(const PlatformQueryResult& query) noexcept
+{
+    using Q = PlatformQueryKind;
+    using Status = PlatformQueryStatus;
+    if (query.status == Status::success)
+    {
+        if ((query.api == PlatformQueryApi::windows_ccd) && (query.native_flags != 0x51u))
+        {
+            return EQueryEvidence::reduced_profile;
+        }
+        return (query.reason == PlatformQueryReason::none) ? EQueryEvidence::observed : EQueryEvidence::incomplete;
+    }
+    if ((query.status == Status::not_applicable) && (query.reason == PlatformQueryReason::none) &&
+        (query.error_domain == PlatformErrorDomain::none) && !query.native_error && !query.call_count &&
+        !query.attempts && !query.blocked_by_query_id && !query.returned_count)
+    {
+        return EQueryEvidence::inapplicable;
+    }
+    if ((query.status == Status::unsupported) && (query.reason == PlatformQueryReason::api_not_supported))
+    {
+        // The validator authenticates whole-backend unsupported discovery.
+        if (query.kind == Q::inventory)
+        {
+            return EQueryEvidence::unsupported;
+        }
+        if (((query.kind == Q::adapter_description) || (query.kind == Q::output_description)) &&
+            (query.api == PlatformQueryApi::windows_dxgi) && (query.subject_kind == PlatformSubjectKind::adapter) &&
+            query.subject_id && (query.error_domain == PlatformErrorDomain::hresult) && (query.native_error == 0x887a0004u) &&
+            query.call_count && query.attempts && !query.blocked_by_query_id && !query.returned_count)
+        {
+            return EQueryEvidence::unsupported;
+        }
+    }
+    return EQueryEvidence::incomplete;
+}
+
 static bool separate_definition(const schema::CResolvedTypes& actual, const schema::CResolvedTypes& canonical,
     const schema::CTypesIndex index, const std::uint32_t depth, std::uint64_t& credits) noexcept
 {

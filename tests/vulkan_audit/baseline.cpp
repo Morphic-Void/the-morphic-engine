@@ -123,6 +123,363 @@ static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provena
 static void compare(tests::TTestContext& test, const CBaselineReport& previous, const CBaselineReport& fresh,
     SBaselineComparison& result, const schema::SDataOperationLimits limits = {}, const unsigned cancel_at = UINT_MAX);
 
+// Build two outputs with no persistent identity. The active path and the
+// monitor use report-local links, and the outputs share one compact mode.
+static bool randr_platform(platform::runtime::SReportCandidate& candidate, const unsigned scenario) noexcept
+{
+    using namespace platform_report_v1;
+    using Q = PlatformQueryKind;
+    using S = PlatformSubjectKind;
+    using I = PlatformNativeIdentityKind;
+    constexpr schema::SSpanReference absent{ -1, 0, 0u };
+    PlatformReportHeader& h = candidate.header;
+    h.kind = PlatformReportKind::platform_report;
+    h.schema_version = platform::reports::k_report_version;
+    h.platform = PlatformBackend::linux_x11;
+    h.query_profile = PlatformQueryProfile::linux_x11_randr_v1;
+    h.clock = PlatformClock::system_awake_ns;
+    h.visibility_scope = PlatformVisibilityScope::calling_session;
+    h.capture_id = scenario + 9u;
+    h.platform_instance = 7u;
+    h.discovery = PlatformDiscovery::captured;
+    h.coverage = PlatformCoverage::complete;
+    h.capture_attempts = 1u;
+    h.native_limits = platform::reports::k_native_limits;
+    h.schema_limits = platform::reports::schema_limits({});
+    const auto query = [&](std::uint32_t& id, const Q kind, const S subject = S::report,
+        const std::uint32_t owner = 0u, const std::uint32_t count = 0u) noexcept
+    {
+        PlatformQueryResult row{};
+        id = row.id = ++h.queries.count;
+        row.kind = kind;
+        row.api = PlatformQueryApi::x11_randr;
+        row.subject_kind = subject;
+        row.subject_id = owner;
+        row.attempts = row.call_count = 1u;
+        row.status = PlatformQueryStatus::success;
+        row.diagnostic = { -1 };
+        row.returned_count = count;
+        ++h.native_calls;
+        return candidate.queries.push_back(row);
+    };
+    if (!query(h.inventory_query_id, Q::inventory) || !query(h.consistency_query_id, Q::consistency_check))
+    {
+        return false;
+    }
+    if (scenario == 9u)
+    {
+        h.coverage = PlatformCoverage::limited;
+        h.discovery = PlatformDiscovery::unsupported;
+        h.adapters = h.sources = h.paths = h.displays = h.monitors = h.mode_catalogues = absent;
+        candidate.queries[0].status = PlatformQueryStatus::unsupported;
+        candidate.queries[0].reason = PlatformQueryReason::api_not_supported;
+        candidate.queries[1].status = PlatformQueryStatus::blocked;
+        candidate.queries[1].reason = PlatformQueryReason::dependency_missing;
+        candidate.queries[1].blocked_by_query_id = h.inventory_query_id;
+        candidate.queries[1].attempts = candidate.queries[1].call_count = 0u;
+        --h.native_calls;
+        return true;
+    }
+    if (!query(h.provider_query_id, Q::provider_inventory) || !query(h.monitor_query_id, Q::logical_monitors, S::report, 0u, 1u) ||
+        !query(h.primary_query_id, Q::primary_output))
+    {
+        return false;
+    }
+    const bool reorder = scenario == 1u;
+    const auto identity = [&](schema::SSpanReference& range, const I kind, const std::uint32_t query_id) noexcept
+    {
+        PlatformNativeIdentity row{};
+        row.id = ++h.native_identities.count;
+        row.kind = kind;
+        row.query_id = query_id;
+        row.text = { -1 };
+        row.bytes = absent;
+        row.address.xid = row.id + (reorder ? 200u : 100u);
+        platform::reports::identity_permissions(row);
+        range = { 1, static_cast<std::int32_t>(row.id - 1u), 1u };
+        return candidate.identities.push_back(row);
+    };
+    PlatformDisplaySource source{};
+    source.id = reorder ? 27u : 1u;
+    source.active = source.desktop_attached = PlatformTruth::yes;
+    if (!query(source.topology_query_id, Q::source_identity, S::source, source.id) ||
+        !query(source.transform.query_id, Q::source_transform, S::source, source.id) ||
+        !identity(source.identities, I::randr_crtc, source.topology_query_id))
+    {
+        return false;
+    }
+    source.desktop.query_id = source.topology_query_id;
+    source.desktop.applicable_fields = source.desktop.expected_fields = source.desktop.known_fields = PlatformDesktopFields::rectangle;
+    source.desktop.rectangle = { (((scenario == 5u) || (scenario == 15u)) ? -32 : 0), 0, 1920u, 1080u };
+    source.transform.reflect_x = source.transform.reflect_y = PlatformTruth::no;
+    source.transform.m00 = source.transform.m11 = source.transform.m22 = 65536;
+    const auto fail_query = [&](const std::uint32_t id) noexcept
+    {
+        PlatformQueryResult& failure = candidate.queries[id - 1u];
+        failure.status = PlatformQueryStatus::failed;
+        failure.reason = PlatformQueryReason::native_failure;
+        failure.error_domain = PlatformErrorDomain::x11;
+        failure.native_error = 2u;
+        h.coverage = PlatformCoverage::limited;
+    };
+    if ((scenario == 14u) || (scenario == 15u))
+    {
+        fail_query(source.transform.query_id);
+        source.transform.m00 = source.transform.m11 = source.transform.m22 = 0;
+    }
+    if (scenario == 17u) source.transform.m02 = 65536;
+    if (!candidate.sources.push_back(source)) return false;
+    h.sources = h.paths = h.monitors = { 1, 0, 1u };
+    h.displays = h.mode_catalogues = { 1, 0, 2u };
+    PlatformDisplayModeValue mode{};
+    mode.extent = { 1920u, 1080u };
+    mode.scan = { PlatformScan::progressive, 0u };
+    mode.timing = PlatformTiming::derived;
+    mode.refresh = { PlatformRefreshPrecision::rational, 60000u, 1001u };
+    mode.known_fields = platform::reports::randr_mode_fields;
+    if ((scenario == 7u) || (scenario == 8u))
+    {
+        mode.timing = (scenario == 7u) ? PlatformTiming::absent : PlatformTiming::unusable;
+        mode.known_fields &= ~PlatformModeFields::refresh;
+        mode.refresh = {};
+        if (scenario == 8u) h.coverage = PlatformCoverage::limited;
+    }
+    if (!candidate.modes.push_back(mode)) return false;
+    PlatformDisplayPath path{};
+    path.id = 1u;
+    path.source_id = source.id;
+    path.query_id = path.signal.query_id = source.topology_query_id;
+    path.signal.extent = mode.extent;
+    path.signal.scan = mode.scan;
+    path.signal.rotation = { PlatformRotation::identity, 1u };
+    path.signal.physical_refresh = mode.refresh;
+    path.signal.timing = mode.timing;
+    path.signal.applicable_fields = platform::reports::randr_signal_fields;
+    path.signal.expected_fields = platform::reports::randr_signal_expected(mode.timing);
+    path.signal.known_fields = path.signal.expected_fields;
+    if (mode.timing == PlatformTiming::unusable) path.signal.known_fields &= ~PlatformSignalFields::physical_refresh;
+    for (unsigned i = 0u; i < 2u; ++i)
+    {
+        const bool active = reorder ? (i == 1u) : !i;
+        PlatformDisplay display{};
+        display.id = i + (reorder ? 11u : 1u);
+        display.available = PlatformTruth::yes;
+        display.active = display.primary = active ? PlatformTruth::yes : PlatformTruth::no;
+        display.label = { static_cast<std::int32_t>(candidate.text.append(((scenario == 16u) && active) ? "Changed" : "Identical label")) };
+        if (!query(display.state_query_id, Q::display_identity, S::display, display.id, 1u) ||
+            !query(display.properties_query_id, Q::output_properties, S::display, display.id) ||
+            !identity(display.identities, I::randr_output, display.state_query_id))
+        {
+            return false;
+        }
+        display.label_query_id = display.state_query_id;
+        display.connection_query_id = display.properties_query_id;
+        if (active && ((scenario == 13u) || (scenario == 15u)))
+        {
+            fail_query(display.properties_query_id);
+        }
+        else if (!active || (scenario != 18u))
+        {
+            display.connection = { PlatformConnection::hdmi, 0u };
+            display.non_desktop = PlatformTruth::no;
+        }
+        if (!candidate.displays.push_back(display))
+        {
+            return false;
+        }
+        PlatformModeCatalogue list{};
+        list.id = list.display_id = display.id;
+        list.scope = PlatformModeScope::display;
+        list.query_id = display.state_query_id;
+        list.identities = absent;
+        list.applicable_fields = list.expected_fields = platform::reports::randr_mode_fields;
+        list.modes = { 1, 0, 1u };
+        if (active)
+        {
+            list.active_ordinal = 1u;
+            path.display_id = display.id;
+            if ((scenario != 6u) && (scenario != 10u))
+            {
+                list.preferred = { 1, 0, 1u };
+                if (!candidate.preferred.push_back({ 1u }))
+                {
+                    return false;
+                }
+            }
+        }
+        else if (scenario == 3u)
+        {
+            candidate.queries[display.state_query_id - 1u].returned_count = 0u;
+            list.modes = {};
+        }
+        else if ((scenario == 4u) || (scenario == 5u) || (scenario == 10u))
+        {
+            if (!query(list.query_id, Q::mode_catalogue, S::display, display.id))
+            {
+                return false;
+            }
+            fail_query(list.query_id);
+            list.preferred = list.modes = absent;
+            h.coverage = PlatformCoverage::limited;
+        }
+        if (!candidate.catalogues.push_back(list))
+        {
+            return false;
+        }
+        if ((scenario == 12u) ? active : ((scenario != 2u) || !active))
+        {
+            if (!candidate.members.push_back({ display.id }))
+            {
+                return false;
+            }
+        }
+    }
+    if (scenario == 11u)
+    {
+        PlatformQueryResult& failure = candidate.queries[h.monitor_query_id - 1u];
+        failure.status = PlatformQueryStatus::failed;
+        failure.reason = PlatformQueryReason::native_failure;
+        failure.returned_count = 0u;
+        h.monitors = absent;
+        h.coverage = PlatformCoverage::limited;
+        candidate.members = {};
+        return candidate.paths.push_back(path);
+    }
+    PlatformLogicalMonitor monitor{};
+    monitor.id = reorder ? 17u : 1u;
+    monitor.primary = monitor.automatic = PlatformTruth::yes;
+    monitor.query_id = h.monitor_query_id;
+    monitor.rectangle = { 0, 0, 1920u, 1080u };
+    monitor.members = { 1, 0, static_cast<std::uint32_t>(candidate.members.size()) };
+    if (reorder) std::swap(candidate.queries[0], candidate.queries[2]);
+    return candidate.paths.push_back(path) && candidate.monitors.push_back(monitor);
+}
+
+void baseline_randr_cases(tests::TTestContext& test, const unsigned group)
+{
+    const SAccess access = controlled_access();
+    CAuditQuery query;
+    TEST_EXPECT(test, query.begin(access));
+    while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+    const auto load = [&](const unsigned scenario, CBaselineReport& report)
+    {
+        platform::runtime::SReportCandidate candidate;
+        CBakedDocumentBlock bytes;
+        schema::SDataOperationDiagnostic diagnostic;
+        return randr_platform(candidate, scenario) && compose_baseline(query.facts(), { 71u, (scenario + 1u) }, bytes, &candidate) &&
+            (report.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid);
+    };
+    CBaselineReport previous;
+    TEST_EXPECT(test, load(0u, previous));
+    if (!previous.view().is_ready()) return;
+    TEST_EXPECT(test, baseline_usability(previous.view()).usable);
+    for (unsigned scenario = (group * 3u) + 1u; scenario <= ((group + 1u) * 3u); ++scenario)
+    {
+        std::printf("Historical RandR scenario %u\n", scenario);
+        CBaselineReport current;
+        TEST_EXPECT(test, load(scenario, current));
+        if (!current.view().is_ready()) continue;
+        const bool usable = (scenario != 4u) && (scenario != 5u) && (scenario != 8u) &&
+            (scenario != 10u) && (scenario != 11u) && ((scenario < 13u) || (scenario > 15u));
+        if (scenario == 12u)
+        {
+            // Same member count, different observed output.
+            previous.clear();
+            TEST_EXPECT(test, load(2u, previous));
+        }
+        TEST_EXPECT(test, (baseline_usability(current.view()).usable == usable));
+        SBaselineComparison result;
+        compare(test, previous, current, result);
+        TEST_EXPECT(test, (result.complete && result.has_unresolved && !result.invalidate_prior_environment));
+        TEST_EXPECT(test, (result.has_changes == (scenario != 1u)));
+        bool membership{}, modes{}, geometry{}, label{}, matrix{}, coverage{}, other{};
+        for (std::size_t i = 0u; i < result.differences.size(); ++i)
+        {
+            const SBaselineDifference& difference = result.differences[i];
+            if (difference.change == EBaselineChange::unresolved)
+            {
+                continue;
+            }
+            const char* const name = baseline_field_name(difference.field);
+            membership |= std::strcmp(name, "monitors") == 0;
+            modes |= std::strcmp(name, "modes") == 0;
+            geometry |= std::strcmp(name, "desktop") == 0;
+            label |= std::strcmp(name, "label") == 0;
+            matrix |= std::strcmp(name, "transform") == 0;
+            coverage |= difference.change == EBaselineChange::coverage;
+            other |= (difference.change != EBaselineChange::coverage) && (std::strcmp(name, "desktop") != 0);
+        }
+        if ((scenario == 2u) || (scenario == 12u))
+        {
+            TEST_EXPECT(test, membership);
+        }
+        if ((scenario == 11u) || (scenario >= 13u))
+        {
+            TEST_EXPECT(test, !membership);
+        }
+        if (((scenario >= 13u) && (scenario <= 15u)) || (scenario == 18u))
+        {
+            TEST_EXPECT(test, (coverage && !other && (geometry == (scenario == 15u))));
+        }
+        if (scenario == 16u) TEST_EXPECT(test, label);
+        if (scenario == 17u) TEST_EXPECT(test, matrix);
+        if (scenario == 10u) TEST_EXPECT(test, modes);
+        if ((scenario == 3u) || (scenario == 6u))
+        {
+            TEST_EXPECT(test, modes);
+        }
+        if ((scenario == 4u) || (scenario == 5u))
+        {
+            TEST_EXPECT(test, (!modes && (geometry == (scenario == 5u))));
+        }
+    }
+}
+
+// Equal text under distinct historical kinds cannot establish either
+// correspondence or replacement.
+static void incomparable_paths(tests::TTestContext& test, SAuditFacts& facts)
+{
+    CBaselineReport reports[3];
+    for (unsigned i = 0u; i < 3u; ++i)
+    {
+        platform::runtime::SReportCandidate native;
+        if (!baseline_platform(native))
+        {
+            TEST_EXPECT(test, false);
+            return;
+        }
+        if (i == 2u)
+        {
+            // A second value of the same kind disagrees with the first.
+            native.identities[6].kind = native.identities[5].kind;
+            native.identities[6].query_id = native.identities[5].query_id;
+        }
+        else
+        {
+            if (i)
+            {
+                const schema::STextReference text = native.identities[5].text;
+                native.identities[5] = native.identities[6];
+                native.identities[5].id = 6u;
+                native.identities[5].text = text;
+            }
+            TEST_EXPECT(test, native.identities.resize(6u));
+            --native.header.native_identities.count;
+            --native.displays[0].identities.count;
+        }
+        CBakedDocumentBlock bytes;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, compose_baseline(facts, { 71u, (i + 1u) }, bytes, &native));
+        TEST_EXPECT(test, (reports[i].open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        if (i)
+        {
+            SBaselineComparison result;
+            compare(test, reports[0], reports[i], result);
+            TEST_EXPECT(test, (result.complete && result.has_unresolved && !result.has_changes));
+        }
+    }
+}
+
 void baseline_platform_cases(tests::TTestContext& test, const unsigned group)
 {
     const SAccess access = controlled_access();
@@ -131,6 +488,7 @@ void baseline_platform_cases(tests::TTestContext& test, const unsigned group)
     for (unsigned step = 0u; !query.finished() && (step < 1000u); ++step) TEST_EXPECT(test, query.advance(access));
     if (!query.finished()) return;
     const unsigned first = group << 2u;
+    if (group == 3u) incomparable_paths(test, query.facts());
     const unsigned end = std::min(13u, (first + 4u));
     for (unsigned scenario = first; scenario < end; ++scenario)
     {

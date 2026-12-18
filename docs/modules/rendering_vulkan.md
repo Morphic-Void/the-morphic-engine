@@ -185,6 +185,27 @@ outlast cancellation.
 
 ### Baseline adoption
 
+LP05 separates four decisions. Framework first admits the recorded layout
+and evidence. Platform supplies the profile's field masks and
+[query qualifications](../../framework/platform/report_validation.cpp).
+Rendering compares supported observations individually, then applies
+[baseline policy](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp).
+A valid report may still be unsuitable for adoption. Missing required facts,
+a reduced discovery profile and failed enumerations matter independently of
+the global coverage flag. The recognised Windows DXGI limitation and rooted
+whole-backend unsupported result retain their earlier outcomes on replay.
+
+Historical matching requires permitted, persistent evidence of the same
+kind or a unique, consistent association to a Vulkan device UUID. Check all
+comparable evidence for conflicts. When the displays have no persistent keys,
+compare unordered observations with multiplicity. A lost transform or output
+property changes coverage while an independently observed change in desktop
+geometry remains visible. Compare each complete mode list with its preferred
+and active membership resolved to values. A failed list leaves absence
+unproved. Logical monitor membership without endpoint identity establishes
+member and active counts only. Labels and capture-local numbers cannot
+establish a historical correspondence.
+
 Baseline load and candidate validation use two stable report slots. Compare
 against the adopted slot and swap roles on adoption. This keeps each bound
 view with its backing. A cancelled, unusable or incomplete comparison can

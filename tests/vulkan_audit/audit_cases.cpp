@@ -313,6 +313,7 @@ void admission_cases(tests::TTestContext& test);
 void close_cases(tests::TTestContext& test);
 void baseline_cpu_cases(tests::TTestContext& test);
 void baseline_owner_cases(tests::TTestContext& test, const unsigned group, const unsigned scenario_only = UINT_MAX);
+void baseline_randr_cases(tests::TTestContext& test, const unsigned group);
 void baseline_platform_cases(tests::TTestContext& test, const unsigned group);
 void baseline_allocation_cases(tests::TTestContext& test, const bool loading);
 void baseline_changes_cases(tests::TTestContext& test, const unsigned group);
@@ -1052,6 +1053,11 @@ int run_vulkan_audit(const char* const scenario)
         }
         if (group < 16u) audit_tests::baseline_boundary_cases(test, group);
         else TEST_EXPECT(test, false);
+    }
+    else if ((std::strncmp(scenario, "baseline-randr-", 15u) == 0) && (std::strlen(scenario) == 16u) &&
+        (scenario[15] >= '0') && (scenario[15] <= '5'))
+    {
+        audit_tests::baseline_randr_cases(test, static_cast<unsigned>(scenario[15] - '0'));
     }
     else if ((std::strncmp(scenario, "baseline-platform-", 18u) == 0) && (std::strlen(scenario) == 19u) &&
         (scenario[18] >= '0') && (scenario[18] <= '3'))
