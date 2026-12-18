@@ -260,6 +260,9 @@ void CReportCapture::fail_capture(const SFailure failure) noexcept
     m_envelope = {};
     m_author.reset();
     m_session.reset();
+#if MV_PLATFORM_LINUX
+    m_retry_display.deallocate();
+#endif
     m_values.deallocate();
     m_status = { m_capture, failure, (failure.reason == EReason::closing) ? ELastUpdate::cancelled : ELastUpdate::failed, false };
     m_phase = m_stopping ? EPhase::release_result : EPhase::failure_status;
@@ -284,10 +287,32 @@ std::uint64_t CReportCapture::diagnostic_time() const noexcept
     return (m_config.clock.read(now).code == EWaitError::none) ? now : 0u;
 }
 
+// Serviced progress is replaced even by unrelated callbacks. Keep the original
+// deadline until a service turn can poll again, including across completions.
+std::uint64_t CReportCapture::reply_delay() noexcept
+{
+    if ((m_phase != EPhase::discover) || !m_session->reply_check_ns)
+    {
+        return UINT64_MAX;
+    }
+    std::uint64_t now{};
+    if (m_config.clock.read(now).code != EWaitError::none)
+    {
+        fail_capture({ EStage::capture, EReason::clock_failed });
+        return UINT64_MAX;
+    }
+    if (now < m_session->reply_check_ns)
+    {
+        return m_session->reply_check_ns - now;
+    }
+    return 0u;
+}
+
 void CReportCapture::native_step() noexcept
 {
     using namespace platform_report_v1;
     auto& session = *m_session;
+    session.reply_check_ns = 0u;
     const native::EReportStep step = m_config.adapter.step(session);
     m_longest_call = std::max(m_longest_call, session.maximum_call_ns);
     m_calls = session.native_calls;
@@ -295,6 +320,9 @@ void CReportCapture::native_step() noexcept
     if (step == native::EReportStep::failed) fail_capture(session.failure);
     else if (step == native::EReportStep::topology_changed)
     {
+#if MV_PLATFORM_LINUX
+        m_retry_display = std::move(session.display);
+#endif
         m_session.reset();
         if (m_attempts == k_native_limits.capture_attempts) fail_capture({ EStage::capture, EReason::retry_exhausted });
         else m_phase = EPhase::start_native;
@@ -438,6 +466,9 @@ void CReportCapture::advance() noexcept
                 break;
             }
             ++m_attempts;
+#if MV_PLATFORM_LINUX
+            m_session->display = std::move(m_retry_display);
+#endif
             m_session->clock = m_config.clock;
             m_session->native_calls = m_calls;
             m_session->raw_modes = m_raw_modes;
@@ -882,6 +913,10 @@ bool CReportCapture::runnable() const noexcept
         {
             return m_stopping ? static_cast<bool>(m_declaration) : (m_active && (m_initial || m_operation));
         }
+        case EPhase::discover:
+        {
+            return !m_session->reply_check_ns;
+        }
         case EPhase::await_schema:
         {
             return m_stopping && m_schema_accepted && !m_cancel_sent;
@@ -921,6 +956,13 @@ void CReportCapture::service() noexcept
         m_cancel_sent = post(schema_slot, SchemaProcessCancel{ { m_request } });
         if (!m_cancel_sent) return;
     }
+    // A stream of overlap completions must not starve a due reply.
+    const std::uint64_t delay = reply_delay();
+    if (!delay)
+    {
+        native_step();
+        return;
+    }
     if (m_completion_count)
     {
         for (std::size_t index = 0u; index < std::extent_v<decltype(m_completions)>; ++index)
@@ -934,7 +976,7 @@ void CReportCapture::service() noexcept
             return;
         }
     }
-    advance();
+    if (delay == UINT64_MAX) advance();
 }
 
 modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& invocation,
@@ -980,7 +1022,8 @@ modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& inv
     if (m_fatal && !m_stopping) stop();
     progress = {};
     progress.ready = m_ready && !m_stopping;
-    progress.work_pending = runnable();
+    progress.next_wake_ns = reply_delay();
+    progress.work_pending = !progress.next_wake_ns || runnable();
     progress.work_complete = m_host_stop && retired();
     if (m_preparation_token)
     {

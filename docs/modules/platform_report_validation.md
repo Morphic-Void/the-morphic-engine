@@ -29,6 +29,24 @@ accepted its own version-1 block. The revised Framework validator returned
 `validation/invalid_data` for that block and accepted its replacement using
 the same installation 7 and capture 9. No baked snapshot is tracked.
 
+## LP05 private session · 18 December 2026
+
+The [worker](../../platform/runtime/report_capture.cpp) and
+[XCB replay fixture](../../tests/test_suites/PlatformReportX11_test_cases.cpp)
+cover buffered replies, a pending reply under repeated service traffic,
+display-name retention across retry, disconnect, shutdown preparation and
+direct stop. The GCC Debug headless suite passed 630 checks. Four focused
+CTests and five one-worker Host cases passed, including cancellation,
+departure and shutdown. Production still followed the unsupported path
+at this checkpoint. The live capability probe on `:0` passed 612 checks
+before the final stop fixture was added.
+
+The three private consumers resolved the installed XCB RandR and DRI3
+runtime libraries. Local compilation used the Ubuntu 1.15 development
+packages unpacked in an ignored build directory. The project and filter
+checks covered all 54 common Platform runtime entries. Policy reported
+zero errors and warnings.
+
 ## Earlier delivery
 
 **Status on 3 December 2026**. Scope A is committed in `d46d496b`

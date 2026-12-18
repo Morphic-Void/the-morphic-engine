@@ -395,11 +395,13 @@
   <ItemGroup>
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp" />
     <ClCompile Include="..\platform\native\x11\input_x11.cpp" />
+    <ClCompile Include="..\platform\native\x11\report_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\keyboard_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\pointer_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\window_x11.cpp" />
     <ClCompile Include="..\platform\native\unsupported\report_unsupported.cpp" />
     <ClInclude Include="..\platform\native\x11\input_x11.hpp" />
+    <ClInclude Include="..\platform\native\x11\report_x11.hpp" />
     <ClInclude Include="..\platform\native\window.hpp" />
     <ClInclude Include="..\platform\native\controllers.hpp" />
     <ClInclude Include="..\platform\native\report.hpp" />
@@ -436,6 +438,7 @@
     <ClCompile Include="..\tests\test_suites\PlatformWindow_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\PlatformReport_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\PlatformReportWindows_test_cases.cpp" />
+    <ClCompile Include="..\tests\test_suites\PlatformReportX11_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\PlatformInput_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\InputMapper_test_cases.cpp" />
     <ClInclude Include="..\platform\runtime\platform_runtime.hpp" />

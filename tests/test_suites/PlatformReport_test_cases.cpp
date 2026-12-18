@@ -16,6 +16,7 @@
 #include "tests/support/test_allocator.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "tests/support/report_fixture.hpp"
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -73,6 +74,53 @@ struct SWorkerProbe
     const void* refused{};
     bool block_owner{}, saw_failure{};
     std::uint32_t native_steps{};
+#if MV_PLATFORM_LINUX
+    bool pending_reply{};
+    std::uint32_t opens{}, closes{}, polls{}, names{};
+    bool retained_display{ true };
+
+    static SWorkerProbe& source(const platform::native::SX11Report& state) noexcept
+    {
+        return *static_cast<SWorkerProbe*>(state.api.context);
+    }
+
+    EReportStep pending_step(platform::native::SReportSession& session) noexcept
+    {
+        using namespace platform::native;
+        const SX11ReportApi api{
+            this,
+            [](void* const context) noexcept -> const char*
+            {
+                return (++static_cast<SWorkerProbe*>(context)->names == 1u) ? ":9" : ":11";
+            },
+            [](SX11Report& state, const char* const display) noexcept
+            {
+                ++source(state).opens;
+                source(state).retained_display &= !std::strcmp(display, ":9");
+                state.connection = reinterpret_cast<xcb_connection_t*>(&state);
+                state.root = 1u;
+            },
+            [](const SX11Report&) noexcept { return 0; },
+            [](SX11Report&) noexcept { return true; },
+            [](const SX11Report& state, SX11Reply& reply) noexcept
+            {
+                SWorkerProbe& probe = source(state);
+                if (++probe.polls != 4u) return false;
+                // The extension fence payload is opaque to the cursor.
+                reply.data = &probe.polls;
+                reply.randr = true;
+                return true;
+            },
+            [](const SX11Report& state) noexcept { ++source(state).closes; }
+        };
+        const EReportStep step = x11_capabilities(session, api);
+        if ((opens == 1u) && (polls == 4u) && (step == EReportStep::more) && !session.reply_check_ns)
+        {
+            return EReportStep::topology_changed;
+        }
+        return step;
+    }
+#endif
     std::uint64_t now{ 100u };
     modules::SExecutionProgress progress;
     modules::CHostRestrictionPublication restriction;
@@ -105,6 +153,12 @@ struct SWorkerProbe
     {
         auto& probe = *static_cast<SWorkerProbe*>(session.clock.context);
         ++probe.native_steps;
+#if MV_PLATFORM_LINUX
+        if (probe.pending_reply)
+        {
+            return probe.pending_step(session);
+        }
+#endif
         ++session.native_calls;
         probe.now += UINT64_C(6000000000);
         return limitation(session.candidate, probe.now) ? EReportStep::finished : EReportStep::failed;
@@ -230,7 +284,10 @@ struct SWorkerProbe
 enum class EWorkerBoundary
 {
     declaration_failure, stop_before_accepted, registration_failure, before_activation,
-    during_authoring, schema_cancel, validation, publication, consumer_cancel
+    during_authoring, schema_cancel, validation, publication, consumer_cancel,
+#if MV_PLATFORM_LINUX
+    pending_reply, stop_parked,
+#endif
 };
 
 static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary boundary)
@@ -323,6 +380,70 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
         probe.reply(status_slot, FacilityStatusResult{ update.request, installed, revision, EServiceStatus::success });
     };
     admission(0u, 0u);
+#if MV_PLATFORM_LINUX
+    if ((boundary == EWorkerBoundary::pending_reply) || (boundary == EWorkerBoundary::stop_parked))
+    {
+        probe.pending_reply = true;
+        for (unsigned turn = 0u; (turn < 8u) && !probe.polls; ++turn) probe.invoke();
+        const std::uint64_t delay = probe.progress.next_wake_ns;
+        TEST_EXPECT(tests, ((delay == 1000000u) && !probe.progress.work_pending && (probe.polls == 2u)));
+        if (boundary == EWorkerBoundary::stop_parked)
+        {
+            probe.invoke(Event::stop);
+            TEST_EXPECT(tests, ((probe.closes == 1u) && (probe.progress.next_wake_ns == UINT64_MAX)));
+            probe.withdraw();
+            probe.dispose(declaration);
+            probe.finish();
+            TEST_EXPECT(tests, (!probe.saw_failure && (probe.closes == 1u) && (probe.polls == 2u)));
+            return;
+        }
+        const std::uint64_t due = probe.now + delay;
+        SDispatchedCommand command;
+        command.contract = k_report_contract;
+        command.command = refresh({ 5u }, { 72u });
+        for (unsigned i = 0u; i < 3u; ++i)
+        {
+            probe.now += 100000u;
+            ++command.command.request.value;
+            probe.reply(0, ServiceCommand{ (70u + i), &command });
+            TEST_EXPECT(tests, (probe.progress.work_pending && (probe.progress.next_wake_ns == (due - probe.now))));
+            probe.now += 100000u;
+            CompleteServiceRequest terminal;
+            const std::int32_t completed = probe.take(terminal);
+            TEST_EXPECT(tests, ((terminal.reply.status == EServiceStatus::busy) && !probe.progress.work_pending &&
+                (probe.progress.next_wake_ns == (due - probe.now))));
+            ProviderOperationResult retired;
+            retired.status = EServiceStatus::success;
+            probe.now += 100000u;
+            probe.reply(completed, retired);
+            TEST_EXPECT(tests, (!probe.progress.work_pending && (probe.progress.next_wake_ns == (due - probe.now))));
+        }
+        probe.now = due - 1u;
+        probe.invoke();
+        TEST_EXPECT(tests, ((probe.polls == 2u) && (probe.progress.next_wake_ns == 1u) && !probe.progress.work_pending));
+        probe.now = due;
+        ++command.command.request.value;
+        probe.reply(0, ServiceCommand{ 80u, &command });
+        TEST_EXPECT(tests, (probe.progress.work_pending && !probe.progress.next_wake_ns));
+        probe.invoke();
+        TEST_EXPECT(tests, ((probe.polls == 4u) && (probe.closes == 1u) && probe.progress.work_pending));
+        CompleteServiceRequest terminal;
+        const std::int32_t completed = probe.take(terminal);
+        ProviderOperationResult retired;
+        retired.status = EServiceStatus::success;
+        probe.reply(completed, retired);
+        for (unsigned turn = 0u; (turn < 8u) && (probe.polls == 4u); ++turn) probe.invoke();
+        TEST_EXPECT(tests, ((probe.opens == 2u) && (probe.names == 1u) && probe.retained_display &&
+            (probe.polls == 6u) && !probe.progress.work_pending && (probe.progress.next_wake_ns == delay)));
+        probe.invoke(Event::prepare_shutdown);
+        TEST_EXPECT(tests, ((probe.closes == 2u) && (probe.progress.next_wake_ns == UINT64_MAX)));
+        probe.withdraw();
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (!probe.saw_failure && (probe.closes == 2u) && (probe.polls == 6u)));
+        return;
+    }
+#endif
     if (boundary == EWorkerBoundary::during_authoring)
     {
         for (unsigned turn = 0u; (turn < 8u) && !probe.native_steps; ++turn) probe.invoke();
@@ -1169,6 +1290,8 @@ static void fact_provenance(tests::TTestContext& tests)
 
 #if MV_PLATFORM_WINDOWS
 void run_platform_report_windows_tests(tests::TTestContext& tests);
+#elif MV_PLATFORM_LINUX
+void run_platform_report_x11_tests(tests::TTestContext& tests);
 #endif
 
 void run_platform_report_tests(tests::TTestContext& tests)
@@ -1186,6 +1309,10 @@ void run_platform_report_tests(tests::TTestContext& tests)
     randr_contract(tests);
 #if MV_PLATFORM_WINDOWS
     run_platform_report_windows_tests(tests);
+#elif MV_PLATFORM_LINUX
+    worker_boundary(tests, EWorkerBoundary::pending_reply);
+    worker_boundary(tests, EWorkerBoundary::stop_parked);
+    run_platform_report_x11_tests(tests);
 #endif
 }
 

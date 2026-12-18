@@ -65,6 +65,7 @@ private:
     void advance() noexcept;
     void begin_capture() noexcept;
     [[nodiscard]] std::uint64_t diagnostic_time() const noexcept;
+    [[nodiscard]] std::uint64_t reply_delay() noexcept;
     void native_step() noexcept;
     void prepare_schema(const bool declarations) noexcept;
     void set_status(const bool admission) noexcept;
@@ -89,6 +90,9 @@ private:
 #if defined(MV_INPUT_ACCEPTANCE)
     ::threading::CErasedPodMsg m_delayed_publication;
     bool m_publication_delayed{};
+#endif
+#if MV_PLATFORM_LINUX
+    TPodVector<char> m_retry_display;
 #endif
     TInstance<native::SReportSession> m_session;
     TInstance<CReportAuthor> m_author;

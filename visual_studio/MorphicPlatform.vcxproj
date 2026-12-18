@@ -124,11 +124,13 @@
     <ClInclude Include="..\platform\module\types\local_types.hpp" />
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp" />
     <ClCompile Include="..\platform\native\x11\input_x11.cpp" />
+    <ClCompile Include="..\platform\native\x11\report_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\keyboard_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\pointer_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\window_x11.cpp" />
     <ClCompile Include="..\platform\native\unsupported\report_unsupported.cpp" />
     <ClInclude Include="..\platform\native\x11\input_x11.hpp" />
+    <ClInclude Include="..\platform\native\x11\report_x11.hpp" />
     <ClInclude Include="..\platform\native\window.hpp" />
     <ClInclude Include="..\platform\native\controllers.hpp" />
     <ClInclude Include="..\platform\native\report.hpp" />

@@ -28,10 +28,13 @@ before these files exist.
 
 The Linux build needs system XCB and XKB development files. On Ubuntu
 use `pkg-config`, `libxcb1-dev`, `libxcb-xinput-dev`, `libxcb-xkb-dev`,
-`libxkbcommon-dev` and `libxkbcommon-x11-dev`. CI also installs
+`libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb-randr0-dev` and
+`libxcb-dri3-dev`. CI also installs
 `xkb-data` for layouts and `libx11-data` for Compose tables.
 Platform, the Input Platform fixture and MorphicTests link the [native adapter](../modules/linux_x11_desktop_input.md#portability-and-dependencies)
-privately. Its shared libraries must be installed even on headless hosts.
+privately, including [display reporting](../modules/linux_x11_display_reporting.md#session-and-topology).
+The shared libraries must be installed even on headless hosts. A server
+and server-side DRI3 support are optional for engine startup.
 The pump consumer fixtures use XCB to verify the window independently.
 Host, Foundation and Framework have no XCB dependency.
 
@@ -150,7 +153,8 @@ On Ubuntu, the build tools can be installed with:
 ```sh
 sudo apt-get update
 sudo apt-get install build-essential clang cmake ninja-build python3 pkg-config \
-  libxcb1-dev libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+  libxcb1-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-xinput-dev libxcb-xkb-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev \
   xkb-data libx11-data
 ```
 

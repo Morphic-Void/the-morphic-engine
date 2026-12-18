@@ -6,7 +6,7 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    18 Nov 26
 //
-//  Private report query adapter and one-attempt staging. Each step issues at most one native query.
+//  Private report query adapter and one-attempt staging. Each step bounds native work.
 
 #pragma once
 
@@ -17,6 +17,8 @@
 
 #if MV_PLATFORM_WINDOWS
 #include "native/windows/report_state.hpp"
+#elif MV_PLATFORM_LINUX
+#include "native/x11/report_x11.hpp"
 #endif
 
 namespace platform::native
@@ -29,11 +31,15 @@ struct SReportSession
     runtime::SReportCandidate candidate;
 #if MV_PLATFORM_WINDOWS
     TInstance<SWindowsReport> windows;
+#elif MV_PLATFORM_LINUX
+    TPodVector<char> display;
+    TInstance<SX11Report> x11;
 #endif
     reports::SFailure failure;
     platform::threading::SAwakeClock clock;
     std::uint32_t native_calls{}, raw_modes{};
     std::uint64_t maximum_call_ns{};
+    std::uint64_t reply_check_ns{}; // Absolute awake time. Zero permits immediate service.
 };
 
 struct SReportAdapter

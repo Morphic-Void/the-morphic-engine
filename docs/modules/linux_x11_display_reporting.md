@@ -138,6 +138,15 @@ Check cancellation on return. [XCB setup and flush](linux_host_wait_and_x11_wind
 can still delay worker retirement. Preserve actual quiescence and the existing
 optional deadline policy.
 
+The [private adapter](../../platform/native/x11/report_x11.cpp) copies
+`DISPLAY` once across attempts. A core reply after both extension lookups
+allows XCB to resolve the prefetched entries before the first version
+query. The worker checks a pending reply twice before parking. If neither
+poll completes, the next check is due one millisecond later on the awake
+clock. Each callback recomputes the remaining wait from the same absolute
+deadline. A due poll precedes queued overlap completions. Shutdown releases
+the attempt on the worker without waiting for the next poll.
+
 Use [RandR](https://raw.githubusercontent.com/NetBSD/xsrc/trunk/external/mit/xorgproto/dist/randrproto.txt)
 through [XCB](https://xcb.freedesktop.org/manual/group__XCB__RandR__API.html).
 Read `GetScreenResourcesCurrent` without a server grab or forced hardware

@@ -138,8 +138,9 @@ endforeach()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(X11_INPUT REQUIRED IMPORTED_TARGET xcb-xinput xcb-xkb xkbcommon xkbcommon-x11)
+pkg_check_modules(X11_REPORT REQUIRED IMPORTED_TARGET xcb-randr xcb-dri3)
 foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicTests)
-    target_link_libraries(${target} PRIVATE PkgConfig::X11_INPUT)
+    target_link_libraries(${target} PRIVATE PkgConfig::X11_INPUT PkgConfig::X11_REPORT)
 endforeach()
 
 target_include_directories(MorphicPlatform PRIVATE "${CMAKE_SOURCE_DIR}/platform")
