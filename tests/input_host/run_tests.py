@@ -19,6 +19,16 @@ CASES = ("lifecycle", "pressure", "transitions", "history-freshness", "work-pres
          "ingress-loss", "acquisition-cleanup", "source-cleanup", "load-smoke", "load")
 
 
+def show_load_expiry(events):
+    if "Input fixture: controller history expired" not in events:
+        return
+    for line in events.splitlines():
+        if any(marker in line for marker in ("Platform report instance ", "Platform report disposal settled ",
+                                             "Input Host: five independent pipes", "Input fixture: controller history expired",
+                                             "Input fixture: expiry ", "Input Host: source loss ")):
+            print(line, flush=True)
+
+
 def process_cpu_seconds(process):
     if os.name != "nt":
         import resource
@@ -145,6 +155,8 @@ def main():
             report["source_losses"] = {"feed": int(row[1]), "history": int(row[2])}
     (runtime / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if not passed:
+        if args.case in ("load-smoke", "load"):
+            show_load_expiry(events)
         raise RuntimeError(f"Input acceptance failed (exit {result}); inspect {runtime}")
     workers = report.get("effective_workers", args.host_workers)
     print(f"PASS {args.case}, workers={workers}, source={args.source}, trace={args.trace}: {runtime}", flush=True)

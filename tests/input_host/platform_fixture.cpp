@@ -762,6 +762,35 @@ static void log_history_pump_timing(const SState& state, const std::uint64_t off
     MV_LOG(info, "Input fixture: expiry pump ns work {}, max work {}, max outside {}, current elapsed {}",
         work_ns, max_work_ns, max_outside_ns, current_ns);
 }
+// Snapshot only after the first load expiry, on the Platform owner before discarding history.
+static void log_load_expiry(const SState& state, const std::uint64_t now) noexcept
+{
+    if (!state.runtime || (!option("MORPHIC_INPUT_CASE", "load-smoke") && !option("MORPHIC_INPUT_CASE", "load")))
+    {
+        return;
+    }
+    MV_LOG(info, "Input fixture: expiry feed queued {}, consumed observation {}, drained observation {}",
+        state.shared.consumer.readable_count(), state.shared.consumed.load(), state.shared.drained.load());
+    for (const SDevice& device : state.devices)
+    {
+        const SFeed& oldest = device.history[device.head];
+        std::uint64_t age{};
+        const bool timed = device.count && (now >= oldest.offered) &&
+            state.conversion.to_nanoseconds_u64((now - oldest.offered), age);
+        MV_LOG(info, "Input fixture: expiry controller {} queued {}, oldest observation {}, age ns {}, timed {}, last read {}, runnable {}",
+            device.instance, device.count, (device.count ? oldest.observation : 0u), age, timed,
+            device.last_observation, SInputAcceptanceAccess::history_runnable(*state.runtime, device.instance));
+    }
+    for (std::uint32_t index = 1u; index < k_pipe_count; ++index)
+    {
+        const runtime::CInputConnection* const pipe = SInputAcceptanceAccess::connection(*state.runtime, index);
+        if (!pipe) continue;
+        MV_LOG(info, "Input fixture: expiry pipe {} mapper pending {}, baseline pending {}, inflight {}, actions occupied {}",
+            index, pipe->mapper().pending(), pipe->source_baseline_pending, pipe->source_baseline_inflight,
+            SInputAcceptanceAccess::occupancy(*pipe, input::k_actions));
+    }
+}
+
 static bool expire_history(SDevice& device) noexcept
 {
     if (!device.count) return true;
@@ -775,6 +804,10 @@ static bool expire_history(SDevice& device) noexcept
     if (age > native::k_controller_history_age_ns)
     {
         const std::uint32_t queued = device.count;
+        if (!state_owner()->shared.history_loss.load())
+        {
+            log_load_expiry(*state_owner(), now);
+        }
         device.head = device.count = 0u;
         device.lost = true;
         if (state_owner()->shared.history_loss.fetch_add(1u) == 0u)

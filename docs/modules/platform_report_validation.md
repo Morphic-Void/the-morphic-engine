@@ -200,6 +200,46 @@ on the next commit, then hit the 60-minute limit during the second input
 pass on `cbddd30`. The [qualification workflow](../project/windows_ci.md)
 allows 75 minutes for that job, including report inspection.
 
+### Cross-platform replay and Windows input follow-up
+
+At `f70bc84`, [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50241941423)
+passed all four jobs. Each passed 43 CTests and the Xvfb report and input
+cases. All four [Windows jobs](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50241941361)
+completed report inspection. For both worker requests on each platform,
+the hosted report case had one effective worker. The workstation supplied
+the two-worker coverage.
+
+The Windows readers checked 40 reports, including the historical copies.
+Release read x64 files with Win32 and Win32 files with x64. The hosted
+session had a single 1024 × 768 primary display. GDI reported 64/1 Hz and
+CCD reported the same extent and identity rotation. Both [combined audit
+digests](rendering_vulkan.md#lp05-core-audit--18-december-2026) agreed across
+all eight jobs.
+
+An independent Linux x86-64 reader admitted all ten Platform files from
+the Win32 Debug diagnostic archive. The decoded data matched the Windows
+exports and historical files matched the originals byte for byte. The
+Linux audit reader also admitted both combined blocks from that archive
+and their bytes matched the GCC Release fixtures.
+
+The [Win32 Debug job](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50241941361/job/154956383454)
+then failed the separate one-worker synthetic input `load-smoke` check.
+The cold publication preceded input setup. No refresh ran in this case.
+The oldest queued observation reached 100.0305 ms against the 100 ms
+limit, with 12 readings queued. Platform completed 57 pumps in that window.
+The fixture recorded four history losses and zero feed losses. The trace
+does not establish why those readings waited.
+
+The [acceptance fixture](../../tests/input_host/platform_fixture.cpp)
+now records feed progress, per-device queue state, mapper work, baselines
+and action occupancy at the first load expiry. The [runner](../../tests/input_host/run_tests.py)
+prints these observations alongside report events on failure. A temporary
+local fault that withheld reads elicited all four controller diagnostics
+and failed the test. After removing the fault and rebuilding, GCC Debug
+passed `load-smoke` with no losses and `history-freshness` with its expected
+expiry. The one-worker checks retained four controllers, 120 Hz, tracing
+and the 100 ms limit. The diagnostic changes no production code.
+
 ## Earlier delivery
 
 **Status on 3 December 2026**. Scope A is committed in `d46d496b`
