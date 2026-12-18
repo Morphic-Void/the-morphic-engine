@@ -107,7 +107,7 @@ private:
     SCompletion m_completions[256]{};
     std::uint32_t m_completion_count{};
     EPhase m_phase{ EPhase::bootstrap };
-    bool m_bootstrap{}, m_schema_accepted{}, m_cancel_sent{}, m_ready{}, m_active{}, m_admitted{},
+    bool m_work_closed{}, m_bootstrap{}, m_schema_accepted{}, m_cancel_sent{}, m_ready{}, m_active{}, m_admitted{},
         m_initial{}, m_withdrawing{}, m_withdrawn{}, m_host_stop{}, m_stopping{}, m_fatal{}, m_failure_reported{}, m_busy{};
 };
 

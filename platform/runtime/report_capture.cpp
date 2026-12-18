@@ -192,7 +192,11 @@ bool CReportCapture::accept_schema(const SchemaProcessResult& result) noexcept
             static_cast<unsigned>(result.failure.reason), result.failure.first, result.failure.second);
         if (m_bootstrap)
         {
-            m_fatal = !m_stopping;
+            // Host admission can close after the declaration was posted but
+            // before it was accepted. The correlated rejection carries no grant.
+            const bool closed = m_work_closed && !m_schema_accepted && (result.status == ESchemaProcessStatus::busy) &&
+                (result.failure.stage == ESchemaProcessStage::admission);
+            m_fatal |= !m_stopping && !closed;
             m_phase = EPhase::idle;
         }
         else
@@ -401,6 +405,15 @@ void CReportCapture::publish() noexcept
 
 void CReportCapture::advance() noexcept
 {
+    // The Host closes ordinary submissions before provider preparation. Accepted
+    // work can still settle, including a publication tied to a refresh operation.
+    if (m_work_closed && ((m_phase == EPhase::register_service) || (m_phase == EPhase::admission_status) ||
+        (m_phase == EPhase::failure_status) || (m_phase == EPhase::send_schema) ||
+        ((m_phase == EPhase::publish) && !m_operation)))
+    {
+        stop();
+        return;
+    }
     switch (m_phase)
     {
         case EPhase::bootstrap:
@@ -670,6 +683,11 @@ bool CReportCapture::receive(const ::threading::CErasedPodMsg& msg) noexcept
                 return false;
             }
             m_phase = EPhase::idle;
+            if ((result.status == EServiceStatus::closing) && !result.registration.value)
+            {
+                stop();
+                return true;
+            }
             if ((result.status != EServiceStatus::success) || !result.registration.value)
             {
                 return m_stopping;
@@ -983,7 +1001,11 @@ modules::EExecutionStatus CReportCapture::handle(const modules::SInvocation& inv
     modules::SExecutionProgress& progress) noexcept
 {
     using modules::EExecutionEvent;
-    if (invocation.event == EExecutionEvent::prepare_shutdown)
+    if (invocation.event == EExecutionEvent::admission_closed)
+    {
+        m_work_closed = true;
+    }
+    else if (invocation.event == EExecutionEvent::prepare_shutdown)
     {
         m_preparation_token = invocation.notification.preparation;
 #if defined(MV_INPUT_ACCEPTANCE)

@@ -240,6 +240,32 @@ passed `load-smoke` with no losses and `history-freshness` with its expected
 expiry. The one-worker checks retained four controllers, 120 Hz, tracing
 and the 100 ms limit. The diagnostic changes no production code.
 
+### Shutdown during X11 server loss
+
+On `1e8cbbc` all [Windows jobs](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50252264446)
+passed, including both input passes. The original controller expiry did
+not recur. [Linux GCC Debug](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50252264364/job/154990246288)
+passed 43 CTests and then failed the Xvfb `preloss` case. The test stops
+its server during window creation. The window request retired as expected.
+The private reporting connection lost the server during cold capture.
+The worker reported a fatal endpoint failure at shutdown.
+
+The [worker probe](../../tests/test_suites/PlatformReport_test_cases.cpp)
+reproduced a failure when Host closed ordinary admission between a native
+failure and its status update. The [report worker](../../platform/runtime/report_capture.cpp)
+now observes closure before preparation. It stops issuing ordinary
+requests and still settles accepted work, including a publication tied to
+an admitted refresh. A bootstrap schema request rejected as busy at
+admission after known closure can retire cleanly. Ordinary busy, rejection
+after acceptance and transport or withdrawal failures remain errors.
+
+The deterministic test failed before the fix. Injected Host capture,
+preparation with completion and cancellation, and Xvfb server loss passed
+afterwards. Local server-loss runs covered one and two effective workers.
+The controlled probe determines the exact order of callbacks. After the
+bootstrap review, GCC and Clang Debug and Release each passed 974 focused
+Platform report checks.
+
 ## Earlier delivery
 
 **Status on 3 December 2026**. Scope A is committed in `d46d496b`

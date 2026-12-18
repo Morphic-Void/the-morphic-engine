@@ -72,7 +72,9 @@ struct SWorkerProbe
     ::threading::CErasedOwnerMsg owner;
     std::vector<::threading::CErasedPodMsg> pods;
     const void* refused{};
-    bool block_owner{}, saw_failure{};
+    bool block_owner{}, saw_failure{}, fail_native{}, closed{};
+    modules::ESubmission reject_status{ modules::ESubmission::accepted };
+    bool reject_withdrawal{};
     std::uint32_t native_steps{};
 #if MV_PLATFORM_LINUX
     bool pending_reply{};
@@ -154,6 +156,11 @@ struct SWorkerProbe
     {
         auto& probe = *static_cast<SWorkerProbe*>(session.clock.context);
         ++probe.native_steps;
+        if (probe.fail_native)
+        {
+            session.failure = { EStage::capture, EReason::native_failure };
+            return EReportStep::failed;
+        }
 #if MV_PLATFORM_LINUX
         if (probe.pending_reply)
         {
@@ -168,7 +175,21 @@ struct SWorkerProbe
     static modules::ESubmission MV_STD_ABI_CALL post_pod(void* const cookie, const modules::SDestination&,
         const ::threading::CErasedPodMsg& message) noexcept
     {
-        static_cast<SWorkerProbe*>(cookie)->pods.push_back(message);
+        auto& probe = *static_cast<SWorkerProbe*>(cookie);
+        if (message.is_payload_a<services::FacilityStatusRequest>())
+        {
+            if (probe.closed) return modules::ESubmission::closed;
+            if (probe.reject_status != modules::ESubmission::accepted)
+            {
+                return probe.reject_status;
+            }
+        }
+        if (probe.reject_withdrawal && message.is_payload_a<services::FacilityWithdrawRequest>())
+        {
+            probe.reject_withdrawal = false;
+            return modules::ESubmission::closed;
+        }
+        probe.pods.push_back(message);
         return modules::ESubmission::accepted;
     }
 
@@ -195,6 +216,7 @@ struct SWorkerProbe
     void invoke(const modules::EExecutionEvent event = modules::EExecutionEvent::service_async,
         const ::threading::CErasedPodMsg* const message = nullptr)
     {
+        if (event == modules::EExecutionEvent::admission_closed) closed = true;
         modules::SInvocation invocation;
         invocation.event = event;
         invocation.message = message;
@@ -284,8 +306,10 @@ struct SWorkerProbe
 
 enum class EWorkerBoundary
 {
-    declaration_failure, stop_before_accepted, registration_failure, before_activation,
+    declaration_failure, declaration_busy, closed_retry, closed_busy, closed_accepted_busy, closed_delivery_failure,
+    stop_before_accepted, registration_failure, before_activation,
     during_authoring, schema_cancel, validation, publication, consumer_cancel,
+    closing_registration, closed_failure, rejected_status, rejected_withdrawal, closed_refresh,
 #if MV_PLATFORM_LINUX
     pending_reply, stop_parked,
 #endif
@@ -301,6 +325,16 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
     probe.invoke();
     TEST_EXPECT(tests, (probe.refused && !probe.owner.has_owner() && !probe.progress.ready && !probe.progress.work_pending));
     probe.block_owner = false;
+    if (boundary == EWorkerBoundary::closed_retry)
+    {
+        probe.invoke(Event::admission_closed);
+        probe.invoke();
+        TEST_EXPECT(tests, (!probe.owner.has_owner() && probe.pods.empty()));
+        probe.invoke(Event::prepare_shutdown);
+        probe.finish();
+        TEST_EXPECT(tests, (!probe.saw_failure && !probe.native_steps));
+        return;
+    }
     SchemaProcessRequest* request = probe.await_owner<SchemaProcessRequest>();
     if (!request) return;
     const std::int32_t slot = probe.owner.query_async_slot();
@@ -310,14 +344,27 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
         !request->deadline.duration_ns));
     CLiveDocument declarations = std::move(request->inputs.slots[0].document);
     probe.owner = {};
-    if (boundary == EWorkerBoundary::declaration_failure)
+    if ((boundary == EWorkerBoundary::declaration_failure) || (boundary == EWorkerBoundary::declaration_busy) ||
+        (boundary == EWorkerBoundary::closed_busy) || (boundary == EWorkerBoundary::closed_accepted_busy) ||
+        (boundary == EWorkerBoundary::closed_delivery_failure))
     {
+        if (boundary == EWorkerBoundary::closed_accepted_busy)
+        {
+            probe.reply(slot, SchemaProcessAccepted{ schema_id });
+        }
+        if ((boundary != EWorkerBoundary::declaration_failure) && (boundary != EWorkerBoundary::declaration_busy))
+        {
+            probe.invoke(Event::admission_closed);
+        }
         SchemaProcessResult failure;
         failure.request_id = schema_id;
-        failure.status = ESchemaProcessStatus::allocation_failed;
+        failure.status = ESchemaProcessStatus::busy;
+        failure.failure.stage = ESchemaProcessStage::admission;
+        if (boundary == EWorkerBoundary::declaration_failure) failure.status = ESchemaProcessStatus::allocation_failed;
+        if (boundary == EWorkerBoundary::closed_delivery_failure) failure.status = ESchemaProcessStatus::delivery_failed;
         probe.reply(slot, failure);
         probe.finish();
-        TEST_EXPECT(tests, (probe.saw_failure && !probe.native_steps));
+        TEST_EXPECT(tests, ((probe.saw_failure == (boundary != EWorkerBoundary::closed_busy)) && !probe.native_steps));
         return;
     }
     if (boundary == EWorkerBoundary::stop_before_accepted)
@@ -358,6 +405,16 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
         TEST_EXPECT(tests, (probe.saw_failure && !probe.native_steps));
         return;
     }
+    if (boundary == EWorkerBoundary::closing_registration)
+    {
+        probe.invoke(Event::admission_closed);
+        probe.reply(registration_slot, FacilityRegisterResult{ registration.request, {}, EServiceStatus::closing });
+        probe.invoke(Event::prepare_shutdown);
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (!probe.saw_failure && !probe.native_steps));
+        return;
+    }
     const SFacilityRegistration installed{ 11u };
     probe.reply(registration_slot, FacilityRegisterResult{ registration.request, installed, EServiceStatus::success });
     TEST_EXPECT(tests, (probe.progress.ready && !probe.progress.work_pending && !probe.native_steps));
@@ -381,6 +438,28 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
         probe.reply(status_slot, FacilityStatusResult{ update.request, installed, revision, EServiceStatus::success });
     };
     admission(0u, 0u);
+    if ((boundary == EWorkerBoundary::closed_failure) || (boundary == EWorkerBoundary::rejected_status) ||
+        (boundary == EWorkerBoundary::rejected_withdrawal))
+    {
+        // A native query fails while the consumer initiates global closure. The
+        // ordinary failure update is no longer admitted, before provider preparation.
+        probe.fail_native = true;
+        for (unsigned turn = 0u; (turn < 8u) && !probe.native_steps; ++turn) probe.invoke();
+        TEST_EXPECT(tests, ((probe.native_steps == 1u) && probe.pods.empty()));
+        if (boundary == EWorkerBoundary::rejected_status)
+        {
+            probe.reject_status = modules::ESubmission::transport_failed;
+        }
+        else probe.invoke(Event::admission_closed);
+        probe.invoke();
+        probe.invoke(Event::prepare_shutdown);
+        probe.reject_withdrawal = boundary == EWorkerBoundary::rejected_withdrawal;
+        probe.withdraw();
+        probe.dispose(declaration);
+        probe.finish();
+        TEST_EXPECT(tests, (probe.saw_failure == (boundary != EWorkerBoundary::closed_failure)));
+        return;
+    }
 #if MV_PLATFORM_LINUX
     if ((boundary == EWorkerBoundary::pending_reply) || (boundary == EWorkerBoundary::stop_parked))
     {
@@ -537,7 +616,7 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
         probe.dispose(baked);
     };
     publish(0u, 1u, EFacilityCompletion::none);
-    if (boundary == EWorkerBoundary::consumer_cancel)
+    if ((boundary == EWorkerBoundary::consumer_cancel) || (boundary == EWorkerBoundary::closed_refresh))
     {
         SDispatchedCommand command;
         command.contract = k_report_contract;
@@ -560,9 +639,22 @@ static void worker_boundary(tests::TTestContext& tests, const EWorkerBoundary bo
         if (!compose()) return;
         probe.restrict_host(false);
         probe.reply(slot, SchemaProcessAccepted{ schema_id });
+        if (boundary == EWorkerBoundary::closed_refresh)
+        {
+            probe.invoke(Event::admission_closed);
+        }
         probe.reply(slot, SchemaProcessResult{ schema_id, output.kind, { baked, baked_view, &output } });
         publish(71u, 2u, EFacilityCompletion::abandoned);
         TEST_EXPECT(tests, (probe.native_steps == 2u));
+        if (boundary == EWorkerBoundary::closed_refresh)
+        {
+            probe.invoke(Event::prepare_shutdown);
+            probe.withdraw();
+            probe.dispose(declaration);
+            probe.finish();
+            TEST_EXPECT(tests, !probe.saw_failure);
+            return;
+        }
         command.command.request = { 74u };
         probe.reply(0, ServiceCommand{ 72u, &command });
         admission(2u, 2u);
@@ -1334,9 +1426,13 @@ void run_platform_report_x11_tests(tests::TTestContext& tests);
 
 void run_platform_report_tests(tests::TTestContext& tests)
 {
-    for (const auto boundary : { EWorkerBoundary::declaration_failure, EWorkerBoundary::stop_before_accepted,
+    for (const auto boundary : { EWorkerBoundary::declaration_failure, EWorkerBoundary::declaration_busy,
+        EWorkerBoundary::closed_retry, EWorkerBoundary::closed_busy, EWorkerBoundary::closed_accepted_busy,
+        EWorkerBoundary::closed_delivery_failure, EWorkerBoundary::stop_before_accepted,
         EWorkerBoundary::registration_failure, EWorkerBoundary::before_activation, EWorkerBoundary::during_authoring,
-        EWorkerBoundary::schema_cancel, EWorkerBoundary::validation, EWorkerBoundary::publication, EWorkerBoundary::consumer_cancel })
+        EWorkerBoundary::schema_cancel, EWorkerBoundary::validation, EWorkerBoundary::publication, EWorkerBoundary::consumer_cancel,
+        EWorkerBoundary::closed_failure, EWorkerBoundary::rejected_status, EWorkerBoundary::rejected_withdrawal,
+        EWorkerBoundary::closed_refresh, EWorkerBoundary::closing_registration })
     {
         worker_boundary(tests, boundary);
     }
