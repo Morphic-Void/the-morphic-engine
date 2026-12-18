@@ -92,6 +92,9 @@ ordering are unchanged by this source-layout reconfiguration.
 - [Rendering/Vulkan implementation](modules/rendering_vulkan.md): current workers,
   audit/baseline, devices and surfaces, fixed pipelines, triangle presentation,
   compute/readback, source map and qualification limits.
+- [Linux X11 Vulkan surfaces](modules/linux_x11_vulkan_surfaces.md) records
+  the LP08 investigation, agreed decisions and
+  [review and validation sections](modules/linux_x11_vulkan_surfaces.md#review-and-validation-sections).
 - [Module batch runners](modules/batch_runners.md): Host-owned execution of
   coarse module work, return channels and requester lifetime rules.
 - [Direct POD connections](modules/direct_pod_connections.md): explicit pump/thread

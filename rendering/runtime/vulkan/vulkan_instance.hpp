@@ -35,11 +35,13 @@ struct SLibrary
     char requested[32]{}, resolved[1024]{}, error[1024]{};
 };
 
+enum class ESurfaceBackend : std::uint8_t { none, win32, xcb };
+
 struct SLoader
 {
     EOutcome (*open)(SLibrary&) noexcept;
     bool (*unload)(const platform::module::NativeHandle) noexcept;
-    bool windows_wsi{};
+    ESurfaceBackend backend{};
 };
 const SLoader& native_loader() noexcept;
 

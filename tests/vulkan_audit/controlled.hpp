@@ -35,7 +35,7 @@ struct SDriver
 };
 
 SDriver& driver() noexcept;
-SLoader loader(const bool windows = true) noexcept;
+SLoader loader(const ESurfaceBackend backend = ESurfaceBackend::win32) noexcept;
 void bootstrap_cases(tests::TTestContext& test);
 void native_text_preflight(tests::TTestContext& test, COwnerPeer& owner, CPrepPeer& prep);
 void lifetime_cases(tests::TTestContext& test, const char* const scenario);

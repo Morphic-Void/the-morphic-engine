@@ -25,6 +25,9 @@ namespace vulkan_tests
 {
 
 static SDriver state;
+static const char* omitted_extension{};
+static bool enabled_surface{}, enabled_win32{}, enabled_xcb{}, enabled_capabilities{};
+static std::uint32_t enabled_count{};
 static bool dependency_load_error{};
 static const VkLayerProperties* layer_row{};
 static const VkExtensionProperties* global_row{};
@@ -69,6 +72,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL extensions(const char* const layer, std::u
     *count = 0u;
     const auto add = [&](const char* const name)
     {
+        if (omitted_extension && (std::strcmp(omitted_extension, name) == 0))
+        {
+            return;
+        }
         if (entries && (*count < capacity))
         {
             entries[*count] = {};
@@ -82,6 +89,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL extensions(const char* const layer, std::u
         {
             add(VK_KHR_SURFACE_EXTENSION_NAME);
             add("VK_KHR_win32_surface");
+            add("VK_KHR_xcb_surface");
             add(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
         }
         if (state.khr) add(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
@@ -105,11 +113,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL create(const VkInstanceCreateInfo* const i
     VkInstance* const instance)
 {
     ++state.creates;
+    enabled_count = info->enabledExtensionCount;
+    enabled_surface = enabled_win32 = enabled_xcb = enabled_capabilities = false;
+    state.enabled_khr = state.enabled_ext = false;
     state.requested = info->pApplicationInfo->apiVersion;
     state.has_layer = info->enabledLayerCount == 1u;
     for (std::uint32_t i = 0u; i < info->enabledExtensionCount; ++i)
     {
         const char* const name = info->ppEnabledExtensionNames[i];
+        if (std::strcmp(name, VK_KHR_SURFACE_EXTENSION_NAME) == 0) enabled_surface = true;
+        if (std::strcmp(name, "VK_KHR_win32_surface") == 0) enabled_win32 = true;
+        if (std::strcmp(name, "VK_KHR_xcb_surface") == 0) enabled_xcb = true;
+        if (std::strcmp(name, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) == 0) enabled_capabilities = true;
         if (std::strcmp(name, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME) == 0) state.enabled_khr = true;
         if (std::strcmp(name, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME) == 0) state.enabled_ext = true;
         if (std::strcmp(name, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0) state.enabled_debug = true;
@@ -243,7 +258,7 @@ static bool unload(const platform::module::NativeHandle handle) noexcept
     return handle == reinterpret_cast<platform::module::NativeHandle>(&state);
 }
 
-SLoader loader(const bool windows) noexcept { return { &open, &unload, windows }; }
+SLoader loader(const ESurfaceBackend backend) noexcept { return { &open, &unload, backend }; }
 
 static SMessage complete(tests::TTestContext& test, COwnerPeer& owner)
 {
@@ -270,6 +285,56 @@ static SMessage control(tests::TTestContext& test, COwnerPeer& owner, const ECon
 {
     TEST_EXPECT(test, owner.begin(op, generation, config) == EOutcome::success);
     return complete(test, owner);
+}
+
+static std::uint64_t presentation_cases(tests::TTestContext& test, COwnerPeer& owner, const bool win32)
+{
+    const SConfig presentation{ EProfile::presentation };
+    state.khr = state.ext = true;
+    state.missing = "vkCreateInstance";
+    TEST_EXPECT(test, control(test, owner, EControl::ensure, presentation).outcome == EOutcome::missing_entrypoint);
+    TEST_EXPECT(test, !state.live && !owner.context_status().generation);
+    state.missing = "";
+    state.enabled_debug = false;
+    const SMessage first = control(test, owner, EControl::ensure);
+    TEST_EXPECT(test, first.generation && (first.outcome == EOutcome::success) && !state.has_layer && !state.enabled_debug);
+    TEST_EXPECT(test, !enabled_count);
+    TEST_EXPECT(test, (owner.last_probe()->loader_api == state.api) && (state.requested == VK_API_VERSION_1_3));
+    TEST_EXPECT(test, control(test, owner, EControl::ensure).generation == first.generation);
+    TEST_EXPECT(test, control(test, owner, EControl::ensure, presentation).outcome == EOutcome::transition_required);
+    const unsigned creates = state.creates;
+    const char* const native_name = win32 ? "VK_KHR_win32_surface" : "VK_KHR_xcb_surface";
+    for (const char* const name : { VK_KHR_SURFACE_EXTENSION_NAME, native_name, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME })
+    {
+        omitted_extension = name;
+        const SMessage failed = control(test, owner, EControl::transition, presentation, first.generation);
+        TEST_EXPECT(test, (failed.outcome == EOutcome::missing_extension) && !failed.old_retired);
+        const SObservations* const probe = owner.last_probe();
+        TEST_EXPECT(test, probe && probe->missing && (std::strcmp(probe->missing, name) == 0));
+        TEST_EXPECT(test, owner.context_status().generation == first.generation);
+    }
+    omitted_extension = nullptr;
+    state.khr = state.ext = false;
+    TEST_EXPECT(test, control(test, owner, EControl::transition, presentation, first.generation).outcome == EOutcome::missing_extension);
+    TEST_EXPECT(test, (state.creates == creates) && (owner.context_status().generation == first.generation));
+    std::uint64_t generation = first.generation;
+    for (unsigned mask = 1u; mask < 4u; ++mask)
+    {
+        state.khr = (mask & 1u) != 0u;
+        state.ext = (mask & 2u) != 0u;
+        const SMessage result = control(test, owner, EControl::transition, presentation, generation);
+        TEST_EXPECT(test, (result.outcome == EOutcome::success) && (result.generation > generation) && result.old_retired);
+        TEST_EXPECT(test, (state.khr == state.enabled_khr) && (state.ext == state.enabled_ext));
+        TEST_EXPECT(test, enabled_surface && enabled_capabilities && (enabled_win32 == win32) && (enabled_xcb == !win32));
+        TEST_EXPECT(test, enabled_count == (3u + state.khr + state.ext));
+        generation = result.generation;
+        const unsigned before = state.creates;
+        const SMessage reused = control(test, owner, EControl::ensure);
+        TEST_EXPECT(test, (reused.outcome == EOutcome::success) && (reused.config.profile == EProfile::presentation) &&
+            (reused.generation == generation) && (before == state.creates));
+    }
+    TEST_EXPECT(test, control(test, owner, EControl::retire, {}, first.generation).outcome == EOutcome::stale_generation);
+    return generation;
 }
 
 void bootstrap_cases(tests::TTestContext& test)
@@ -324,30 +389,18 @@ void bootstrap_cases(tests::TTestContext& test)
     state.messenger_failure = true;
     TEST_EXPECT(test, control(test, owner, EControl::ensure, validation).outcome == EOutcome::creation_failed && !state.live);
     state.messenger_failure = false;
-    state.dependencies = false;
-    state.enabled_debug = false;
-    const SMessage first = control(test, owner, EControl::ensure);
-    TEST_EXPECT(test, first.generation && (first.outcome == EOutcome::success) && !state.has_layer && !state.enabled_debug);
-    TEST_EXPECT(test, (owner.last_probe()->loader_api == state.api) && (state.requested == VK_API_VERSION_1_3));
-    TEST_EXPECT(test, control(test, owner, EControl::ensure).generation == first.generation);
-    TEST_EXPECT(test, control(test, owner, EControl::ensure, presentation).outcome == EOutcome::transition_required);
-    TEST_EXPECT(test, control(test, owner, EControl::transition, presentation, first.generation).outcome == EOutcome::missing_extension);
-    TEST_EXPECT(test, owner.context_status().generation == first.generation);
-    state.dependencies = true;
-    TEST_EXPECT(test, control(test, owner, EControl::transition, presentation, first.generation).outcome == EOutcome::missing_extension);
-    std::uint64_t generation = first.generation;
-    for (unsigned mask = 1u; mask < 4u; ++mask)
+#if MV_PLATFORM_WINDOWS
+    TEST_EXPECT(test, native_loader().backend == ESurfaceBackend::win32);
+#elif MV_PLATFORM_LINUX
+    TEST_EXPECT(test, native_loader().backend == ESurfaceBackend::xcb);
+#endif
     {
-        state.khr = (mask & 1u) != 0u;
-        state.ext = (mask & 2u) != 0u;
-        state.enabled_khr = state.enabled_ext = false;
-        const SMessage result = control(test, owner, EControl::transition, presentation, generation);
-        TEST_EXPECT(test, (result.outcome == EOutcome::success) && (result.generation > generation) && result.old_retired);
-        TEST_EXPECT(test, (state.khr == state.enabled_khr) && (state.ext == state.enabled_ext));
-        generation = result.generation;
-        TEST_EXPECT(test, control(test, owner, EControl::ensure).config.profile == EProfile::presentation);
+        const SLoader xcb = loader(ESurfaceBackend::xcb);
+        COwnerPeer linux_owner{ xcb };
+        const std::uint64_t current = presentation_cases(test, linux_owner, false);
+        TEST_EXPECT(test, control(test, linux_owner, EControl::retire, {}, current).outcome == EOutcome::success);
     }
-    TEST_EXPECT(test, control(test, owner, EControl::retire, {}, first.generation).outcome == EOutcome::stale_generation);
+    std::uint64_t generation = presentation_cases(test, owner, true);
     state.layer_only = true;
     state.api = VK_MAKE_API_VERSION(0, 1, 1, 120);
     const SMessage synced = control(test, owner, EControl::transition, synch, generation);
@@ -415,9 +468,16 @@ void bootstrap_cases(tests::TTestContext& test)
         (malformed.retired_diagnostics.size() == 1u));
     TEST_EXPECT(test, (std::strcmp(malformed.retired_diagnostics[0].name, "[invalid native UTF-8]") == 0) &&
         (std::strcmp(malformed.retired_diagnostics[0].text, "[invalid native UTF-8]") == 0));
-    const SLoader linux_backend = loader(false);
-    COwnerPeer headless{ linux_backend };
+    const SLoader unsupported = loader(ESurfaceBackend::none);
+    COwnerPeer headless{ unsupported };
+    const unsigned before_unsupported = state.opens;
     TEST_EXPECT(test, control(test, headless, EControl::ensure, presentation).outcome == EOutcome::unsupported_backend);
+    TEST_EXPECT(test, state.opens == before_unsupported);
+    state.dependencies = state.khr = state.ext = false;
+    const SMessage core = control(test, headless, EControl::ensure);
+    TEST_EXPECT(test, (core.outcome == EOutcome::success) && core.generation && !enabled_count);
+    TEST_EXPECT(test, control(test, headless, EControl::retire, {}, core.generation).outcome == EOutcome::success);
+    state.dependencies = state.khr = state.ext = true;
     TEST_EXPECT(test, !state.scope_error && !state.live && ((state.opens - 2u) == state.unloads));
 
     // Admit under a different context from peer construction and retirement.

@@ -17,7 +17,17 @@ namespace rendering::vulkan
 {
 
 static constexpr char validation_layer[] = "VK_LAYER_KHRONOS_validation";
-static constexpr char win32_surface[] = "VK_KHR_win32_surface";
+
+static const char* surface_extension(const ESurfaceBackend backend) noexcept
+{
+    switch (backend)
+    {
+        case ESurfaceBackend::win32: return "VK_KHR_win32_surface";
+        case ESurfaceBackend::xcb: return "VK_KHR_xcb_surface";
+        case ESurfaceBackend::none: return nullptr;
+    }
+    return nullptr;
+}
 
 static bool native_utf8(const char* const text, const std::size_t size) noexcept
 {
@@ -149,7 +159,7 @@ EOutcome CInstance::probe(bool& ready) noexcept
             {
                 return EOutcome::invalid_configuration;
             }
-            if ((m_config.profile == EProfile::presentation) && !m_loader.windows_wsi)
+            if ((m_config.profile == EProfile::presentation) && !surface_extension(m_loader.backend))
             {
                 return EOutcome::unsupported_backend;
             }
@@ -288,7 +298,8 @@ EOutcome CInstance::configure() noexcept
     };
     if (m_config.profile == EProfile::presentation)
     {
-        for (const char* const name : { VK_KHR_SURFACE_EXTENSION_NAME, win32_surface, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME })
+        for (const char* const name : { VK_KHR_SURFACE_EXTENSION_NAME, surface_extension(m_loader.backend),
+            VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME })
         {
             if (!enable(name))
             {

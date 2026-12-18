@@ -122,7 +122,14 @@ static bool unload_native(platform::module::NativeHandle handle) noexcept
 
 const SLoader& native_loader() noexcept
 {
-    static const SLoader loader{ &open_native, &unload_native, MV_PLATFORM_WINDOWS != 0 };
+#if MV_PLATFORM_WINDOWS
+    constexpr ESurfaceBackend backend = ESurfaceBackend::win32;
+#elif MV_PLATFORM_LINUX
+    constexpr ESurfaceBackend backend = ESurfaceBackend::xcb;
+#else
+    constexpr ESurfaceBackend backend = ESurfaceBackend::none;
+#endif
+    static const SLoader loader{ &open_native, &unload_native, backend };
     return loader;
 }
 

@@ -168,14 +168,17 @@ and [current adapter](../../platform/native/unsupported/controllers_unsupported.
 
 ### LP08
 
-**Vulkan window-system integration.** Review the [window session](../../rendering/runtime/vulkan/device/vulkan_window.cpp)
-using the window identity and lifetime established by [LP04](#lp04).
+**Vulkan window-system integration.** The [LP08 decisions](../modules/linux_x11_vulkan_surfaces.md#discussion-and-decisions)
+cover audit scope, verification waits and explicit recreation. The
+[seven review sections](../modules/linux_x11_vulkan_surfaces.md#review-and-validation-sections)
+reuse the [window session](../../rendering/runtime/vulkan/device/vulkan_window.cpp)
+and [LP04](#lp04) lifetime.
 
-- [ ] Enable the required instance extensions including `VK_KHR_xcb_surface`.
+- [x] Enable the required instance extensions including `VK_KHR_xcb_surface`.
 - [ ] Revalidate the [borrowed descriptor](../modules/linux_host_wait_and_x11_window.md#borrowed-native-descriptor) on Rendering's own connection before surface creation. Keep both through dependent work and surface destruction. Disconnect before acknowledging quiescence.
 - [ ] Discover presentation support, queue families, capabilities, formats and present modes.
-- [ ] Exercise surface loss, recreation and destruction before releasing native borrows.
-- [ ] Update capability reporting and qualification while preserving headless Core operation.
+- [ ] Exercise [C1](../modules/linux_x11_vulkan_surfaces.md#recovery-after-surface-loss) on confirmed surface loss. Retire the old session before explicit setup with a fresh window, identity, connection and surface. Verify reuse of a sufficient healthy device.
+- [ ] Verify presentation extension records and cross-platform replay. Keep live support evidence in device qualification and preserve headless Core operation.
 
 ### LP09
 
@@ -187,9 +190,9 @@ retirement. LP04 added drawability and presentation revisions. Linux Core
 bootstrap and audit passed on RADV. Software compute and the workstation
 smoke test leave engine compute readback on hardware to verify.
 
-- [ ] Extend the Linux audit beyond Core. Compare [rendering worker fixtures](../../tests/rendering_workers) with existing controlled coverage and qualify engine compute readback on hardware.
+- [ ] Build on [LP08](#lp08) presentation discovery. Compare [rendering worker fixtures](../../tests/rendering_workers) with existing controlled coverage and qualify engine compute readback on hardware.
 - [ ] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion.
-- [ ] Cover resize, minimisation, zero extent, recreation, surface loss and device transitions.
+- [ ] Cover resize, minimisation, zero extent, swapchain recreation, surface loss and device transitions during rendering.
 - [ ] Qualify shaders, pipelines and visible triangle output with required validation.
 - [ ] Verify accepted presents, resource retirement and shutdown separately from visual evidence.
 
@@ -330,3 +333,9 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP03–06 | [Integrated qualification](../modules/platform_report_validation.md#lp05-integrated-qualification--18-december-2026) passed failure, recovery, historical reads and concurrent window and input checks with one and two effective workers on Xephyr and Xvfb. All four Linux builds passed 43 CTests each. Historical Vulkan bytes reloaded before loader access. |
 | 18 Dec 2026 | LP05, LP16 | [Cross-platform replay](../modules/platform_report_validation.md#cross-platform-replay-and-windows-input-follow-up) on `f70bc84` matched both controlled audit blocks in eight jobs. Linux also admitted ten native Win32 reports. Win32 Debug then recorded synthetic controller history expiry in `load-smoke`. |
 | 18 Dec 2026 | LP04–06 | Windows passed both input runs with [expiry diagnostics](../modules/platform_report_validation.md#cross-platform-replay-and-windows-input-follow-up). Linux server loss exposed a [report shutdown race](../modules/platform_report_validation.md#shutdown-during-x11-server-loss). A controlled worker test reproduced it. Accepted refreshes can still settle after ordinary admission closes. |
+| 18 Dec 2026 | LP08 | [Investigation at `6200e24`](../modules/linux_x11_vulkan_surfaces.md#findings-at-the-baseline) identified Win32 assumptions, a surface query ordering gap and a close fixture that expects device retirement. Saved RADV Core evidence shows EXT maintenance support. Design discussion only. |
+| 18 Dec 2026 | LP08 | Ritchie agreed to reuse the audit extension records and poll verification replies on Rendering's worker. He asked about window survival, causes of loss and the cost of replacement. |
+| 18 Dec 2026 | LP08 | Ritchie chose [C1](../modules/linux_x11_vulkan_surfaces.md#recovery-after-surface-loss) for confirmed surface loss. Explicit setup uses a fresh window after retirement. Same-window retry is outside LP08. Documentation review only. |
+| 18 Dec 2026 | LP08 | Proposed [seven implementation and review sections](../modules/linux_x11_vulkan_surfaces.md#review-and-validation-sections) with focused validation and [completion evidence](../modules/linux_x11_vulkan_surfaces.md#completion-evidence). Planning only. |
+| 18 Dec 2026 | LP08 | Ritchie agreed [D–G](../modules/linux_x11_vulkan_surfaces.md#discussion-and-decisions) on scheduling, resource lifetime, failure evidence and device retention. He authorised implementation, independent review, documentation, staged delivery and CI monitoring. |
+| 18 Dec 2026 | LP08 | [Presentation bootstrap](../modules/linux_x11_vulkan_surfaces.md#presentation-bootstrap) passed controlled Win32 and XCB cases on headless GCC Debug. Linux window acquisition remains disabled. |
