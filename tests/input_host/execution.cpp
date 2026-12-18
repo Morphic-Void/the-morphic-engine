@@ -34,7 +34,8 @@ CInputExecution::CInputExecution(const modules::SExecutionContext& context, cons
     x11.desktop = x11.injected || x11.physical || option("MORPHIC_INPUT_SOURCE", "x11-passive");
     x11.fullscreen = x11.desktop && option("MORPHIC_INPUT_FULLSCREEN", "1");
     ordinary = ordinary || x11.desktop;
-    availability = option("MORPHIC_INPUT_CASE", "availability-before") || option("MORPHIC_INPUT_CASE", "availability-after");
+    availability_overlap = option("MORPHIC_INPUT_CASE", "availability-overlap");
+    availability = availability_overlap || option("MORPHIC_INPUT_CASE", "availability-before") || option("MORPHIC_INPUT_CASE", "availability-after");
     availability_after = option("MORPHIC_INPUT_CASE", "availability-after");
     availability_graphics_first = option("MORPHIC_INPUT_RETIRE_ORDER", "graphics-first");
     if (availability && (secondary || !ordinary)) fail();
@@ -160,7 +161,7 @@ bool CInputExecution::begin_module(const modules::EModuleAction action, const mo
     transition.module = module;
     transition.expected = (module == module_ids::executive) ? instance : module_instances[module_ids::ops::decode_id(module).raw_value()];
     const char* const name = (module == module_ids::rendering) ? (availability ? "rendering.main" : "rendering.input-secondary") :
-        (ordinary ? "platform.native" : "platform.input-fixture");
+        ((ordinary && !availability_overlap) ? "platform.native" : "platform.input-fixture");
     if (!transition.selector.select_name(name, std::strlen(name)))
     {
         return false;
@@ -249,7 +250,8 @@ void CInputExecution::publish_operation() noexcept
 
 bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
 {
-    if (display_report.active() && ((message.query_async_slot() == 264) || (message.query_async_slot() == 265)))
+    if (display_report.active() && ((message.query_async_slot() == 264) || (message.query_async_slot() == 265) ||
+        (availability_overlap && (message.query_async_slot() == 272))))
     {
         display_report.receive(message);
         return true;
@@ -823,7 +825,10 @@ void CInputExecution::service() noexcept
                     }
                     else std::memcpy(value, event.action.payload, (sizeof(float) << 1u));
                 }
-                if (x11.desktop) x11_record(event);
+                if (x11.desktop || (availability_overlap && !pipe_index))
+                {
+                    x11_record(event);
+                }
                 ++pipe.applied;
                 if (shared && shared->tracing && !sample(trace.applied)) fail();
             }
@@ -1525,7 +1530,7 @@ modules::EExecutionStatus CInputExecution::handle(const modules::SInvocation& in
         publish_operation();
         rendering_fixture.advance(runnable);
         bool report_runnable{};
-        display_report.advance(report_runnable, next_wake, (scenario_step < 2u));
+        display_report.advance(report_runnable, next_wake, (!availability_overlap && (scenario_step < 2u)));
         if (display_report.failed()) fail();
         runnable |= source_runnable || borrow_runnable || report_runnable;
         if (!report_frozen && !cleaning) service();

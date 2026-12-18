@@ -50,7 +50,7 @@ struct SState
     std::int32_t secondary_cleanup_completion{ -1 };
     services::ServiceRequest secondary_cleanup_request;
     bool offered{}, completed{}, retiring{}, freeze_requested{}, native{};
-    bool controllers_started{}, report_case{}, report_hold{}, report_departure{};
+    bool controllers_started{}, report_case{}, report_hold{}, report_departure{}, overlap{};
     std::uint64_t delay_end{};
     std::uint32_t report_ordinal{}, report_steps{};
     std::uint64_t next_device{ 1u }, next_origin{}, pump_start{};
@@ -191,8 +191,51 @@ static native::EReportStep report_step(native::SReportSession& session) noexcept
     return native::EReportStep::finished;
 }
 
+// Keep the second native capture pending across input and Vulkan recreation.
+// Park between steps, leaving Platform free to service its other clients.
+static native::EReportStep overlap_step(native::SReportSession& session) noexcept
+{
+    SState& state = *state_owner();
+    if ((session.candidate.header.capture_id == 2u) && (state.report_ordinal != 2u))
+    {
+        std::uint64_t now{};
+        if (session.clock.read(now).code != platform::threading::EWaitError::none)
+        {
+            session.failure = { reports::EStage::capture, reports::EReason::clock_failed };
+            return native::EReportStep::failed;
+        }
+        if (!state.delay_end)
+        {
+            const native::EReportStep step = native::report_adapter().step(session);
+            if (step != native::EReportStep::more)
+            {
+                return step;
+            }
+            state.delay_end = now + UINT64_C(5000000000);
+            MV_LOG(info, "Input overlap Platform {} capture 2 parked after native calls {}",
+                session.candidate.header.platform_instance, session.native_calls);
+            if (!pump_tests::preparation::mark("input-refresh.pending")) state.delay_end = now;
+        }
+        if (now >= state.delay_end)
+        {
+            session.failure = { reports::EStage::capture, reports::EReason::native_failure };
+            return native::EReportStep::failed;
+        }
+        if (!pump_tests::preparation::marked("input-refresh.resume"))
+        {
+            session.reply_check_ns = std::max(session.reply_check_ns, (now + UINT64_C(1000000)));
+            return native::EReportStep::more;
+        }
+        state.report_ordinal = 2u;
+        MV_LOG(info, "Input overlap Platform {} capture 2 resumed", session.candidate.header.platform_instance);
+    }
+    return native::report_adapter().step(session);
+}
+
 const native::SReportAdapter& report_adapter() noexcept
 {
+    static constexpr native::SReportAdapter overlap{ &overlap_step };
+    if (state_owner()->overlap) return overlap;
     static constexpr native::SReportAdapter injected{ &report_step };
     return state_owner()->report_case ? injected : native::report_adapter();
 }
@@ -208,7 +251,8 @@ bool initialise(const modules::SExecutionContext& context) noexcept
     state.report_hold = option("MORPHIC_PUMP_CASE", "platform-report-cancel") || option("MORPHIC_PUMP_CASE", "platform-report-shutdown");
     state.report_departure = option("MORPHIC_PUMP_CASE", "platform-report-departure");
     state.report_case = report_preparation_case() || state.report_hold || state.report_departure || option("MORPHIC_PUMP_CASE", "platform-report-injected");
-    state.native = option("MORPHIC_INPUT_SOURCE", "native");
+    state.overlap = option("MORPHIC_INPUT_CASE", "availability-overlap");
+    state.native = state.overlap || option("MORPHIC_INPUT_SOURCE", "native");
     state.shared.tracing = !option("MORPHIC_INPUT_TRACE", "off");
     if (!state.conversion.init())
     {

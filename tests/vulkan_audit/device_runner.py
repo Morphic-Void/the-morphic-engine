@@ -38,7 +38,7 @@ def unavailable(record, text):
     record["passed"] &= all(checks.values())
 
 
-def act_xcb(process, target, focus_server=None):
+def act_xcb(process, target, focus_server=None, send_input=False):
     """Use only the owned fixture's verified XID. Never enumerate or focus desktop windows."""
     xcb = ctypes.CDLL("libxcb.so.1")
     free = ctypes.CDLL(None).free
@@ -130,6 +130,16 @@ def act_xcb(process, target, focus_server=None):
                     raise RuntimeError("unexpected focus target")
             finally:
                 free(reply)
+            if send_input:
+                xtest = ctypes.CDLL("libxcb-xtest.so.0")
+                fake = xtest.xcb_test_fake_input_checked
+                fake.argtypes = [pointer, ctypes.c_uint8, ctypes.c_uint8, word, word, ctypes.c_int16, ctypes.c_int16, ctypes.c_uint8]
+                fake.restype = word
+                for kind in (2, 3):
+                    error = xcb.xcb_request_check(connection, fake(connection, kind, 38, 0, 0, 0, 0, 0))
+                    if error:
+                        free(error)
+                        raise RuntimeError("isolated XTEST input rejected")
             return dict(xid=window, identity=identity, server_pid=pid, display=os.environ["DISPLAY"], process_pid=process.pid)
         event = struct.pack("=BBH7I", 33, 32, 0, window, protocols, delete, 0, 0, 0, 0)
         cookie = xcb.xcb_send_event_checked(connection, 0, window, 0, event)
@@ -144,13 +154,13 @@ def act_xcb(process, target, focus_server=None):
         xcb.xcb_disconnect(connection)
 
 
-def close_monitor(runtime, actions, availability, server, focus):
+def close_monitor(runtime, actions, availability, server, focus, inputs):
     def poll(process):
         if actions:
             return
         markers = [runtime / "vulkan-device-close.ready"]
         if availability and (server is None or focus):
-            markers.append(runtime / "input-availability-close.ready")
+            markers.append(runtime / ("input-overlap.ready" if inputs == [] else "input-availability-close.ready"))
         try:
             if not all(marker.read_bytes() == b"ready\n" for marker in markers):
                 return
@@ -161,6 +171,8 @@ def close_monitor(runtime, actions, availability, server, focus):
             raise RuntimeError("no unique qualification target")
         if server is not None and not focus:
             focus.append(act_xcb(process, rows[0], server))
+        elif inputs == [] and server is not None:
+            inputs.append(act_xcb(process, rows[0], server, send_input=True))
         elif os.name == "nt":
             close_windows(process, actions, rows[0]["native"])
         else:
@@ -481,4 +493,42 @@ def qualify_availability(record, text, startup, retirement):
     record["availability_evidence"] = dict(startup=startup, retirement=retirement, checks=checks,
         discovered=discovered.groups() if discovered else None, desktop=desktop.groups() if desktop else None,
         no_window=no_window.groups() if no_window else None)
+    record["passed"] &= all(checks.values())
+
+
+def qualify_overlap(record, text, requested):
+    """Require the same live Platform capture to bracket input and both surface lifetimes."""
+    checks = {}
+
+    def one(pattern):
+        matches = list(re.finditer(pattern, text))
+        return matches[0] if len(matches) == 1 else None
+
+    workers = one(r"Host: Background workers (\d+), dedicated conditioning workers (\d+)")
+    checks["worker_configuration"] = bool(workers and tuple(map(int, workers.groups())) == (requested, requested - 1))
+    checks["validation"] = bool(one(r"Vulkan created instance API \d+ validation VK_LAYER_KHRONOS_validation validate_sync 0"))
+    checks["target"] = len(record["isolated_input"]) == 1 and record["isolated_input"] == record["isolated_focus"]
+    desktop = record["availability_evidence"]["desktop"]
+    final = record["availability_evidence"]["no_window"]
+    parked = one(r"Input overlap Platform (\d+) capture 2 parked after native calls ([1-9]\d*)")
+    ordered = one(r"Input overlap ordered press and release provider (\d+) window (\d+) connection (\d+) sequences (\d+) (\d+)")
+    closed = one(r"Vulkan window accepted close provider (\d+) window (\d+)")
+    replacement = one(r"Vulkan held vkGetDeviceQueue verified true replaced true")
+    pending = one(r"Input overlap Rendering complete with refresh pending provider (\d+) revision (\d+)")
+    resumed = one(r"Input overlap Platform (\d+) capture 2 resumed")
+    native = one(r"Platform report instance (\d+) capture 2 native begin (\d+) end (\d+) calls (\d+)")
+    published = one(r"Platform report instance (\d+) capture 2 published revision 2 bytes (\d+)")
+    released = one(r"Input overlap refreshed report released")
+    disposed = one(r"Platform report disposal settled instance (\d+) capture 2 declaration true")
+    unloaded = one(r"Module unloaded on Host worker, mount platform")
+    steps = [parked, ordered, closed, replacement, pending, resumed, native, published, released, disposed, unloaded]
+    checks["overlap"] = all(steps) and all(a.start() < b.start() for a, b in zip(steps, steps[1:]))
+    checks["continuity"] = bool(checks["overlap"] and desktop and final and ordered.groups()[:3] == desktop[:3]
+        and closed.groups() == desktop[:2] and pending.groups() == final and 0 < int(ordered[4]) < int(ordered[5])
+        and all(event[1] == desktop[0] for event in (parked, resumed, native, published, disposed)))
+    report = Path(record["cwd"]) / "window-refresh.bsd"
+    checks["native_report"] = bool(native and published and parked and int(native[2]) < int(native[3])
+        and int(native[4]) > int(parked[2]) and report.is_file() and report.stat().st_size == int(published[2]) > 0)
+    record["overlap_evidence"] = dict(requested_workers=requested, effective_workers=int(workers[1]) if workers else None,
+        input_sequences=ordered.groups()[3:] if ordered else None, report=str(report), checks=checks)
     record["passed"] &= all(checks.values())

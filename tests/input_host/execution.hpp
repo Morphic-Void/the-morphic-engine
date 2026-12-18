@@ -169,7 +169,7 @@ private:
     struct SX11
     {
         const platform::windows::CWindowPublication* publication{};
-        std::uint64_t grant{}, generation{}, previous_window{}, previous_connection{}, passes{}, last_time_ns{};
+        std::uint64_t grant{}, generation{}, previous_window{}, previous_connection{}, passes{}, last_time_ns{}, press_sequence{}, release_sequence{};
         unsigned cycle{}, keys{}, text{}, buttons{}, wheel{}, outside{}, edits{};
         float horizontal{}, vertical{};
         bool desktop{}, injected{}, physical{}, fullscreen{}, refresh_overlap{};
@@ -203,7 +203,7 @@ private:
     ESetup setup{ ESetup::load };
     ECleanup cleanup{ ECleanup::pipes };
     bool secondary{}, native{}, ordinary{}, stopping{}, cleaning{}, failed{}, unsafe{}, reported{}, passed{};
-    bool availability{}, availability_after{}, availability_graphics_first{}, rendering_loaded{}, availability_closed{};
+    bool availability_overlap{}, availability{}, availability_after{}, availability_graphics_first{}, rendering_loaded{}, availability_closed{};
     bool framework_shutdown{}, shutdown_requested{}, freeze_timeout_cleanup{};
     bool reacquiring{};
     bool blocked_shutdown{};

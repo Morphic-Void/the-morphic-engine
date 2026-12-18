@@ -65,6 +65,11 @@ or an out-of-date swapchain alone do not trigger C1. See [LP09](../backlog/linux
 
 ## Findings at the baseline
 
+The source line references in the investigation and plan refer to
+[`6200e24`](https://github.com/Morphic-Void/the-morphic-engine/tree/6200e2434e58a638e1f65c73867c797df9d88c17).
+See [implementation and validation](#implementation-and-validation)
+for the resulting behaviour.
+
 ### Bootstrap and window
 
 - [The loader](../../rendering/runtime/vulkan/vulkan_loader.cpp#L67) already
@@ -572,3 +577,81 @@ pending ingress and retained the independent controller and observer.
 The one-worker run retired graphics first and the two-worker run retired
 input first. Five saved runs passed evidence replay and 25 deliberate
 corruptions failed. Native Windows desktop execution remains separate.
+
+### Integrated qualification
+
+GCC Debug ran the real Host and Rendering with the Input Executive and
+[Platform fixture](../../tests/input_host/platform_fixture.cpp) on
+authenticated Xephyr. The fixture pauses the second RandR capture after
+its first native call for up to five seconds. The fixture still uses
+the native adapters for capture, the window and input. The pause makes the
+overlap repeatable. Only the disposable server received XTEST input.
+The [runner](../../tests/vulkan_audit/device_runner.py) verified the
+server PID, client identity and focus before sending the key events.
+
+| Requested workers | Effective background workers | Dedicated conditioning workers | Key press and release | Refreshed report |
+|---|---|---|---|---|
+| 1 | 1 | 0 | Sequences 3 and 4 | Revision 2, 47,252 bytes |
+| 2 | 2 | 1 | Sequences 3 and 4 | Revision 2, 47,252 bytes |
+
+In both runs the desktop input pipe delivered the pair before close.
+Rendering destroyed the first surface, disconnected and used the held
+device. Explicit setup verified a different 128-bit identity even though
+Xephyr reused XID 2097152. Surface 2 passed the new check and the same
+grant worked again. The refresh stayed pending through Rendering cleanup.
+Platform then completed capture 2 and published its report. Review caught
+a service route still held at unload. The fixture now releases both
+snapshots and closes the route before unloading Platform. Both saved runs
+passed replay and all 20 deliberate evidence changes failed.
+
+These runs used llvmpipe with required Khronos validation and no reported
+errors, drops or truncations. Use the [native setup](#native-device-and-close-fixtures)
+with an authorised parent display. The UUID below selects llvmpipe on
+this workstation. Check it locally before running the test.
+
+```sh
+for n in 1 2; do
+  python3 -B tests/audio/run_headless.py python3 -B tests/vulkan_audit/run_tests.py \
+    --suite device-native --host "$bin/MorphicEngine" --allow-linux-native \
+    --profile presentation --validation required --workers "$n" --watchdog 45 \
+    --device-scenario presentation-close --device-selection uuid \
+    --device-uuid 6d65736132352e322e382d3075627500 --availability-server Xephyr \
+    --availability-order before --retire-order input-first --refresh-overlap \
+    --output-directory "$out/overlap-$n" || break
+done
+```
+
+A separate [Host loss case](../../tests/host_pump/run_x11.py) with one
+effective worker terminated a disposable Xephyr server. Platform lost
+its connection. The [private disconnect](#surface-lifetime-and-recreation)
+case left Platform's connection intact. Vulkan surface loss was injected
+through controlled dispatch. No spontaneous driver loss occurred.
+
+Review also found that the shared runner read a device-only option during
+baseline restart. With that access restricted to device runs, presentation
+restart restored the exact saved bytes before loading Vulkan and left the
+normal baseline unchanged. The combined save needed an available desktop.
+The [standalone audits](#windowless-audit-and-replay) cover headless use.
+
+### Regression coverage
+
+With `DISPLAY` unset, the external GCC and Clang x86-64 builds each
+passed 43/43 CTests in both Debug and Release. The four builds included
+the engine, modules, tests and policy checks. The policy validator
+reported zero errors and warnings with the two existing test suppressions.
+The private device fixture uses the rebuilt Rendering control structure.
+The saved audit and baseline layouts remain at version 1.
+
+The [Linux](../project/linux_ci.md#x11-window-checks) and
+[Windows](../project/windows_ci.md) workflows cover GCC and Clang x86-64
+and MSVC x64 and Win32 in Debug and Release. For example, all four
+[Linux jobs](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50291766927)
+and four [Windows jobs](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50291767133)
+passed the cross-platform profile replay at `c2b9b33`. Their Host pump
+logs reported one effective worker for both requests. The workstation
+runs above exercised the dedicated conditioning worker separately.
+
+Hosted Windows coverage leaves native Windows desktop creation, close
+and reuse unverified for this revision. Synchronisation validation is
+also outstanding on the workstation. [LP09](../backlog/linux_parity.md#lp09)
+retains live swapchain, rendering and visible output qualification.

@@ -525,7 +525,9 @@ and cleanup. A screenshot proves observed output only, not every present or scan
 The [device and close fixtures](linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures)
 record the supported families, exact format and configuration, maintenance
 path and actual grant use across retirement. The RX 7600 passed explicit
-recreation with required validation. Live swapchain work remains with LP09.
+recreation with required validation. The [integrated Host runs](linux_x11_vulkan_surfaces.md#integrated-qualification)
+covered ordered input and window replacement during a native report refresh
+on Xephyr. Live swapchain work remains with LP09.
 
 ### LP05 Core audit · 18 December 2026
 
@@ -652,8 +654,8 @@ Initial implementation qualification has these practical limits:
   and synchronization qualification remains **unmet** where the installed layer
   was absent; an off-mode success does not waive it.
 - Linux native headless compute was exercised on an explicitly selected software
-  device. Native Linux window-system composition is unsupported, not qualified by
-  its unsupported-selector checks.
+  device. Linux window-system composition was unsupported at that checkpoint.
+  See [LP08](#lp08-xcb-surface-qualification) for subsequent XCB surface coverage.
 - Alternate queue-family/noncoherent/failure/notification schedules use controlled
   adapters where labelled. Retained-parent exits demonstrate failure/retention,
   not successful cleanup or actual installed-driver fault injection.

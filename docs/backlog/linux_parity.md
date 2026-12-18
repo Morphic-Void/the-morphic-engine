@@ -1,10 +1,10 @@
 # Linux parity working list
 
-Reviewed **18 December 2026** through the LP05 qualification. The original baseline was
-`bff2e67`. Host waiting, X11 windows and desktop input now work together.
-Display capture now uses RandR. The remaining native implementations include
-Vulkan XCB surface integration and controller acquisition. Physical input qualification remains
-open. See [current scope](current_scope_backlog.md) before starting work.
+Reviewed **18 December 2026** through LP08. The original baseline was
+`bff2e67`. Host waiting, X11 windows, desktop input, RandR display capture
+and Vulkan XCB surface setup now work together. Controller acquisition,
+physical input qualification and visible rendering remain open.
+See [current scope](current_scope_backlog.md) before starting work.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
 Use Windows behaviour as the reference wherever the platforms have equivalent
@@ -21,9 +21,8 @@ owns general engine failure and lifetime coverage.
 
 | Order | Area | Completion evidence |
 |---|---|---|
-| 1 | [LP08 Vulkan surfaces](#lp08) | Rendering verifies the window, selects a presentation-capable device and retires the XCB surface safely. |
-| 2 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
-| 3 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
+| 1 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
+| 2 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
 
 ## Tracking progress
 
@@ -42,7 +41,7 @@ Earlier entries describe their own checkpoints.
 | [LP05 Display reporting](#lp05) | Implemented | Physical multi-display and hotplug observations remain separate. |
 | [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
 | [LP07 Controllers](#lp07) | Implementation | Native backend and physical qualification. |
-| [LP08 Vulkan surfaces](#lp08) | Implementation | XCB surface and presentation support. |
+| [LP08 Vulkan surfaces](#lp08) | Linux complete | Native Windows desktop verification remains separate. |
 | [LP09 Rendering](#lp09) | Integration and qualification | Exercise shared rendering on Linux hardware. |
 | [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
 | [LP11 Module lifecycle](#lp11) | Coverage review | Identify uncovered ELF lifecycle cases. |
@@ -132,8 +131,8 @@ cover the RX 7600 desktop, authenticated isolated servers, headless operation
 and a [saved Core audit](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026).
 Physical hotplug and multiple physical displays remain unqualified. Windows
 hosted checks cover the available runner session. The earlier three-monitor
-Windows observations predate the current layout. LP08 and LP09 retain surface
-support and visible rendering.
+Windows observations predate the current layout. See [LP08](#lp08) for
+surface support and [LP09](#lp09) for visible rendering.
 
 ### LP06
 
@@ -172,7 +171,9 @@ and [current adapter](../../platform/native/unsupported/controllers_unsupported.
 cover audit scope, verification waits and explicit recreation. The
 [seven review sections](../modules/linux_x11_vulkan_surfaces.md#review-and-validation-sections)
 reuse the [window session](../../rendering/runtime/vulkan/device/vulkan_window.cpp)
-and [LP04](#lp04) lifetime.
+and [LP04](#lp04) lifetime. The [native device checks](../modules/linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures)
+cover the RX 7600. The [integrated checks](../modules/linux_x11_vulkan_surfaces.md#integrated-qualification)
+cover refresh, ordered input and explicit recreation on Xephyr.
 
 - [x] Enable the required instance extensions including `VK_KHR_xcb_surface`.
 - [x] Revalidate the [borrowed descriptor](../modules/linux_host_wait_and_x11_window.md#borrowed-native-descriptor) on Rendering's own connection before surface creation. Keep both through dependent work and surface destruction. Disconnect before acknowledging quiescence.
@@ -187,8 +188,9 @@ and [audit runner](../../tests/vulkan_audit/run_tests.py) as references.
 
 The shared renderer already handles swapchains, submission, completion and
 retirement. LP04 added drawability and presentation revisions. Linux Core
-bootstrap and audit passed on RADV. Software compute and the workstation
-smoke test leave engine compute readback on hardware to verify.
+audit and LP08 surface and device selection passed on RADV. Software compute
+and the workstation smoke test leave engine compute readback on hardware
+to verify.
 
 - [ ] Build on [LP08](#lp08) presentation discovery. Compare [rendering worker fixtures](../../tests/rendering_workers) with existing controlled coverage and qualify engine compute readback on hardware.
 - [ ] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion.
@@ -344,3 +346,5 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP08 | [Private verification](../modules/linux_x11_vulkan_surfaces.md#private-xcb-verification) passed 476 checks on disposable Xephyr. GCC Debug also passed headless Core and presentation audits after private XCB linkage. |
 | 18 Dec 2026 | LP08 | [Linux window setup](../modules/linux_x11_vulkan_surfaces.md#surface-lifetime-and-recreation) enabled. Controlled Vulkan with real Xephyr clients exercised C1, late results, private disconnect, explicit transition and retained healthy grants. Review separated stale bindings from confirmed loss. |
 | 18 Dec 2026 | LP08 | [Native surface qualification](../modules/linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures) on RADV selected family 0 and reused device 1 and grant 1 after ordinary close. Required validation passed through destruction. Synchronisation validation was unavailable. Xephyr used llvmpipe. |
+| 18 Dec 2026 | LP08 | [Integrated Host checks](../modules/linux_x11_vulkan_surfaces.md#integrated-qualification) passed with one and two effective workers on Xephyr and llvmpipe. Ordered input, close and explicit setup with a reused XID completed during a native RandR refresh. Server loss was a separate Host check. Live presentation remains under LP09. |
+| 18 Dec 2026 | LP08 | [External regression](../modules/linux_x11_vulkan_surfaces.md#regression-coverage) passed 43/43 headless CTests per build on GCC and Clang Debug and Release. The hosted profile replay checkpoint used one effective Host pump worker on Linux and Windows. Native Windows desktop checks remain separate. |

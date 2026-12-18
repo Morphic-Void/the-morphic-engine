@@ -49,11 +49,12 @@ public:
         const char* const output_prefix = "", const modules::SModuleInstance own_instance = {},
         const modules::SHostExecutionContext* const execution = nullptr) noexcept
         : m_communication{ communication }, m_own_instance{ own_instance }, m_execution{ execution }, m_replacement{ replacement }, m_output_prefix{ output_prefix } {}
-    bool start(const EMode mode) noexcept
+    bool start(const EMode mode, const bool close_live_route = false) noexcept
     {
         if (m_active) return false;
         m_active = true;
         m_mode = mode;
+        m_close_live_route = close_live_route;
         next((mode == EMode::snapshot) ? EPhase::before_load :
             (((m_replacement && (mode == EMode::departure)) || (mode == EMode::live)) ? EPhase::initial : EPhase::load));
         return true;
@@ -444,6 +445,14 @@ public:
                         next(EPhase::waiting);
                         break;
                     }
+                    // Integrated input explicitly unloads Platform after releasing
+                    // both snapshots. Return its route before reporting readiness.
+                    if ((m_mode == EMode::live) && m_close_live_route && m_route.value)
+                    {
+                        m_pod = threading::make_pod_message(272, services::CloseServiceRequest{ m_route, { ++m_sequence } });
+                        m_operation = EOperation::close;
+                        break;
+                    }
                     m_live_done = m_mode == EMode::live;
                     next(m_live_done ? EPhase::waiting : EPhase::final_unload);
                     runnable = !m_live_done;
@@ -502,7 +511,7 @@ private:
     unsigned m_failure_index{}, m_overlap_posted{}, m_overlap_seen{};
     std::uint8_t m_signature{};
     bool m_active{}, m_stopping{}, m_failed{}, m_unsafe{}, m_sent{}, m_acknowledged{}, m_self_sent{};
-    bool m_live_done{};
+    bool m_live_done{}, m_close_live_route{};
     bool m_report_waiting{}, m_report_done{}, m_departure_waiting{}, m_poll_pending{}, m_poll_release{}, m_timing{};
     platform::threading::CWaitDeadline m_deadline, m_poll_due;
     void reset_operation() noexcept

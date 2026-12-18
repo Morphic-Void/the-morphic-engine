@@ -230,6 +230,10 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
         executive = next(module for module in inventory["modules"] if module["role"] == "executive")
         executive.update(id="executive.input-fixture", file="package:/bin/MorphicInputExecutive.${module_extension}")
         inventory["defaults"]["executive"] = executive["id"]
+        if args.refresh_overlap:
+            platform = next(module for module in inventory["modules"] if module["role"] == "platform")
+            platform.update(id="platform.input-fixture", file="package:/bin/MorphicInputPlatform.${module_extension}")
+            inventory["defaults"]["platform"] = platform["id"]
         (runtime / "modules.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
     config = runtime / "bootstrap.cfg"
     config.write_text(f"module-inventory=modules.json\nhost-workers={args.workers}\nlog-tag=vulkan-bootstrap\n"
@@ -262,17 +266,18 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
         environment["MORPHIC_VULKAN_AUDIT_TEST"] = getattr(args, "audit_selector", None) or ("stop-cancel" if args.shutdown == "cancelled-refresh" else
             ("capture" if args.shutdown == "none" else "stop-" + args.shutdown))
     if args.suite == "device-native":
-        environment["MORPHIC_VULKAN_DEVICE_TEST"] = args.device_scenario + ("-observed" if args.availability_order else "")
+        environment["MORPHIC_VULKAN_DEVICE_TEST"] = args.device_scenario + ("-observed" if args.availability_order and not args.refresh_overlap else "")
         environment["MORPHIC_VULKAN_DEVICE_SELECTION"] = args.device_selection or "automatic"
         if args.device_uuid:
             environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
         if args.availability_order:
-            environment.update(MORPHIC_INPUT_CASE="availability-" + args.availability_order, MORPHIC_INPUT_SOURCE="ordinary",
+            environment.update(MORPHIC_INPUT_CASE="availability-" + ("overlap" if args.refresh_overlap else args.availability_order), MORPHIC_INPUT_SOURCE="ordinary",
                                MORPHIC_INPUT_RETIRE_ORDER=args.retire_order)
     before_logs = set((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
     actions = []
     focus = []
-    on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order), availability_server, focus) if (
+    inputs = [] if args.suite == "device-native" and args.refresh_overlap else None
+    on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order), availability_server, focus, inputs) if (
         args.suite == "device-native" and args.device_scenario.endswith("-close")) else None
     if args.suite == "session-native":
         on_poll = session_runner.observe_window(runtime)
@@ -281,6 +286,8 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
         record["window_actions"] = actions
         if availability_server is not None:
             record["isolated_focus"] = focus
+        if inputs is not None:
+            record["isolated_input"] = inputs
     record["selection"] = selector
     record["fixture_controls"] = {key: value for key, value in environment.items() if key.startswith("MORPHIC_VULKAN_")}
     logs = sorted(set((development / "logical-roots/test-logs").glob("morphic_debug*.log")) - before_logs)
@@ -442,6 +449,8 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             device_runner.qualify(record, ordered, args.device_scenario, args.device_selection or "automatic")
         if args.availability_order:
             device_runner.qualify_availability(record, ordered, args.availability_order, args.retire_order)
+            if args.refresh_overlap:
+                device_runner.qualify_overlap(record, ordered, args.workers)
     if args.suite in ("pipeline-native", "session-native"):
         pipeline_runner.qualify(record, ordered, runtime, args)
         if args.suite == "session-native":
@@ -559,6 +568,7 @@ def main():
     parser.add_argument("--device-selection", choices=("automatic", "current", "uuid"),
                         help="After automatic setup, optionally verify explicit current/UUID reuse of the discovered GPU")
     parser.add_argument("--device-uuid", help="32 hex digits for explicit UUID selection from the first setup; requires --device-selection uuid")
+    parser.add_argument("--refresh-overlap", action="store_true", help="Exercise ordered input and Vulkan recreation during a live Platform refresh")
     parser.add_argument("--availability-server", choices=("Xephyr", "Xvfb"), help="Run availability on a new authenticated disposable server and focus only its verified fixture")
     parser.add_argument("--availability-order", choices=("before", "after"))
     parser.add_argument("--retire-order", choices=("input-first", "graphics-first"), default="input-first")
@@ -599,6 +609,8 @@ def main():
     if args.device_scenario == "presentation-unavailable" and (sys.platform != "linux" or
             os.environ.get("DISPLAY", "") not in ("", "invalid-display") or args.device_selection or args.device_uuid):
         parser.error("presentation-unavailable requires Linux, automatic selection and unset DISPLAY or DISPLAY=invalid-display")
+    if args.refresh_overlap and (args.validation != "required" or not args.availability_server or args.availability_order != "before" or args.retire_order != "input-first"):
+        parser.error("--refresh-overlap requires --validation required, --availability-server, --availability-order before and --retire-order input-first")
     if args.availability_server and (sys.platform != "linux" or not args.availability_order):
         parser.error("--availability-server requires Linux and --availability-order")
     if args.availability_order and (args.suite != "device-native" or args.device_scenario != "presentation-close"):
@@ -734,6 +746,9 @@ def main():
             identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
         if args.availability_order:
             module = executable.with_name("MorphicInputExecutive" + (".dll" if os.name == "nt" else ".so"))
+            identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
+        if args.refresh_overlap:
+            module = executable.with_name("MorphicInputPlatform.so")
             identities[str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
     (output / "results.json").write_text(json.dumps(dict(binaries=identities, processes=records, **extra), indent=2) + "\n", encoding="utf-8")
     for record in records:

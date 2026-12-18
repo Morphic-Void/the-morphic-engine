@@ -58,8 +58,9 @@ with one and two requested workers. See `logs/display-x11-1.log`,
 `logs/display-x11-2.log` and the saved publications under `host-pump`.
 Controlled combined audits replay RandR and Windows observations in both
 CI workflows. Each also checks [Win32 and XCB profile replay](../modules/linux_x11_vulkan_surfaces.md#windowless-audit-and-replay)
-without a Vulkan driver. The [native RADV checks](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026)
-run separately on the workstation.
+without a Vulkan driver. The [Core audit](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026)
+and [native surface checks](../modules/linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures)
+run separately on the RADV workstation.
 
 For [X11 desktop input](building_and_testing.md#linux-x11-input-acceptance),
 CI also installs `libxcb-xtest0` and `x11-xkb-utils`. The independent Python

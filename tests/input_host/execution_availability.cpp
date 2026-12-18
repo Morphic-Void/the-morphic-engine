@@ -10,6 +10,7 @@
 //  Native Executive input discovery without an extra native-window borrow.
 
 #include "tests/input_host/execution.hpp"
+#include "tests/host_pump/report_preparation_markers.hpp"
 #include <cstdio>
 
 namespace input_host
@@ -138,6 +139,31 @@ void CInputExecution::availability_exercise() noexcept
                 poll();
                 break;
             }
+            if (availability_overlap)
+            {
+                if (!display_report.active() && !display_report.start(pump_tests::CReportExecution::EMode::live, true))
+                {
+                    fail();
+                    break;
+                }
+                if (!x11.refresh_overlap && display_report.live_update_pending() && pump_tests::preparation::marked("input-refresh.pending"))
+                {
+                    x11.refresh_overlap = true;
+                    if (!fixture_marker("input-overlap.ready", true)) fail();
+                }
+                if (!x11.refresh_overlap || (x11.keys != 2u))
+                {
+                    poll();
+                    break;
+                }
+                if (!display_report.live_update_pending() || !x11.last_time_ns)
+                {
+                    fail();
+                    break;
+                }
+                MV_LOG(info, "Input overlap ordered press and release provider {} window {} connection {} sequences {} {}",
+                    availability_snapshot.provider, window.value, pipes[0].view->connection.value, x11.press_sequence, x11.release_sequence);
+            }
             MV_LOG(info, "Input availability desktop ingress pending {}", desktop.ingress_pending);
             MV_LOG(info, "Input availability desktop direct provider {} window {} connection {} controller {}",
                 availability_snapshot.provider, window.value, pipes[0].view->connection.value, pipes[1].view->connection.value);
@@ -217,6 +243,31 @@ void CInputExecution::availability_exercise() noexcept
             }
             MV_LOG(info, "Input availability retained observer and controller after no-window provider {} revision {}",
                 availability_snapshot.provider, availability_snapshot.revision);
+            if (availability_overlap)
+            {
+                if (!display_report.live_update_pending())
+                {
+                    fail();
+                    break;
+                }
+                MV_LOG(info, "Input overlap Rendering complete with refresh pending provider {} revision {}",
+                    availability_snapshot.provider, availability_snapshot.revision);
+                if (!pump_tests::preparation::mark("input-refresh.resume")) fail();
+                ++exercise_step;
+                poll();
+                break;
+            }
+            begin_cleanup();
+            break;
+        }
+        case 4u:
+        {
+            if (!availability_overlap || !display_report.live_ready())
+            {
+                poll();
+                break;
+            }
+            MV_LOG(info, "Input overlap refreshed report released");
             begin_cleanup();
             break;
         }

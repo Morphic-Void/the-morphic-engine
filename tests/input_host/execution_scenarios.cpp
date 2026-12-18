@@ -564,6 +564,17 @@ void CInputExecution::x11_record(const SInputEvent& event) noexcept
     {
         SDigitalAction digital;
         std::memcpy(&digital, action.payload, sizeof(digital));
+        if (availability_overlap && (!x11.refresh_overlap || !display_report.live_update_pending() || (x11.keys >= 2u) ||
+            (digital.active != (1u - x11.keys)) || (action.time_ns < x11.last_time_ns)))
+        {
+            fail();
+        }
+        if (availability_overlap)
+        {
+            x11.last_time_ns = action.time_ns;
+            if (!x11.keys) x11.press_sequence = action.sequence;
+            else x11.release_sequence = action.sequence;
+        }
         if (x11.injected && (digital.active != (1u - (x11.keys & 1u)))) fail();
         ++x11.keys;
     }
