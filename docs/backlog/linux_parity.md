@@ -183,9 +183,12 @@ cover refresh, ordered input and explicit recreation on Xephyr.
 
 ### LP09
 
-**Vulkan rendering and presentation.** The [LP09 investigation and design discussion](../modules/linux_x11_vulkan_rendering.md)
+**Vulkan rendering and presentation.** The [LP09 design](../modules/linux_x11_vulkan_rendering.md)
 compares the [rendering qualification record](../modules/rendering_vulkan.md)
 with the [audit runner](../../tests/vulkan_audit/run_tests.py) and shared implementation.
+The [six review sections](../modules/linux_x11_vulkan_rendering.md#review-and-validation-sections)
+and [validation split](../modules/linux_x11_vulkan_rendering.md#evidence-and-regression)
+are agreed. Implementation and qualification remain open.
 
 The shared renderer already handles swapchains, submission, completion and
 retirement. LP04 added drawability and presentation revisions. Linux Core
@@ -351,4 +354,5 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP08 | [Integrated Host checks](../modules/linux_x11_vulkan_surfaces.md#integrated-qualification) passed with one and two effective workers on Xephyr and llvmpipe. Ordered input, close and explicit setup with a reused XID completed during a native RandR refresh. Server loss was a separate Host check. Live presentation remains under LP09. |
 | 18 Dec 2026 | LP08 | [External regression](../modules/linux_x11_vulkan_surfaces.md#regression-coverage) passed 43/43 headless CTests per build on GCC and Clang Debug and Release. The hosted profile replay checkpoint used one effective Host pump worker on Linux and Windows. Native Windows desktop checks remain separate. |
 | 18 Dec 2026 | LP09 | [Investigation at `bc46870`](../modules/linux_x11_vulkan_rendering.md#evidence-at-the-baseline) identified gaps in Linux worker process coverage, layer verification, session admission, window identity and accounting across swapchain generations. Design only. |
-| 18 Dec 2026 | LP09 | Ritchie agreed [A–F](../modules/linux_x11_vulkan_rendering.md#discussion-and-decisions) on validation, live observation, recovery, bounded scenarios and all nine worker process cases. The [review and validation proposal](../modules/linux_x11_vulkan_rendering.md#proposed-review-and-validation-sections) remains open for discussion. |
+| 18 Dec 2026 | LP09 | Ritchie agreed [A–F](../modules/linux_x11_vulkan_rendering.md#discussion-and-decisions) on validation, live observation, recovery, bounded scenarios and all nine worker process cases. |
+| 18 Dec 2026 | LP09 | Ritchie approved the [six review sections and validation split](../modules/linux_x11_vulkan_rendering.md#review-and-validation-sections). The design clarifies [implementation discretion](../modules/linux_x11_vulkan_rendering.md#implementation-discretion), including reuse of checks and evidence across compatible scenarios. Design only. |
