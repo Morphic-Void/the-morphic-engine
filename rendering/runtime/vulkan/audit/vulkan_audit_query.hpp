@@ -76,6 +76,22 @@ struct SAuditAssociation
     std::uint32_t node_mask{};
 };
 
+inline bool valid_addresses(const VkPhysicalDeviceDrmPropertiesEXT& drm,
+    const VkPhysicalDevicePCIBusInfoPropertiesEXT& pci) noexcept
+{
+    const auto node = [](const VkBool32 present, const std::int64_t major_number, const std::int64_t minor_number) noexcept
+    {
+        if (!present)
+        {
+            return (major_number == 0) && (minor_number == 0);
+        }
+        return (major_number > 0) && (major_number <= UINT32_MAX) && (minor_number >= 0) && (minor_number <= UINT32_MAX);
+    };
+    return node(drm.hasPrimary, drm.primaryMajor, drm.primaryMinor) && node(drm.hasRender, drm.renderMajor, drm.renderMinor) &&
+        (!drm.hasPrimary || !drm.hasRender || (drm.primaryMajor != drm.renderMajor) || (drm.primaryMinor != drm.renderMinor)) &&
+        (pci.pciBus <= 255u) && (pci.pciDevice <= 31u) && (pci.pciFunction <= 7u);
+}
+
 struct SAuditDevice
 {
     std::uint32_t id{}, effective_api{};
@@ -83,6 +99,9 @@ struct SAuditDevice
     VkPhysicalDeviceFeatures features{};
     // These staging fields never enter schema bytes. The author maps named members.
     VkPhysicalDeviceIDProperties identity{};
+    VkPhysicalDeviceDrmPropertiesEXT drm{};
+    VkPhysicalDevicePCIBusInfoPropertiesEXT pci{};
+    bool drm_queried{}, pci_queried{};
     VkPhysicalDeviceDriverProperties driver{};
     VkPhysicalDeviceMemoryProperties memory{};
     bool baseline{}, identity_queried{}, driver_queried{}, maintenance_queried{}, maintenance{};

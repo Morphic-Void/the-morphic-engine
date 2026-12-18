@@ -31,7 +31,7 @@ struct SAuditProvenance
 
 CByteConstView audit_schema_source() noexcept;
 bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, CLiveDocument& document) noexcept;
-bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform) noexcept;
+bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform, const SAuditProvenance& provenance) noexcept;
 
 inline constexpr char k_association_type[] = "VulkanAuditAssociation";
 namespace audit_collections

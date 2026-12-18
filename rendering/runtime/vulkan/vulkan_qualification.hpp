@@ -56,7 +56,7 @@ private:
         idle, ensuring, acquiring, device_ensure, device_access, device_transition,
         device_reselect, device_reuse, device_return, device_retire, device_close,
         pipeline_prepare, session_run, compute_start, compute_run, pipeline_return,
-        auditing_current, auditing_refresh, auditing_shutdown,
+        auditing_current, auditing_refresh, auditing_none, auditing_shutdown,
         baseline_current, baseline_refresh, baseline_retry, using_access, retiring, replying
     };
     ETest m_test{};

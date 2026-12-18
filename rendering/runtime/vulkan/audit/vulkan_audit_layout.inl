@@ -294,6 +294,24 @@ struct VulkanAuditPhysicalDeviceIDProperties
     b8 deviceLUIDValid;
 };
 
+struct VulkanAuditPhysicalDeviceDrmPropertiesEXT
+{
+    b8 hasPrimary;
+    b8 hasRender;
+    std::int64_t primaryMajor;
+    std::int64_t primaryMinor;
+    std::int64_t renderMajor;
+    std::int64_t renderMinor;
+};
+
+struct VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT
+{
+    std::uint32_t pciDomain;
+    std::uint32_t pciBus;
+    std::uint32_t pciDevice;
+    std::uint32_t pciFunction;
+};
+
 struct VulkanAuditPhysicalDeviceDriverProperties
 {
     std::uint32_t driverID;
@@ -385,6 +403,10 @@ struct VulkanAuditDevice
     ::schema::SSpanReference features;
     b8 identity_queried;
     VulkanAuditPhysicalDeviceIDProperties identity;
+    b8 drm_queried;
+    VulkanAuditPhysicalDeviceDrmPropertiesEXT drm;
+    b8 pci_queried;
+    VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT pci;
     b8 driver_queried;
     VulkanAuditPhysicalDeviceDriverProperties driver;
     b8 maintenance_queried;
@@ -678,6 +700,20 @@ static_assert(offsetof(VulkanAuditPhysicalDeviceIDProperties, driverUUID) == 16u
 static_assert(offsetof(VulkanAuditPhysicalDeviceIDProperties, deviceLUID) == 32u);
 static_assert(offsetof(VulkanAuditPhysicalDeviceIDProperties, deviceNodeMask) == 40u);
 static_assert(offsetof(VulkanAuditPhysicalDeviceIDProperties, deviceLUIDValid) == 44u);
+static_assert(sizeof(VulkanAuditPhysicalDeviceDrmPropertiesEXT) == 40u);
+static_assert(alignof(VulkanAuditPhysicalDeviceDrmPropertiesEXT) == 8u);
+static_assert(offsetof(VulkanAuditPhysicalDeviceDrmPropertiesEXT, hasPrimary) == 0u);
+static_assert(offsetof(VulkanAuditPhysicalDeviceDrmPropertiesEXT, hasRender) == 1u);
+static_assert(offsetof(VulkanAuditPhysicalDeviceDrmPropertiesEXT, primaryMajor) == 8u);
+static_assert(offsetof(VulkanAuditPhysicalDeviceDrmPropertiesEXT, primaryMinor) == 16u);
+static_assert(offsetof(VulkanAuditPhysicalDeviceDrmPropertiesEXT, renderMajor) == 24u);
+static_assert(offsetof(VulkanAuditPhysicalDeviceDrmPropertiesEXT, renderMinor) == 32u);
+static_assert(sizeof(VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT) == 16u);
+static_assert(alignof(VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT) == 4u);
+static_assert(offsetof(VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT, pciDomain) == 0u);
+static_assert(offsetof(VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT, pciBus) == 4u);
+static_assert(offsetof(VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT, pciDevice) == 8u);
+static_assert(offsetof(VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT, pciFunction) == 12u);
 static_assert(sizeof(VulkanAuditPhysicalDeviceDriverProperties) == 16u);
 static_assert(alignof(VulkanAuditPhysicalDeviceDriverProperties) == 4u);
 static_assert(offsetof(VulkanAuditPhysicalDeviceDriverProperties, driverID) == 0u);
@@ -742,8 +778,8 @@ static_assert(offsetof(VulkanAuditAssociation, platform_adapter) == 4u);
 static_assert(offsetof(VulkanAuditAssociation, match) == 8u);
 static_assert(offsetof(VulkanAuditAssociation, luid) == 12u);
 static_assert(offsetof(VulkanAuditAssociation, node_mask) == 20u);
-static_assert(sizeof(VulkanAuditDevice) == 180u);
-static_assert(alignof(VulkanAuditDevice) == 4u);
+static_assert(sizeof(VulkanAuditDevice) == 248u);
+static_assert(alignof(VulkanAuditDevice) == 8u);
 static_assert(offsetof(VulkanAuditDevice, id) == 0u);
 static_assert(offsetof(VulkanAuditDevice, effective_api) == 4u);
 static_assert(offsetof(VulkanAuditDevice, baseline) == 8u);
@@ -751,25 +787,29 @@ static_assert(offsetof(VulkanAuditDevice, properties) == 12u);
 static_assert(offsetof(VulkanAuditDevice, features) == 24u);
 static_assert(offsetof(VulkanAuditDevice, identity_queried) == 36u);
 static_assert(offsetof(VulkanAuditDevice, identity) == 40u);
-static_assert(offsetof(VulkanAuditDevice, driver_queried) == 88u);
-static_assert(offsetof(VulkanAuditDevice, driver) == 92u);
-static_assert(offsetof(VulkanAuditDevice, maintenance_queried) == 108u);
-static_assert(offsetof(VulkanAuditDevice, maintenance) == 109u);
-static_assert(offsetof(VulkanAuditDevice, khr_maintenance) == 110u);
-static_assert(offsetof(VulkanAuditDevice, ext_maintenance) == 111u);
-static_assert(offsetof(VulkanAuditDevice, swapchain) == 112u);
-static_assert(offsetof(VulkanAuditDevice, khr_dependencies) == 113u);
-static_assert(offsetof(VulkanAuditDevice, ext_dependencies) == 114u);
-static_assert(offsetof(VulkanAuditDevice, google_hlsl) == 115u);
-static_assert(offsetof(VulkanAuditDevice, google_user_type) == 116u);
-static_assert(offsetof(VulkanAuditDevice, non_semantic) == 117u);
-static_assert(offsetof(VulkanAuditDevice, spirv14) == 118u);
-static_assert(offsetof(VulkanAuditDevice, float_controls) == 119u);
-static_assert(offsetof(VulkanAuditDevice, queues) == 120u);
-static_assert(offsetof(VulkanAuditDevice, memory_heaps) == 132u);
-static_assert(offsetof(VulkanAuditDevice, memory_types) == 144u);
-static_assert(offsetof(VulkanAuditDevice, extensions) == 156u);
-static_assert(offsetof(VulkanAuditDevice, formats) == 168u);
+static_assert(offsetof(VulkanAuditDevice, drm_queried) == 88u);
+static_assert(offsetof(VulkanAuditDevice, drm) == 96u);
+static_assert(offsetof(VulkanAuditDevice, pci_queried) == 136u);
+static_assert(offsetof(VulkanAuditDevice, pci) == 140u);
+static_assert(offsetof(VulkanAuditDevice, driver_queried) == 156u);
+static_assert(offsetof(VulkanAuditDevice, driver) == 160u);
+static_assert(offsetof(VulkanAuditDevice, maintenance_queried) == 176u);
+static_assert(offsetof(VulkanAuditDevice, maintenance) == 177u);
+static_assert(offsetof(VulkanAuditDevice, khr_maintenance) == 178u);
+static_assert(offsetof(VulkanAuditDevice, ext_maintenance) == 179u);
+static_assert(offsetof(VulkanAuditDevice, swapchain) == 180u);
+static_assert(offsetof(VulkanAuditDevice, khr_dependencies) == 181u);
+static_assert(offsetof(VulkanAuditDevice, ext_dependencies) == 182u);
+static_assert(offsetof(VulkanAuditDevice, google_hlsl) == 183u);
+static_assert(offsetof(VulkanAuditDevice, google_user_type) == 184u);
+static_assert(offsetof(VulkanAuditDevice, non_semantic) == 185u);
+static_assert(offsetof(VulkanAuditDevice, spirv14) == 186u);
+static_assert(offsetof(VulkanAuditDevice, float_controls) == 187u);
+static_assert(offsetof(VulkanAuditDevice, queues) == 188u);
+static_assert(offsetof(VulkanAuditDevice, memory_heaps) == 200u);
+static_assert(offsetof(VulkanAuditDevice, memory_types) == 212u);
+static_assert(offsetof(VulkanAuditDevice, extensions) == 224u);
+static_assert(offsetof(VulkanAuditDevice, formats) == 236u);
 static_assert(sizeof(RenderingAuditHeader) == 320u);
 static_assert(alignof(RenderingAuditHeader) == 8u);
 static_assert(offsetof(RenderingAuditHeader, version) == 0u);

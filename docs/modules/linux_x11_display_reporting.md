@@ -105,12 +105,12 @@ An adapter-relative connector ID also requires the owning device.
 | Windows LUID, DRM primary or render node, full PCI address | Correlation within the relevant system configuration. None alone establishes hardware continuity across stored baselines. |
 | Qualified Windows device paths or a uniquely associated Vulkan device UUID | Historical comparison when permitted, unique and consistent. Unidentified displays remain unresolved. |
 
-Use the [Vulkan properties query](../../rendering/runtime/vulkan/audit/vulkan_audit_query.cpp#L510)
+Use the [Vulkan properties query](../../rendering/runtime/vulkan/audit/vulkan_audit_query.cpp#L512)
 to collect the available evidence. Respect [LUID validity](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceIDProperties.html),
 the separate [DRM node presence flags and major/minor pairs](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceDrmPropertiesEXT.html)
 and [PCI domain, bus, device and function](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevicePCIBusInfoPropertiesEXT.html).
 Query optional structures only when supported. Record applicability and values
-in the audit so [admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp#L846)
+in the audit so [admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp)
 can recompute the association from both sections without native access.
 
 - `matched` requires a unique, consistent correspondence.
@@ -122,6 +122,8 @@ A software or offload device can be usable without a display association.
 An association alone cannot establish surface presentation support. Preserve
 known differences alongside uncertainty. Rendering decides whether observations
 are sufficient to adopt a baseline separately from accepting a valid report.
+The [implemented correlation rules](rendering_vulkan.md#device-correlation)
+also apply to off-line admission of a combined audit.
 
 ## Native capture
 
@@ -131,7 +133,7 @@ The [report worker](platform_report.md#agreed-request-routing-and-ownership)
 owns its XCB connection, replies and temporary descriptors. Retain the display name for the
 capture, including retries. Leave the window connection, event queue and
 Host wait descriptor exclusively with the window adapter. Use the worker's
-[serviced wait](../../host/runtime/execution/module_preamble.cpp#L130)
+[serviced wait](../../host/runtime/execution/module_preamble.cpp#L127)
 while waiting for replies. Yield between native operations or bounded batches.
 Check cancellation on return. [XCB setup and flush](linux_host_wait_and_x11_window.md#unresponsive-x-server)
 can still delay worker retirement. Preserve actual quiescence and the existing
@@ -245,7 +247,7 @@ changes to the implementation approach. They preserve decisions A–G.
    leaves a usable source or display with unknown ownership. A failed optional
    lookup leaves its dependent facts unknown. Keep strict rejection of broken
    active links, invalid ranges, unjustified facts and unsupported layouts.
-4. **Reuse the existing worker.** The [capture loop](../../platform/runtime/report_capture.cpp#L287)
+4. **Reuse the existing worker.** The [capture loop](../../platform/runtime/report_capture.cpp#L311)
    already carries attempts and counts. While only a reply is pending, use
    `next_wake_ns` for a delayed reply check and clear `work_pending` while
    waiting. Continue servicing control and completion messages. Avoid a busy
@@ -264,7 +266,7 @@ changes to the implementation approach. They preserve decisions A–G.
    section 4 so section 7 can concentrate on integration and regressions.
 
 Review the catalogue representation against a mixed-timing fixture and the
-coverage rules against Windows' existing [baseline cases](../../tests/vulkan_audit/baseline.cpp#L946).
+coverage rules against Windows' existing [baseline cases](../../tests/vulkan_audit/baseline.cpp).
 These are the two places where simplifying storage could silently lose meaning.
 
 ## Review and validation sections
@@ -306,7 +308,7 @@ Ritchie before progressing. These are review boundaries within LP05.
    independently with the captured evidence.
 6. **Vulkan audit.** Extend query, schema, generation, authoring and admission.
    Verify LUID, DRM-only, PCI-only, corroborated, conflicting, duplicate and
-   missing evidence. Extend the [audit runner](../../tests/vulkan_audit/run_tests.py#L84)
+   missing evidence. Extend the [audit runner](../../tests/vulkan_audit/run_tests.py)
    to check the requested Platform coverage on Linux as well as Windows.
    Replay the combined audit across platforms. Exercise
    [RADV Core](rendering_vulkan.md#audit-and-baseline) with and without Platform data.
@@ -322,8 +324,8 @@ packages `libxcb-randr0-dev` and `libxcb-dri3-dev` provide `xcb-randr` and
 MorphicTests. Direct linking requires the runtime libraries headlessly.
 The X server and its DRI3 support remain optional for engine startup.
 
-Use the [Host consumer](../../tests/host_pump/report_execution.hpp#L931) and
-[runner](../../tests/host_pump/run_tests.py#L254) to save acquired cold, refresh,
+Use the [Host consumer](../../tests/host_pump/report_execution.hpp) and
+[runner](../../tests/host_pump/run_tests.py) to save acquired cold, refresh,
 reload and historical bytes. Verify immutable historical copies. Inspect with
 [`MorphicSchemaFixture inspect-platform`](../../tools/schema_reference_fixture.cpp#L250).
 Compare exported facts with a separate RandR and device observation on a stable

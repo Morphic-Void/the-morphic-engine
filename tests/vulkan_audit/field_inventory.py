@@ -13,10 +13,11 @@ NATIVE = ROOT / "build/dependencies/vulkan-headers/include/vulkan/vulkan_core.h"
 STRUCTS = (
     "VkExtent3D", "VkPhysicalDeviceLimits", "VkPhysicalDeviceSparseProperties", "VkPhysicalDeviceProperties",
     "VkPhysicalDeviceFeatures", "VkQueueFamilyProperties", "VkMemoryHeap", "VkMemoryType", "VkConformanceVersion",
-    "VkPhysicalDeviceIDProperties", "VkPhysicalDeviceDriverProperties", "VkFormatProperties",
+    "VkPhysicalDeviceIDProperties", "VkPhysicalDeviceDrmPropertiesEXT", "VkPhysicalDevicePCIBusInfoPropertiesEXT",
+    "VkPhysicalDeviceDriverProperties", "VkFormatProperties",
 )
 TYPE_MAP = {
-    "uint8_t": "u8", "uint32_t": "u32", "int32_t": "i32", "float": "f32", "size_t": "u64",
+    "uint8_t": "u8", "uint32_t": "u32", "int32_t": "i32", "int64_t": "i64", "float": "f32", "size_t": "u64",
     "VkDeviceSize": "u64", "VkBool32": "b8", "VkSampleCountFlags": "u32", "VkQueueFlags": "u32",
     "VkMemoryHeapFlags": "u32", "VkMemoryPropertyFlags": "u32", "VkFormatFeatureFlags": "u32",
     "VkPhysicalDeviceType": "u32", "VkDriverId": "u32",
@@ -86,7 +87,7 @@ def verify_mapper(mapping, inventory):
             assert current == "VulkanAudit" + native[2:]
             found[current] = []
         elif kind != "END":
-            scalar = {"U8": "u8", "U32": "u32", "I32": "i32", "U64": "u64", "SIZE": "u64", "BOOL": "b8", "F32": "f32"}
+            scalar = {"U8": "u8", "U32": "u32", "I32": "i32", "I64": "i64", "U64": "u64", "SIZE": "u64", "BOOL": "b8", "F32": "f32"}
             if kind == "STRUCT":
                 typ = args[1]
             elif kind == "TEXT":
@@ -110,7 +111,9 @@ def main():
     verify_schema(schema, inventory)
     verify_mapper(mapping, inventory)
     negatives = 0
-    for tampered in (mapping.replace("AUDIT_U32(maxImageDimension1D)\n", ""),
+    for tampered in (mapping.replace("AUDIT_I64(primaryMajor)", "AUDIT_U64(primaryMajor)"),
+                     mapping.replace("AUDIT_U32(pciDomain)\n", ""),
+                     mapping.replace("AUDIT_U32(maxImageDimension1D)\n", ""),
                      mapping.replace("AUDIT_U32(maxImageDimension1D)", "AUDIT_I32(maxImageDimension1D)")):
         try:
             verify_mapper(tampered, inventory)
@@ -138,7 +141,7 @@ def main():
             verify_schema(tampered, inventory)
         except ValueError:
             negatives += 1
-    assert negatives == 6
+    assert negatives == 8
     result = dict(native_header_sha256=hashlib.sha256(NATIVE.read_bytes()).hexdigest(), structures=inventory,
                   normalized_memory=memory, checked_members=sum(map(len, inventory.values())) + 4,
                   deliberate_mismatch_rejections=negatives)

@@ -103,6 +103,7 @@ static CNodeKey value_SIZE(CLiveDocument& doc, const std::size_t value) noexcept
     return doc.create_unsigned_integer(static_cast<std::uint64_t>(value));
 }
 static CNodeKey value_I32(CLiveDocument& doc, const std::int32_t value) noexcept { return doc.create_signed_integer(value); }
+static CNodeKey value_I64(CLiveDocument& doc, const std::int64_t value) noexcept { return doc.create_signed_integer(value); }
 static CNodeKey value_BOOL(CLiveDocument& doc, const VkBool32 value) noexcept
 {
     return (value <= VK_TRUE) ? doc.create_boolean(value != 0u) : CNodeKey{};
@@ -124,6 +125,7 @@ static CNodeKey value_F32(CLiveDocument& doc, const float value) noexcept
 #define AUDIT_U64(Member) AUDIT_SCALAR(Member, U64)
 #define AUDIT_SIZE(Member) AUDIT_SCALAR(Member, SIZE)
 #define AUDIT_I32(Member) AUDIT_SCALAR(Member, I32)
+#define AUDIT_I64(Member) AUDIT_SCALAR(Member, I64)
 #define AUDIT_BOOL(Member) AUDIT_SCALAR(Member, BOOL)
 #define AUDIT_F32(Member) AUDIT_SCALAR(Member, F32)
 #define AUDIT_STRUCT(Member, Schema) \
@@ -158,6 +160,7 @@ static CNodeKey value_F32(CLiveDocument& doc, const float value) noexcept
 #undef AUDIT_U64
 #undef AUDIT_SIZE
 #undef AUDIT_I32
+#undef AUDIT_I64
 #undef AUDIT_BOOL
 #undef AUDIT_F32
 #undef AUDIT_STRUCT
@@ -222,6 +225,8 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         row.span(audit_collections::properties, (device.id - 1u), 1u);
         row.span(audit_collections::features, (device.id - 1u), 1u);
         row.boolean(device.identity_queried); row.native(device.identity);
+        row.boolean(device.drm_queried); row.native(device.drm);
+        row.boolean(device.pci_queried); row.native(device.pci);
         row.boolean(device.driver_queried); row.native(device.driver);
         row.boolean(device.maintenance_queried); row.boolean(device.maintenance);
         row.boolean(device.khr_maintenance); row.boolean(device.ext_maintenance); row.boolean(device.swapchain);
@@ -341,6 +346,13 @@ bool author_audit(const SAuditFacts& facts, const SAuditProvenance& provenance, 
         CRow row{ doc, append(doc, diagnostics, doc.create_array()) };
         row.add(value.severity); row.add(value.type); row.signed_value(value.id); row.text(value.name); row.text(value.text);
         if (!row.valid()) return false;
+    }
+    // Even empty collections must have been constructed before pruning.
+    if (!devices.is_valid() || !properties.is_valid() || !features.is_valid() || !heaps.is_valid() || !types.is_valid() ||
+        !queues.is_valid() || !formats.is_valid() || !extensions.is_valid() || !layers.is_valid() || !queries.is_valid() ||
+        !associations.is_valid() || !diagnostics.is_valid())
+    {
+        return false;
     }
     CRow header{ doc, append(doc, instance, doc.create_array(CStringView{ "declaration" })) };
     header.add(1u); header.text("vulkan_device_audit_v1"); header.add(provenance.owner); header.add(provenance.capture);
@@ -484,30 +496,108 @@ static bool audit_bytes(const schema::CDataBlockView& view, const schema::CDataV
     return true;
 }
 
+static bool current_context(const SAuditProvenance& provenance) noexcept
+{
+    const platform::reports::SProviderStatus& status = provenance.provider_status;
+    // The validated snapshot precedes the final copy status. During replay
+    // the same recorded provider state governs reuse of system identities.
+    return provenance.platform.capture_id && !status.in_progress &&
+        (status.last_update == platform::reports::ELastUpdate::succeeded) &&
+        (status.completed_capture == provenance.platform.capture_id);
+}
+
 struct SAdapterTable
 {
     schema::CDataEntryHandle adapters;
     schema::SDataEntryInfo info;
+    bool complete{}, providers{};
+    // Each bit denotes a Vulkan device ordinal, including devices with
+    // contradictory evidence. The Platform contract bounds the merged table.
+    std::uint64_t claims[platform::reports::k_native_limits.adapters_per_backend << 1u]{};
+    std::uint64_t conflicts{};
+
+    void resolve(SAuditAssociation* const values, const std::size_t count, const bool inventory_complete) const noexcept
+    {
+        for (std::size_t i = 0u; i < count; ++i)
+        {
+            if (conflicts & (UINT64_C(1) << i))
+            {
+                values[i].match = EAssociation::ambiguous;
+                values[i].adapter = 0u;
+            }
+            else if (!inventory_complete)
+            {
+                values[i].match = EAssociation::unavailable;
+                values[i].adapter = 0u;
+            }
+        }
+    }
 
     bool open(const schema::CDataBlockView& view) noexcept
     {
+        using namespace platform_report_v1;
         adapters = platform::reports::collections::adapters.find(view);
-        return !adapters || view.entry(adapters, info);
+        schema::CDataValueView header, member;
+        schema::SDataRangeView inventory, queries;
+        PlatformDiscovery discovery{};
+        if ((adapters && !view.entry(adapters, info)) || (info.count > std::extent_v<decltype(claims)>) ||
+            !view.value(view.find_instance(CStringView{ "PlatformReportHeader" }, CStringView{ "report" }), 0u, header) ||
+            !scalar(view, header, "discovery", discovery) || !view.member(header, CStringView{ "queries" }, member) ||
+            !view.span(member, queries) || !view.member(header, CStringView{ "adapters" }, member) ||
+            !view.span(member, inventory) || (inventory.count != info.count))
+        {
+            return false;
+        }
+        // A present empty span has no collection entry. Its query still determines coverage.
+        if ((discovery != PlatformDiscovery::captured) || inventory.absent)
+        {
+            return true;
+        }
+        for (std::uint32_t i = 0u; i < queries.count; ++i)
+        {
+            schema::CDataValueView row;
+            PlatformQueryResult query{};
+            if (!view.element(queries, i, row) || !scalar(view, row, "kind", query.kind) ||
+                !scalar(view, row, "subject_kind", query.subject_kind) || !scalar(view, row, "status", query.status) ||
+                !scalar(view, row, "returned_count", query.returned_count))
+            {
+                return false;
+            }
+            if (query.subject_kind != PlatformSubjectKind::report)
+            {
+                continue;
+            }
+            if (query.kind == PlatformQueryKind::provider_inventory)
+            {
+                providers = true;
+                complete = platform::reports::collection_coverage(query, info.count) == platform::reports::ECollectionCoverage::complete;
+                break;
+            }
+            if (query.kind == PlatformQueryKind::adapter_output_inventory)
+            {
+                // The adapter table also contains adapters retained from the core topology.
+                complete = (query.status == PlatformQueryStatus::success) && (query.returned_count <= info.count);
+                break;
+            }
+        }
+        return true;
     }
 };
 
-static bool associate_device(const schema::CDataBlockView& platform, const SAdapterTable& table,
-    const bool queried, const VkPhysicalDeviceIDProperties& properties, SAuditAssociation& value) noexcept
+static bool associate_device(const schema::CDataBlockView& platform, SAdapterTable& table, const std::size_t ordinal,
+    const VkPhysicalDeviceIDProperties& properties, const VkPhysicalDeviceDrmPropertiesEXT& drm,
+    const bool pci_queried, const VkPhysicalDevicePCIBusInfoPropertiesEXT& pci, SAuditAssociation& value) noexcept
 {
-    bool nonzero{};
-    for (const std::uint8_t byte : properties.deviceLUID) nonzero |= byte != 0u;
-    if (!queried || !properties.deviceLUIDValid || !nonzero)
+    using namespace platform_report_v1;
+    using Kind = PlatformNativeIdentityKind;
+    if (properties.deviceLUIDValid)
     {
-        return true;
+        std::memcpy(value.luid, properties.deviceLUID, sizeof(value.luid));
+        value.node_mask = properties.deviceNodeMask;
     }
-    std::memcpy(value.luid, properties.deviceLUID, sizeof(value.luid));
-    value.node_mask = properties.deviceNodeMask;
-    value.match = EAssociation::absent;
+    const bool device_evidence = table.providers ? (drm.hasPrimary || drm.hasRender || pci_queried) :
+        (properties.deviceLUIDValid != VK_FALSE);
+    bool comparable = table.complete && (table.info.count || device_evidence);
     std::uint32_t matches{};
     for (std::uint32_t a = 0u; a < table.info.count; ++a)
     {
@@ -519,50 +609,82 @@ static bool associate_device(const schema::CDataBlockView& platform, const SAdap
         {
             return false;
         }
-        bool matching{};
+        bool matching{}, different{};
         for (std::uint32_t i = 0u; i < identities.count; ++i)
         {
             schema::CDataValueView identity;
-            std::uint32_t kind{};
-            if (!platform.element(identities, i, identity) || !scalar(platform, identity, "kind", kind))
+            PlatformNativeIdentity evidence{};
+            if (!platform.element(identities, i, identity) || !scalar(platform, identity, "kind", evidence.kind) ||
+                !scalar(platform, identity, "scope", evidence.scope) || !scalar(platform, identity, "permitted_uses", evidence.permitted_uses) ||
+                !scalar(platform, identity, "address", evidence.address))
             {
                 return false;
             }
-            if (kind != static_cast<unsigned>(platform_report_v1::PlatformNativeIdentityKind::windows_adapter_luid))
+            if ((evidence.scope != PlatformIdentityScope::system) || !(evidence.permitted_uses & PlatformIdentityUses::correlation))
             {
                 continue;
             }
-            schema::SDataRangeView bytes;
-            if (!range(platform, identity, "bytes", platform::reports::collections::bytes, bytes) || (bytes.count != VK_LUID_SIZE))
+            const PlatformDeviceAddress& address = evidence.address;
+            bool same{};
+            if ((evidence.kind == Kind::windows_adapter_luid) && properties.deviceLUIDValid)
             {
-                return false;
-            }
-            bool same{ true };
-            for (std::uint32_t b = 0u; b < VK_LUID_SIZE; ++b)
-            {
-                schema::CDataValueView byte;
-                std::uint8_t raw{};
-                if (!platform.element(bytes, b, byte) || !scalar(platform, byte, "value", raw))
+                schema::SDataRangeView bytes;
+                if (!range(platform, identity, "bytes", platform::reports::collections::bytes, bytes) || (bytes.count != VK_LUID_SIZE))
                 {
                     return false;
                 }
-                same &= raw == value.luid[b];
+                same = true;
+                for (std::uint32_t b = 0u; b < VK_LUID_SIZE; ++b)
+                {
+                    schema::CDataValueView byte;
+                    std::uint8_t raw{};
+                    if (!platform.element(bytes, b, byte) || !scalar(platform, byte, "value", raw))
+                    {
+                        return false;
+                    }
+                    same &= raw == value.luid[b];
+                }
             }
+            else if ((evidence.kind == Kind::drm_primary) && drm.hasPrimary)
+            {
+                same = (address.major_number == drm.primaryMajor) && (address.minor_number == drm.primaryMinor);
+            }
+            else if ((evidence.kind == Kind::drm_render) && drm.hasRender)
+            {
+                same = (address.major_number == drm.renderMajor) && (address.minor_number == drm.renderMinor);
+            }
+            else if ((evidence.kind == Kind::pci_address) && pci_queried)
+            {
+                same = (address.domain == pci.pciDomain) && (address.bus == pci.pciBus) &&
+                    (address.device == pci.pciDevice) && (address.function_number == pci.pciFunction);
+            }
+            else continue;
             matching |= same;
+            different |= !same;
         }
-        if (matching) { ++matches; value.adapter = id; }
+        comparable &= matching || different;
+        if (matching)
+        {
+            const std::uint64_t bit = UINT64_C(1) << ordinal;
+            ++matches;
+            if (different || (matches > 1u)) table.conflicts |= bit;
+            if (table.claims[a]) table.conflicts |= table.claims[a] | bit;
+            table.claims[a] |= bit;
+            value.adapter = id;
+        }
     }
-    if (matches == 1u) value.match = EAssociation::matched;
-    if (matches > 1u) { value.match = EAssociation::ambiguous; value.adapter = 0u; }
+    if (!comparable) value.adapter = 0u;
+    else value.match = matches ? EAssociation::matched : EAssociation::absent;
     return true;
 }
 
-bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform) noexcept
+bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platform, const SAuditProvenance& provenance) noexcept
 {
     if (facts.devices.size() > 64u) return false;
     facts.associations = {};
     SAdapterTable table;
-    if (!table.open(platform) || !facts.associations.allocate(facts.devices.size()))
+    const bool current = current_context(provenance);
+    if ((current && !table.open(platform)) || !facts.associations.allocate(facts.devices.size()))
     {
         return false;
     }
@@ -571,12 +693,13 @@ bool associate_platform(SAuditFacts& facts, const schema::CDataBlockView& platfo
         const SAuditDevice& device = facts.devices[n];
         SAuditAssociation value;
         value.device = device.id;
-        if (!associate_device(platform, table, device.identity_queried, device.identity, value) ||
+        if ((current && !associate_device(platform, table, n, device.identity, device.drm, device.pci_queried, device.pci, value)) ||
             !facts.associations.push_back(value))
         {
             return false;
         }
     }
+    table.resolve(facts.associations.data(), facts.associations.size(), facts.complete);
     return true;
 }
 
@@ -663,7 +786,7 @@ static bool device_ranges(const schema::CDataBlockView& view, const schema::SDat
 }
 
 static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataValueView& header,
-    const CAssociationReader& association_reader) noexcept
+    const CAssociationReader& association_reader, const SAuditProvenance& provenance) noexcept
 {
     constexpr std::uint32_t maximum_devices = 64u;
     schema::SDataRangeView devices, layers, extensions, queries, diagnostics, associations;
@@ -723,8 +846,10 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
         VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
         VK_GOOGLE_HLSL_FUNCTIONALITY_1_EXTENSION_NAME, VK_GOOGLE_USER_TYPE_EXTENSION_NAME,
-        VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, VK_KHR_SPIRV_1_4_EXTENSION_NAME, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME };
-    bool advertisements[maximum_devices + 1u][13]{}, enabled_names[13]{};
+        VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, VK_KHR_SPIRV_1_4_EXTENSION_NAME, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
+        VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME };
+    constexpr unsigned extension_kinds = std::extent_v<decltype(extension_names)>;
+    bool advertisements[maximum_devices + 1u][extension_kinds]{}, enabled_names[extension_kinds]{};
     struct SName { std::uint32_t owner, source; CStringView text; };
     TPodVector<SName> names;
     if (!names.allocate(extensions.count)) return false;
@@ -749,7 +874,7 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         {
             return false;
         }
-        for (unsigned n = 0u; n < 13u; ++n)
+        for (unsigned n = 0u; n < extension_kinds; ++n)
         {
             if (text.stored_text == CStringView{ extension_names[n] })
             {
@@ -792,12 +917,8 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         return false;
     }
     std::uint32_t extension_first = extension_counts[0];
-    std::uint32_t platform_status{};
-    if (!scalar(view, header, "platform_status", platform_status))
-    {
-        return false;
-    }
-    const bool platform_available = platform_status == static_cast<unsigned>(EQueryStatus::success);
+    const bool platform_available = (provenance.platform_status == EQueryStatus::success) && current_context(provenance);
+    SAuditAssociation calculated_rows[maximum_devices]{};
     SAdapterTable adapters;
     if (platform_available && !adapters.open(view))
     {
@@ -843,17 +964,28 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             return false;
         }
         properties.deviceLUIDValid = valid_luid;
-        // Recompute from device and Platform evidence before reading the reported association.
-        SAuditAssociation calculated;
+        std::uint8_t drm_queried{}, pci_queried{};
+        rendering_audit_v1::VulkanAuditPhysicalDeviceDrmPropertiesEXT nodes{};
+        rendering_audit_v1::VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT bus{};
+        const std::uint8_t zero[VK_LUID_SIZE]{};
+        if ((identity && !baseline) || (valid_luid && !identity) ||
+            (!valid_luid && (properties.deviceNodeMask || std::memcmp(properties.deviceLUID, zero, sizeof(zero)))) ||
+            !scalar(view, row, "drm_queried", drm_queried) || !scalar(view, row, "pci_queried", pci_queried) ||
+            (drm_queried != (identity && advertisements[id][13])) || (pci_queried != (identity && advertisements[id][14])) ||
+            !scalar(view, row, "drm", nodes) || !scalar(view, row, "pci", bus) ||
+            (!drm_queried && (nodes.hasPrimary || nodes.hasRender)) ||
+            (!pci_queried && (bus.pciDomain || bus.pciBus || bus.pciDevice || bus.pciFunction)))
+        {
+            return false;
+        }
+        const VkPhysicalDeviceDrmPropertiesEXT drm{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT, nullptr,
+            static_cast<VkBool32>(nodes.hasPrimary), static_cast<VkBool32>(nodes.hasRender), nodes.primaryMajor, nodes.primaryMinor, nodes.renderMajor, nodes.renderMinor };
+        const VkPhysicalDevicePCIBusInfoPropertiesEXT pci{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT,
+            nullptr, bus.pciDomain, bus.pciBus, bus.pciDevice, bus.pciFunction };
+        SAuditAssociation& calculated = calculated_rows[i];
         calculated.device = id;
-        schema::CDataValueView association;
-        rendering_audit_v1::VulkanAuditAssociation actual{};
-        static_assert(sizeof(actual.luid) == sizeof(calculated.luid));
-        if ((platform_available && !associate_device(view, adapters, (identity != 0u), properties, calculated)) ||
-            !view.element(associations, i, association) || !association_reader.read(view, association, actual) ||
-            (actual.device != calculated.device) || (actual.platform_adapter != calculated.adapter) ||
-            (actual.match != static_cast<unsigned>(calculated.match)) || (actual.node_mask != calculated.node_mask) ||
-            std::memcmp(actual.luid, calculated.luid, sizeof(actual.luid)))
+        if (!valid_addresses(drm, pci) ||
+            (platform_available && !associate_device(view, adapters, i, properties, drm, (pci_queried != 0u), pci, calculated)))
         {
             return false;
         }
@@ -892,6 +1024,21 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         expected_paths[id][10] = expected_paths[id][11] = static_cast<unsigned>(EQueryPath::legacy);
         expected_paths[id][12] = static_cast<unsigned>(EQueryPath::observation);
     }
+    adapters.resolve(calculated_rows, devices.count, (complete != 0u));
+    for (std::uint32_t i = 0u; i < devices.count; ++i)
+    {
+        const SAuditAssociation& calculated = calculated_rows[i];
+        schema::CDataValueView association;
+        rendering_audit_v1::VulkanAuditAssociation actual{};
+        static_assert(sizeof(actual.luid) == sizeof(calculated.luid));
+        if (!view.element(associations, i, association) || !association_reader.read(view, association, actual) ||
+            (actual.device != calculated.device) || (actual.platform_adapter != calculated.adapter) ||
+            (actual.match != static_cast<unsigned>(calculated.match)) || (actual.node_mask != calculated.node_mask) ||
+            std::memcmp(actual.luid, calculated.luid, sizeof(actual.luid)))
+        {
+            return false;
+        }
+    }
     for (std::uint32_t i = 0u; i < layers.count; ++i)
     {
         schema::CDataValueView row;
@@ -910,6 +1057,14 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             return false;
         }
     }
+    // Even a partial audit needs the successful query chain behind a claimed
+    // identity. Other query families can fail independently.
+    const auto query_required = [&](const std::uint32_t subject, const std::uint32_t kind) noexcept
+    {
+        if (complete) return expected[subject][kind] != 0u;
+        return subject && (expected[subject][5] == static_cast<unsigned>(EQueryStatus::success)) &&
+            ((kind == 3u) || (kind == 5u) || (kind == 10u));
+    };
     std::uint8_t seen[maximum_devices + 1u][16]{};
     for (std::uint32_t i = 0u; i < queries.count; ++i)
     {
@@ -927,23 +1082,20 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             ((status == 6u) != (limit != 0u)) || (limit && (requested <= allowed)) ||
             !scalar(view, row, "has_vk_result", has_result) || !scalar(view, row, "vk_result", result) || (!has_result && result) ||
             (has_result && (kind != 2u) && (kind != 10u)) ||
-            (complete && (seen[subject][kind] || (status != expected[subject][kind]) || (path != expected_paths[subject][kind]) ||
+            (query_required(subject, kind) && (seen[subject][kind] || (status != expected[subject][kind]) || (path != expected_paths[subject][kind]) ||
                 (has_result != ((kind == 2u) || (kind == 10u))) || result)))
         {
             return false;
         }
         seen[subject][kind] = 1u;
     }
-    if (complete)
+    for (std::uint32_t subject = 0u; subject <= devices.count; ++subject)
     {
-        for (std::uint32_t subject = 0u; subject <= devices.count; ++subject)
+        for (unsigned kind = 1u; kind <= 15u; ++kind)
         {
-            for (unsigned kind = 1u; kind <= 15u; ++kind)
+            if (query_required(subject, kind) && !seen[subject][kind])
             {
-                if (expected[subject][kind] && !seen[subject][kind])
-                {
-                    return false;
-                }
+                return false;
             }
         }
     }
@@ -1060,7 +1212,8 @@ static bool validate_audit_body(const schema::CDataBlockView& view, const SAudit
     {
         CLiveDocument platform_source;
         schema::CResolvedTypes platform_types;
-        if (!provider || !platform_capture || !revision)
+        if (!provider || !platform_capture || !revision || (completed_capture < platform_capture) ||
+            ((checked_status.last_update == platform::reports::ELastUpdate::succeeded) && (completed_capture != platform_capture)))
         {
             return false;
         }
@@ -1094,7 +1247,7 @@ static bool validate_audit_body(const schema::CDataBlockView& view, const SAudit
     {
         return false;
     }
-    return audit_facts(view, header, readers.associations);
+    return audit_facts(view, header, readers.associations, provenance);
 }
 
 bool validate_audit(const schema::CDataBlockView& view, const SAuditProvenance& provenance,

@@ -44,7 +44,7 @@ struct SDriver
 {
     std::uint32_t api{ VK_API_VERSION_1_3 }, devices{ 1u }, calls{}, queue_calls{}, formats{}, driver_version{ 7u };
     bool unstable{}, queue_unstable{}, invalid_text{}, bad_memory{}, missing_driver{}, bad_chain{};
-    unsigned fault{}, pipeline_requirement{};
+    unsigned fault{}, pipeline_requirement{}, addresses{};
     bool ext_only{}, setup_ready{}, session_queues{}, no_maintenance{}, compute_noncoherent{};
     std::uint32_t extension_count{ UINT32_MAX }, queues{ 1u };
     std::uint64_t compute_atom{};
@@ -124,13 +124,49 @@ static VKAPI_ATTR void VKAPI_CALL properties2(VkPhysicalDevice, VkPhysicalDevice
     identity->driverUUID[0] = 21u;
     identity->deviceLUID[0] = 31u;
     identity->deviceLUIDValid = VK_TRUE;
+    if (driver.addresses) identity->deviceLUIDValid = VK_FALSE;
     if (driver.fault == 10u) identity->deviceLUIDValid = 2u;
     identity->deviceNodeMask = 3u;
     auto* metadata = static_cast<VkPhysicalDeviceDriverProperties*>(identity->pNext);
     const bool expected = (driver.api >= VK_API_VERSION_1_2) || !driver.missing_driver;
     driver.bad_chain |= expected != (metadata != nullptr);
     if (!metadata) return;
-    driver.bad_chain |= (metadata->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) || (metadata->pNext != nullptr);
+    driver.bad_chain |= metadata->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+    void* chain = metadata->pNext;
+    if (driver.addresses & 1u)
+    {
+        auto* const drm = static_cast<VkPhysicalDeviceDrmPropertiesEXT*>(chain);
+        if (!drm || (drm->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT))
+        {
+            driver.bad_chain = true;
+            return;
+        }
+        drm->hasPrimary = drm->hasRender = VK_TRUE;
+        drm->primaryMajor = drm->renderMajor = 226;
+        drm->primaryMinor = 1;
+        drm->renderMinor = 128;
+        if (driver.fault == 11u) drm->hasPrimary = 2u;
+        if (driver.fault == 12u) drm->renderMajor = -1;
+        if (driver.fault == 13u) drm->renderMinor = INT64_C(1) << 32u;
+        if (driver.fault == 15u) drm->hasRender = VK_FALSE;
+        if (driver.fault == 16u) drm->renderMinor = drm->primaryMinor;
+        chain = drm->pNext;
+    }
+    if (driver.addresses & 2u)
+    {
+        auto* const pci = static_cast<VkPhysicalDevicePCIBusInfoPropertiesEXT*>(chain);
+        if (!pci || (pci->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT))
+        {
+            driver.bad_chain = true;
+            return;
+        }
+        pci->pciDomain = 1u;
+        pci->pciBus = 2u;
+        pci->pciDevice = 3u;
+        pci->pciFunction = (driver.fault == 14u) ? 8u : 4u;
+        chain = pci->pNext;
+    }
+    driver.bad_chain |= chain != nullptr;
     metadata->driverID = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     std::memcpy(metadata->driverName, "Controlled driver", sizeof("Controlled driver"));
     if (driver.fault == 3u) { metadata->driverInfo[0] = static_cast<char>(0xc0); metadata->driverInfo[1] = static_cast<char>(0x80); }
@@ -157,9 +193,11 @@ static VKAPI_ATTR void VKAPI_CALL features2(VkPhysicalDevice device, VkPhysicalD
 static VKAPI_ATTR VkResult VKAPI_CALL extensions(VkPhysicalDevice, const char*, std::uint32_t* const count, VkExtensionProperties* const output)
 {
     ++driver.calls;
-    const char* const names[]{ VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME,
+    const char* names[]{ VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME,
         VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, VK_GOOGLE_HLSL_FUNCTIONALITY_1_EXTENSION_NAME,
         VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME };
+    if (driver.addresses & 1u) names[2] = VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME;
+    if (driver.addresses & 2u) names[3] = VK_EXT_PCI_BUS_INFO_EXTENSION_NAME;
     *count = (driver.extension_count != UINT32_MAX) ? driver.extension_count : (driver.missing_driver ? 1u : 4u);
     if (output)
     {
@@ -273,6 +311,14 @@ SAccess controlled_access() noexcept
     return { reinterpret_cast<VkInstance>(1u), &resolve, VK_API_VERSION_1_3, {}, &observations, &devices };
 }
 
+SAccess controlled_addresses(const unsigned mask, const std::uint32_t count) noexcept
+{
+    const SAccess access = controlled_access();
+    driver.addresses = mask;
+    driver.devices = count;
+    return access;
+}
+
 SAccess controlled_inventory(const std::uint32_t count) noexcept
 {
     const SAccess access = controlled_access();
@@ -313,6 +359,7 @@ void admission_cases(tests::TTestContext& test);
 void close_cases(tests::TTestContext& test);
 void baseline_cpu_cases(tests::TTestContext& test);
 void baseline_owner_cases(tests::TTestContext& test, const unsigned group, const unsigned scenario_only = UINT_MAX);
+void association_cases(tests::TTestContext& test, const unsigned group);
 void baseline_randr_cases(tests::TTestContext& test, const unsigned group);
 void baseline_platform_cases(tests::TTestContext& test, const unsigned group);
 void baseline_allocation_cases(tests::TTestContext& test, const bool loading);
@@ -752,7 +799,7 @@ static void inventory_storage(tests::TTestContext& test)
 static void query_cases(tests::TTestContext& test)
 {
     inventory_storage(test);
-    for (std::uint32_t scenario = 0u; scenario < 36u; ++scenario)
+    for (std::uint32_t scenario = 0u; scenario < 42u; ++scenario)
     {
         driver = {};
         if (scenario == 1u) driver.api = VK_API_VERSION_1_0;
@@ -777,6 +824,11 @@ static void query_cases(tests::TTestContext& test)
         if (scenario == 21u) driver.fault = 6u;
         if (scenario == 22u) driver.fault = 3u;
         if (scenario == 23u) driver.fault = 10u;
+        if (scenario >= 36u)
+        {
+            driver.addresses = 3u;
+            driver.fault = scenario - 25u;
+        }
         if (scenario == 30u) driver.api = VK_API_VERSION_1_1;
         SObservations observations;
         SConfig config;
@@ -844,7 +896,7 @@ static void query_cases(tests::TTestContext& test)
             TEST_EXPECT(test, ((driver.calls - before) <= 1u));
         }
         const bool expected = (scenario < 3u) || (scenario == 8u) || (scenario == 11u) || (scenario == 12u) ||
-            ((scenario >= 30u) && (scenario <= 33u));
+            ((scenario >= 30u) && (scenario <= 33u)) || (scenario == 40u);
         TEST_EXPECT(test, query.finished() && !driver.bad_chain && (query.facts().complete == expected));
         TEST_EXPECT(test, (driver.calls == query.facts().native_calls));
         if (!expected) continue;
@@ -855,6 +907,11 @@ static void query_cases(tests::TTestContext& test)
             const SAuditDevice& device = query.facts().devices[0];
             TEST_EXPECT(test, (driver.formats == 11u) && (device.baseline == (scenario != 1u)));
             TEST_EXPECT(test, (device.identity_queried == device.baseline));
+            if (scenario == 40u)
+            {
+                TEST_EXPECT(test, (device.drm_queried && device.pci_queried && device.drm.hasPrimary &&
+                    !device.drm.hasRender && !device.drm.renderMajor && !device.drm.renderMinor));
+            }
             TEST_EXPECT(test, (device.driver_queried == ((scenario != 1u) && (scenario != 8u))));
             TEST_EXPECT(test, (device.features.shaderInt64 == VK_TRUE) && (device.properties.limits.minTexelOffset == -8));
             TEST_EXPECT(test, device.non_semantic == (scenario != 8u));
@@ -1053,6 +1110,11 @@ int run_vulkan_audit(const char* const scenario)
         }
         if (group < 16u) audit_tests::baseline_boundary_cases(test, group);
         else TEST_EXPECT(test, false);
+    }
+    else if ((std::strncmp(scenario, "association-", 12u) == 0) && (std::strlen(scenario) == 13u) &&
+        (scenario[12] >= '0') && (scenario[12] <= '8'))
+    {
+        audit_tests::association_cases(test, static_cast<unsigned>(scenario[12] - '0'));
     }
     else if ((std::strncmp(scenario, "baseline-randr-", 15u) == 0) && (std::strlen(scenario) == 16u) &&
         (scenario[15] >= '0') && (scenario[15] <= '5'))

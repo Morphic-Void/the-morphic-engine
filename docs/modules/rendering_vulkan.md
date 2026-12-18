@@ -139,9 +139,44 @@ type and format ranges must cover consecutive rows. A fixed array for up to
 slices across the extension scan. The scan verifies owner order and counts,
 including the instance prefix. Each device slice must then agree with its owner.
 Admission recomputes associations from device identities and validated Platform
-evidence, then verifies the exact collection inventory. It no longer rebuilds
-full device and association vectors for this check. Resource exhaustion leaves
-historical input unresolved.
+evidence, then verifies the exact collection inventory. It bounds the association
+check by the device and adapter limits. Resource exhaustion leaves historical
+input unresolved.
+
+### Device correlation
+
+The [properties query](../../rendering/runtime/vulkan/audit/vulkan_audit_query.cpp)
+records LUID validity and extends the properties chain for advertised
+`VK_EXT_physical_device_drm` and `VK_EXT_pci_bus_info`. The version-1 device
+row records which queries applied, the separate primary and render presence
+flags and numbers, and the PCI domain, bus, device and function. Undefined
+inactive values are cleared before authoring. Admission checks the extension
+inventory, query path, flags, ranges and inactive storage before using them.
+
+Use the [Platform identity permissions](linux_x11_display_reporting.md#identity-and-audit)
+within the captured system context. A current read during an update or
+after a failed attempt can still supply useful desktop facts. It cannot
+establish a new device match. Replay checks the recorded provider state
+and recomputes each association without querying the reader's hardware.
+
+| Result | Required evidence |
+|---|---|
+| Matched | One consistent adapter, unique across the devices, with enough inventory to rule out competing claims |
+| Ambiguous | Conflicting evidence or multiple candidates for the device or adapter |
+| Absent | Sufficient comparable inventory with no match |
+| Unavailable | No comparable identity, inadequate coverage, stale context or no Platform section |
+
+An empty adapter span has no collection entry. Its successful enumeration
+can still establish absence for a device with comparable evidence. Treating
+every missing entry as unavailable made an unchanged Windows baseline
+unresolved and forced an unnecessary save. The ownership regression keeps
+the original saved-equivalence assertion. Both profiles now exercise empty,
+failed and stale observations as well as incompatible device evidence.
+
+Only a match carries an adapter link. System addresses can change between
+captures. The [baseline comparison](#baseline-adoption) treats them as
+observations and checks persistent identity separately. An association
+neither selects a device nor establishes surface support.
 
 ### Capture limits and storage
 
@@ -470,6 +505,45 @@ public application workflow. The native compute runner checks two fresh
 operations on a retained pipeline, every owned value, cleanup and actual joins.
 The session runner separately checks accepted presents, both completion duties
 and cleanup. A screenshot proves observed output only, not every present or scanout.
+
+### LP05 Core audit · 18 December 2026
+
+The desktop runner requires a successful current read and refresh on both
+operating systems. It compares the Platform section with its source under
+acquisition, checks the two increasing revisions and captures, then requests
+a standalone audit. For a Linux Core run set `bin` to the absolute executable
+directory and `out` to a fresh output directory. Use an authorised X11
+desktop for the first command.
+
+```sh
+python3 -B tests/audio/run_headless.py python3 -B tests/vulkan_audit/run_tests.py \
+  --host "$bin/MorphicEngine" --suite audit-native --allow-linux-native \
+  --profile core --validation required --output-directory "$out/desktop"
+env -u DISPLAY python3 -B tests/audio/run_headless.py python3 -B tests/vulkan_audit/run_tests.py \
+  --host "$bin/MorphicEngine" --suite audit-native --allow-linux-native \
+  --profile core --validation required --standalone-only --output-directory "$out/headless"
+```
+
+GCC Debug passed both runs with Khronos validation, zero diagnostic errors
+and balanced acquisitions. A separate reader admitted all four acquired
+blocks. The generic schema export agreed with production inspection. The
+two combined blocks matched the [Platform observations](platform_report_validation.md#lp05-hardware-identity--18-december-2026)
+and a separate `vulkaninfo` read. RADV reported DRM primary 226:1, render
+226:128, PCI 0000:23:00.0 and no valid LUID. Both observations matched
+adapter 1 on the RX 7600. The software device had no comparable identity.
+Both devices had unavailable associations in each standalone audit.
+
+The controlled runner exercised combined RandR and Windows reports,
+lost coverage, LUID, individual DRM nodes, PCI-only evidence and conflicting
+claims. Review caught a mixed claim that could leave another device falsely
+matched. Tests now reverse the device order, split the claim across two
+adapters, preserve an unaffected match and reject forged replay. Partial
+inventories preserve conflicts and withhold definitive matches and absences.
+Authoring also checks allocation of empty collections before pruning.
+The inventories checked 216 native members and 575 baseline fields, rejecting
+eight and ten deliberate mismatches respectively. Both earlier native version-1
+audit blocks bound generically and passed their original reader. The revised
+reader rejected both at admission.
 
 ### Consolidation evidence on 12 December 2026
 

@@ -1109,6 +1109,65 @@ R"schema(ageCubeArray": {
           }
         ]
       },
+      "VulkanAuditPhysicalDeviceDrmPropertiesEXT": {
+        "members": [
+          {
+            "hasPrimary": {
+              "type": "b8"
+            }
+          },
+          {
+            "hasR)schema"
+R"schema(ender": {
+              "type": "b8"
+            }
+          },
+          {
+            "primaryMajor": {
+              "type": "i64"
+            }
+          },
+          {
+            "primaryMinor": {
+              "type": "i64"
+            }
+          },
+          {
+            "renderMajor": {
+              "type": "i64"
+            }
+          },
+          {
+            "renderMinor": {
+              "type": "i64"
+            }
+          }
+        ]
+      },
+      "VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT": {
+        "members": [
+          {
+            "pciDomain": {
+              "type": "u32"
+            }
+          },
+          {
+            "pciBus": {
+              "type": "u32"
+            }
+          },
+          {
+            "pciDevice": {
+              "type": "u32"
+            }
+          },
+          {
+            "pciFunction": {
+              "type": "u32"
+            }
+          }
+        ]
+      },
       "VulkanAuditPhysicalDeviceDriverProperties": {
         "members": [
           {
@@ -1117,8 +1176,7 @@ R"schema(ageCubeArray": {
             }
           },
           {
-            "drive)schema"
-R"schema(rName": {
+            "driverName": {
               "type": {
                 "kind": "text"
               }
@@ -1439,13 +1497,34 @@ R"schema(rName": {
             }
           },
           {
+            "drm_queried": {
+              "type": "b8"
+            }
+          },
+          {
+            "drm": {
+              "type": "VulkanAuditPhysicalDeviceDrmPropertiesEXT"
+            }
+          },
+          {
+            "pci_queried": {
+              "type": "b8"
+            }
+          },
+          {
+            "pci": {
+              "type": "VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT"
+            }
+          },
+          {
             "driver_queried": {
               "type": "b8"
             }
           },
           {
             "driver": {
-              "type": "VulkanAuditPhysicalDeviceDriverProperties"
+              "type")schema"
+R"schema(: "VulkanAuditPhysicalDeviceDriverProperties"
             }
           },
           {
@@ -1521,8 +1600,7 @@ R"schema(rName": {
               "type": {
                 "kind": "span",
                 "element": "VulkanAuditMemoryHeap"
-)schema"
-R"schema(              }
+              }
             }
           },
           {

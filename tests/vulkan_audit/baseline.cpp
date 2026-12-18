@@ -35,10 +35,11 @@ namespace audit_tests
 {
 using namespace rendering::vulkan;
 SAccess controlled_access() noexcept;
+SAccess controlled_addresses(const unsigned mask, const std::uint32_t count) noexcept;
 SAccess controlled_inventory(const std::uint32_t count) noexcept;
 
 static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provenance, CBakedDocumentBlock& output,
-    const platform::runtime::SReportCandidate* const platform = nullptr) noexcept
+    const platform::runtime::SReportCandidate* const platform = nullptr, const bool stale = false) noexcept
 {
     CLiveDocument authored;
     schema::CBakedDataBlock snapshot;
@@ -67,7 +68,7 @@ static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provena
         historical.platform_status = EQueryStatus::success;
         historical.platform = { { platform->header.platform_instance }, platform->header.capture_id };
         historical.revision = 41u;
-        historical.provider_status = { platform->header.capture_id, {}, platform::reports::ELastUpdate::succeeded };
+        historical.provider_status = { platform->header.capture_id, {}, platform::reports::ELastUpdate::succeeded, stale };
         platform::reports::CReportValidation validation;
         platform::reports::SFailure failure = validation.begin(view, historical.platform, canonical);
         bool finished{};
@@ -84,7 +85,7 @@ static bool compose_baseline(SAuditFacts& facts, const SAuditProvenance& provena
             return false;
         }
         validation.clear();
-        if (!associate_platform(facts, view) || !copy_audit_block(view.file_bytes(), copy, operation))
+        if (!associate_platform(facts, view, historical) || !copy_audit_block(view.file_bytes(), copy, operation))
         {
             return false;
         }
@@ -1583,6 +1584,21 @@ void baseline_file_cases(tests::TTestContext& test)
     std::printf("Baseline controlled report native file replacement: %s\n", path.c_str());
 }
 
+static void clear_platform_topology(platform::runtime::SReportCandidate& native, const schema::SSpanReference empty)
+{
+    native.adapters = {};
+    native.sources = {};
+    native.displays = {};
+    native.paths = {};
+    native.catalogues = {};
+    native.modes = {};
+    native.identities = {};
+    native.bytes = {};
+    native.header.adapters = native.header.sources = native.header.displays = native.header.paths =
+        native.header.mode_catalogues = empty;
+    native.header.native_identities = {};
+}
+
 void baseline_usability_cases(tests::TTestContext& test, const unsigned group)
 {
     using namespace platform_report_v1;
@@ -1632,17 +1648,7 @@ void baseline_usability_cases(tests::TTestContext& test, const unsigned group)
         {
             // Canonical whole-backend unsupported needs an actual report and
             // dependency proof. An unrelated not-applicable check is inadequate.
-            native.adapters = {};
-            native.sources = {};
-            native.displays = {};
-            native.paths = {};
-            native.catalogues = {};
-            native.modes = {};
-            native.identities = {};
-            native.bytes = {};
-            native.header.adapters = native.header.sources = native.header.displays = native.header.paths =
-                native.header.mode_catalogues = { -1, 0, 0u };
-            native.header.native_identities = {};
+            clear_platform_topology(native, { -1, 0, 0u });
             native.header.discovery = PlatformDiscovery::unsupported;
             native.header.queries.count = 2u;
             native.header.native_calls = 1u;
@@ -2104,6 +2110,325 @@ static bool mutate_field(const schema::CDataBlockView& view, const char* const t
     return true;
 }
 
+static bool add_provider(platform::runtime::SReportCandidate& candidate) noexcept
+{
+    using namespace platform_report_v1;
+    using Q = PlatformQueryKind;
+    using I = PlatformNativeIdentityKind;
+    PlatformReportHeader& header = candidate.header;
+    PlatformAdapter adapter{};
+    adapter.id = ++header.adapters.count;
+    ++candidate.queries[header.provider_query_id - 1u].returned_count;
+    adapter.discovery_query_id = header.provider_query_id;
+    adapter.identities = { 1, static_cast<std::int32_t>(header.native_identities.count), 4u };
+    adapter.label_query_id = header.queries.count + 1u;
+    for (const PlatformQueryApi api : { PlatformQueryApi::x11_randr, PlatformQueryApi::x11_dri3, PlatformQueryApi::linux_sysfs })
+    {
+        PlatformQueryResult query{};
+        query.id = ++header.queries.count;
+        query.kind = (api == PlatformQueryApi::x11_randr) ? Q::adapter_description : Q::device_identity;
+        query.api = api;
+        query.subject_kind = PlatformSubjectKind::adapter;
+        query.subject_id = adapter.id;
+        query.attempts = query.call_count = 1u;
+        query.status = PlatformQueryStatus::success;
+        query.diagnostic = { -1 };
+        query.returned_count = (api == PlatformQueryApi::linux_sysfs) ? 3u : 1u;
+        ++header.native_calls;
+        if (!candidate.queries.push_back(query))
+        {
+            return false;
+        }
+    }
+    for (const I kind : { I::randr_provider, I::drm_primary, I::drm_render, I::pci_address })
+    {
+        PlatformNativeIdentity row{};
+        row.id = ++header.native_identities.count;
+        row.kind = kind;
+        row.bytes = { -1, 0, 0u };
+        row.text = { -1 };
+        row.query_id = header.queries.count;
+        if (kind == I::randr_provider)
+        {
+            row.query_id = adapter.label_query_id;
+            row.address.xid = 500u + adapter.id;
+        }
+        else if (kind == I::pci_address) row.address = { 0u, 0u, 0u, 1u, 2u, 3u, 4u, 0u };
+        else
+        {
+            row.address.major_number = 226u;
+            row.address.minor_number = (kind == I::drm_primary) ? 1u : 128u;
+        }
+        platform::reports::identity_permissions(row);
+        if (!candidate.identities.push_back(row))
+        {
+            return false;
+        }
+    }
+    header.adapters.collection_id = 1;
+    return candidate.adapters.push_back(adapter);
+}
+
+static void competing_claims(tests::TTestContext& test, const unsigned group)
+{
+    // Adapter one is claimed by a consistent device and a conflicting one.
+    // The latter's PCI address can independently implicate adapter two.
+    const bool split = group != 6u;
+    const bool partial = group == 8u;
+    for (const bool reversed : { false, true })
+    {
+        const SAccess access = controlled_addresses(3u, 4u);
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+        SAuditFacts& facts = query.facts();
+        TEST_EXPECT(test, (facts.complete && (facts.devices.size() == 4u)));
+        if (facts.devices.size() != 4u) return;
+        platform::runtime::SReportCandidate native;
+        const bool created = randr_platform(native, 0u) && add_provider(native) && add_provider(native) && add_provider(native);
+        TEST_EXPECT(test, created);
+        if (!created) return;
+        for (unsigned i = 1u; i < 3u; ++i)
+        {
+            const std::size_t start = static_cast<std::size_t>(native.adapters[i].identities.first);
+            native.identities[start + 1u].address.minor_number += i;
+            native.identities[start + 2u].address.minor_number += i;
+            native.identities[start + 3u].address.domain += i;
+        }
+        const unsigned mixed = reversed ? 0u : 1u;
+        facts.devices[mixed].pci.pciDomain = split ? 2u : 90u;
+        for (unsigned i = 2u; i < 4u; ++i)
+        {
+            SAuditDevice& device = facts.devices[i];
+            const unsigned offset = (partial && reversed && (i == 3u)) ? 8u : (i - 1u);
+            device.drm.primaryMinor += offset;
+            device.drm.renderMinor += offset;
+            device.pci.pciDomain += offset;
+        }
+        facts.complete = !partial;
+        CBakedDocumentBlock bytes;
+        schema::SDataOperationDiagnostic diagnostic;
+        CBaselineReport current;
+        TEST_EXPECT(test, compose_baseline(facts, { 71u, 1u }, bytes, &native));
+        TEST_EXPECT(test, (current.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        TEST_EXPECT(test, (facts.associations.size() == 4u));
+        if (!current.ready() || (facts.associations.size() != 4u))
+        {
+            return;
+        }
+        for (unsigned i = 0u; i < 4u; ++i)
+        {
+            const bool conflict = (i < 2u) || (split && (i == 2u));
+            const EAssociation expected = conflict ? EAssociation::ambiguous :
+                (partial ? EAssociation::unavailable : EAssociation::matched);
+            TEST_EXPECT(test, ((facts.associations[i].match == expected) &&
+                (facts.associations[i].adapter == ((expected == EAssociation::matched) ? i : 0u))));
+        }
+        // Forge a unique match for the consistent claimant, or suppress the
+        // incomplete inventory marker to claim a known match or absence.
+        CBakedDocumentBlock copy;
+        schema::CBakedDataBlock owned;
+        schema::CDataBlockView view;
+        schema::SDataBlockDiagnostic storage;
+        CBaselineReport forged;
+        TEST_EXPECT(test, (copy_audit_block(current.view().file_bytes(), copy, diagnostic) &&
+            owned.adopt_local(std::move(copy), storage) && view.bind(owned, {}, diagnostic)));
+        if (partial)
+        {
+            TEST_EXPECT(test, mutate_field(view, "RenderingAuditHeader", "rendering_audit", true,
+                { "inventory_complete" }, std::uint8_t{ 1u }));
+        }
+        else
+        {
+            TEST_EXPECT(test, mutate_field(view, "VulkanAuditAssociation", "vulkan_associations", false,
+                { "platform_adapter" }, 1u));
+            TEST_EXPECT(test, mutate_field(view, "VulkanAuditAssociation", "vulkan_associations", false,
+                { "match" }, static_cast<unsigned>(EAssociation::matched)));
+        }
+        TEST_EXPECT(test, (forged.open(view.file_bytes(), diagnostic) == EBaselineValidation::rejected));
+    }
+}
+
+static void empty_inventory_cases(tests::TTestContext& test, const bool providers)
+{
+    using namespace platform_report_v1;
+    for (unsigned scenario = 0u; scenario < 4u; ++scenario)
+    {
+        const bool failed = scenario == 1u;
+        const bool stale = scenario == 2u;
+        const bool incompatible = scenario == 3u;
+        const unsigned address_mask = (providers != incompatible) ? 3u : 0u;
+        const SAccess access = controlled_addresses(address_mask, 1u);
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+        platform::runtime::SReportCandidate native;
+        PlatformReportHeader& header = native.header;
+        if (providers)
+        {
+            TEST_EXPECT(test, randr_platform(native, 0u));
+            if (!header.provider_query_id) return;
+        }
+        else
+        {
+            TEST_EXPECT(test, baseline_platform(native));
+            clear_platform_topology(native, {});
+            header.native_calls = header.queries.count = 4u;
+            TEST_EXPECT(test, native.queries.resize(4u));
+            if (native.queries.size() != 4u) return;
+            for (std::size_t i = 0u; i < native.queries.size(); ++i)
+            {
+                native.queries[i].returned_count = 0u;
+            }
+        }
+        if (failed)
+        {
+            header.coverage = PlatformCoverage::limited;
+            if (providers) header.adapters = { -1, 0, 0u };
+            PlatformQueryResult& row = native.queries[providers ? (header.provider_query_id - 1u) : 3u];
+            row.status = PlatformQueryStatus::failed;
+            row.reason = PlatformQueryReason::native_failure;
+            row.error_domain = providers ? PlatformErrorDomain::x11 : PlatformErrorDomain::hresult;
+            row.native_error = 2u;
+        }
+        SAuditFacts& facts = query.facts();
+        CBakedDocumentBlock bytes;
+        schema::SDataOperationDiagnostic diagnostic;
+        CBaselineReport current;
+        TEST_EXPECT(test, compose_baseline(facts, { 71u, (scenario + 1u) }, bytes, &native, stale));
+        TEST_EXPECT(test, (current.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        const EAssociation expected = (scenario == 0u) ? EAssociation::absent : EAssociation::unavailable;
+        TEST_EXPECT(test, ((facts.associations.size() == 1u) && (facts.associations[0].adapter == 0u) &&
+            (facts.associations[0].match == expected)));
+    }
+}
+
+void association_cases(tests::TTestContext& test, const unsigned group)
+{
+    if ((group == 2u) || (group == 5u)) empty_inventory_cases(test, (group == 2u));
+    if (group >= 6u)
+    {
+        competing_claims(test, group);
+        return;
+    }
+    using M = EAssociation;
+    struct SCase { unsigned mask; M expected; };
+
+    constexpr SCase cases[]{
+        { 1u, M::matched }, { 1u, M::matched }, { 2u, M::matched },
+        { 3u, M::matched }, { 3u, M::ambiguous }, { 3u, M::ambiguous },
+        { 1u, M::absent }, { 2u, M::absent }, { 0u, M::unavailable },
+        { 3u, M::unavailable }, { 3u, M::unavailable }, { 3u, M::ambiguous },
+        { 0u, M::matched }, { 0u, M::unavailable }, { 0u, M::absent },
+        { 3u, M::matched }, { 3u, M::ambiguous }, { 3u, M::matched }
+    };
+    CBaselineReport previous;
+    const unsigned first = group * 3u;
+    for (unsigned scenario = first; scenario < (first + 3u); ++scenario)
+    {
+        std::printf("Combined association scenario %u\n", scenario);
+        const SCase& item = cases[scenario];
+        const SAccess access = controlled_addresses(item.mask, ((scenario == 11u) ? 2u : 1u));
+        CAuditQuery query;
+        TEST_EXPECT(test, query.begin(access));
+        while (!query.finished()) TEST_EXPECT(test, query.advance(access));
+        SAuditFacts& facts = query.facts();
+        if (!facts.devices.size())
+        {
+            TEST_EXPECT(test, false);
+            return;
+        }
+        SAuditDevice& device = facts.devices[0];
+        TEST_EXPECT(test, ((device.drm_queried == ((item.mask & 1u) != 0u)) && (device.pci_queried == ((item.mask & 2u) != 0u))));
+        if (item.mask)
+        {
+            TEST_EXPECT(test, (!device.identity.deviceLUIDValid && !device.identity.deviceLUID[0] && !device.identity.deviceNodeMask));
+        }
+        platform::runtime::SReportCandidate native;
+        const bool created = (group == 4u) ? baseline_platform(native) : (randr_platform(native, 0u) && add_provider(native));
+        TEST_EXPECT(test, created);
+        if (!created) return;
+        if (scenario == 0u)
+        {
+            device.drm.hasRender = VK_FALSE;
+            device.drm.renderMajor = device.drm.renderMinor = 0;
+        }
+        if (scenario == 1u)
+        {
+            device.drm.hasPrimary = VK_FALSE;
+            device.drm.primaryMajor = device.drm.primaryMinor = 0;
+        }
+        if (scenario == 4u) ++device.pci.pciFunction;
+        if (scenario == 5u) TEST_EXPECT(test, add_provider(native));
+        if (scenario == 6u)
+        {
+            ++device.drm.primaryMajor;
+            ++device.drm.renderMinor;
+        }
+        if (scenario == 7u) ++device.pci.pciDomain;
+        if (scenario == 9u)
+        {
+            ++native.queries[native.header.provider_query_id - 1u].returned_count;
+            native.header.coverage = platform_report_v1::PlatformCoverage::limited;
+        }
+        if (scenario == 14u) ++device.identity.deviceLUID[0];
+        if (scenario == 16u)
+        {
+            ++device.drm.primaryMinor;
+            ++device.properties.driverVersion;
+        }
+        if (scenario == 17u)
+        {
+            ++device.pci.pciDomain;
+            ++native.identities[native.identities.size() - 1u].address.domain;
+        }
+        CBakedDocumentBlock bytes;
+        schema::SDataOperationDiagnostic diagnostic;
+        CBaselineReport current;
+        TEST_EXPECT(test, compose_baseline(facts, { 71u, (scenario + 1u) }, bytes, &native, ((scenario == 10u) || (scenario == 13u))));
+        TEST_EXPECT(test, (current.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        if (!current.ready()) return;
+        TEST_EXPECT(test, (facts.associations.size() == facts.devices.size()));
+        for (std::size_t i = 0u; i < facts.associations.size(); ++i)
+        {
+            TEST_EXPECT(test, ((facts.associations[i].match == item.expected) &&
+                (facts.associations[i].adapter == ((item.expected == M::matched) ? 1u : 0u))));
+        }
+        if (scenario == 3u)
+        {
+            const auto reject = [&](const std::initializer_list<const char*> fields, const auto value)
+            {
+                CBakedDocumentBlock copy;
+                schema::CBakedDataBlock owned;
+                schema::CDataBlockView view;
+                schema::SDataBlockDiagnostic storage;
+                CBaselineReport forged;
+                TEST_EXPECT(test, (copy_audit_block(current.view().file_bytes(), copy, diagnostic) &&
+                    owned.adopt_local(std::move(copy), storage) && view.bind(owned, {}, diagnostic) &&
+                    mutate_field(view, "VulkanAuditDevice", "vulkan_devices", false, fields, value)));
+                TEST_EXPECT(test, (forged.open(view.file_bytes(), diagnostic) == EBaselineValidation::rejected));
+            };
+            reject({ "drm_queried" }, std::uint8_t{});
+            reject({ "pci_queried" }, std::uint8_t{});
+            reject({ "drm", "hasRender" }, std::uint8_t{});
+            reject({ "drm", "primaryMajor" }, INT64_C(-1));
+            reject({ "drm", "renderMinor" }, INT64_C(129));
+            reject({ "drm", "renderMinor" }, INT64_C(1));
+            reject({ "pci", "pciFunction" }, 5u);
+        }
+        if (scenario == 15u)
+        {
+            TEST_EXPECT(test, (previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
+        }
+        if (scenario > 15u)
+        {
+            SBaselineComparison result;
+            compare(test, previous, current, result);
+            TEST_EXPECT(test, (result.complete && result.has_unresolved && (result.has_changes == (scenario == 16u))));
+        }
+    }
+}
+
 static constexpr char k_device_type[] = "VulkanAuditDevice";
 
 // Keep expected spellings independent of both production inventories.
@@ -2202,6 +2527,43 @@ static void declaration_cases(tests::TTestContext& test, const CBaselineReport& 
     TEST_EXPECT(test, (schema::export_data(report.view(), {}, exported, diagnostic) &&
         document_translation::promote(exported.document(), document)));
     collection_rejections(test, exported.document());
+    // The old audit reused version 1. Bake its shorter device declaration to
+    // ensure that a valid container and matching version cannot bypass admission.
+    {
+        CLiveDocument earlier;
+        TEST_EXPECT(test, document_translation::promote(exported.document(), earlier));
+        const auto child = [&](const CNodeKey parent, const char* const key)
+        {
+            return earlier.object_child(parent, CStringView{ key });
+        };
+        const CNodeKey definitions = child(child(earlier.root(), "types"), "structures");
+        const CNodeKey members = child(child(definitions, "VulkanAuditDevice"), "members");
+        const CNodeKey devices = child(child(earlier.root(), "data"), "VulkanAuditDevice");
+        const CNodeKey rows = child(child(devices, "vulkan_devices"), "data");
+        const auto shorten = [&](const CNodeKey row)
+        {
+            // The four new fields follow identity at ordinal seven.
+            CNodeKey start = earlier.first_child(row);
+            for (unsigned i = 0u; i < 7u; ++i) start = earlier.next_sibling(start);
+            for (unsigned i = 0u; i < 4u; ++i)
+            {
+                const CNodeKey next = earlier.next_sibling(start);
+                TEST_EXPECT(test, earlier.erase(start));
+                start = next;
+            }
+        };
+        shorten(members);
+        for (CNodeKey row = earlier.first_child(rows); row.is_valid(); row = earlier.next_sibling(row)) shorten(row);
+        TEST_EXPECT(test, earlier.erase(child(definitions, "VulkanAuditPhysicalDeviceDrmPropertiesEXT")));
+        TEST_EXPECT(test, earlier.erase(child(definitions, "VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT")));
+        const schema::SSchemaAssemblyPlan plan{ schema::ESchemaAssembly::existing, schema::ESchemaOutput::runtime_data_block, 1u };
+        const schema::SSchemaProcessSource inputs[3]{ { &earlier } };
+        schema::SSchemaProcessingDiagnostic error;
+        CBakedDocumentBlock changed;
+        CBaselineReport checked;
+        TEST_EXPECT(test, schema::process_schema(plan, inputs, {}, changed, error));
+        TEST_EXPECT(test, (checked.open(changed.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::rejected));
+    }
     const CNodeKey types = document.object_child(document.root(), CStringView{ "types" });
     const CNodeKey structures = document.object_child(types, CStringView{ "structures" });
     const CNodeKey association = document.object_child(structures, CStringView{ "VulkanAuditAssociation" });
@@ -2489,7 +2851,8 @@ void baseline_validation_cases(tests::TTestContext& test, const unsigned group)
         schema::CDataBlockView view;
         schema::SDataOperationDiagnostic diagnostic;
         TEST_EXPECT(test, (tests::compose_report(native, encoded) && block.adopt_local(std::move(encoded), storage) &&
-            view.bind(block, {}, diagnostic) && associate_platform(query.facts(), view)));
+            view.bind(block, {}, diagnostic) && associate_platform(query.facts(), view,
+                { 71u, 1u, EQueryStatus::success, { { 7u }, 9u }, 41u, 0u, { 9u, {}, platform::reports::ELastUpdate::succeeded } })));
         TEST_EXPECT(test, ((query.facts().associations.size() == 1u) && (query.facts().associations.capacity() == 1u) &&
             (query.facts().associations[0].match == EAssociation::ambiguous) && !query.facts().associations[0].adapter));
         TEST_EXPECT(test, (platform::reports::validate_report(block, { { 7u }, 9u }, {}).reason == platform::reports::EReason::invalid_data));

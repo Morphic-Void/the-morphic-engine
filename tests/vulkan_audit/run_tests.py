@@ -66,9 +66,18 @@ def audit_sample(path):
     features = rows("VulkanAuditPhysicalDeviceFeatures", "vulkan_features")
     formats = rows("VulkanAuditFormat", "vulkan_formats")
     queries = rows("VulkanAuditQuery", "vulkan_queries")
+    extensions = rows("VulkanAuditExtension", "vulkan_extensions")
     expected = field_inventory.expected()
     for i, device in enumerate(devices):
         assert device["id"] == i + 1
+        advertised = {row["name"] for row in extensions if row["device"] == i + 1}
+        for key, name in (("drm", "VK_EXT_physical_device_drm"), ("pci", "VK_EXT_pci_bus_info")):
+            assert device[key + "_queried"] == (device["baseline"] and name in advertised)
+            if not device[key + "_queried"]:
+                assert not any(device[key].values())
+        for node in ("primary", "render"):
+            if not device["drm"]["has" + node.title()]:
+                assert not device["drm"][node + "Major"] and not device["drm"][node + "Minor"]
         assert set(properties[i]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceProperties"]}
         assert set(properties[i]["limits"]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceLimits"]}
         assert set(properties[i]["sparseProperties"]) == {next(iter(field)) for field in expected["VulkanAuditPhysicalDeviceSparseProperties"]}
@@ -81,15 +90,63 @@ def audit_sample(path):
         assert all(groups[name]["status"] == "not_requested" for name in ("surface", "image", "budget"))
         assert all(not groups[name]["has_vk_result"] for name in ("properties", "features", "queues", "memory", "formats"))
     assert len(properties) == len(features) == len(devices)
-    if os.name == "nt":
+    mode = path.stem.removeprefix("vulkan-audit-")
+    associations = rows("VulkanAuditAssociation", "vulkan_associations")
+    assert len(associations) == len(devices)
+    if mode == "none":
+        assert header["platform_status"] == "not_requested" and not header["platform_revision"]
+        assert "PlatformReportHeader" not in report["instances"]
+        assert all(row["match"] == 1 and not row["platform_adapter"] for row in associations)
+    else:
         platform = report["instances"]["PlatformReportHeader"]["report"]["declaration"]
         assert header["platform_status"] == "success" and header["platform_revision"] > 0
         assert platform["platform_instance"] == header["platform_provider"]
         assert platform["capture_id"] == header["platform_capture"]
-        mode = path.stem.removeprefix("vulkan-audit-")
+        assert platform["discovery"] == "captured"
+        assert platform["platform"] == ("windows" if os.name == "nt" else "linux_x11")
+        assert header["platform_completed_capture"] == header["platform_capture"] and not header["platform_in_progress"]
+        assert header["platform_last_update"] == 1
         platform_equivalence(path.with_name(f"platform-before-{mode}.json"), report)
+        adapters = {row["id"]: row for row in rows("PlatformAdapter", "adapters")}
+        identities = rows("PlatformNativeIdentity", "native_identities")
+        payload = rows("PlatformByte", "identity_bytes")
+        matched = set()
+        for device, association in zip(devices, associations):
+            assert association["device"] == device["id"] and association["match"] in (1, 2, 3, 4)
+            adapter = association["platform_adapter"]
+            if association["match"] != 2:
+                assert not adapter
+                continue
+            assert adapter in adapters and adapter not in matched
+            matched.add(adapter)
+            span = adapters[adapter]["identities"]
+            evidence = {}
+            for row in identities[span["first"]:span["first"] + span["count"]]:
+                if row["scope"] != "system" or not row["permitted_uses"]["correlation"]:
+                    continue
+                address = row["address"]
+                kind = row["kind"]
+                if kind == "windows_adapter_luid":
+                    start = row["bytes"]["first"]
+                    evidence[kind] = [byte["value"] for byte in payload[start:start + 8]]
+                elif kind in ("drm_primary", "drm_render"):
+                    evidence[kind] = (address["major_number"], address["minor_number"])
+                elif kind == "pci_address":
+                    evidence[kind] = tuple(address[key] for key in ("domain", "bus", "device", "function_number"))
+            observed = {}
+            if device["identity"]["deviceLUIDValid"]:
+                observed["windows_adapter_luid"] = device["identity"]["deviceLUID"]
+            for node in ("primary", "render"):
+                if device["drm"]["has" + node.title()]:
+                    observed["drm_" + node] = (device["drm"][node + "Major"], device["drm"][node + "Minor"])
+            if device["pci_queried"]:
+                observed["pci_address"] = tuple(device["pci"][key] for key in ("pciDomain", "pciBus", "pciDevice", "pciFunction"))
+            common = observed.keys() & evidence.keys()
+            assert common and all(observed[kind] == evidence[kind] for kind in common)
     return header, [dict(name=prop["deviceName"], api=prop["apiVersion"], driver_version=prop["driverVersion"],
-                         device_uuid=device["identity"]["deviceUUID"], driver=device["driver"]) for prop, device in zip(properties, devices)]
+                         device_uuid=device["identity"]["deviceUUID"], driver=device["driver"],
+                         drm=device["drm"], pci=device["pci"], association=association)
+                    for prop, device, association in zip(properties, devices, associations)]
 
 
 def run(command, directory, log, environment, watchdog, on_poll=None):
@@ -299,7 +356,7 @@ def native(args, output, watchdog, runtime=None, label=None):
     elif args.suite == "audit-native":
         samples = []
         headers = []
-        modes = getattr(args, "audit_modes", ("current", "refresh"))
+        modes = getattr(args, "audit_modes", ("current", "refresh", "none"))
         for mode in modes:
             path = runtime / f"vulkan-audit-{mode}.json"
             if not path.is_file():
@@ -315,13 +372,12 @@ def native(args, output, watchdog, runtime=None, label=None):
                 record["passed"] = False
                 record.setdefault("sample_failures", []).append(f"{path}: {type(error).__name__}: {error}")
         record["samples"] = samples
-        if len(headers) == 2:
-            record["passed"] &= headers[1]["capture"] > headers[0]["capture"]
-            if os.name == "nt":
-                record["passed"] &= headers[1]["platform_revision"] > headers[0]["platform_revision"]
-                record["passed"] &= headers[1]["platform_capture"] > headers[0]["platform_capture"]
-        elif len(headers) != len(modes):
+        if len(headers) != len(modes):
             record["passed"] = False
+        elif len(headers) == 3:
+            record["passed"] &= headers[2]["capture"] > headers[1]["capture"] > headers[0]["capture"]
+            record["passed"] &= headers[1]["platform_revision"] > headers[0]["platform_revision"]
+            record["passed"] &= headers[1]["platform_capture"] > headers[0]["platform_capture"]
     if args.suite == "audit-native":
         # Match every received obligation by capture and acquisition, including
         # successful results that arrive after the fixture holds pending work.
@@ -341,6 +397,8 @@ def native(args, output, watchdog, runtime=None, label=None):
             released = actual.get((grant[1], grant[2], "0"))
             disposed = disposal_events.get((grant[1], grant[3]))
             balanced &= released is not None and disposed is not None and released < disposed
+        if getattr(args, "standalone_only", False):
+            balanced &= not sources and len(schema_grants) == 1
         record["balanced_acquisitions"] = bool(balanced)
         record["platform_acquisitions"] = len(sources)
         record["schema_acquisitions"] = len(schema_grants)
@@ -456,6 +514,7 @@ def main():
     parser.add_argument("--profile", choices=("core", "presentation"), default="core")
     parser.add_argument("--validation", choices=("off", "required", "synchronisation"), default="off")
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--standalone-only", action="store_true", help="Run audit-native without requesting Platform data")
     parser.add_argument("--shutdown", choices=("none", "query", "platform", "schema", "cancelled-refresh"), default="none")
     parser.add_argument("--case", help="Run one named controlled case")
     parser.add_argument("--device-scenario", choices=device_runner.SCENARIOS)
@@ -474,6 +533,11 @@ def main():
     parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
     parser.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
+    if args.standalone_only:
+        if args.suite != "audit-native" or args.shutdown != "none":
+            parser.error("--standalone-only requires audit-native without a shutdown scenario")
+        args.audit_selector = "standalone"
+        args.audit_modes = ("none",)
     if args.suite == "session-native" and (args.profile != "presentation" or args.validation != "required" or not args.validation_layer):
         parser.error("session-native requires presentation, required validation and an exact --validation-layer manifest")
     if args.suite == "compute-native" and args.validation != "off" and not args.validation_layer:
@@ -541,15 +605,15 @@ def main():
             log = output / "field-inventory.log"
             inventory = run([sys.executable, "-B", ROOT / "tests/vulkan_audit/field_inventory.py", output / "field-inventory.json"],
                             ROOT, log, None, watchdog)
-            inventory["passed"] = inventory["exit_code"] == 0 and "206 pinned members, 6 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
+            inventory["passed"] = inventory["exit_code"] == 0 and "216 pinned members, 8 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
             records.append(inventory)
-            if not args.case or args.case.startswith("baseline-"):
+            if not args.case or args.case.startswith(("baseline-", "association-")):
                 log = output / "baseline-field-inventory.log"
                 inventory = run([sys.executable, "-B", ROOT / "tests/vulkan_audit/baseline_inventory.py", output / "baseline-field-inventory.json"],
                                 ROOT, log, None, watchdog)
-                inventory["passed"] = inventory["exit_code"] == 0 and "502 classified fields, 8 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
+                inventory["passed"] = inventory["exit_code"] == 0 and "575 classified fields, 10 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
                 records.append(inventory)
-        cases = ("query", "authoring", "ownership", "status", "selection", "section", "modes", "composition", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"baseline-randr-{i}" for i in range(6)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
+        cases = ("query", "authoring", "ownership", "status", "selection", "section", "modes", "composition", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"association-{i}" for i in range(9)), *(f"baseline-randr-{i}" for i in range(6)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
         if not replay:
             cases = tuple(case for case in cases if not case.startswith("baseline-bounds-loaded-"))
         if args.suite == "device-controlled":

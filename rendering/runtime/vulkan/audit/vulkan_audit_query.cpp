@@ -26,6 +26,7 @@ static bool finite_native(const float value) noexcept { return std::isfinite(val
 #define AUDIT_U64(Member)
 #define AUDIT_SIZE(Member)
 #define AUDIT_I32(Member)
+#define AUDIT_I64(Member)
 #define AUDIT_BOOL(Member) if (value.Member > VK_TRUE) return false;
 #define AUDIT_F32(Member) if (!std::isfinite(value.Member)) return false;
 #define AUDIT_STRUCT(Member, Schema) if (!valid_native_members(value.Member)) return false;
@@ -39,6 +40,7 @@ static bool finite_native(const float value) noexcept { return std::isfinite(val
 #undef AUDIT_U64
 #undef AUDIT_SIZE
 #undef AUDIT_I32
+#undef AUDIT_I64
 #undef AUDIT_BOOL
 #undef AUDIT_F32
 #undef AUDIT_STRUCT
@@ -513,7 +515,22 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
             const bool driver = (device.effective_api >= VK_API_VERSION_1_2) || has(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
             VkPhysicalDeviceDriverProperties metadata{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
             VkPhysicalDeviceIDProperties identity{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
-            identity.pNext = driver ? &metadata : nullptr;
+            const bool drm_supported = has(VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);
+            const bool pci_supported = has(VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
+            VkPhysicalDeviceDrmPropertiesEXT drm{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT };
+            VkPhysicalDevicePCIBusInfoPropertiesEXT pci{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT };
+            void* chain = pci_supported ? &pci : nullptr;
+            if (drm_supported)
+            {
+                drm.pNext = chain;
+                chain = &drm;
+            }
+            if (driver)
+            {
+                metadata.pNext = chain;
+                chain = &metadata;
+            }
+            identity.pNext = chain;
             VkPhysicalDeviceProperties2 properties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &identity };
             native_call("vkGetPhysicalDeviceProperties2", [&] { m_properties2(m_devices[m_device], &properties); });
             if (!valid_native_members(properties.properties) || (identity.deviceLUIDValid > VK_TRUE) ||
@@ -522,7 +539,23 @@ bool CAuditQuery::advance(const SAccess& access) noexcept
             {
                 return fail(EQueryKind::properties, "invalid extended properties or native text");
             }
-            identity.pNext = metadata.pNext = nullptr;
+            // Inactive native members are undefined. Never persist their contents.
+            if (!identity.deviceLUIDValid)
+            {
+                std::memset(identity.deviceLUID, 0, sizeof(identity.deviceLUID));
+                identity.deviceNodeMask = 0u;
+            }
+            if (!drm.hasPrimary) drm.primaryMajor = drm.primaryMinor = 0;
+            if (!drm.hasRender) drm.renderMajor = drm.renderMinor = 0;
+            if (!valid_native_members(drm) || !valid_native_members(pci) || !valid_addresses(drm, pci))
+            {
+                return fail(EQueryKind::properties, "invalid device address");
+            }
+            identity.pNext = metadata.pNext = drm.pNext = pci.pNext = nullptr;
+            device.drm_queried = drm_supported;
+            device.pci_queried = pci_supported;
+            device.drm = drm;
+            device.pci = pci;
             device.properties = properties.properties;
             device.identity = identity;
             device.driver = metadata;

@@ -994,8 +994,8 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
         }
         if (adapter)
         {
-            // The correlation itself is report-local. Its uniquely associated
-            // Vulkan UUID supplies persistent identity, never the LUID bytes.
+            // A report-local association can contribute only its unique Vulkan
+            // UUID. LUID, DRM and PCI addresses are system observations.
             schema::SDataRangeView associations;
             if (!member_range(view, snapshot.header, "associations", associations))
             {
@@ -1022,7 +1022,7 @@ bool SCompareState::entity(SSnapshot& snapshot, const unsigned table_index, cons
                 }
                 selected = device;
             }
-            if (selected)
+            if (selected && snapshot.gpu_inventory)
             {
                 entity.device_key = selected->key;
                 if (!entity.valid && !entity.ambiguous) entity.valid = append(snapshot, selected->key);

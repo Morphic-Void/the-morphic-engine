@@ -192,6 +192,7 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
     const char* const audit_selection = read_selector("MORPHIC_VULKAN_AUDIT_TEST", audit_selection_buffer);
     if (!audit_selection) return false;
     const bool audit = std::strcmp(audit_selection, "capture") == 0;
+    const bool standalone = std::strcmp(audit_selection, "standalone") == 0;
     m_audit_stop = 0u;
     m_hold_audit = false;
     m_audit_platform_ready = false;
@@ -217,14 +218,15 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
         m_test = m_test_ok ? (baseline_refresh ? ETest::baseline_refresh : ETest::baseline_current) : ETest::replying;
         return true;
     }
-    if (audit || m_audit_stop)
+    if (audit || standalone || m_audit_stop)
     {
         m_audit_test_config = config;
         m_audit_test_request = 1u;
-        const EDisplayMode display = ((m_audit_stop == 2u) || (m_audit_stop == 4u)) ? EDisplayMode::current :
-            (m_audit_stop ? EDisplayMode::none : EDisplayMode::current);
+        const bool current = audit || (m_audit_stop == 2u) || (m_audit_stop == 4u);
+        const EDisplayMode display = current ? EDisplayMode::current : EDisplayMode::none;
         m_test_ok = valid && (m_prep.audit().capture({ 1u, config, display }) == EAuditOutcome::success);
-        m_test = m_test_ok ? (m_audit_stop ? ETest::auditing_shutdown : ETest::auditing_current) : ETest::replying;
+        const ETest capture = standalone ? ETest::auditing_none : ETest::auditing_current;
+        m_test = m_test_ok ? (m_audit_stop ? ETest::auditing_shutdown : capture) : ETest::replying;
         return true;
     }
     m_test_ok = valid && (m_prep.control(EControl::ensure, 0u, config) == EOutcome::success);
@@ -840,10 +842,10 @@ void CPrepQualification::audit_result(bool& continuation) noexcept
     CDocumentWriteResult inspection;
     m_test_ok &= (captured.outcome == EAuditOutcome::success) && captured.published && captured.cleanup_complete &&
         audit.inspect_current(inspection);
-#if MV_PLATFORM_WINDOWS
+    const bool standalone = m_test == ETest::auditing_none;
     // The fixture can start before Platform's first publication. Each retry
     // is a separate explicit capture, never a hidden refresh of current.
-    if (m_test_ok && (captured.provenance.platform_status != EQueryStatus::success) &&
+    if (!standalone && m_test_ok && (captured.provenance.platform_status != EQueryStatus::success) &&
         !m_prep.m_closed && (m_audit_test_request < 16u))
     {
         m_test_ok = audit.capture({ ++m_audit_test_request, m_audit_test_config,
@@ -851,16 +853,15 @@ void CPrepQualification::audit_result(bool& continuation) noexcept
         continuation = true;
         return;
     }
-    m_test_ok &= captured.provenance.platform_status == EQueryStatus::success;
-#endif
+    m_test_ok &= captured.provenance.platform_status == (standalone ? EQueryStatus::not_requested : EQueryStatus::success);
     if (m_test_ok)
     {
-        const char* const name = current ? "vulkan-audit-current.json" : "vulkan-audit-refresh.json";
+        const char* const name = standalone ? "vulkan-audit-none.json" : (current ? "vulkan-audit-current.json" : "vulkan-audit-refresh.json");
         m_test_ok = write_audit_fixture(name, inspection);
         // Retain this exact immutable schema report for independent CPU
         // export-budget trials. This is a test artifact, never adoption
         // or an engine state-path save/load operation.
-        const char* const report_name = current ? "vulkan-audit-current.bsd" : "vulkan-audit-refresh.bsd";
+        const char* const report_name = standalone ? "vulkan-audit-none.bsd" : (current ? "vulkan-audit-current.bsd" : "vulkan-audit-refresh.bsd");
         m_test_ok &= write_audit_fixture_bytes(report_name, audit.m_current.buffer_bytes().const_view());
         MV_LOG(info, "Vulkan audit inspection current {} capture {} Platform provider {} capture {} revision {} status {}",
             static_cast<unsigned>(current), captured.provenance.capture, captured.provenance.platform.platform_instance.value,
@@ -871,6 +872,11 @@ void CPrepQualification::audit_result(bool& continuation) noexcept
     {
         m_test_ok &= audit.capture({ ++m_audit_test_request, m_audit_test_config, EDisplayMode::refresh }) == EAuditOutcome::success;
         m_test = m_test_ok ? ETest::auditing_refresh : ETest::using_access;
+    }
+    else if (!standalone && m_test_ok && !m_prep.m_closed)
+    {
+        m_test_ok &= audit.capture({ ++m_audit_test_request, m_audit_test_config, EDisplayMode::none }) == EAuditOutcome::success;
+        m_test = m_test_ok ? ETest::auditing_none : ETest::using_access;
     }
     else
     {
@@ -1219,6 +1225,7 @@ bool CPrepQualification::advance(bool& continuation) noexcept
         }
         case ETest::auditing_current:
         case ETest::auditing_refresh:
+        case ETest::auditing_none:
         {
             audit_result(continuation);
             break;

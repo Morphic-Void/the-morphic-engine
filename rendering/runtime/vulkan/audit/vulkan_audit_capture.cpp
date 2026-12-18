@@ -735,7 +735,10 @@ bool CAuditCapture::progress(CPrepPeer& peer, CPlatformDependency* const depende
         }
         case EPhase::snapshot_source:
         {
-            if (!associate_platform(m_query.facts(), m_view)) platform_failed(EAuditStage::association);
+            if (!associate_platform(m_query.facts(), m_view, m_result.provenance))
+            {
+                platform_failed(EAuditStage::association);
+            }
             else if (!copy_audit_block(m_view.file_bytes(), m_snapshot, m_result.platform_failure.diagnostic))
             {
                 platform_failed(EAuditStage::snapshot);

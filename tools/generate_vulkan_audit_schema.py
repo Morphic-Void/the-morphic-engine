@@ -7,7 +7,7 @@ import json
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-SCALARS = dict(U8="u8", U32="u32", I32="i32", U64="u64", SIZE="u64", BOOL="b8", F32="f32")
+SCALARS = dict(U8="u8", U32="u32", I32="i32", I64="i64", U64="u64", SIZE="u64", BOOL="b8", F32="f32")
 COUNTS = dict(VK_UUID_SIZE=16, VK_LUID_SIZE=8)
 
 
@@ -62,6 +62,8 @@ def generate():
         ("properties", span("VulkanAuditPhysicalDeviceProperties")),
         ("features", span("VulkanAuditPhysicalDeviceFeatures")),
         ("identity_queried", "b8"), ("identity", "VulkanAuditPhysicalDeviceIDProperties"),
+        ("drm_queried", "b8"), ("drm", "VulkanAuditPhysicalDeviceDrmPropertiesEXT"),
+        ("pci_queried", "b8"), ("pci", "VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT"),
         ("driver_queried", "b8"), ("driver", "VulkanAuditPhysicalDeviceDriverProperties"),
         *[(key, "b8") for key in ("maintenance_queried", "maintenance", "khr_maintenance", "ext_maintenance", "swapchain", "khr_dependencies", "ext_dependencies",
                                   "google_hlsl", "google_user_type", "non_semantic", "spirv14", "float_controls")],

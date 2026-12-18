@@ -64,7 +64,8 @@ def main():
     text = TABLE.read_text(encoding="utf-8")
     roles = verify(schema, text)
     tests = []
-    for type_name in ("VulkanAuditPhysicalDeviceLimits", "PlatformDisplayModeValue", "PlatformModeFields"):
+    for type_name in ("VulkanAuditPhysicalDeviceLimits", "PlatformDisplayModeValue", "PlatformModeFields",
+                      "VulkanAuditPhysicalDeviceDrmPropertiesEXT", "VulkanAuditPhysicalDevicePCIBusInfoPropertiesEXT"):
         changed = deepcopy(schema)
         changed[type_name].append("unclassified_new_fact")
         tests.append((changed, text))

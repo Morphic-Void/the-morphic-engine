@@ -124,7 +124,7 @@ describes the production worker and [RandR adapter](../../platform/native/x11/re
 - [x] Extend the report contract and remove native discovery assumptions from Rendering's baseline comparison.
 - [x] Capture providers, sources, displays, logical monitors and active paths on a [separate reporting connection](../modules/linux_host_wait_and_x11_window.md#x11-connection-ownership). Isolate capture failures.
 - [x] Establish reliable mode, refresh rate, scaling, physical dimension, identity and connection facts.
-- [ ] Correlate Vulkan devices in the Core audit and preserve ambiguous and unavailable matches through validation and replay.
+- [x] Correlate Vulkan devices in the Core audit and preserve ambiguous and unavailable matches through validation and replay.
 - [ ] Handle topology changes, recapture, partial results and query failures.
 - [x] Reuse the existing publication and replay paths. Independently inspect native reports and compare replay with captured facts.
 
@@ -317,3 +317,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP01, LP05 | [Private reporting session](../modules/platform_report_validation.md#lp05-private-session--18-december-2026) passed controlled reply, deadline and retirement checks and a read-only capability probe. Production cutover follows topology validation. |
 | 18 Dec 2026 | LP05 | [Native publication and replay](../modules/platform_report_validation.md#lp05-native-topology--18-december-2026) matched 53 independent desktop mode observations. Historical bytes survived reload on the workstation and Xephyr. Simulated clone and change cases leave physical hotplug and multiple displays untested. |
 | 18 Dec 2026 | LP05 | [Provider hardware evidence](../modules/platform_report_validation.md#lp05-hardware-identity--18-december-2026) matched the workstation DRM nodes, PCI function and HDMI connector ID 106. Xephyr supplied no hardware association. Conflicting relationships were exercised in replay. |
+| 18 Dec 2026 | LP05 | [Core audit and replay](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026) matched RADV to the RX 7600 provider and left llvmpipe unavailable. Desktop and standalone headless runs passed required validation. Review corrected competing claims and partial inventories. Earlier version-1 audits failed revised admission. |
