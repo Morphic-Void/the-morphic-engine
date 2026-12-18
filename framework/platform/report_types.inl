@@ -51,7 +51,8 @@ R"schema(
         {"image_region": {"mask": 2, "type": "b8"}},
         {"image_clip": {"mask": 4, "type": "b8"}}
       ] },
-      "PlatformModeFields": { "storage": "u32", "members": [
+)schema"
+R"schema(      "PlatformModeFields": { "storage": "u32", "members": [
         {"extent": {"mask": 1, "type": "b8"}},
         {"refresh": {"mask": 2, "type": "b8"}},
         {"depth": {"mask": 4, "type": "b8"}},
@@ -188,7 +189,8 @@ R"schema(
         {"identities": {"type": {"kind": "span", "element": "PlatformNativeIdentity", "nullable": true}}},
         {"discovery_query_id": {"type": "u32"}}
       ] },
-      "PlatformDisplaySource": { "members": [
+)schema"
+R"schema(      "PlatformDisplaySource": { "members": [
         {"id": {"type": "u32"}},
         {"adapter_id": {"type": "u32"}},
         {"active": {"type": "PlatformTruth"}},
@@ -257,7 +259,8 @@ R"schema(
         {"active_ordinal": {"type": "u32"}},
         {"preferred": {"type": {"kind": "span", "element": "PlatformModeReference", "nullable": true}}}
       ] },
-      "PlatformQueryResult": { "members": [
+)schema"
+R"schema(      "PlatformQueryResult": { "members": [
         {"id": {"type": "u32"}},
         {"kind": {"type": "PlatformQueryKind"}},
         {"api": {"type": "PlatformQueryApi"}},
