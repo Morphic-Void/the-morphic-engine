@@ -21,7 +21,7 @@ def digest(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--allow-linux-native", action="store_true", help="Opt in to Linux Core first-use and restart")
+    parser.add_argument("--allow-linux-native", action="store_true", help="Opt in to Linux first-use and restart")
     parser.add_argument("--host", type=Path, required=True)
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--validation", choices=("off", "required", "synchronisation"), default="required")
@@ -30,9 +30,9 @@ def main():
     parser.add_argument("--save-preparation", action="store_true", help="Retain an admitted save terminal until ordinary worker preparation")
     parser.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
-    linux = sys.platform == "linux" and args.allow_linux_native and args.profile == "core" and not args.save_preparation
+    linux = sys.platform == "linux" and args.allow_linux_native and not args.save_preparation
     if (os.name != "nt" and not linux) or args.watchdog < 1:
-        parser.error("Requires Windows or explicit Linux Core restart and a positive watchdog")
+        parser.error("Requires Windows or explicit Linux restart and a positive watchdog")
     suffix = ".so" if linux else ".dll"
     output = args.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=False)

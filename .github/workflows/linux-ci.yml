@@ -97,8 +97,8 @@ jobs:
             --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/host-pump \
             --mode isolated --server Xvfb --host-workers 2 2>&1 | tee build/linux-ci/logs/x11.log
 
-          for case in association-1 association-4 association-7; do
-            python3 -B tests/vulkan_audit/run_tests.py --suite audit-controlled --case "$case" \
+          for case in profiles association-1 association-4 association-7; do
+            python3 -B tests/vulkan_audit/run_tests.py --suite audit-controlled --case "$case" --watchdog 90 \
               --binary build/linux-ci/bin/MorphicTests --output-directory "build/linux-ci/logs/$case"
           done
 

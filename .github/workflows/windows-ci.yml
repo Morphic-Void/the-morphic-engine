@@ -100,10 +100,10 @@ jobs:
             --output-directory build/ci/vulkan-bootstrap
           exit $LASTEXITCODE
 
-      - name: Replay combined Vulkan audits with Windows and RandR report evidence
+      - name: Check Vulkan profiles and replay Windows and RandR report evidence
         run: |
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
-          foreach ($case in 'association-1', 'association-4', 'association-7') {
+          foreach ($case in 'profiles', 'association-1', 'association-4', 'association-7') {
             python -B tests/vulkan_audit/run_tests.py --suite audit-controlled --case $case --watchdog 90 `
               --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
               --output-directory "build/ci/vulkan-display/$case"

@@ -847,10 +847,11 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
         VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
         VK_GOOGLE_HLSL_FUNCTIONALITY_1_EXTENSION_NAME, VK_GOOGLE_USER_TYPE_EXTENSION_NAME,
         VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, VK_KHR_SPIRV_1_4_EXTENSION_NAME, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
-        VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME };
+        VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME,
+        "VK_KHR_win32_surface", "VK_KHR_xcb_surface", VK_EXT_DEBUG_UTILS_EXTENSION_NAME, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME };
     constexpr unsigned extension_kinds = std::extent_v<decltype(extension_names)>;
     bool advertisements[maximum_devices + 1u][extension_kinds]{}, enabled_names[extension_kinds]{};
-    struct SName { std::uint32_t owner, source; CStringView text; };
+    struct SName { std::uint32_t owner, source; CStringView text; bool enabled; };
     TPodVector<SName> names;
     if (!names.allocate(extensions.count)) return false;
     std::uint32_t extension_counts[maximum_devices + 1u]{}, instance_counts[2]{}, previous_owner{};
@@ -870,17 +871,29 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             return false;
         }
         previous_owner = owner;
-        if (!names.push_back({ owner, source, text.stored_text }))
+        if (!names.push_back({ owner, source, text.stored_text, (enabled != 0u) }))
         {
             return false;
         }
+        // The bootstrap can enable only its presentation and diagnostic extensions.
+        // Unknown advertisements remain valid inventory on every reader platform.
+        bool selectable{};
         for (unsigned n = 0u; n < extension_kinds; ++n)
         {
             if (text.stored_text == CStringView{ extension_names[n] })
             {
                 advertisements[owner][n] = true;
-                if (!owner && enabled) enabled_names[n] = true;
+                if (enabled)
+                {
+                    enabled_names[n] = true;
+                    selectable = ((n >= 4u) && (n <= 7u)) || ((n >= 15u) && (n <= 18u));
+                }
+                break;
             }
+        }
+        if (enabled && !selectable)
+        {
+            return false;
         }
         ++extension_counts[owner];
         if (!owner && (++instance_counts[source] > limits.extensions))
@@ -896,23 +909,32 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             {
                 return a.owner < b.owner;
             }
-            if (a.source != b.source)
-            {
-                return a.source < b.source;
-            }
-            return std::strcmp(a.text.cstring(), b.text.cstring()) < 0;
+            const int order = std::strcmp(a.text.cstring(), b.text.cstring());
+            return order ? (order < 0) : (a.source < b.source);
         });
         for (std::size_t i = 1u; i < names.size(); ++i)
         {
-            if ((names[i].owner == names[i - 1u].owner) && (names[i].source == names[i - 1u].source) &&
-                (names[i].text == names[i - 1u].text))
+            // Enablement applies to the name across all advertising sources.
+            const SName& prior = names[i - 1u];
+            const SName& current = names[i];
+            if ((current.owner == prior.owner) && (current.text == prior.text) &&
+                ((current.source == prior.source) || (current.enabled != prior.enabled)))
             {
                 return false;
             }
         }
     }
-    if ((enabled_khr != static_cast<std::uint8_t>(enabled_names[6])) || (enabled_ext != static_cast<std::uint8_t>(enabled_names[7])) ||
-        (instance_profile && (!enabled_names[4] || !enabled_names[5] || (!enabled_khr && !enabled_ext))))
+    // Replay the creating instance's profile independently of the reader's OS.
+    const bool presentation = instance_profile == static_cast<unsigned>(EProfile::presentation);
+    const bool win32 = enabled_names[15];
+    const bool xcb = enabled_names[16];
+    if ((enabled_names[17] != (validation != static_cast<unsigned>(EDiagnostics::off))) ||
+        (enabled_names[18] != (validation == static_cast<unsigned>(EDiagnostics::synchronisation))) ||
+        (enabled_names[4] != presentation) || (enabled_names[5] != presentation) ||
+        ((win32 || xcb) != presentation) || (win32 && xcb) ||
+        (enabled_khr != enabled_names[6]) || (enabled_ext != enabled_names[7]) ||
+        (presentation && ((!enabled_khr && !enabled_ext) || (enabled_names[6] != advertisements[0][6]) ||
+            (enabled_names[7] != advertisements[0][7]))))
     {
         return false;
     }
@@ -1081,6 +1103,8 @@ static bool audit_facts(const schema::CDataBlockView& view, const schema::CDataV
             !scalar(view, row, "requested", requested) || !scalar(view, row, "allowed", allowed) ||
             ((status == 6u) != (limit != 0u)) || (limit && (requested <= allowed)) ||
             !scalar(view, row, "has_vk_result", has_result) || !scalar(view, row, "vk_result", result) || (!has_result && result) ||
+            ((kind == static_cast<unsigned>(EQueryKind::surface)) &&
+                ((status != static_cast<unsigned>(EQueryStatus::not_requested)) || path || seen[subject][kind])) ||
             (has_result && (kind != 2u) && (kind != 10u)) ||
             (query_required(subject, kind) && (seen[subject][kind] || (status != expected[subject][kind]) || (path != expected_paths[subject][kind]) ||
                 (has_result != ((kind == 2u) || (kind == 10u))) || result)))

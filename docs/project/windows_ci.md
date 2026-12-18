@@ -86,7 +86,9 @@ checks capture and instance numbers and compares historical reports with the
 originals. Release uses a reader of the opposite architecture. The runner
 compares the reloaded report with the desktop if CCD captured it and records
 any skipped comparison. Separate [combined audit cases](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026)
-exercise Windows and RandR evidence on both Windows and Linux.
+exercise Windows and RandR evidence on both Windows and Linux. The
+[profiles case](../modules/linux_x11_vulkan_surfaces.md#windowless-audit-and-replay)
+checks recorded XCB and Win32 enablement without creating a surface.
 
 The real Host Input fixtures use the same worker-pass selection. All four Windows
 configurations run both worker passes and all eleven synthetic Input cases,

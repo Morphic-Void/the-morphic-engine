@@ -401,3 +401,35 @@ neither, either or both maintenance branches, and missing dispatch.
 A failed probe preserved the Core generation. Explicit transition replaced
 it and subsequent Core use retained the presentation generation.
 These were controlled calls. Native audit and window setup follow separately.
+
+### Windowless audit and replay
+
+[Offline admission](../../rendering/runtime/vulkan/audit/vulkan_audit_report.cpp)
+checks enabled names against the captured instance and diagnostic settings,
+independently of the reader OS. Both backends may be advertised. Sources
+must agree on enablement. Presentation requires exactly one supported backend
+and every advertised maintenance branch. Review caught acceptance of an
+extra enabled backend. The corrected reader accepts a Wayland advertisement
+but rejects enablement alongside Win32 or on Core. Complete and partial audits
+cannot report a live surface result. The version-1 layout is unchanged.
+
+GCC Debug passed 343 assertions in `audit-controlled --case profiles`,
+including Win32, XCB and Core captures. Both workflows run this case.
+Use the [LP05 commands](rendering_vulkan.md#lp05-core-audit--18-december-2026)
+with `--profile presentation` and fresh output directories for the desktop,
+standalone and restart checks. For bootstrap alone use `--suite bootstrap-native`
+without `--standalone-only`.
+
+The workstation passed required Khronos validation with zero errors.
+With `DISPLAY` unset, presentation bootstrap and standalone Core and
+presentation audits succeeded. Both standalone runs made zero Platform
+acquisitions. Presentation enabled XCB and EXT surface maintenance. On
+`:0`, the combined run acquired two Platform reports. Its standalone Core
+follow-up retained presentation generation 1. The isolated restart read
+the exact saved block before loader access (SHA-256
+`a3892585b70ca64d4facfe6a5184ca9f4c57a65fbb2ed7cbb3a62913770926f9`).
+The ordinary baseline remained untouched. These runs created no surface.
+
+The complete GCC Debug controlled audit run passed 151 cases with 144,500
+assertions. The native member and baseline inventories checked 216 and 575
+entries respectively and rejected all 18 deliberate mismatches.

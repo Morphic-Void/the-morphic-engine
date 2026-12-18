@@ -796,11 +796,126 @@ static void inventory_storage(tests::TTestContext& test)
     }
 }
 
-static void query_cases(tests::TTestContext& test)
+static void profile_replay(tests::TTestContext& test, SAuditFacts& facts, const SAuditProvenance& provenance)
 {
-    inventory_storage(test);
-    for (std::uint32_t scenario = 0u; scenario < 42u; ++scenario)
+    const auto check = [&](const bool accepted)
     {
+        schema::CBakedDataBlock report;
+        schema::CDataBlockView view;
+        schema::SDataOperationDiagnostic diagnostic;
+        TEST_EXPECT(test, compose(facts, provenance, report) && view.bind(report, {}, diagnostic));
+        TEST_EXPECT(test, view.is_ready() && (validate_audit(view, provenance) == accepted));
+    };
+    // Both native names are advertised. A second source also advertises surface.
+    TPodVector<SAuditExtension>& rows = facts.extensions;
+    if (rows.size() < 8u)
+    {
+        TEST_EXPECT(test, false);
+        return;
+    }
+    SAuditExtension& surface = rows[0];
+    SAuditExtension& capabilities = rows[1];
+    SAuditExtension& win32 = rows[2];
+    SAuditExtension& xcb = rows[3];
+    SAuditExtension& ext = rows[4];
+    SAuditExtension& khr = rows[5];
+    SAuditExtension& debug = rows[6];
+    SAuditExtension& second = rows[7];
+    TEST_EXPECT(test, surface.enabled && second.enabled && win32.enabled && !xcb.enabled);
+    // A different backend may be advertised, but cannot be enabled alongside Win32.
+    constexpr char other[] = "VK_KHR_wayland_surface";
+    const VkExtensionProperties saved = xcb.value;
+    std::memcpy(xcb.value.extensionName, other, sizeof(other));
+    check(true);
+    xcb.enabled = true;
+    check(false);
+    xcb.enabled = false;
+    xcb.value = saved;
+    second.enabled = false;
+    check(false);
+    surface.enabled = false;
+    check(false);
+    surface.enabled = second.enabled = true;
+    capabilities.enabled = false;
+    check(false);
+    capabilities.enabled = true;
+    win32.enabled = false;
+    check(false);
+    xcb.enabled = true;
+    check(true);
+    win32.enabled = true;
+    check(false);
+    win32.enabled = false;
+    facts.enabled_khr = false;
+    check(false);
+    khr.enabled = false;
+    check(false);
+    khr.enabled = facts.enabled_khr = true;
+    ext.enabled = facts.enabled_ext = false;
+    check(false);
+    khr.enabled = facts.enabled_khr = false;
+    check(false);
+    facts.config.profile = EProfile::core;
+    surface.enabled = second.enabled = capabilities.enabled = false;
+    check(false);
+    xcb.enabled = false;
+    check(true);
+    std::memcpy(xcb.value.extensionName, other, sizeof(other));
+    check(true);
+    xcb.enabled = true;
+    check(false);
+    xcb.enabled = false;
+    xcb.value = saved;
+
+    facts.config.diagnostics = EDiagnostics::off;
+    check(false);
+    debug.enabled = false;
+    check(true);
+    facts.config.diagnostics = EDiagnostics::required;
+    check(false);
+    debug.enabled = true;
+    constexpr char settings[] = VK_EXT_LAYER_SETTINGS_EXTENSION_NAME;
+    std::memcpy(win32.value.extensionName, settings, sizeof(settings));
+    win32.enabled = true;
+    check(false);
+    facts.config.diagnostics = EDiagnostics::synchronisation;
+    check(true);
+    win32.enabled = false;
+    check(false);
+    facts.config.diagnostics = EDiagnostics::required;
+    for (SAuditExtension* const row : { &xcb, &capabilities, &surface })
+    {
+        row->enabled = true;
+        second.enabled = surface.enabled;
+        check(false);
+        row->enabled = second.enabled = false;
+    }
+    for (std::size_t i = 0u; i < facts.queries.size(); ++i)
+    {
+        SAuditQuery& query = facts.queries[i];
+        if (query.kind != EQueryKind::surface) continue;
+        TEST_EXPECT(test, query.status == EQueryStatus::not_requested);
+        query.status = EQueryStatus::success;
+        check(false);
+        facts.complete = false;
+        check(false);
+        query.status = EQueryStatus::not_requested;
+        check(true);
+        return;
+    }
+    TEST_EXPECT(test, false);
+}
+
+static void query_cases(tests::TTestContext& test, const bool profiles_only)
+{
+    if (!profiles_only) inventory_storage(test);
+    for (std::uint32_t scenario = 0u; scenario < 43u; ++scenario)
+    {
+        const bool profile_case = ((scenario >= 31u) && (scenario <= 33u)) || (scenario == 42u);
+        if (profiles_only && !profile_case)
+        {
+            continue;
+        }
         driver = {};
         if (scenario == 1u) driver.api = VK_API_VERSION_1_0;
         if (scenario == 2u) driver.devices = 0u;
@@ -824,7 +939,7 @@ static void query_cases(tests::TTestContext& test)
         if (scenario == 21u) driver.fault = 6u;
         if (scenario == 22u) driver.fault = 3u;
         if (scenario == 23u) driver.fault = 10u;
-        if (scenario >= 36u)
+        if ((scenario >= 36u) && (scenario <= 41u))
         {
             driver.addresses = 3u;
             driver.fault = scenario - 25u;
@@ -833,23 +948,37 @@ static void query_cases(tests::TTestContext& test)
         SObservations observations;
         SConfig config;
         observations.loader_api = observations.requested_api = VK_API_VERSION_1_3;
-        if ((scenario >= 31u) && (scenario <= 33u))
+        if (profile_case)
         {
             driver.extension_count = 6u;
             driver.ext_only = scenario == 33u;
-            const char* const names[]{ VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
-                VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME };
-            for (const char* const name : names)
+            const bool khr_only = scenario == 42u;
+            if (scenario != 32u) config.profile = EProfile::presentation;
+            const auto advertise = [&](const char* const name, const bool selected)
             {
                 VkExtensionProperties extension{};
                 std::memcpy(extension.extensionName, name, (std::strlen(name) + 1u));
                 TEST_EXPECT(test, observations.global.push_back(extension));
-            }
-            if (scenario != 32u)
+                if (selected && (config.profile == EProfile::presentation))
+                {
+                    observations.enabled[observations.enabled_count++] = name;
+                }
+            };
+            advertise(VK_KHR_SURFACE_EXTENSION_NAME, true);
+            advertise(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, true);
+            advertise("VK_KHR_win32_surface", (scenario == 31u));
+            advertise("VK_KHR_xcb_surface", (scenario != 31u));
+            if (!khr_only) advertise(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, true);
+            if (!driver.ext_only) advertise(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME, true);
+            if (scenario == 31u)
             {
-                config.profile = EProfile::presentation;
-                observations.enabled_count = driver.ext_only ? 3u : 4u;
-                for (unsigned i = 0u; i < observations.enabled_count; ++i) observations.enabled[i] = names[i];
+                config.diagnostics = EDiagnostics::required;
+                VkLayerProperties layer{};
+                constexpr char name[] = "VK_LAYER_KHRONOS_validation";
+                std::memcpy(layer.layerName, name, sizeof(name));
+                TEST_EXPECT(test, observations.layers.push_back(layer));
+                advertise(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, true);
+                TEST_EXPECT(test, observations.validation.push_back(observations.global[0]));
             }
         }
         if (scenario == 34u)
@@ -896,7 +1025,7 @@ static void query_cases(tests::TTestContext& test)
             TEST_EXPECT(test, ((driver.calls - before) <= 1u));
         }
         const bool expected = (scenario < 3u) || (scenario == 8u) || (scenario == 11u) || (scenario == 12u) ||
-            ((scenario >= 30u) && (scenario <= 33u)) || (scenario == 40u);
+            (scenario == 30u) || profile_case || (scenario == 40u);
         TEST_EXPECT(test, query.finished() && !driver.bad_chain && (query.facts().complete == expected));
         TEST_EXPECT(test, (driver.calls == query.facts().native_calls));
         if (!expected) continue;
@@ -915,11 +1044,13 @@ static void query_cases(tests::TTestContext& test)
             TEST_EXPECT(test, (device.driver_queried == ((scenario != 1u) && (scenario != 8u))));
             TEST_EXPECT(test, (device.features.shaderInt64 == VK_TRUE) && (device.properties.limits.minTexelOffset == -8));
             TEST_EXPECT(test, device.non_semantic == (scenario != 8u));
-            if ((scenario >= 31u) && (scenario <= 33u))
+            if (profile_case)
             {
                 TEST_EXPECT(test, device.maintenance_queried && device.maintenance && device.ext_maintenance &&
-                    device.khr_dependencies && device.ext_dependencies && (device.khr_maintenance != driver.ext_only));
-                TEST_EXPECT(test, (query.facts().enabled_ext == (scenario != 32u)) && (query.facts().enabled_khr == (scenario == 31u)));
+                    (device.khr_dependencies != driver.ext_only) && (device.ext_dependencies == (scenario != 42u)) &&
+                    (device.khr_maintenance != driver.ext_only));
+                TEST_EXPECT(test, (query.facts().enabled_ext == ((scenario == 31u) || driver.ext_only)) &&
+                    (query.facts().enabled_khr == ((scenario == 31u) || (scenario == 42u))));
             }
         }
         const SAuditProvenance provenance{ 71u, 1u };
@@ -939,6 +1070,7 @@ static void query_cases(tests::TTestContext& test)
             TEST_EXPECT(test, (text.find("maxImageDimension1D") != std::string::npos));
             TEST_EXPECT(test, (text.find("vulkan_device_audit_v1") != std::string::npos));
         }
+        if (scenario == 31u) profile_replay(test, query.facts(), provenance);
         query.invalidate();
         TEST_EXPECT(test, validate_audit(view, provenance));
     }
@@ -989,7 +1121,8 @@ int run_vulkan_audit(const char* const scenario)
     {
         run_platform_pipeline_cases(test, static_cast<unsigned>(scenario[16] - '0'));
     }
-    else if (std::strcmp(scenario, "query") == 0) audit_tests::query_cases(test);
+    else if (std::strcmp(scenario, "query") == 0) audit_tests::query_cases(test, false);
+    else if (std::strcmp(scenario, "profiles") == 0) audit_tests::query_cases(test, true);
     else if (std::strcmp(scenario, "authoring") == 0) audit_tests::authoring_cases(test);
     else if (std::strcmp(scenario, "ownership") == 0) audit_tests::ownership_cases(test, 0u);
     else if (std::strcmp(scenario, "status") == 0) audit_tests::ownership_cases(test, 25u);

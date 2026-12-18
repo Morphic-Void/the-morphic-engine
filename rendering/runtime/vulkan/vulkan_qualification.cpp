@@ -875,7 +875,10 @@ void CPrepQualification::audit_result(bool& continuation) noexcept
     }
     else if (!standalone && m_test_ok && !m_prep.m_closed)
     {
-        m_test_ok &= audit.capture({ ++m_audit_test_request, m_audit_test_config, EDisplayMode::none }) == EAuditOutcome::success;
+        // The standalone follow-up requests Core and must report the retained instance profile.
+        const SConfig core{ EProfile::core, m_audit_test_config.diagnostics };
+        MV_LOG(info, "Vulkan audit Core follow-up generation {}", m_prep.m_generation);
+        m_test_ok &= audit.capture({ ++m_audit_test_request, core, EDisplayMode::none }) == EAuditOutcome::success;
         m_test = m_test_ok ? ETest::auditing_none : ETest::using_access;
     }
     else

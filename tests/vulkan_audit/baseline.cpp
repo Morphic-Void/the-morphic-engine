@@ -1183,6 +1183,18 @@ void baseline_global_cases(tests::TTestContext& test, const unsigned group)
                 attempts = (scenario == 6u) ? 0u : (facts.limits.attempts + 1u);
             }
             if (scenario == 8u) facts.config.diagnostics = EDiagnostics::off;
+            if (facts.config.diagnostics == EDiagnostics::required)
+            {
+                SAuditExtension debug{};
+                constexpr char name[] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+                std::memcpy(debug.value.extensionName, name, sizeof(name));
+                debug.value.specVersion = 1u;
+                debug.enabled = true;
+                TEST_EXPECT(test, facts.extensions.push_back(debug));
+                std::rotate(facts.extensions.data(), (facts.extensions.data() + facts.extensions.size() - 1u),
+                    (facts.extensions.data() + facts.extensions.size()));
+                for (std::size_t i = 0u; i < facts.devices.size(); ++i) ++facts.devices[i].extension_first;
+            }
             for (std::size_t i = 0u; i < facts.devices.size(); ++i)
             {
                 if (!duplicate) std::memset(facts.devices[i].identity.deviceUUID, 0, VK_UUID_SIZE);

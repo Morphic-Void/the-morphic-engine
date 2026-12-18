@@ -81,7 +81,11 @@ in-memory state into confirmed saved state. The current interfaces and operation
 states are in [vulkan_baseline.hpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline.hpp) and
 [vulkan_baseline.cpp](../../rendering/runtime/vulkan/baseline/vulkan_baseline.cpp).
 
-The loader and instance are acquired on explicit first use. Audit queries are
+The loader and instance are acquired on explicit first use. A Core request
+can reuse a presentation instance. The audit records that instance's profile
+and enabled names. [LP08 admission](linux_x11_vulkan_surfaces.md#windowless-audit-and-replay)
+checks the captured Win32 or XCB dependencies on either OS. Surface support
+stays with the live device operation. Audit queries are
 bounded and reject malformed, unsupported or over-limit data. Vulkan facts and
 Platform observations retain their own provenance; audit-local indices do not
 establish live display/window associations. The combined schema owns its result

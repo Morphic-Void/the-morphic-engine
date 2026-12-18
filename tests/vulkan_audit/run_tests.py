@@ -51,7 +51,22 @@ def platform_equivalence(before, combined):
         assert copied_values == original_values, category
 
 
-def audit_sample(path):
+def native_profile(profile, validation, advertised, enabled):
+    expected = set()
+    if validation != "off":
+        expected.add("VK_EXT_debug_utils")
+    if validation == "synchronisation":
+        expected.add("VK_EXT_layer_settings")
+    if profile == "presentation":
+        branches = advertised & {"VK_KHR_surface_maintenance1", "VK_EXT_surface_maintenance1"}
+        if not branches:
+            return False
+        backend = "VK_KHR_win32_surface" if os.name == "nt" else "VK_KHR_xcb_surface"
+        expected.update({"VK_KHR_surface", backend, "VK_KHR_get_surface_capabilities2"}, branches)
+    return enabled == expected and expected <= advertised
+
+
+def audit_sample(path, args, enabled):
     report = read_json(path)
     header = report["instances"]["RenderingAuditHeader"]["rendering_audit"]["declaration"]
     assert header["version"] == 1 and header["profile"] == "vulkan_device_audit_v1"
@@ -67,6 +82,13 @@ def audit_sample(path):
     formats = rows("VulkanAuditFormat", "vulkan_formats")
     queries = rows("VulkanAuditQuery", "vulkan_queries")
     extensions = rows("VulkanAuditExtension", "vulkan_extensions")
+    assert header["instance_profile"] == int(args.profile == "presentation")
+    assert header["validation_mode"] == ("off", "required", "synchronisation").index(args.validation)
+    assert header["enabled_khr"] == ("VK_KHR_surface_maintenance1" in enabled)
+    assert header["enabled_ext"] == ("VK_EXT_surface_maintenance1" in enabled)
+    instance_names = {row["name"] for row in extensions if not row["device"]}
+    assert native_profile(args.profile, args.validation, instance_names, enabled)
+    assert all(row["enabled_instance"] == (not row["device"] and row["name"] in enabled) for row in extensions)
     expected = field_inventory.expected()
     for i, device in enumerate(devices):
         assert device["id"] == i + 1
@@ -313,10 +335,9 @@ def native(args, output, watchdog, runtime=None, label=None):
                 for action in ("published", "consumed"):
                     pair &= len(re.findall(rf"Rendering worker {action} RequestsClosed endpoint {endpoint} token \d+", ordered)) == 1
         record["prepared_pair_and_joined"] = pair
-        profile = True
-        if args.profile == "presentation":
-            profile = {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_get_surface_capabilities2"} <= enabled
-            profile &= bool({"VK_KHR_surface_maintenance1", "VK_EXT_surface_maintenance1"} & enabled)
+        advertised = set(re.findall(r"Vulkan extension source \S+ name (\S+) revision", ordered))
+        profile = native_profile(args.profile, args.validation, advertised, enabled)
+        record["profile_verified"] = profile
         record["passed"] = bool(record["exit_code"] == 0 and identities and owner and order and settings and profile and pair)
     if args.suite == "audit-native" and args.shutdown != "none":
         stage = {"query": 1, "platform": 2, "schema": 3, "cancelled-refresh": 4}[args.shutdown]
@@ -363,7 +384,7 @@ def native(args, output, watchdog, runtime=None, label=None):
                 record["passed"] = False
                 continue
             try:
-                header, devices = audit_sample(path)
+                header, devices = audit_sample(path, args, set(record.get("enabled_extensions", [])))
                 headers.append(header)
                 report = path.with_suffix(".bsd")
                 samples.append(dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(), devices=devices,
@@ -375,6 +396,11 @@ def native(args, output, watchdog, runtime=None, label=None):
         if len(headers) != len(modes):
             record["passed"] = False
         elif len(headers) == 3:
+            follow = re.search(r"Vulkan audit Core follow-up generation ([1-9]\d*)", ordered)
+            grants = re.findall(r"Vulkan published grant token \d+ generation (\d+) grant", ordered)
+            record["core_reused_instance"] = bool(follow and set(grants) == {follow[1]} and
+                                                  ordered.count("Vulkan created instance API ") == 1)
+            record["passed"] &= record["core_reused_instance"]
             record["passed"] &= headers[2]["capture"] > headers[1]["capture"] > headers[0]["capture"]
             record["passed"] &= headers[1]["platform_revision"] > headers[0]["platform_revision"]
             record["passed"] &= headers[1]["platform_capture"] > headers[0]["platform_capture"]
@@ -527,7 +553,7 @@ def main():
     parser.add_argument("--retire-order", choices=("input-first", "graphics-first"), default="input-first")
     parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,025-mode previous report for a bounds replay")
     parser.add_argument("--baseline-current", type=Path, help="Exact valid 1,025-mode current report for a bounds replay")
-    parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native Core qualification")
+    parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native qualification")
     parser.add_argument("--watchdog", type=int)
     parser.add_argument("--input-report", type=Path, help="Immutable native audit test artifact for audit-budget")
     parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
@@ -572,8 +598,11 @@ def main():
         parser.error("--case does not apply to audit-budget")
     if real and args.case:
         parser.error("--case applies only to controlled suites")
-    if real and os.name != "nt" and (not args.allow_linux_native or args.profile != "core"):
-        parser.error("Linux native qualification requires --allow-linux-native and --profile core")
+    if real and os.name != "nt":
+        if sys.platform != "linux" or not args.allow_linux_native:
+            parser.error("Linux native qualification requires --allow-linux-native")
+        if args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native"):
+            parser.error("Linux presentation qualification supports windowless bootstrap and audit only")
     if real != bool(args.host) or (args.watchdog is not None and args.watchdog < 1):
         parser.error("native requires --host, controlled and lifetime require --binary, and watchdog must be positive")
     output = args.output_directory.resolve()
@@ -614,6 +643,8 @@ def main():
                 inventory["passed"] = inventory["exit_code"] == 0 and "575 classified fields, 10 deliberate mismatches rejected" in log.read_text(encoding="utf-8")
                 records.append(inventory)
         cases = ("query", "authoring", "ownership", "status", "selection", "section", "modes", "composition", "admission", "close", "baseline-cpu", "baseline-owner", "baseline-load", "baseline-reload", "baseline-alloc-load", "baseline-alloc-compare", "baseline-counters", "baseline-state", "baseline-files", "baseline-devices", *(f"baseline-disposal-{i}" for i in range(9)), *(f"baseline-required-{i}" for i in range(10)), *(f"baseline-mask-{i}" for i in range(4)), *(f"baseline-provenance-{i}" for i in range(6)), *(f"baseline-retained-{i}" for i in range(7)), *(f"baseline-global-{i}" for i in range(6)), *(f"baseline-usability-{i}" for i in range(2)), *(f"baseline-gpu-{i}" for i in range(3)), *(f"baseline-bounds-{i}" for i in range(7)), *(f"baseline-bounds-loaded-{i}" for i in range(7)), *(f"baseline-owner-case-{i}" for i in range(9)), *(f"association-{i}" for i in range(9)), *(f"baseline-randr-{i}" for i in range(6)), *(f"baseline-platform-{i}" for i in range(4)), *(f"baseline-changes-{i}" for i in range(5)), *(f"baseline-invalid-{i}" for i in range(4)), *(f"baseline-boundary-{i}" for i in range(16)), *(f"prepare-{i}" for i in range(24))) if audit else (LIFETIME if args.suite == "bootstrap-lifetime" else ("bootstrap", *LIFETIME))
+        if audit and args.case == "profiles":
+            cases = ("profiles",)
         if not replay:
             cases = tuple(case for case in cases if not case.startswith("baseline-bounds-loaded-"))
         if args.suite == "device-controlled":
