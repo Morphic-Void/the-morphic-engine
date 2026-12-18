@@ -23,6 +23,9 @@
 #include <xcb/dri3.h>
 #include <chrono>
 #include <thread>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace
 {
@@ -151,6 +154,8 @@ struct SRecord
     std::uint8_t error{}, error_base{};
     bool randr{}, dri3{};
     std::vector<std::uint8_t> bytes;
+    SDrmDevice device{};
+    SDrmConnector connector{};
 
     void deliver(SX11Reply& reply) noexcept
     {
@@ -160,6 +165,8 @@ struct SRecord
         reply.dri3 = dri3;
         reply.error = error;
         reply.randr_error_base = error_base;
+        reply.device = device;
+        reply.connector = connector;
     }
 };
 
@@ -167,7 +174,7 @@ struct SRecording
 {
     std::vector<SRecord> records;
     std::size_t cursor{};
-    bool mismatch{};
+    bool mismatch{}, local{};
 
     static bool capture(const SX11Report& state, SX11Reply& reply) noexcept
     {
@@ -176,7 +183,9 @@ struct SRecording
             return false;
         }
         auto& self = *static_cast<SRecording*>(state.api.context);
-        SRecord row{ state.query, state.target, state.atom, state.config_timestamp, reply.error, reply.randr_error_base, reply.randr, reply.dri3, {} };
+        self.local = state.local;
+        SRecord row{ state.query, state.target, state.atom, state.config_timestamp, reply.error, reply.randr_error_base,
+            reply.randr, reply.dri3, {}, reply.device, reply.connector };
         if (reply.data)
         {
             const auto* const data = static_cast<const std::uint8_t*>(reply.data);
@@ -249,15 +258,24 @@ static bool bake(platform::runtime::SReportCandidate& rows, CBakedDocumentBlock&
         (validate_report(block, { { 7u }, 9u }, {}).reason == EReason::none);
 }
 
-static SX11ReportApi fixture_api(void* const context, const decltype(SX11ReportApi::poll) poll) noexcept
+static void connect_fixture(SX11Report& state, const char* const) noexcept
+{
+    state.connection = reinterpret_cast<xcb_connection_t*>(&state);
+    state.root = 42u;
+    state.local = true;
+}
+
+static void remote_fixture(SX11Report& state, const char* const display) noexcept
+{
+    connect_fixture(state, display);
+    state.local = false;
+}
+
+static SX11ReportApi fixture_api(void* const context, const decltype(SX11ReportApi::poll) poll, const bool local = true) noexcept
 {
     return {
         context, [](void* const) noexcept { return ":9"; },
-        [](SX11Report& state, const char* const) noexcept
-        {
-            state.connection = reinterpret_cast<xcb_connection_t*>(&state);
-            state.root = 42u;
-        },
+        (local ? &connect_fixture : &remote_fixture),
         [](const SX11Report&) noexcept { return 0; },
         [](SX11Report&) noexcept { return true; },
         poll, [](const SX11Report&) noexcept {}
@@ -272,14 +290,16 @@ enum class ECase
 {
     stable, unsupported, empty, ancillary, broken_list, stale, timestamp, config, attachment,
     changed_modes, changed_monitor, changed_provider, truncated, too_many, old_version, partial_property,
-    transform_change, transform_lost, duplicate, denied, vanished, partial_provider, below_minimum
+    transform_change, transform_lost, duplicate, denied, vanished, partial_provider, below_minimum,
+    hardware, remote, open_denied, malformed_open, no_sysfs, wrong_node, conflicting, duplicate_connector,
+    separate_devices, ambiguous_connector, connector_denied, wrong_type
 };
 
 struct SServer
 {
     ECase scenario{};
     bool check{}, timestamp_ok{ true };
-    unsigned passes{};
+    unsigned passes{}, opens{}, probes{};
     SRecord record;
 
     template<typename T>
@@ -418,6 +438,7 @@ struct SServer
             {
                 record.error_base = 140u;
                 record.randr = scenario != ECase::unsupported;
+                record.dri3 = scenario >= ECase::hardware;
                 begin(xcb_get_input_focus_reply_t{});
                 break;
             }
@@ -430,6 +451,53 @@ struct SServer
                 begin(data);
                 break;
             }
+            case Op::dri3_version:
+            {
+                xcb_dri3_query_version_reply_t data{};
+                data.major_version = 1u;
+                begin(data);
+                break;
+            }
+            case Op::open_provider:
+            {
+                ++opens;
+                if (scenario == ECase::open_denied)
+                {
+                    record.error = XCB_ACCESS;
+                    return;
+                }
+                xcb_dri3_open_reply_t data{};
+                data.nfd = (scenario == ECase::malformed_open) ? 2u : 1u;
+                begin(data);
+                record.device.opened = { 226u, (128u + state.target - 51u) };
+                break;
+            }
+            case Op::device_nodes:
+            {
+                ++probes;
+                if (scenario == ECase::no_sysfs)
+                {
+                    record.device.error = EACCES;
+                    return;
+                }
+                SDrmDevice& device = record.device;
+                device.opened = state.device.opened;
+                device.primary = { 226u, (state.target - 50u) };
+                device.render = device.opened;
+                if (scenario == ECase::wrong_node) ++device.render.minor_number;
+                device.pci = true;
+                device.bus = state.target - 16u;
+                return;
+            }
+            case Op::device_connector:
+            {
+                record.connector.id = state.connector_id;
+                if (scenario == ECase::ambiguous_connector) record.connector.error = EEXIST;
+                if (scenario == ECase::connector_denied) record.connector.error = EACCES;
+                if (scenario == ECase::wrong_type) std::memcpy(record.connector.type, "DP", 3u);
+                else std::memcpy(record.connector.type, "HDMI-A", 7u);
+                return;
+            }
             case Op::resources:
             {
                 resources();
@@ -439,7 +507,8 @@ struct SServer
             {
                 xcb_randr_get_providers_reply_t data{};
                 data.num_providers = (scenario == ECase::empty) ? 0u : 1u;
-                if (scenario == ECase::partial_provider) data.num_providers = 2u;
+                if ((scenario == ECase::partial_provider) || (scenario == ECase::conflicting) ||
+                    (scenario == ECase::separate_devices)) data.num_providers = 2u;
                 begin(data);
                 if (data.num_providers) ids({ 51u });
                 if (data.num_providers == 2u) ids({ 52u });
@@ -447,12 +516,23 @@ struct SServer
             }
             case Op::provider:
             {
-                if (state.target == 52u)
+                if ((state.target == 52u) && (scenario == ECase::partial_provider))
                 {
                     record.error = XCB_ACCESS;
                     return;
                 }
                 xcb_randr_get_provider_info_reply_t data{};
+                if (scenario == ECase::separate_devices)
+                {
+                    data.num_crtcs = (state.target == 51u) ? 1u : 0u;
+                    data.num_outputs = 1u;
+                    data.name_len = 4u;
+                    begin(data);
+                    if (data.num_crtcs) ids({ 11u });
+                    ids({ (state.target - 30u) });
+                    name();
+                    break;
+                }
                 data.num_crtcs = 1u;
                 data.num_outputs = (scenario == ECase::duplicate) ? 3u : 2u;
                 data.name_len = 4u;
@@ -511,14 +591,20 @@ struct SServer
                 output(state.target);
                 break;
             }
+            case Op::connector_id_atom:
             case Op::non_desktop_atom:
             case Op::connector_atom:
             {
                 xcb_intern_atom_reply_t data{};
                 data.atom = 62u;
+                if ((state.query == Op::connector_atom) && (scenario >= ECase::hardware) && (scenario != ECase::wrong_type))
+                {
+                    data.atom = 0u;
+                }
                 begin(data);
                 break;
             }
+            case Op::connector_id:
             case Op::non_desktop:
             case Op::connector:
             {
@@ -532,7 +618,12 @@ struct SServer
                 data.num_items = 1u;
                 data.type = (state.query == Op::connector) ? XCB_ATOM_ATOM : XCB_ATOM_INTEGER;
                 begin(data);
-                ids({ ((state.query == Op::connector) ? 63u : 1u) });
+                if (state.query == Op::connector_id)
+                {
+                    const bool same = (scenario == ECase::duplicate_connector) || (scenario == ECase::separate_devices);
+                    ids({ (same ? 106u : (state.target + 84u)) });
+                }
+                else ids({ ((state.query == Op::connector) ? 63u : 1u) });
                 break;
             }
             case Op::connector_name:
@@ -574,13 +665,47 @@ struct SServer
     }
 };
 
+static void malformed_hardware(tests::TTestContext& tests, platform::runtime::SReportCandidate& rows)
+{
+    const auto reject = [&]()
+    {
+        CBakedDocumentBlock encoded;
+        schema::CBakedDataBlock block;
+        schema::SDataBlockDiagnostic storage;
+        TEST_EXPECT(tests, (tests::compose_report(rows, encoded) &&
+            block.attach_asset(CAssetId{ 1u }, encoded.buffer_bytes().const_view(), storage) &&
+            (validate_report(block, { { 7u }, 9u }, {}).reason == EReason::invalid_data)));
+    };
+    PlatformNativeIdentity& first = rows.identities[rows.displays[0].identities.first + 1u];
+    PlatformNativeIdentity& second = rows.identities[rows.displays[1].identities.first + 1u];
+    const PlatformNativeIdentity original = first;
+    ++first.address.minor_number;
+    reject();
+    first = original;
+    first.address.connector = second.address.connector;
+    reject();
+    first = original;
+    first.scope = PlatformIdentityScope::persistent;
+    reject();
+    first = original;
+    first.query_id = second.query_id;
+    reject();
+    first = original;
+    PlatformNativeIdentity& primary = rows.identities[rows.adapters[0].identities.first + 1u];
+    PlatformNativeIdentity& render = rows.identities[rows.adapters[0].identities.first + 2u];
+    const PlatformDeviceAddress address = render.address;
+    render.address = primary.address;
+    reject();
+    render.address = address;
+}
+
 static void controlled(tests::TTestContext& tests, const ECase scenario, const Step expected)
 {
     SServer server;
     server.scenario = scenario;
     SReportSession session;
     if (scenario == ECase::too_many) session.raw_modes = k_native_limits.total_mode_rows - 9u;
-    const Step step = run(session, fixture_api(&server, &SServer::poll));
+    const Step step = run(session, fixture_api(&server, &SServer::poll, (scenario != ECase::remote)));
     TEST_EXPECT(tests, ((step == expected) && server.timestamp_ok));
     if (scenario == ECase::too_many)
     {
@@ -647,8 +772,47 @@ static void controlled(tests::TTestContext& tests, const ECase scenario, const S
         TEST_EXPECT(tests, ((r.catalogues[0].modes.collection_id < 0) && !r.catalogues[0].active_ordinal &&
             (r.catalogues[1].modes.count == 5u) && (signal.timing == PlatformTiming::derived)));
     }
+    if (scenario >= ECase::hardware)
+    {
+        const bool available = (scenario == ECase::hardware) || (scenario >= ECase::conflicting);
+        const bool linked = (scenario == ECase::hardware) || (scenario == ECase::separate_devices);
+        const bool multiple = (scenario == ECase::separate_devices) || (scenario == ECase::conflicting);
+        const unsigned expected_opens = (scenario == ECase::remote) ? 0u : (multiple ? 2u : 1u);
+        TEST_EXPECT(tests, ((server.opens == expected_opens) && (r.adapters.size() == (multiple ? 2u : 1u)) &&
+            (r.adapters[0].identities.count == (available ? 4u : 1u))));
+        if ((scenario == ECase::open_denied) || (scenario == ECase::malformed_open) || (scenario == ECase::remote))
+        {
+            TEST_EXPECT(tests, !server.probes);
+        }
+        if (scenario == ECase::conflicting)
+        {
+            TEST_EXPECT(tests, (!r.sources[0].adapter_id && !r.displays[0].adapter_id && !r.displays[1].adapter_id));
+        }
+        for (std::size_t i = 0u; i < 2u; ++i)
+        {
+            const PlatformDisplay& display = r.displays[i];
+            TEST_EXPECT(tests, (display.identities.count == (linked ? 2u : 1u)));
+            if (!linked || (display.identities.count != 2u))
+            {
+                continue;
+            }
+            const PlatformNativeIdentity& identity = r.identities[display.identities.first + 1u];
+            TEST_EXPECT(tests, ((identity.kind == PlatformNativeIdentityKind::drm_connector) &&
+                (identity.address.connector == (multiple ? 106u : (105u + i))) &&
+                (identity.address.major_number == 226u) && (identity.address.minor_number == display.adapter_id) &&
+                (identity.scope == PlatformIdentityScope::system) &&
+                (identity.permitted_uses == (PlatformIdentityUses::inspection | PlatformIdentityUses::correlation)) &&
+                (display.connection.value == PlatformConnection::hdmi) && (display.connection_query_id == identity.query_id)));
+        }
+    }
+    if ((scenario == ECase::hardware) && (r.displays[0].identities.count == 2u) &&
+        (r.displays[1].identities.count == 2u) && (r.adapters[0].identities.count == 4u))
+    {
+        malformed_hardware(tests, r);
+    }
     if (scenario == ECase::stable)
     {
+        TEST_EXPECT(tests, (!server.opens && !server.probes && (r.adapters[0].identities.count == 1u)));
         TEST_EXPECT(tests, ((r.adapters.size() == 1u) && (r.displays[0].adapter_id == 1u) && !r.displays[2].adapter_id &&
             (r.sources[0].transform.m00 == 32768) && (r.monitors.size() == 2u) && (r.members.size() == 3u) &&
             (r.monitors[0].primary == PlatformTruth::yes) && (r.displays[0].primary == PlatformTruth::no) &&
@@ -678,7 +842,7 @@ static void native_replay(tests::TTestContext& tests)
     const Step result = run(live, api);
     TEST_EXPECT(tests, ((result == Step::finished) && !live.x11 && !recording.records.empty()));
     if (result != Step::finished) return;
-    const Step replayed = run(playback, fixture_api(&recording, &SRecording::play));
+    const Step replayed = run(playback, fixture_api(&recording, &SRecording::play, recording.local));
     TEST_EXPECT(tests, ((replayed == Step::finished) && !playback.x11 && !recording.mismatch &&
         (recording.cursor == recording.records.size())));
     if (replayed != Step::finished) return;
@@ -708,6 +872,23 @@ static void native_replay(tests::TTestContext& tests)
 
 static void native_session(tests::TTestContext& tests)
 {
+    int descriptors[2]{};
+    if (pipe(descriptors) == 0)
+    {
+        const SDrmDevice invalid = inspect_descriptors(descriptors, 2u);
+        TEST_EXPECT(tests, (invalid.error && (fcntl(descriptors[0], F_GETFD) == -1) && (fcntl(descriptors[1], F_GETFD) == -1)));
+    }
+    else TEST_EXPECT(tests, false);
+    if (pipe(descriptors) == 0)
+    {
+        const SDrmDevice invalid = inspect_descriptors(descriptors, 1u);
+        close(descriptors[1]);
+        TEST_EXPECT(tests, (invalid.error && (fcntl(descriptors[0], F_GETFD) == -1)));
+    }
+    else TEST_EXPECT(tests, false);
+    const int other = open("/dev/null", (O_RDONLY | O_CLOEXEC));
+    const SDrmDevice node = inspect_descriptors(&other, 1u);
+    TEST_EXPECT(tests, (!node.error && (fcntl(other, F_GETFD) == -1) && inspect_device(node.opened).error));
     const char* const display = std::getenv("DISPLAY");
     if (!display || !*display)
     {
@@ -764,7 +945,9 @@ void run_platform_report_x11_tests(tests::TTestContext& tests)
     replay(tests, {}, EReason::limit_exceeded, EErrorDomain::none, 0u, (k_native_limits.native_calls - 3u));
     for (const ECase scenario : { ECase::stable, ECase::unsupported, ECase::below_minimum, ECase::empty, ECase::ancillary,
         ECase::broken_list, ECase::old_version, ECase::partial_property, ECase::duplicate, ECase::partial_provider,
-        ECase::transform_lost })
+        ECase::transform_lost, ECase::hardware, ECase::remote, ECase::open_denied, ECase::malformed_open, ECase::no_sysfs,
+        ECase::wrong_node, ECase::conflicting, ECase::duplicate_connector, ECase::separate_devices, ECase::ambiguous_connector,
+        ECase::connector_denied, ECase::wrong_type })
     {
         controlled(tests, scenario, Step::finished);
     }

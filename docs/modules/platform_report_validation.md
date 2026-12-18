@@ -93,6 +93,32 @@ rotation, grouped monitors, ambiguous ownership and changing topology.
 Review added measured query times, retained protocol errors, a second
 transform observation and independent version, rotation and scan checks.
 
+## LP05 hardware identity · 18 December 2026
+
+With hardware discovery enabled, the same independent reader admitted the
+workstation's cold, refresh, reload and replay blocks. Each reported 44
+native calls in one attempt. The replay and three publications agreed on
+all facts after removing run IDs and timings. The 53 modes still matched
+the Xlib sample. The held cold and refresh copies matched byte for byte
+after reload.
+
+| Observation | Independent check |
+|---|---|
+| RandR provider 86, output 84, CRTC 78 | Xlib resource IDs and ownership |
+| DRM primary 226:1, render 226:128 | Character device numbers and the two sysfs `dev` attributes |
+| PCI 0000:23:00.0 | Both sysfs device links resolved to this amdgpu function, vendor 1002, device 7480 |
+| HDMI connector 106 on primary 226:1 | RandR `CONNECTOR_ID` on `HDMI-A-0` and `connector_id` on `card1-HDMI-A-1` |
+
+The descriptor trace recorded three successful render-node closes. These
+identities permit inspection and correlation in context. None authorises
+historical comparison. Authenticated Xephyr reported only CRTC and output
+XIDs. These results cover one physical GPU and display. The two-provider,
+denied-access, malformed descriptor, duplicate connector and conflicting
+type cases used controlled fixtures. GCC Debug passed 833 PlatformReport
+checks including live replay, four focused CTests and five headless Host
+cases. All three Visual Studio source/filter pairs included the guarded
+source and the 56-entry input fixture manifest passed.
+
 ## Earlier delivery
 
 **Status on 3 December 2026**. Scope A is committed in `d46d496b`

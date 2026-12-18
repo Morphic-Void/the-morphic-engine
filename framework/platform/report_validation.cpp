@@ -295,6 +295,8 @@ struct SEvidence
     std::uint32_t reached_count{}, payload_count{}, member_count{};
     bool has_primary{}, has_primary_monitor{};
     TPodVector<std::uint32_t> xids;
+    PlatformDeviceAddress primary_nodes[k_native_limits.adapters_per_backend]{};
+    PlatformDeviceAddress connectors[k_native_limits.displays]{};
 };
 
 struct SReportTables
@@ -305,6 +307,35 @@ struct SReportTables
     std::uint32_t profile{};
     std::uint32_t inventory{}, providers{}, primary{}, monitor_query{};
     CModeReader mode_reader;
+    // A successful DRI3 open is the root of a device-local sysfs lookup.
+    // Index by resolved subject, independently of query and record order.
+    std::uint32_t opens[k_native_limits.adapters_per_backend]{};
+    std::uint32_t nodes[k_native_limits.adapters_per_backend]{};
+    std::uint32_t connectors[k_native_limits.displays]{};
+
+    bool device_query(const PlatformQueryResult& row) noexcept
+    {
+        const bool display = row.subject_kind == PlatformSubjectKind::display;
+        const bool open = row.api == PlatformQueryApi::x11_dri3;
+        const std::uint32_t index = display ? displays.find(row.subject_id) : adapters.find(row.subject_id);
+        if (index >= (display ? k_native_limits.displays : k_native_limits.adapters_per_backend))
+        {
+            return false;
+        }
+        std::uint32_t& slot = display ? connectors[index] : (open ? opens[index] : nodes[index]);
+        const bool success = row.status == PlatformQueryStatus::success;
+        if (slot || (success != static_cast<bool>(row.returned_count)) ||
+            (success && (open || display) && ((row.reason != PlatformQueryReason::none) ||
+                (row.error_domain != PlatformErrorDomain::none))) ||
+            (row.returned_count > ((open || display) ? 1u : 3u)) ||
+            ((row.error_domain != PlatformErrorDomain::none) && (row.error_domain != PlatformErrorDomain::linux_errno) &&
+                (!open || (row.error_domain != PlatformErrorDomain::x11))))
+        {
+            return false;
+        }
+        slot = success ? row.id : UINT32_MAX;
+        return true;
+    }
 
     template<typename T>
     bool lookup(const STable& table, const std::uint32_t id, T& result) const noexcept
@@ -583,6 +614,10 @@ bool SReportTables::outcomes(const PlatformReportHeader& header, SQueryValidatio
             {
                 return false;
             }
+            if (randr && (q.kind == PlatformQueryKind::device_identity) && !device_query(q))
+            {
+                return false;
+            }
             if (q.subject_kind == PlatformSubjectKind::report)
             {
                 state.gdi |= q.kind == PlatformQueryKind::desktop_annotation;
@@ -828,7 +863,12 @@ static bool address_valid(const PlatformNativeIdentity& row) noexcept
         }
         case I::drm_connector:
         {
-            if (!value.connector) return false;
+            if (!value.connector || !value.major_number)
+            {
+                return false;
+            }
+            expected.major_number = value.major_number;
+            expected.minor_number = value.minor_number;
             expected.connector = value.connector;
             break;
         }
@@ -934,13 +974,21 @@ bool SReportTables::topology_row(const EFactTable table, const std::uint32_t i) 
             if (randr)
             {
                 PlatformQueryResult selection{};
+                const bool from_connector = row.connection_query_id != row.properties_query_id;
+                if (from_connector && ((row.connection.value == PlatformConnection::unknown) ||
+                    (row.connection_query_id != connectors[i]) ||
+                    !fact_query(row.connection_query_id, PlatformQueryKind::device_identity, PlatformSubjectKind::display, row.id, true)))
+                {
+                    return false;
+                }
                 return (row.active >= PlatformTruth::no) && (row.active <= PlatformTruth::yes) && (row.available <= PlatformTruth::yes) &&
                     (row.primary <= PlatformTruth::yes) && (row.non_desktop <= PlatformTruth::yes) &&
                     lookup(queries, primary, selection) && ((row.primary != PlatformTruth::unknown) == (selection.status == PlatformQueryStatus::success)) &&
-                    (row.label_query_id == row.state_query_id) && (row.connection_query_id == row.properties_query_id) &&
+                    (row.label_query_id == row.state_query_id) &&
                     fact_query(row.state_query_id, PlatformQueryKind::display_identity, PlatformSubjectKind::display, row.id, true) &&
                     fact_query(row.properties_query_id, PlatformQueryKind::output_properties, PlatformSubjectKind::display, row.id,
-                        ((row.connection.value != PlatformConnection::unknown) || (row.non_desktop != PlatformTruth::unknown))) &&
+                        ((connectors[i] && (connectors[i] != UINT32_MAX)) || (row.connection.value != PlatformConnection::unknown) ||
+                            (row.non_desktop != PlatformTruth::unknown))) &&
                     wrapper(row.connection, PlatformConnection::virtual_output) &&
                     ((row.active == PlatformTruth::yes) || zero(row.estimated_millidpi));
             }
@@ -1021,11 +1069,12 @@ static bool identity_query(const PlatformNativeIdentityKind identity, const Plat
         case I::pci_address:
         {
             return (owner == S::adapter) && (query.kind == Q::device_identity) && own_query &&
-                ((identity != I::pci_address) || (query.api == PlatformQueryApi::linux_sysfs));
+                (query.api == PlatformQueryApi::linux_sysfs);
         }
         case I::drm_connector:
         {
-            return (owner == S::display) && adapter_id && (query.kind == Q::device_identity) && own_query;
+            return (owner == S::display) && adapter_id && (query.kind == Q::device_identity) && own_query &&
+                (query.api == PlatformQueryApi::linux_sysfs);
         }
         case I::windows_adapter_luid:
         {
@@ -1085,6 +1134,7 @@ bool SReportTables::evidence_row(SEvidence& facts, const PlatformReportHeader& h
         const std::uint32_t ordinal, const std::uint32_t subject_id, const std::uint32_t adapter_id) noexcept
     {
         bool tuple{};
+        PlatformDeviceAddress render{};
         std::uint32_t kinds{};
         if (span.count > facts.work) return false;
         facts.work -= span.count;
@@ -1122,6 +1172,39 @@ bool SReportTables::evidence_row(SEvidence& facts, const PlatformReportHeader& h
                     {
                         return false;
                     }
+                }
+                else if (row.kind == I::drm_connector)
+                {
+                    const std::uint32_t adapter = adapters.find(adapter_id);
+                    if ((adapter >= adapters.count) || (connectors[ordinal] != query.id))
+                    {
+                        return false;
+                    }
+                    const PlatformDeviceAddress& primary_node = facts.primary_nodes[adapter];
+                    if ((row.address.major_number != primary_node.major_number) ||
+                        (row.address.minor_number != primary_node.minor_number))
+                    {
+                        return false;
+                    }
+                    for (std::uint32_t prior = 0u; prior < ordinal; ++prior)
+                    {
+                        const PlatformDeviceAddress& other = facts.connectors[prior];
+                        if ((other.connector == row.address.connector) && (other.major_number == row.address.major_number) &&
+                            (other.minor_number == row.address.minor_number))
+                        {
+                            return false;
+                        }
+                    }
+                    facts.connectors[ordinal] = row.address;
+                }
+                else
+                {
+                    if ((query.id != nodes[ordinal]) || (query.returned_count != (span.count - 1u)))
+                    {
+                        return false;
+                    }
+                    if (row.kind == I::drm_primary) facts.primary_nodes[ordinal] = row.address;
+                    if (row.kind == I::drm_render) render = row.address;
                 }
             }
             else if (row.kind <= I::windows_ccd_target)
@@ -1177,7 +1260,24 @@ bool SReportTables::evidence_row(SEvidence& facts, const PlatformReportHeader& h
                 }
             }
         }
-        if (randr) return tuple;
+        if (randr)
+        {
+            if (subject == PlatformSubjectKind::adapter)
+            {
+                const PlatformDeviceAddress& node = facts.primary_nodes[ordinal];
+                const bool opened = opens[ordinal] && (opens[ordinal] != UINT32_MAX);
+                const bool resolved = nodes[ordinal] && (nodes[ordinal] != UINT32_MAX);
+                return tuple && (opened == static_cast<bool>(nodes[ordinal])) &&
+                    (resolved == static_cast<bool>(node.major_number || render.major_number)) &&
+                    (!node.major_number || (node.major_number != render.major_number) || (node.minor_number != render.minor_number));
+            }
+            if (subject == PlatformSubjectKind::display)
+            {
+                const bool linked = connectors[ordinal] && (connectors[ordinal] != UINT32_MAX);
+                return tuple && (linked == static_cast<bool>(facts.connectors[ordinal].connector));
+            }
+            return tuple;
+        }
         return ((subject != PlatformSubjectKind::source) && (subject != PlatformSubjectKind::display)) || tuple;
     };
     switch (table)

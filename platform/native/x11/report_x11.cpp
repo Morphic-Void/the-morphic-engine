@@ -19,6 +19,7 @@
 #include <xcb/xcbext.h>
 #include <xcb/randr.h>
 #include <xcb/dri3.h>
+#include <sys/socket.h>
 
 namespace platform::native
 {
@@ -42,6 +43,10 @@ static void open_display(SX11Report& state, const char* const name) noexcept
     xcb_screen_iterator_t it = xcb_setup_roots_iterator(xcb_get_setup(state.connection));
     for (int i = 0; (i < screen) && it.rem; ++i) xcb_screen_next(&it);
     if (it.rem) state.root = it.data->root;
+    sockaddr_storage peer{};
+    socklen_t size = sizeof(peer);
+    state.local = !getpeername(xcb_get_file_descriptor(state.connection), reinterpret_cast<sockaddr*>(&peer), &size) &&
+        (peer.ss_family == AF_UNIX);
 }
 
 static bool send_query(SX11Report& state) noexcept
@@ -103,6 +108,23 @@ static bool send_query(SX11Report& state) noexcept
             state.sequence = xcb_randr_get_output_info(connection, state.target, state.config_timestamp).sequence;
             break;
         }
+        case EX11Query::open_provider:
+        {
+            state.sequence = xcb_dri3_open(connection, state.root, state.target).sequence;
+            break;
+        }
+        case EX11Query::device_nodes:
+        case EX11Query::device_connector:
+        {
+            // Local observations run once on the worker, without a wire request.
+            return true;
+        }
+        case EX11Query::connector_id_atom:
+        {
+            constexpr char name[] = "CONNECTOR_ID";
+            state.sequence = xcb_intern_atom(connection, 1u, (sizeof(name) - 1u), name).sequence;
+            break;
+        }
         case EX11Query::non_desktop_atom:
         case EX11Query::connector_atom:
         {
@@ -111,6 +133,7 @@ static bool send_query(SX11Report& state) noexcept
             break;
         }
         case EX11Query::non_desktop:
+        case EX11Query::connector_id:
         case EX11Query::connector:
         {
             state.sequence = xcb_randr_get_output_property(connection, state.target, state.atom, XCB_ATOM_ANY,
@@ -138,6 +161,16 @@ static bool send_query(SX11Report& state) noexcept
 
 static bool poll_reply(const SX11Report& state, SX11Reply& reply) noexcept
 {
+    if (state.query == EX11Query::device_nodes)
+    {
+        reply.device = inspect_device(state.device.opened);
+        return true;
+    }
+    if (state.query == EX11Query::device_connector)
+    {
+        reply.connector = inspect_connector(state.device, state.connector_id);
+        return true;
+    }
     reply.release = &std::free;
     xcb_generic_error_t* error{};
     if (!xcb_poll_for_reply(state.connection, state.sequence, &reply.data, &error))
@@ -153,6 +186,13 @@ static bool poll_reply(const SX11Report& state, SX11Reply& reply) noexcept
     {
         const auto* const header = static_cast<const xcb_generic_reply_t*>(reply.data);
         reply.size = 32u + (static_cast<std::size_t>(header->length) << 2u);
+    }
+    // XCB owns the array storage, never the returned descriptors. Retire
+    // every fd before any error, cancellation or reply validation can exit.
+    if (reply.data && (state.query == EX11Query::open_provider))
+    {
+        auto* const opened = static_cast<xcb_dri3_open_reply_t*>(reply.data);
+        reply.device = inspect_descriptors(xcb_dri3_open_reply_fds(state.connection, opened), opened->nfd);
     }
     if (reply.data && (state.query == EX11Query::extensions))
     {

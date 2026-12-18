@@ -14,6 +14,8 @@
 #include "native/report.hpp"
 #include "text/utf8_string.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <xcb/dri3.h>
 #include <cstring>
 #include <xcb/randr.h>
 
@@ -107,6 +109,9 @@ struct SResource
     std::uint8_t connection{};
     std::uint64_t providers{};
     bool ambiguous{};
+    SDrmDevice device;
+    std::uint32_t connector_id{}, connector_query{};
+    PlatformConnection connector_type{};
 };
 
 struct SModeLink
@@ -235,18 +240,35 @@ struct SRandR
         return true;
     }
 
-    bool identity(Span& range, const Identity kind, const std::uint32_t xid, const std::uint32_t query_id) noexcept
+    bool evidence(Span& range, const Identity kind, const PlatformDeviceAddress& address, const std::uint32_t query_id) noexcept
     {
         PlatformNativeIdentity row{};
         row.id = static_cast<std::uint32_t>(r.identities.size()) + 1u;
         row.kind = kind;
         row.query_id = query_id;
-        row.address.xid = xid;
+        row.address = address;
         row.text = { -1 };
         row.bytes = absent;
         reports::identity_permissions(row);
-        range = span(1u, r.identities.size());
+        if (!range.count) range = span(1u, r.identities.size());
+        else ++range.count;
         return r.identities.push_back(row);
+    }
+
+    bool identity(Span& range, const Identity kind, const std::uint32_t xid, const std::uint32_t query_id) noexcept
+    {
+        PlatformDeviceAddress address{};
+        address.xid = xid;
+        return evidence(range, kind, address, query_id);
+    }
+
+    void device_error(const std::uint32_t id, const int error, const Status status = Status::failed) noexcept
+    {
+        const Reason reason = (error == EEXIST) ? Reason::identity_ambiguous :
+            (((error == EACCES) || (error == EPERM)) ? Reason::access_denied : Reason::native_failure);
+        limit(id, status, reason);
+        q(id).error_domain = PlatformErrorDomain::linux_errno;
+        q(id).native_error = static_cast<std::uint32_t>(error);
     }
 
     std::uint32_t owner(const SResource& item) noexcept
@@ -282,6 +304,11 @@ struct SRandR
     Step resources(const SX11Reply& reply) noexcept;
     Step provider_list(const SX11Reply& reply) noexcept;
     Step provider(const SX11Reply& reply) noexcept;
+    Step next_provider() noexcept;
+    Step open_provider(const SX11Reply& reply) noexcept;
+    Step device_nodes(const SX11Reply& reply) noexcept;
+    Step connector_property(const SX11Reply& reply) noexcept;
+    Step device_connector(const SX11Reply& reply) noexcept;
     Step crtc(const SX11Reply& reply) noexcept;
     Step transform(const SX11Reply& reply) noexcept;
     Step selection(const SX11Reply& reply) noexcept;
@@ -314,9 +341,48 @@ Step SRandR::finish() noexcept
     for (std::size_t i = 0u; i < outputs.size(); ++i)
     {
         const SResource& row = outputs[i];
-        if (row.id && (incomplete_membership || row.ambiguous))
+        if (!row.id) continue;
+        PlatformDisplay& display = r.displays[row.id - 1u];
+        if (!identity(display.identities, Identity::randr_output, row.xid, display.state_query_id))
         {
-            r.displays[row.id - 1u].adapter_id = r.catalogues[row.id - 1u].adapter_id = 0u;
+            return fail(EReason::allocation_failed);
+        }
+        if (incomplete_membership || row.ambiguous)
+        {
+            display.adapter_id = r.catalogues[row.id - 1u].adapter_id = 0u;
+        }
+        if (!row.connector_query || (q(row.connector_query).status != Status::success))
+        {
+            continue;
+        }
+        // A connector number is local to a primary node. Do not turn a
+        // duplicate claim or lost ownership on the second pass into a link.
+        bool unique = display.adapter_id != 0u;
+        for (std::size_t n = 0u; n < outputs.size(); ++n)
+        {
+            if ((n != i) && (outputs[n].connector_id == row.connector_id) && (outputs[n].device.primary == row.device.primary))
+            {
+                unique = false;
+            }
+        }
+        if (!unique)
+        {
+            limit(row.connector_query, Status::failed, Reason::identity_ambiguous);
+            continue;
+        }
+        PlatformDeviceAddress address{};
+        address.major_number = row.device.primary.major_number;
+        address.minor_number = row.device.primary.minor_number;
+        address.connector = row.connector_id;
+        if (!evidence(display.identities, Identity::drm_connector, address, row.connector_query))
+        {
+            return fail(EReason::allocation_failed);
+        }
+        q(row.connector_query).returned_count = 1u;
+        if ((display.connection.value == PlatformConnection::unknown) && (row.connector_type != PlatformConnection::unknown))
+        {
+            display.connection.value = row.connector_type;
+            display.connection_query_id = row.connector_query;
         }
     }
     const bool unsupported = h.discovery == PlatformDiscovery::unsupported;
@@ -591,6 +657,94 @@ Step SRandR::provider(const SX11Reply& reply) noexcept
             return Step::topology_changed;
         }
     }
+    if (!checking && item.id)
+    {
+        if (x.local && x.dri3.supports(0u))
+        {
+            return next(Op::open_provider, item.xid);
+        }
+        const std::uint32_t id = query(Query::device_identity, Subject::adapter, item.id);
+        if (!id) return fail(EReason::allocation_failed);
+        q(id).api = PlatformQueryApi::x11_dri3;
+        const Reason reason = x.dri3_error ? Reason::native_failure :
+            (x.local ? Reason::api_not_supported : Reason::dependency_missing);
+        limit(id, Status::blocked, reason, x.dri3_error);
+    }
+    return next_provider();
+}
+
+Step SRandR::open_provider(const SX11Reply& reply) noexcept
+{
+    const std::uint32_t id = query(Query::device_identity, Subject::adapter, providers[ordinal].id);
+    if (!id) return fail(EReason::allocation_failed);
+    charge(id);
+    q(id).api = PlatformQueryApi::x11_dri3;
+    const auto* const data = fixed<xcb_dri3_open_reply_t>(reply);
+    if (!data || (reply.size != 32u) || (data->nfd != 1u))
+    {
+        limit(id, Status::failed, ((reply.error == XCB_ACCESS) ? Reason::access_denied : Reason::native_failure), reply.error);
+        return next_provider();
+    }
+    if (reply.device.error || !reply.device.opened.major_number)
+    {
+        device_error(id, (reply.device.error ? reply.device.error : ENODEV));
+        return next_provider();
+    }
+    q(id).returned_count = 1u;
+    x.device = reply.device;
+    return next(Op::device_nodes, providers[ordinal].xid);
+}
+
+Step SRandR::device_nodes(const SX11Reply& reply) noexcept
+{
+    SResource& provider = providers[ordinal];
+    const std::uint32_t id = query(Query::device_identity, Subject::adapter, provider.id);
+    if (!id) return fail(EReason::allocation_failed);
+    charge(id);
+    q(id).api = PlatformQueryApi::linux_sysfs;
+    const SDrmDevice& observed = reply.device;
+    if (!(observed.opened == x.device.opened) ||
+        (!(observed.primary == observed.opened) && !(observed.render == observed.opened)) ||
+        (observed.primary == observed.render))
+    {
+        if (observed.error) device_error(id, observed.error);
+        else limit(id, Status::failed, Reason::identity_ambiguous);
+        return next_provider();
+    }
+    provider.device = observed;
+    Span& range = r.adapters[provider.id - 1u].identities;
+    const auto append = [&](const Identity kind, const SDrmNode node) noexcept
+    {
+        if (!node.major_number) return true;
+        PlatformDeviceAddress address{};
+        address.major_number = node.major_number;
+        address.minor_number = node.minor_number;
+        ++q(id).returned_count;
+        return evidence(range, kind, address, id);
+    };
+    if (!append(Identity::drm_primary, observed.primary) || !append(Identity::drm_render, observed.render))
+    {
+        return fail(EReason::allocation_failed);
+    }
+    if (observed.pci)
+    {
+        PlatformDeviceAddress address{};
+        address.domain = observed.domain;
+        address.bus = observed.bus;
+        address.device = observed.device;
+        address.function_number = observed.function;
+        if (!evidence(range, Identity::pci_address, address, id))
+        {
+            return fail(EReason::allocation_failed);
+        }
+        ++q(id).returned_count;
+    }
+    if (observed.error) device_error(id, observed.error, Status::success);
+    return next_provider();
+}
+
+Step SRandR::next_provider() noexcept
+{
     if (++ordinal < providers.size())
     {
         return next(Op::provider, providers[ordinal].xid);
@@ -888,7 +1042,6 @@ Step SRandR::output(const SX11Reply& reply) noexcept
     charge(display.state_query_id);
     display.connection_query_id = display.properties_query_id = query(Query::output_properties, Subject::display, item.id);
     if (!display.state_query_id || !display.properties_query_id ||
-        !identity(display.identities, Identity::randr_output, item.xid, display.state_query_id) ||
         !label(display.label, xcb_randr_get_output_info_name(data), data->name_len, display.label_query_id))
     {
         return fail(EReason::allocation_failed);
@@ -1042,6 +1195,86 @@ Step SRandR::property(const SX11Reply& reply) noexcept
     if ((display.non_desktop != PlatformTruth::unknown) || (display.connection.value != PlatformConnection::unknown))
     {
         q(id).status = Status::success;
+    }
+    if (display.adapter_id)
+    {
+        for (std::size_t i = 0u; i < providers.size(); ++i)
+        {
+            const SResource& provider = providers[i];
+            if ((provider.id == display.adapter_id) && provider.device.primary.major_number)
+            {
+                outputs[ordinal].device = provider.device;
+                return next(Op::connector_id_atom, x.target);
+            }
+        }
+    }
+    ++ordinal;
+    return next_output();
+}
+
+Step SRandR::connector_property(const SX11Reply& reply) noexcept
+{
+    const PlatformDisplay& display = r.displays.last();
+    const std::uint32_t id = display.properties_query_id;
+    charge(id);
+    ++q(id).call_count;
+    bool valid{};
+    if (x.query == Op::connector_id_atom)
+    {
+        const auto* const atom = fixed<xcb_intern_atom_reply_t>(reply);
+        valid = atom && (reply.size == 32u);
+        if (valid && atom->atom)
+        {
+            x.atom = atom->atom;
+            return next(Op::connector_id, x.target);
+        }
+    }
+    else
+    {
+        const auto* const data = fixed<xcb_randr_get_output_property_reply_t>(reply);
+        valid = data && !data->type && !data->num_items && !data->bytes_after && (reply.size == 32u);
+        if (data && (reply.size == 36u) && (data->format == 32u) && (data->num_items == 1u) && !data->bytes_after &&
+            ((data->type == XCB_ATOM_INTEGER) || (data->type == XCB_ATOM_CARDINAL)))
+        {
+            SResource& item = outputs[ordinal];
+            std::memcpy(&item.connector_id, xcb_randr_get_output_property_data(data), sizeof(item.connector_id));
+            if (item.connector_id)
+            {
+                // A successful ID can coexist with another failed property.
+                // Preserve that error without losing the independently read ID.
+                q(id).status = Status::success;
+                x.device = item.device;
+                x.connector_id = item.connector_id;
+                return next(Op::device_connector, item.xid);
+            }
+        }
+    }
+    if (!valid) limit(id, q(id).status, Reason::native_failure, reply.error);
+    ++ordinal;
+    return next_output();
+}
+
+Step SRandR::device_connector(const SX11Reply& reply) noexcept
+{
+    SResource& item = outputs[ordinal];
+    const std::uint32_t id = query(Query::device_identity, Subject::display, item.id);
+    if (!id) return fail(EReason::allocation_failed);
+    item.connector_query = id;
+    charge(id);
+    q(id).api = PlatformQueryApi::linux_sysfs;
+    const SDrmConnector& observed = reply.connector;
+    if (observed.error) device_error(id, observed.error);
+    else if (observed.id != item.connector_id) limit(id, Status::failed, Reason::identity_ambiguous);
+    else
+    {
+        const auto* const end = static_cast<const char*>(std::memchr(observed.type, 0, sizeof(observed.type)));
+        if (end) item.connector_type = connector(observed.type, (end - observed.type));
+        const PlatformConnection reported = r.displays.last().connection.value;
+        if ((reported != PlatformConnection::unknown) && (item.connector_type != PlatformConnection::unknown) &&
+            (reported != item.connector_type))
+        {
+            limit(id, Status::failed, Reason::identity_ambiguous);
+        }
     }
     ++ordinal;
     return next_output();
@@ -1214,6 +1447,23 @@ Step consume_randr(SReportSession& session, const SX11Reply& reply) noexcept
         case Op::provider:
         {
             return state.provider(reply);
+        }
+        case Op::open_provider:
+        {
+            return state.open_provider(reply);
+        }
+        case Op::device_nodes:
+        {
+            return state.device_nodes(reply);
+        }
+        case Op::connector_id_atom:
+        case Op::connector_id:
+        {
+            return state.connector_property(reply);
+        }
+        case Op::device_connector:
+        {
+            return state.device_connector(reply);
         }
         case Op::crtc:
         {

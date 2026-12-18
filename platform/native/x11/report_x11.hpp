@@ -29,7 +29,35 @@ enum class EX11Query
 {
     connect, extensions, randr_version, dri3_version, ready,
     resources, providers, provider, crtc, transform, primary, output,
-    non_desktop_atom, non_desktop, connector_atom, connector, connector_name, monitors, monitor_name
+    non_desktop_atom, non_desktop, connector_atom, connector, connector_name, monitors, monitor_name,
+    open_provider, device_nodes, connector_id_atom, connector_id, device_connector
+};
+
+struct SDrmNode
+{
+    std::uint32_t major_number{}, minor_number{};
+
+    bool operator==(const SDrmNode other) const noexcept
+    {
+        return (major_number == other.major_number) && (minor_number == other.minor_number);
+    }
+};
+
+// No live descriptor crosses the reply boundary. The server-supplied node
+// and its independently checked sysfs siblings are distinct observations.
+struct SDrmDevice
+{
+    SDrmNode opened{}, primary{}, render{};
+    bool pci{};
+    std::uint32_t domain{}, bus{}, device{}, function{};
+    int error{};
+};
+
+struct SDrmConnector
+{
+    std::uint32_t id{};
+    char type[24]{};
+    int error{};
 };
 
 struct SX11Reply
@@ -45,6 +73,8 @@ struct SX11Reply
     std::uint8_t error{};
     bool randr{}, dri3{};
     std::uint8_t randr_error_base{};
+    SDrmDevice device;
+    SDrmConnector connector;
 };
 
 // Replay substitutes the wire exchange. The same cursor owns and interprets
@@ -82,7 +112,9 @@ struct SX11Report
     std::uint32_t root{};
     EX11Query query{ EX11Query::connect };
     unsigned sequence{};
-    bool pending{}, has_dri3{};
+    bool pending{}, has_dri3{}, local{};
+    SDrmDevice device;
+    std::uint32_t connector_id{};
     SX11Version randr{}, dri3{};
     std::uint8_t dri3_error{}, randr_error_base{};
     std::uint64_t request_start_ns{}, setup_ns{};
@@ -91,6 +123,9 @@ struct SX11Report
     TInstance<SRandR> topology;
 };
 
+[[nodiscard]] SDrmDevice inspect_descriptors(const int* const descriptors, const unsigned count) noexcept;
+[[nodiscard]] SDrmDevice inspect_device(const SDrmNode opened) noexcept;
+[[nodiscard]] SDrmConnector inspect_connector(const SDrmDevice& device, const std::uint32_t id) noexcept;
 [[nodiscard]] const SX11ReportApi& x11_report_api() noexcept;
 
 [[nodiscard]] EReportStep begin_randr(SReportSession& session) noexcept;

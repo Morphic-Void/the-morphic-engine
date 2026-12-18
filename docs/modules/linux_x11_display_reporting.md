@@ -184,6 +184,16 @@ Close received descriptors on every exit. Match a reported connector ID
 within that device only. Keep unproved associations unknown on remote,
 nested and multi-provider servers.
 
+The [XCB adapter](../../platform/native/x11/report_x11.cpp) requests a
+descriptor only on a local Unix socket with an explicit RandR provider.
+The [device lookup](../../platform/native/x11/report_drm.cpp) closes every
+received descriptor after inspection. It follows the returned device number
+to the DRM subsystem, checks sibling node numbers and directory identities,
+and verifies PCI bus membership separately. A connector match requires a
+unique ID under that primary node and consistent reported types. Ambiguous
+provider ownership suppresses the link. The [hardware evidence](platform_report_validation.md#lp05-hardware-identity--18-december-2026)
+records the independent checks and limits.
+
 The read-only workstation observations on 17 December illustrate two pitfalls.
 RandR named the primary output `HDMI-A-0` and sysfs named the connector
 `card1-HDMI-A-1`. Both reported ID 106. For 3840 × 2160 the output reported

@@ -401,6 +401,7 @@
     <ClCompile Include="..\platform\native\x11\input_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_randr.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\x11\report_drm.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\keyboard_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\pointer_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\window_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
