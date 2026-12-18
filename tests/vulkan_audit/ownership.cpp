@@ -41,6 +41,9 @@ unsigned created_devices() noexcept;
 unsigned destroyed_devices() noexcept;
 void fail_creation(const bool fail) noexcept;
 void lose_surface(const bool lost) noexcept;
+unsigned support_calls() noexcept;
+unsigned dependent_calls() noexcept;
+void surface_support(const std::uint32_t family, const bool malformed) noexcept;
 void presentation_setup() noexcept;
 void headless_setup() noexcept;
 void session_capability(const unsigned variant) noexcept;
@@ -2978,10 +2981,20 @@ void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& b
                     probe.turn();
                 }
                 TEST_EXPECT(test, SDevicePeerTestAccess::surface_rechecking(owner, committed));
+                // The revision changes after the query begins. Neither its negative
+                // answer nor the fresh negative may lead to dependent Vulkan calls.
+                const unsigned before = device_tests::support_calls();
+                const unsigned dependent = device_tests::dependent_calls();
+                device_tests::surface_support(k_no_queue, false);
                 bridge.change(bridge.context, 0u);
+                TEST_EXPECT(test, finish_device(probe, result));
+                TEST_EXPECT(test, (device_tests::support_calls() == (before + 2u)) &&
+                    (device_tests::dependent_calls() == dependent) && result.failure.has_native &&
+                    (result.failure.native == VK_SUCCESS));
+                device_tests::surface_support(0u, false);
             }
-            TEST_EXPECT(test, finish_device(probe, result));
-            TEST_EXPECT(test, ((result.failure.outcome == ((scenario == 0u) ? EDeviceOutcome::creation_failed : EDeviceOutcome::unresolved)) &&
+            else TEST_EXPECT(test, finish_device(probe, result));
+            TEST_EXPECT(test, ((result.failure.outcome == ((scenario == 0u) ? EDeviceOutcome::creation_failed : EDeviceOutcome::ineligible)) &&
                 result.cleanup_complete && (result.previous == 1u) && (result.old_retired == (scenario != 1u)) &&
                 (result.generation == ((scenario == 1u) ? 1u : 0u))));
             for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
@@ -3847,6 +3860,25 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
             if (scenario == 44u) TEST_EXPECT(test, !immutable.presentation);
         }
         else TEST_EXPECT(test, (!session_tests::submits() && !session_tests::live()));
+        if (scenario == 45u)
+        {
+            // Same prepared resource, fresh support on every session admission.
+            const unsigned dependent = device_tests::dependent_calls();
+            for (const ESessionOutcome outcome : { ESessionOutcome::needs_setup, ESessionOutcome::native_failed,
+                ESessionOutcome::surface_lost })
+            {
+                until([&]() { return !session.pending() && !native.pending(); });
+                const unsigned before = device_tests::support_calls();
+                device_tests::surface_support(k_no_queue, (outcome == ESessionOutcome::native_failed));
+                device_tests::lose_surface(outcome == ESessionOutcome::surface_lost);
+                TEST_EXPECT(test, session.start(resource, request, 1u) == ESessionOutcome::success);
+                until([&]() { return session.status().result_ready; });
+                TEST_EXPECT(test, session.take_result(result) && (result.outcome == outcome) && result.session_cleanup_complete);
+                TEST_EXPECT(test, (device_tests::support_calls() > before) && (device_tests::dependent_calls() == dependent) &&
+                    !session_tests::submits() && !session_tests::live());
+            }
+            device_tests::lose_surface(false);
+        }
         TEST_EXPECT(test, owner.pipelines().release(resource));
         until([&]() { return !session.pending() && !native.pending(); });
         return;

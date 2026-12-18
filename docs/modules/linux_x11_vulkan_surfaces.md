@@ -433,3 +433,28 @@ The ordinary baseline remained untouched. These runs created no surface.
 The complete GCC Debug controlled audit run passed 151 cases with 144,500
 assertions. The native member and baseline inventories checked 216 and 575
 entries respectively and rejected all 18 deliberate mismatches.
+
+### Actual surface queries
+
+[Selection and recheck](../../rendering/runtime/vulkan/device/vulkan_device.cpp)
+and [session refresh](../../rendering/runtime/vulkan/session/vulkan_session_owner.cpp)
+use the same bounded query. Every family needs a valid answer. A complete
+set of negatives excludes that device. Missing families, malformed replies
+and exhausted enumeration leave unresolved evidence. Surface loss ends
+selection. The selector keeps candidate failures and applies the existing
+ranking and explicit identity rules.
+
+Review found that contradictory fixed extents could wrongly favour another
+GPU. A nonzero fixed extent outside the surface's own bounds now fails at
+the capabilities call. A valid extent exceeding the GPU's limits is
+ineligible. A zero extent suspends drawing. Review also checked that retries
+discard incomplete rows, unwritten colour spaces cannot imply sRGB and
+a budget stop before a call carries no stale Vulkan result.
+
+Seven GCC Debug controlled cases passed 2,851 assertions, including zero
+dependent calls for missing, negative, failed and malformed support,
+common and split queues, competing devices, configuration and reuse.
+For the main case run `--suite device-controlled --case device` with
+[the runner](../../tests/vulkan_audit/run_tests.py) and `--binary` pointing
+to MorphicTests. The combined recheck and session cases still require the
+window fixture. Linux window admission remains disabled at this checkpoint.

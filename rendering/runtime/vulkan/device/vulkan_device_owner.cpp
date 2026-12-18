@@ -315,9 +315,13 @@ bool CDeviceOwner::begin_recheck() noexcept
 bool CDeviceOwner::recheck(bool& complete) noexcept
 {
     complete = false;
-    if (!m_recheck.finished()) return m_recheck.advance();
+    if (!m_recheck.finished())
+    {
+        if (!m_recheck.advance()) return false;
+        if (!m_recheck.finished()) return true;
+    }
     m_result.failure = m_recheck.failure();
-    if (m_result.failure.outcome != EDeviceOutcome::success)
+    if ((m_result.failure.outcome != EDeviceOutcome::success) && (m_result.failure.outcome != EDeviceOutcome::ineligible))
     {
         finish(m_result.failure.outcome);
         return true;
@@ -332,8 +336,13 @@ bool CDeviceOwner::recheck(bool& complete) noexcept
     }
     if (binding.revision != evidence.binding.revision)
     {
-        m_result.failure.operation = "surface observation changed during recheck";
-        finish(EDeviceOutcome::unresolved);
+        // The cumulative native-call limit also bounds restarts on revision changes.
+        (void)begin_recheck();
+        return true;
+    }
+    if (m_result.failure.outcome == EDeviceOutcome::ineligible)
+    {
+        finish(EDeviceOutcome::ineligible);
         return true;
     }
     EDeviceOutcome outcome = choose_device_queues(m_surface_facts, m_surface_device, m_request.purposes, &evidence, m_plan.enabled.queues);
@@ -468,7 +477,12 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         }
         case EPhase::preflight:
         {
-            if ((m_operation == EControl::ensure) && m_device.live())
+            // A publication can arrive between completing the query and committing.
+            if ((m_request.purposes & k_purpose_presentation) && (m_window.binding().revision != m_plan.binding.revision))
+            {
+                if (begin_recheck()) m_phase = EPhase::preflight_query;
+            }
+            else if ((m_operation == EControl::ensure) && m_device.live())
             {
                 const bool sufficient = (m_device.plan().physical == m_plan.physical) &&
                     enabled_device_satisfies(m_device.access().enabled, m_plan.enabled);
@@ -515,6 +529,10 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             else if ((m_request.purposes & k_purpose_presentation) && (!m_window.ready() || !m_window.surface()))
             {
                 finish(EDeviceOutcome::surface_lost);
+            }
+            else if ((m_request.purposes & k_purpose_presentation) && (m_window.binding().revision != m_plan.binding.revision))
+            {
+                if (begin_recheck()) m_phase = EPhase::rechecking;
             }
             else
             {

@@ -116,7 +116,7 @@ jobs:
           $testExecutable = "./build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe"
           # The ordinary HostPump suite covers portable window publication.
           # Session cases exercise DPI, zero surface extent and capability changes.
-          foreach ($case in 'device', 'platform-device-window', 'session-window-33', 'session-window-34', 'session-window-39') {
+          foreach ($case in 'device', 'platform-device-window', 'session-window-33', 'session-window-34', 'session-window-39', 'session-window-41') {
             $output = "build/ci/vulkan-window/$case"
             New-Item -ItemType Directory -Path $output -Force | Out-Null
             $options = if ($case -eq 'platform-device-window') { @("--$case") } else { @('--vulkan-audit', $case) }

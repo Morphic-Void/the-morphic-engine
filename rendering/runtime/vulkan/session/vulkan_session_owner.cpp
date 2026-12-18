@@ -310,12 +310,23 @@ bool CSessionOwner::query(bool& continuation) noexcept
     if (!m_query.finished())
     {
         continuation = true;
-        return m_query.advance();
+        if (!m_query.advance()) return false;
+        if (!m_query.finished()) return true;
     }
-    if (m_query.failure().outcome != EDeviceOutcome::success)
+    const SDeviceFailure& failure = m_query.failure();
+    if ((failure.outcome != EDeviceOutcome::success) && (failure.outcome != EDeviceOutcome::ineligible))
     {
-        if (m_query.failure().native == VK_ERROR_SURFACE_LOST_KHR) m_owner.m_window.close();
-        finish(ESessionOutcome::needs_setup);
+        MV_LOG_RICH(info, "Vulkan session surface query %s outcome %u has result %u result %d",
+            failure.operation, static_cast<unsigned>(failure.outcome), failure.has_native, static_cast<int>(failure.native));
+        ESessionOutcome outcome = ESessionOutcome::native_failed;
+        if (failure.outcome == EDeviceOutcome::surface_lost)
+        {
+            m_owner.m_window.close();
+            outcome = ESessionOutcome::surface_lost;
+        }
+        else if (failure.outcome == EDeviceOutcome::limit) outcome = ESessionOutcome::limit;
+        else if (failure.outcome == EDeviceOutcome::dispatch_failed) outcome = ESessionOutcome::missing_entry;
+        finish(outcome);
         continuation = true;
         return true;
     }
@@ -355,7 +366,8 @@ bool CSessionOwner::query(bool& continuation) noexcept
     const SSurfaceEvidence& evidence = m_query.evidence();
     SDeviceQueues queues;
     SSurfaceConfiguration configuration;
-    if ((choose_device_queues(m_owner.m_presentation_facts, m_owner.m_presentation_device,
+    if ((failure.outcome == EDeviceOutcome::ineligible) ||
+        (choose_device_queues(m_owner.m_presentation_facts, m_owner.m_presentation_device,
             (k_purpose_graphics | k_purpose_presentation), &evidence, queues) != EDeviceOutcome::success) ||
         !m_owner.m_device.queue(queues.graphics) || !m_owner.m_device.queue(queues.present) ||
         (choose_surface_configuration(m_owner.m_presentation_facts, m_owner.m_presentation_device, evidence, current, configuration) != EDeviceOutcome::success))

@@ -237,6 +237,7 @@ private:
     VkPhysicalDevice m_physical{};
     VkSurfaceKHR m_surface{};
     std::uint32_t m_queue{}, m_count{}, m_attempt{};
+    bool m_supported{};
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR m_support{};
     PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR m_capabilities{};
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR m_formats{};

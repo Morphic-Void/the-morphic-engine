@@ -47,6 +47,22 @@ SEligibility device_eligibility(const SAuditFacts& facts, const SAuditDevice& de
     {
         return { EEligibility::ineligible, EEligibilityReason::invalid_ranges };
     }
+    if (purposes & k_purpose_presentation)
+    {
+        if (!device.queue_count || (device.queue_first > facts.queues.size()) ||
+            (device.queue_count > (facts.queues.size() - device.queue_first)))
+        {
+            return { EEligibility::unresolved, EEligibilityReason::missing_queries };
+        }
+        for (std::uint32_t i = 0u; i < device.queue_count; ++i)
+        {
+            const SAuditQueue& family = facts.queues[device.queue_first + i];
+            if ((family.device != device.id) || (family.index != i) || !family.value.queueCount)
+            {
+                return { EEligibility::unresolved, EEligibilityReason::invalid_ranges };
+            }
+        }
+    }
     if (purposes & k_purpose_compute)
     {
         SComputeRequirements required;
@@ -77,7 +93,7 @@ EDeviceOutcome choose_device_queues(const SAuditFacts& facts, const SAuditDevice
     {
         return EDeviceOutcome::invalid_request;
     }
-    if (presentation && (!surface || !surface->complete || (surface->support.size() != device.queue_count)))
+    if (presentation && (!device.queue_count || !surface || !surface->complete || (surface->support.size() != device.queue_count)))
     {
         return EDeviceOutcome::unresolved;
     }
@@ -86,6 +102,10 @@ EDeviceOutcome choose_device_queues(const SAuditFacts& facts, const SAuditDevice
     {
         const SAuditQueue& queue = facts.queues[device.queue_first + i];
         if ((queue.device != device.id) || (queue.index != i))
+        {
+            return EDeviceOutcome::unresolved;
+        }
+        if (presentation && (!queue.value.queueCount || (surface->support[i] > VK_TRUE)))
         {
             return EDeviceOutcome::unresolved;
         }
@@ -122,20 +142,57 @@ EDeviceOutcome choose_device_queues(const SAuditFacts& facts, const SAuditDevice
     return queues.count ? EDeviceOutcome::success : EDeviceOutcome::ineligible;
 }
 
+static bool valid_capabilities(const VkSurfaceCapabilitiesKHR& capabilities) noexcept
+{
+    const VkExtent2D current = capabilities.currentExtent;
+    const VkExtent2D minimum = capabilities.minImageExtent;
+    const VkExtent2D maximum = capabilities.maxImageExtent;
+    const VkSurfaceTransformFlagsKHR transform = capabilities.currentTransform;
+    constexpr VkCompositeAlphaFlagsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR | VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR |
+        VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR | VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    if (!capabilities.minImageCount || (capabilities.maxImageCount && (capabilities.maxImageCount < capabilities.minImageCount)) ||
+        (minimum.width > maximum.width) || (minimum.height > maximum.height) ||
+        ((current.width == UINT32_MAX) != (current.height == UINT32_MAX)) ||
+        !capabilities.maxImageArrayLayers || !transform || (transform & (transform - 1u)) ||
+        (transform > VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR) || !(capabilities.supportedTransforms & transform) ||
+        !(capabilities.supportedCompositeAlpha & alpha) || !capabilities.supportedUsageFlags)
+    {
+        return false;
+    }
+    // A zero extent suspends drawing. A fixed drawable extent must agree with
+    // the surface's own bounds before checking the selected GPU's limits.
+    return !current.width || !current.height || (current.width == UINT32_MAX) ||
+        ((current.width >= minimum.width) && (current.width <= maximum.width) &&
+            (current.height >= minimum.height) && (current.height <= maximum.height));
+}
+
+static bool valid_surface_format(const VkSurfaceFormatKHR& pair) noexcept
+{
+    return (pair.format != VK_FORMAT_UNDEFINED) && (pair.format != VK_FORMAT_MAX_ENUM) &&
+        (pair.colorSpace != VK_COLOR_SPACE_MAX_ENUM_KHR);
+}
+
 EDeviceOutcome choose_surface_configuration(const SAuditFacts& facts, const SAuditDevice& device,
     const SSurfaceEvidence& evidence, const platform::windows::SWindowSnapshot& window, SSurfaceConfiguration& configuration) noexcept
 {
-    if (!evidence.complete)
+    if (!evidence.complete || !evidence.formats.size() || !evidence.modes.size())
     {
         return EDeviceOutcome::unresolved;
     }
+    for (std::size_t i = 0u; i < evidence.formats.size(); ++i)
+    {
+        if (!valid_surface_format(evidence.formats[i]))
+        {
+            return EDeviceOutcome::unresolved;
+        }
+    }
     const VkSurfaceCapabilitiesKHR& capabilities = evidence.capabilities;
-    if (!capabilities.minImageCount || (capabilities.maxImageCount && (capabilities.maxImageCount < capabilities.minImageCount)) ||
-        (capabilities.minImageExtent.width > capabilities.maxImageExtent.width) ||
-        (capabilities.minImageExtent.height > capabilities.maxImageExtent.height) ||
-        ((capabilities.currentExtent.width == UINT32_MAX) != (capabilities.currentExtent.height == UINT32_MAX)) ||
-        !capabilities.maxImageArrayLayers || !(capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
-        (device.format_first > facts.formats.size()) || (device.format_count > (facts.formats.size() - device.format_first)))
+    if (!valid_capabilities(capabilities) || (device.format_first > facts.formats.size()) ||
+        (device.format_count > (facts.formats.size() - device.format_first)))
+    {
+        return EDeviceOutcome::unresolved;
+    }
+    if (!(capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
     {
         return EDeviceOutcome::ineligible;
     }
@@ -154,8 +211,7 @@ EDeviceOutcome choose_surface_configuration(const SAuditFacts& facts, const SAud
         for (std::size_t i = 0u; i < evidence.formats.size(); ++i)
         {
             const VkSurfaceFormatKHR& pair = evidence.formats[i];
-            if ((pair.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) &&
-                ((pair.format == format) || ((evidence.formats.size() == 1u) && (pair.format == VK_FORMAT_UNDEFINED))))
+            if ((pair.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) && (pair.format == format))
             {
                 selected.format = { format, pair.colorSpace };
                 format_found = true;
@@ -182,11 +238,6 @@ EDeviceOutcome choose_surface_configuration(const SAuditFacts& facts, const SAud
     }
     else
     {
-        const VkSurfaceTransformFlagsKHR transform = capabilities.currentTransform;
-        if (!transform || (transform & (transform - 1u)) || !(capabilities.supportedTransforms & transform))
-        {
-            return EDeviceOutcome::ineligible;
-        }
         selected.transform = capabilities.currentTransform;
     }
     for (const VkCompositeAlphaFlagBitsKHR alpha : { VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
@@ -206,7 +257,7 @@ EDeviceOutcome choose_surface_configuration(const SAuditFacts& facts, const SAud
         selected.extent.height = std::clamp(window.pixel_height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
     }
     selected.drawable_pending = !window.drawable() || !selected.extent.width || !selected.extent.height;
-    if (!selected.drawable_pending)
+    if (selected.extent.width && selected.extent.height)
     {
         const VkPhysicalDeviceLimits& limits = device.properties.limits;
         if ((selected.extent.width < capabilities.minImageExtent.width) || (selected.extent.width > capabilities.maxImageExtent.width) ||
@@ -276,6 +327,10 @@ bool CSurfaceQuery::begin(const SAccess& access, const VkPhysicalDevice physical
     m_limits = limits;
     m_evidence.binding = binding;
     m_failure.calls = preceding_calls;
+    if (!queues)
+    {
+        return fail(EDeviceOutcome::unresolved, "missing surface queue families");
+    }
     if (queues > limits.queues)
     {
         return limit("queue families", queues, limits.queues);
@@ -290,15 +345,15 @@ bool CSurfaceQuery::begin(const SAccess& access, const VkPhysicalDevice physical
     m_capabilities = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(access.resolve(access.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
     m_formats = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(access.resolve(access.instance, "vkGetPhysicalDeviceSurfaceFormatsKHR"));
     m_modes = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(access.resolve(access.instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
-    if (!m_support || !m_capabilities || !m_formats || !m_modes)
+    if (!m_support)
     {
-        return fail(EDeviceOutcome::dispatch_failed, "surface dispatch");
+        return fail(EDeviceOutcome::dispatch_failed, "vkGetPhysicalDeviceSurfaceSupportKHR");
     }
     if (!m_evidence.support.resize(queues))
     {
         return fail(EDeviceOutcome::allocation_failed, "surface support storage");
     }
-    m_phase = queues ? EPhase::support : EPhase::capabilities;
+    m_phase = EPhase::support;
     return true;
 }
 
@@ -308,6 +363,8 @@ bool CSurfaceQuery::advance() noexcept
     {
         return false;
     }
+    m_failure.has_native = 0u;
+    m_failure.native = VK_SUCCESS;
     if (m_failure.calls == m_limits.calls)
     {
         return limit("native calls", (static_cast<std::uint64_t>(m_failure.calls) + 1u), m_limits.calls);
@@ -315,11 +372,11 @@ bool CSurfaceQuery::advance() noexcept
     const bool count = (m_phase == EPhase::formats_count) || (m_phase == EPhase::modes_count);
     const bool formats = (m_phase == EPhase::formats_count) || (m_phase == EPhase::formats_fill);
     const bool enumeration = count || formats || (m_phase == EPhase::modes_fill);
-    if (count && (m_attempt == m_limits.attempts))
+    if (count)
     {
-        return limit("count/fill attempts", (static_cast<std::uint64_t>(m_attempt) + 1u), m_limits.attempts);
+        ++m_attempt;
+        m_count = 0u;
     }
-    if (count) ++m_attempt;
     const std::uint32_t capacity = m_count;
     ++m_failure.calls;
     m_failure.has_native = 1u;
@@ -330,20 +387,41 @@ bool CSurfaceQuery::advance() noexcept
         case EPhase::support:
         {
             operation = "vkGetPhysicalDeviceSurfaceSupportKHR";
-            VkBool32 supported{};
+            VkBool32 supported{ UINT32_MAX };
             result = m_support(m_physical, m_queue, m_surface, &supported);
-            if ((result == VK_SUCCESS) && (supported > VK_TRUE))
+            m_failure.native = result;
+            if (result != VK_SUCCESS) break;
+            if (supported > VK_TRUE)
             {
-                return fail(EDeviceOutcome::query_failed, "invalid surface support boolean");
+                return fail(EDeviceOutcome::query_failed, operation);
             }
             m_evidence.support[m_queue++] = supported;
-            if (m_queue == m_evidence.support.size()) m_phase = EPhase::capabilities;
+            m_supported |= supported == VK_TRUE;
+            if (m_queue == m_evidence.support.size())
+            {
+                if (!m_supported)
+                {
+                    return fail(EDeviceOutcome::ineligible, operation);
+                }
+                if (!m_capabilities || !m_formats || !m_modes)
+                {
+                    m_failure.has_native = 0u;
+                    const char* const missing = !m_capabilities ? "vkGetPhysicalDeviceSurfaceCapabilitiesKHR" :
+                        (!m_formats ? "vkGetPhysicalDeviceSurfaceFormatsKHR" : "vkGetPhysicalDeviceSurfacePresentModesKHR");
+                    return fail(EDeviceOutcome::dispatch_failed, missing);
+                }
+                m_phase = EPhase::capabilities;
+            }
             break;
         }
         case EPhase::capabilities:
         {
             operation = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR";
             result = m_capabilities(m_physical, m_surface, &m_evidence.capabilities);
+            if ((result == VK_SUCCESS) && !valid_capabilities(m_evidence.capabilities))
+            {
+                return fail(EDeviceOutcome::unresolved, operation);
+            }
             m_phase = EPhase::formats_count;
             break;
         }
@@ -380,12 +458,20 @@ bool CSurfaceQuery::advance() noexcept
     }
     if (!count && (m_count > capacity))
     {
-        return fail(EDeviceOutcome::query_failed, "invalid surface fill count");
+        return fail(EDeviceOutcome::query_failed, operation);
     }
     if (result == VK_INCOMPLETE)
     {
+        if (m_attempt == m_limits.attempts)
+        {
+            return limit(operation, (static_cast<std::uint64_t>(m_attempt) + 1u), m_limits.attempts);
+        }
         m_phase = formats ? EPhase::formats_count : EPhase::modes_count;
         return true;
+    }
+    if (!m_count)
+    {
+        return fail(EDeviceOutcome::query_failed, operation);
     }
     if (count)
     {
@@ -394,17 +480,25 @@ bool CSurfaceQuery::advance() noexcept
         {
             return fail(EDeviceOutcome::allocation_failed, "surface enumeration storage");
         }
-        if (m_count)
+        // A retry must not inherit entries left by an incomplete fill.
+        for (std::uint32_t i = 0u; i < m_count; ++i)
         {
-            m_phase = formats ? EPhase::formats_fill : EPhase::modes_fill;
-            return true;
+            if (formats) m_evidence.formats[i] = { VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_MAX_ENUM_KHR };
+            else m_evidence.modes[i] = VK_PRESENT_MODE_MAX_ENUM_KHR;
+        }
+        m_phase = formats ? EPhase::formats_fill : EPhase::modes_fill;
+        return true;
+    }
+    for (std::uint32_t i = 0u; i < m_count; ++i)
+    {
+        if (formats ? !valid_surface_format(m_evidence.formats[i]) :
+            (m_evidence.modes[i] == VK_PRESENT_MODE_MAX_ENUM_KHR))
+        {
+            return fail(EDeviceOutcome::query_failed, operation);
         }
     }
-    else
-    {
-        if (formats) (void)m_evidence.formats.resize(m_count);
-        else (void)m_evidence.modes.resize(m_count);
-    }
+    if (formats) (void)m_evidence.formats.resize(m_count);
+    else (void)m_evidence.modes.resize(m_count);
     m_attempt = m_count = 0u;
     m_phase = formats ? EPhase::modes_count : EPhase::done;
     m_evidence.complete = m_phase == EPhase::done;
@@ -717,9 +811,10 @@ bool CDeviceSelection::advance() noexcept
         m_record_count = m_index + 1u;
         if (device.queue_count > m_request.limits.queues)
         {
-            m_failure = { EDeviceOutcome::limit, VK_SUCCESS, 0u, m_calls, device.queue_count, m_request.limits.queues, "queue families" };
+            record.failure = { EDeviceOutcome::limit, VK_SUCCESS, 0u, m_calls, device.queue_count, m_request.limits.queues, "queue families" };
             record.eligibility = EEligibility::unresolved;
-            record.failure = m_failure;
+            if (m_failure.outcome == EDeviceOutcome::success) m_failure = record.failure;
+            m_failure.calls = m_calls;
             m_finished = true;
             return true;
         }
@@ -756,33 +851,48 @@ bool CDeviceSelection::advance() noexcept
     }
     if (!m_query.finished())
     {
-        return m_query.advance();
+        if (!m_query.advance()) return false;
+        if (!m_query.finished()) return true;
     }
     m_calls = m_query.failure().calls;
     if (m_query.failure().outcome != EDeviceOutcome::success)
     {
-        m_failure = m_query.failure();
-        record.failure = m_failure;
-        record.eligibility = EEligibility::unresolved;
-        m_eligibility[m_index] = EEligibility::unresolved;
-        //  A lost surface invalidates the whole selection, not just this GPU.
-        if (m_failure.outcome == EDeviceOutcome::surface_lost) m_finished = true;
+        record.failure = m_query.failure();
+        record.eligibility = (record.failure.outcome == EDeviceOutcome::ineligible) ?
+            EEligibility::ineligible : EEligibility::unresolved;
+        m_eligibility[m_index] = record.eligibility;
+        if (record.failure.outcome == EDeviceOutcome::surface_lost)
+        {
+            // The earlier per-device failures remain in their candidate records.
+            m_failure = record.failure;
+            m_finished = true;
+        }
+        else if ((record.eligibility == EEligibility::unresolved) && (m_failure.outcome == EDeviceOutcome::success) &&
+            ((m_request.selection == EDeviceSelection::automatic) ||
+                ((m_request.selection == EDeviceSelection::current) && (m_request.local == device.id)) ||
+                ((m_request.selection == EDeviceSelection::uuid) && device.identity_queried &&
+                    !std::memcmp(m_request.uuid, device.identity.deviceUUID, VK_UUID_SIZE))))
+        {
+            m_failure = record.failure;
+        }
     }
     else
     {
         const EDeviceOutcome queues = choose_device_queues(facts, device, m_request.purposes, &m_query.evidence(), plan.enabled.queues);
-        const EDeviceOutcome configuration = choose_surface_configuration(facts, device, m_query.evidence(), m_window, plan.surface);
-        m_eligibility[m_index] = ((queues == EDeviceOutcome::success) && (configuration == EDeviceOutcome::success)) ?
-            EEligibility::eligible : EEligibility::ineligible;
-        record.eligibility = m_eligibility[m_index];
+        const EDeviceOutcome outcome = (queues == EDeviceOutcome::success) ?
+            choose_surface_configuration(facts, device, m_query.evidence(), m_window, plan.surface) : queues;
+        record.eligibility = (outcome == EDeviceOutcome::success) ? EEligibility::eligible :
+            ((outcome == EDeviceOutcome::ineligible) ? EEligibility::ineligible : EEligibility::unresolved);
+        m_eligibility[m_index] = record.eligibility;
         record.reason = (queues != EDeviceOutcome::success) ? EEligibilityReason::queue :
-            ((configuration != EDeviceOutcome::success) ? EEligibilityReason::limits : EEligibilityReason::none);
+            ((outcome != EDeviceOutcome::success) ? EEligibilityReason::limits : EEligibilityReason::none);
         plan.enabled.maintenance = (device.khr_maintenance && device.khr_dependencies && facts.enabled_khr) ? EMaintenance::khr : EMaintenance::ext;
         plan.enabled.swapchain_maintenance = 1u;
     }
     m_query = {};
     m_querying = false;
     ++m_index;
+    if (!m_finished && (m_index == m_view->count)) finish();
     return true;
 }
 
@@ -816,6 +926,7 @@ void CDeviceSelection::finish() noexcept
     }
     else if ((selected.status != ESelection::unresolved) || (m_failure.outcome == EDeviceOutcome::success))
     {
+        m_failure = {};
         switch (selected.status)
         {
             case ESelection::selected: m_failure.outcome = EDeviceOutcome::success; break;

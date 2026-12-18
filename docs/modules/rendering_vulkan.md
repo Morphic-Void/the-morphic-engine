@@ -277,6 +277,11 @@ compatible use. Current request-role mapping remains private. Reuse preserves
 device/generation/grant identities and descriptor bytes; genuine insufficiency
 requires explicit transition rather than silently recreating the device.
 
+[Actual surface queries](linux_x11_vulkan_surfaces.md#actual-surface-queries)
+check every queue family before asking for capabilities, formats or modes.
+A driver-supplied undefined format is invalid. Selection, recheck and session
+refresh require the exact supported format and colour-space pair.
+
 A healthy device survives ordinary window closure and surface retirement,
 including a device created solely for presentation. Window recreation requires
 fresh surface evidence. Device loss, committed replacement, instance teardown
