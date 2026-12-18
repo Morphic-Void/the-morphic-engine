@@ -48,7 +48,7 @@ struct SDriver
     std::uint32_t api{ VK_API_VERSION_1_3 }, devices{ 1u }, calls{}, queue_calls{}, formats{}, driver_version{ 7u };
     bool unstable{}, queue_unstable{}, invalid_text{}, bad_memory{}, missing_driver{}, bad_chain{};
     unsigned fault{}, pipeline_requirement{}, addresses{};
-    bool ext_only{}, setup_ready{}, session_queues{}, no_maintenance{}, compute_noncoherent{};
+    bool competitors{}, ext_only{}, setup_ready{}, session_queues{}, no_maintenance{}, compute_noncoherent{};
     std::uint32_t extension_count{ UINT32_MAX }, queues{ 1u };
     std::uint64_t compute_atom{};
 } driver;
@@ -115,7 +115,7 @@ static VKAPI_ATTR void VKAPI_CALL properties1(VkPhysicalDevice, VkPhysicalDevice
     ++driver.calls;
     properties(*output);
 }
-static VKAPI_ATTR void VKAPI_CALL properties2(VkPhysicalDevice, VkPhysicalDeviceProperties2* const output)
+static VKAPI_ATTR void VKAPI_CALL properties2(const VkPhysicalDevice physical, VkPhysicalDeviceProperties2* const output)
 {
     ++driver.calls;
     driver.bad_chain |= driver.api < VK_API_VERSION_1_1;
@@ -124,6 +124,11 @@ static VKAPI_ATTR void VKAPI_CALL properties2(VkPhysicalDevice, VkPhysicalDevice
     driver.bad_chain |= !identity || (identity->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES);
     if (!identity) return;
     identity->deviceUUID[0] = 11u;
+    if (driver.competitors && (physical == reinterpret_cast<VkPhysicalDevice>(std::uintptr_t{ 2u })))
+    {
+        identity->deviceUUID[0] = 12u;
+        output->properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    }
     identity->driverUUID[0] = 21u;
     identity->deviceLUID[0] = 31u;
     identity->deviceLUIDValid = VK_TRUE;
@@ -335,6 +340,12 @@ SAccess controlled_setup() noexcept
     driver.setup_ready = true;
     driver.extension_count = 6u;
     return access;
+}
+
+void controlled_competitors() noexcept
+{
+    driver.competitors = true;
+    driver.devices = 2u;
 }
 
 void controlled_compute_atom(const std::uint64_t atom) noexcept { driver.compute_atom = atom; }

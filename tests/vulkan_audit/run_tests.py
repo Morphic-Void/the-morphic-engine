@@ -542,6 +542,7 @@ def main():
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--standalone-only", action="store_true", help="Run audit-native without requesting Platform data")
     parser.add_argument("--shutdown", choices=("none", "query", "platform", "schema", "cancelled-refresh"), default="none")
+    parser.add_argument("--controlled-server", choices=("Xephyr", "Xvfb"), default="Xvfb")
     parser.add_argument("--case", help="Run one named controlled case")
     parser.add_argument("--device-scenario", choices=device_runner.SCENARIOS)
     parser.add_argument("--validation-layer", type=Path, help="Exact installed validation-layer manifest for session qualification")
@@ -665,6 +666,12 @@ def main():
                 with tempfile.TemporaryDirectory(dir=output) as directory:
                     isolated = shutil.copy2(args.binary.resolve(), directory)
                     record = run([isolated, *options], ROOT, log, controlled_environment, watchdog)
+            elif sys.platform == "linux" and device and case.startswith(("platform-window", "platform-device-", "session-window-")):
+                from run_xcb import isolated
+                environment = os.environ.copy()
+                with isolated(args.controlled_server, environment, output):
+                    environment["MORPHIC_TEST_XCB_DISPLAY"] = environment["DISPLAY"]
+                    record = run([args.binary.resolve(), *options], ROOT, log, environment, watchdog)
             else:
                 record = run([args.binary.resolve(), *options], ROOT, log, controlled_environment, watchdog)
             title = {"platform-window": "PlatformWindow", "platform-device-window": "PlatformDeviceWindow",

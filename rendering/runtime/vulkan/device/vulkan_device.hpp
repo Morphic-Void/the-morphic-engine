@@ -282,8 +282,11 @@ class CDeviceSelection final
 {
 public:
     [[nodiscard]] bool begin(const SAccess& access, const SSelectionView& view, const SDeviceRequest& request,
-        const VkSurfaceKHR surface, const platform::windows::SWindowSnapshot& window, const SSurfaceBinding binding = {}) noexcept;
+        const VkSurfaceKHR surface, const platform::windows::SWindowSnapshot& window, const SSurfaceBinding binding = {},
+        const std::uint32_t previous_calls = 0u) noexcept;
     [[nodiscard]] bool advance() noexcept;
+    std::uint32_t calls() const noexcept { return m_querying ? m_query.failure().calls : m_calls; }
+    std::uint64_t revision() const noexcept { return m_binding.revision; }
     void stop_reads() noexcept { m_view = nullptr; m_access = nullptr; m_query = {}; }
     [[nodiscard]] bool reading() const noexcept { return m_view != nullptr; }
     [[nodiscard]] bool finished() const noexcept { return m_finished; }

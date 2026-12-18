@@ -36,7 +36,12 @@ static bool valid_device_control(const EControl operation, const SDeviceRequest&
 
 static bool presentation_instance(const SAccess& access) noexcept
 {
-    bool surface{}, windows{}, capabilities{}, maintenance{};
+    bool surface{}, native{}, capabilities{}, maintenance{};
+#if MV_PLATFORM_WINDOWS
+    constexpr const char* backend = "VK_KHR_win32_surface";
+#else
+    constexpr const char* backend = "VK_KHR_xcb_surface";
+#endif
     if (!access.observations || (access.observations->enabled_count > 7u))
     {
         return false;
@@ -46,12 +51,12 @@ static bool presentation_instance(const SAccess& access) noexcept
         const char* const name = access.observations->enabled[i];
         if (!name) return false;
         surface |= std::strcmp(name, VK_KHR_SURFACE_EXTENSION_NAME) == 0;
-        windows |= std::strcmp(name, "VK_KHR_win32_surface") == 0;
+        native |= std::strcmp(name, backend) == 0;
         capabilities |= std::strcmp(name, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) == 0;
         maintenance |= (std::strcmp(name, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME) == 0) ||
             (std::strcmp(name, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME) == 0);
     }
-    return surface && windows && capabilities && maintenance;
+    return surface && native && capabilities && maintenance;
 }
 
 void CDeviceOwner::describe() noexcept
@@ -92,30 +97,48 @@ void CDeviceOwner::describe() noexcept
         m_result.configuration = configuration.surface;
         m_result.drawable_pending = configuration.surface.drawable_pending;
     }
-    m_result.cleanup_complete = !(m_provisional_window || m_lost_surface_cleanup) || !m_window.pending();
+    m_result.cleanup_complete = pending_presentation() || !(m_provisional_window || m_lost_surface_cleanup) || !m_window.pending();
 }
 
 void CDeviceOwner::finish(const EDeviceOutcome outcome) noexcept
 {
-    m_selection.stop_reads();
     m_recheck = {};
-    m_view = {};
-    m_result.failure.outcome = outcome;
-    if ((outcome == EDeviceOutcome::surface_lost) && (m_result.failure.native == VK_ERROR_SURFACE_LOST_KHR))
+    if ((outcome == EDeviceOutcome::success) && m_plan.physical && (m_request.purposes & k_purpose_presentation))
     {
-        //  Confirmed native loss invalidates this surface. Stage 1 retires the
-        //  session through its existing serviced path; only explicit setup may
-        //  replace it. A stale binding/observation alone never triggers this rule.
+        // The selection borrow remains valid until result submission. An
+        // intervening revision or close can still invalidate this success.
+        m_result.failure.outcome = outcome;
+        m_phase = EPhase::result;
+        return;
+    }
+    m_selection.stop_reads();
+    m_view = {};
+    if ((outcome == EDeviceOutcome::cancelled) || (outcome == EDeviceOutcome::stale))
+    {
+        const std::uint32_t calls = m_result.failure.calls;
+        m_result.failure = {};
+        m_result.failure.calls = calls;
+    }
+    m_result.failure.outcome = outcome;
+    if ((m_request.purposes & k_purpose_presentation) && m_window.closing() &&
+        (m_window.pending() || m_provisional_window) && ((outcome == EDeviceOutcome::cancelled) || (outcome == m_window.outcome())))
+    {
+        m_result.failure.operation = m_window.operation();
+        if (m_window.outcome() != EDeviceOutcome::success) m_result.failure.outcome = m_window.outcome();
+    }
+    if (((outcome == EDeviceOutcome::surface_lost) && (m_result.failure.native == VK_ERROR_SURFACE_LOST_KHR)) ||
+        ((m_request.purposes & k_purpose_presentation) && m_window.closing() && m_window.pending()))
+    {
+        // Wait for serviced retirement on close or confirmed native loss.
+        // A stale observation alone does not close a healthy session.
         m_lost_surface_cleanup = true;
         m_window.close();
     }
-    else if (m_provisional_window && (outcome != EDeviceOutcome::success) && (!m_committed || !m_previous)) m_window.close();
-    else m_provisional_window = false;
-    if ((outcome == EDeviceOutcome::success) && m_plan.physical && (m_request.purposes & k_purpose_presentation))
+    else if (m_provisional_window && (outcome != EDeviceOutcome::success))
     {
-        m_presentation_facts = std::move(m_surface_facts);
-        m_presentation_device = m_surface_device;
+        m_window.close();
     }
+    else m_provisional_window = false;
     describe();
     m_phase = EPhase::result;
 }
@@ -174,7 +197,10 @@ bool CDeviceOwner::device_draining() const noexcept
 
 void CDeviceOwner::cancel() noexcept
 {
-    if ((m_phase != EPhase::idle) && (m_phase != EPhase::result)) m_cancelled = true;
+    if (((m_phase != EPhase::idle) && (m_phase != EPhase::result)) || pending_presentation())
+    {
+        m_cancelled = true;
+    }
 }
 
 void CDeviceOwner::close(const bool admission_closed) noexcept
@@ -291,20 +317,25 @@ bool CDeviceOwner::copy_surface_facts() noexcept
     return true;
 }
 
+static bool matches_surface(const CWindowSession& window, const SSurfaceBinding& expected) noexcept
+{
+    const SSurfaceBinding current = window.binding();
+    return window.ready() && window.surface() && (current.provider == expected.provider) &&
+        (current.window == expected.window) && (current.surface == expected.surface);
+}
+
 bool CDeviceOwner::begin_recheck() noexcept
 {
-    const SSurfaceBinding binding = m_window.binding();
-    if (!m_window.ready() || !m_window.surface() || (binding.provider != m_plan.binding.provider) ||
-        (binding.window != m_plan.binding.window) || (binding.surface != m_plan.binding.surface))
+    if (!matches_surface(m_window, m_plan.binding))
     {
-        finish(EDeviceOutcome::surface_lost);
+        finish(m_window.closing() ? EDeviceOutcome::cancelled : EDeviceOutcome::stale);
         return false;
     }
     m_recheck = {};
     m_surface_snapshot = m_window.snapshot();
     const SAccess& access = m_owner.m_active->access();
     if (!m_recheck.begin(access, m_plan.physical, m_window.surface(), m_surface_device.queue_count,
-        m_request.limits, m_result.failure.calls, binding))
+        m_request.limits, m_result.failure.calls, m_window.binding()))
     {
         finish(EDeviceOutcome::invalid_request);
         return false;
@@ -318,7 +349,11 @@ bool CDeviceOwner::recheck(bool& complete) noexcept
     if (!m_recheck.finished())
     {
         if (!m_recheck.advance()) return false;
-        if (!m_recheck.finished()) return true;
+        if (!m_recheck.finished() || (m_recheck.failure().outcome == EDeviceOutcome::success) ||
+            (m_recheck.failure().outcome == EDeviceOutcome::ineligible))
+        {
+            return true;
+        }
     }
     m_result.failure = m_recheck.failure();
     if ((m_result.failure.outcome != EDeviceOutcome::success) && (m_result.failure.outcome != EDeviceOutcome::ineligible))
@@ -328,10 +363,9 @@ bool CDeviceOwner::recheck(bool& complete) noexcept
     }
     const SSurfaceBinding binding = m_window.binding();
     const SSurfaceEvidence& evidence = m_recheck.evidence();
-    if (!m_window.ready() || (binding.provider != evidence.binding.provider) || (binding.window != evidence.binding.window) ||
-        (binding.surface != evidence.binding.surface))
+    if (!matches_surface(m_window, evidence.binding))
     {
-        finish(EDeviceOutcome::surface_lost);
+        finish(m_window.closing() ? EDeviceOutcome::cancelled : EDeviceOutcome::stale);
         return true;
     }
     if (binding.revision != evidence.binding.revision)
@@ -361,6 +395,12 @@ bool CDeviceOwner::recheck(bool& complete) noexcept
     return true;
 }
 
+bool CDeviceOwner::pending_presentation() const noexcept
+{
+    return (m_phase == EPhase::result) && !m_result_exposed && (m_request.purposes & k_purpose_presentation) &&
+        (m_result.failure.outcome == EDeviceOutcome::success) && m_plan.physical;
+}
+
 bool CDeviceOwner::progress(bool& continuation) noexcept
 {
     if (m_dependency && !m_window.progress(m_communication, *m_dependency, continuation))
@@ -370,22 +410,56 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
     if (device_draining() || m_window.closing()) m_session.close();
     if (!m_session.progress(continuation)) return false;
     if (!m_compute.progress(continuation)) return false;
+    if (pending_presentation() && (m_cancelled || m_window.closing() ||
+        (m_window.open() && (m_window.binding().revision != m_plan.binding.revision))))
+    {
+        // A successful device is still private until its result is accepted.
+        m_phase = m_committed ? EPhase::created : EPhase::preflight;
+        if (m_committed) m_generation = 0u;
+        continuation = true;
+    }
     if ((m_operation == EControl::ensure) && !m_committed && (m_phase != EPhase::idle) &&
         (m_phase != EPhase::result) && device_draining())
     {
         finish(EDeviceOutcome::cancelled);
         continuation = true;
     }
-    if (m_window.pending() && m_window.closing() && (m_request.purposes & k_purpose_presentation) &&
+    if ((m_window.pending() || m_provisional_window) && m_window.closing() && (m_request.purposes & k_purpose_presentation) &&
         (m_phase != EPhase::idle) && (m_phase != EPhase::result))
     {
         if (m_committed) m_cancelled = true;
-        else finish(EDeviceOutcome::surface_lost);
+        else finish(EDeviceOutcome::cancelled);
+        continuation = true;
     }
-    if (m_cancelled && !m_committed && (m_phase != EPhase::idle) && (m_phase != EPhase::result))
+    if (m_cancelled && (!m_committed || (m_phase == EPhase::select)) &&
+        (m_phase != EPhase::idle) && (m_phase != EPhase::result))
     {
         finish(EDeviceOutcome::cancelled);
         continuation = true;
+    }
+    const bool presentation = (m_request.purposes & k_purpose_presentation) != 0u;
+    if (presentation && !m_cancelled && (m_phase != EPhase::idle) && (m_phase != EPhase::result) &&
+        (m_phase != EPhase::window) && (m_phase != EPhase::drain))
+    {
+        if (!m_window.open()) return true;
+        // A changed observation can change the winner, even if the previous
+        // candidate still qualifies. Retain the original call budget.
+        if (m_selection.reading() && (m_selection.revision() != m_window.binding().revision))
+        {
+            if (m_phase == EPhase::created)
+            {
+                if (!retire_device()) return false;
+            }
+            m_result.failure.calls = std::max(m_selection.calls(), m_result.failure.calls);
+            if ((m_phase == EPhase::preflight_query) || (m_phase == EPhase::rechecking))
+            {
+                m_result.failure.calls = std::max(m_result.failure.calls, m_recheck.failure().calls);
+            }
+            m_selection.stop_reads();
+            m_recheck = {};
+            m_plan = {};
+            m_phase = EPhase::select;
+        }
     }
     switch (m_phase)
     {
@@ -411,20 +485,40 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
 #if MV_PLATFORM_LINUX
             if (!m_window.verify_client(continuation))
             {
-                if (m_window.closing()) finish(m_window.outcome());
+                if (m_window.closing())
+                {
+                    m_result.failure.operation = m_window.operation();
+                    finish(m_window.outcome());
+                    continuation = true;
+                }
                 break;
             }
 #endif
             const SAccess& access = m_owner.m_active->access();
+            if (!m_window.refresh(continuation)) return false;
+            if (!m_window.open())
+            {
+                continuation |= m_window.closing();
+                break;
+            }
             const EDeviceOutcome outcome = m_window.create_surface(access, m_owner.m_generation);
+            if (outcome == EDeviceOutcome::busy)
+            {
+                continuation |= m_window.closing();
+                break;
+            }
             if (outcome != EDeviceOutcome::success)
             {
                 m_result.failure.native = m_window.native_result();
-                m_result.failure.has_native = outcome == EDeviceOutcome::creation_failed;
-                m_result.failure.operation = "vkCreateWin32SurfaceKHR";
+                m_result.failure.has_native = (outcome == EDeviceOutcome::creation_failed) || (outcome == EDeviceOutcome::surface_lost);
+                m_result.failure.operation = m_window.operation();
                 finish(outcome);
             }
-            else m_phase = EPhase::select;
+            else
+            {
+                m_phase = EPhase::select;
+                if (!m_window.refresh(continuation)) return false;
+            }
             continuation = true;
             break;
         }
@@ -433,15 +527,24 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             if (!m_selection.reading())
             {
                 const SAccess& access = m_owner.m_active->access();
-                if (!m_selection.begin(access, m_view, m_request, m_window.surface(), m_window.snapshot(), m_window.binding()))
+                if (!m_selection.begin(access, m_view, m_request, m_window.surface(), m_window.snapshot(), m_window.binding(),
+                    m_result.failure.calls))
                 {
                     finish(EDeviceOutcome::invalid_request);
                     break;
                 }
             }
-            if (!m_selection.finished() && !m_selection.advance())
+            if (!m_selection.finished())
             {
-                return false;
+                if (!m_selection.advance()) return false;
+                if (presentation && m_selection.finished() &&
+                    ((m_selection.failure().outcome == EDeviceOutcome::success) ||
+                        (m_selection.failure().outcome == EDeviceOutcome::absent) ||
+                        (m_selection.failure().outcome == EDeviceOutcome::ineligible)))
+                {
+                    continuation = true;
+                    break;
+                }
             }
             if (m_selection.finished())
             {
@@ -454,12 +557,15 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
                     m_result.failure.outcome = EDeviceOutcome::allocation_failed;
                     m_result.failure.operation = "retained surface preflight facts";
                 }
-                m_selection.stop_reads();
-                m_view = {};
+                if (!presentation)
+                {
+                    m_selection.stop_reads();
+                    m_view = {};
+                }
                 if (m_result.failure.outcome != EDeviceOutcome::success) finish(m_result.failure.outcome);
                 else if (m_request.purposes & k_purpose_presentation)
                 {
-                    if (begin_recheck()) m_phase = EPhase::preflight_query;
+                    if (begin_recheck()) m_phase = m_committed ? EPhase::rechecking : EPhase::preflight_query;
                 }
                 else m_phase = EPhase::preflight;
             }
@@ -533,9 +639,10 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             {
                 finish(EDeviceOutcome::cancelled);
             }
-            else if ((m_request.purposes & k_purpose_presentation) && (!m_window.ready() || !m_window.surface()))
+            else if (m_next_generation == UINT64_MAX) finish(EDeviceOutcome::exhausted);
+            else if (presentation && !matches_surface(m_window, m_plan.binding))
             {
-                finish(EDeviceOutcome::surface_lost);
+                finish(m_window.closing() ? EDeviceOutcome::cancelled : EDeviceOutcome::stale);
             }
             else if ((m_request.purposes & k_purpose_presentation) && (m_window.binding().revision != m_plan.binding.revision))
             {
@@ -549,7 +656,14 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
                 m_result.failure = m_device.failure();
                 m_result.failure.calls = calls;
                 if (outcome != EDeviceOutcome::success) finish(outcome);
-                else m_phase = EPhase::created;
+                else
+                {
+                    m_phase = EPhase::created;
+                    if (presentation && !m_window.refresh(continuation))
+                    {
+                        return false;
+                    }
+                }
             }
             continuation = true;
             break;
@@ -767,6 +881,16 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
     }
     if ((m_phase == EPhase::result) && !m_result_exposed && (m_control_slot >= 0))
     {
+        const bool publish_surface = pending_presentation();
+        if (publish_surface)
+        {
+            bool more{};
+            if (!m_window.refresh(more)) return false;
+            if (m_cancelled || !m_window.open() || (m_window.binding().revision != m_plan.binding.revision))
+            {
+                return true;
+            }
+        }
         describe();
         if (m_result.cleanup_complete)
         {
@@ -786,6 +910,14 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
             m_result_exposed = modules::accepted(sent);
             if (m_result_exposed)
             {
+                if (publish_surface)
+                {
+                    m_selection.stop_reads();
+                    m_view = {};
+                    m_provisional_window = false;
+                    m_presentation_facts = std::move(m_surface_facts);
+                    m_presentation_device = m_surface_device;
+                }
                 MV_LOG(info, "Vulkan device terminal token {} slot {} outcome {} instance {} device {} previous {} old retired {} cleanup {}",
                     token.value, m_control_slot, message.outcome, m_result.instance, m_result.generation,
                     m_result.previous, m_result.old_retired, m_result.cleanup_complete);
@@ -831,6 +963,11 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
 
 std::uint64_t CDeviceOwner::next_wake() const noexcept
 {
+    if (pending_presentation() && (m_cancelled || m_window.closing() ||
+        (m_window.open() && (m_window.binding().revision != m_plan.binding.revision))))
+    {
+        return 0u;
+    }
     return std::min(std::min(m_window.next_wake(), m_session.next_wake()), m_compute.next_wake());
 }
 

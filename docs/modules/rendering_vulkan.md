@@ -300,6 +300,11 @@ stale creation provenance and cached status cannot authorize a new install.
 Surface loss closes affected admission and services retirement; later setup is
 explicit and obtains fresh identities.
 
+On Linux the [XCB surface owner](linux_x11_vulkan_surfaces.md#surface-lifetime-and-recreation)
+verifies the client on its own connection and keeps it through surface
+destruction. Disconnect precedes borrow quiescence. Confirmed loss retires
+the session. Explicit setup obtains a fresh identity and rechecks the device.
+
 Window availability is a separate Host-routed Platform contract from the Platform
 report. Rendering is the window creator and ordinary close controller; Platform
 owns the native window. Either startup order and a `no_window` observation are

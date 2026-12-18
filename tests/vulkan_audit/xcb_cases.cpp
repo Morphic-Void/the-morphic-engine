@@ -27,7 +27,8 @@ struct SXcbWindowTestAccess
 {
     static void prepare(CWindowSession& window, const platform::windows::SWindowViewV1& view)
     {
-        window.m_active = window.m_open_sent = window.m_open_complete = window.m_ready_complete = true;
+        window.m_active = window.m_open_sent = window.m_open_complete = window.m_terminal = window.m_ready_complete = true;
+        window.m_snapshot.presentation_revision = 1u;
         window.m_provider = { 7u };
         window.m_window = { 9u };
         window.m_view = &view;
@@ -81,9 +82,13 @@ struct SXcbWindowTestAccess
         prepare(window, view);
         bool more{};
         TEST_EXPECT(test, !window.verify_client(more) && more && window.native_pending());
+        TEST_EXPECT(test, synchronise(window.m_xcb.connection));
+        TEST_EXPECT(test, !window.verify_client(more) || (window.m_xcb.step == CWindowSession::EXcbStep::verified));
+        TEST_EXPECT(test, synchronise(window.m_xcb.connection));
+        window.m_xcb.deadline = 1u;
+        TEST_EXPECT(test, window.verify_client(more));
         TEST_EXPECT(test, server("disconnect"));
-        TEST_EXPECT(test, !synchronise(window.m_xcb.connection));
-        TEST_EXPECT(test, !window.verify_client(more) && window.closing() && window.native_pending() &&
+        TEST_EXPECT(test, window.refresh(more) && window.closing() && window.native_pending() &&
             (window.outcome() == EDeviceOutcome::query_failed));
         TEST_EXPECT(test, window.retire_surface() && !window.native_pending());
     }

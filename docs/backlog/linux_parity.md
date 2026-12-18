@@ -175,9 +175,9 @@ reuse the [window session](../../rendering/runtime/vulkan/device/vulkan_window.c
 and [LP04](#lp04) lifetime.
 
 - [x] Enable the required instance extensions including `VK_KHR_xcb_surface`.
-- [ ] Revalidate the [borrowed descriptor](../modules/linux_host_wait_and_x11_window.md#borrowed-native-descriptor) on Rendering's own connection before surface creation. Keep both through dependent work and surface destruction. Disconnect before acknowledging quiescence.
+- [x] Revalidate the [borrowed descriptor](../modules/linux_host_wait_and_x11_window.md#borrowed-native-descriptor) on Rendering's own connection before surface creation. Keep both through dependent work and surface destruction. Disconnect before acknowledging quiescence.
 - [ ] Discover presentation support, queue families, capabilities, formats and present modes.
-- [ ] Exercise [C1](../modules/linux_x11_vulkan_surfaces.md#recovery-after-surface-loss) on confirmed surface loss. Retire the old session before explicit setup with a fresh window, identity, connection and surface. Verify reuse of a sufficient healthy device.
+- [x] Exercise [C1](../modules/linux_x11_vulkan_surfaces.md#recovery-after-surface-loss) on confirmed surface loss. Retire the old session before explicit setup with a fresh window, identity, connection and surface. Verify reuse of a sufficient healthy device.
 - [ ] Verify presentation extension records and cross-platform replay. Keep live support evidence in device qualification and preserve headless Core operation.
 
 ### LP09
@@ -342,3 +342,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP08 | [Windowless capture and replay](../modules/linux_x11_vulkan_surfaces.md#windowless-audit-and-replay) passed on GCC Debug with required validation. The Core follow-up reused a presentation instance. Restart read the saved block before loading Vulkan. |
 | 18 Dec 2026 | LP08 | [Surface query and selection](../modules/linux_x11_vulkan_surfaces.md#actual-surface-queries) passed controlled GCC Debug checks. Review distinguished contradictory surface bounds from GPU limits and verified early failure and retry handling. |
 | 18 Dec 2026 | LP08 | [Private verification](../modules/linux_x11_vulkan_surfaces.md#private-xcb-verification) passed 476 checks on disposable Xephyr. GCC Debug also passed headless Core and presentation audits after private XCB linkage. |
+| 18 Dec 2026 | LP08 | [Linux window setup](../modules/linux_x11_vulkan_surfaces.md#surface-lifetime-and-recreation) enabled. Controlled Vulkan with real Xephyr clients exercised C1, late results, private disconnect, explicit transition and retained healthy grants. Review separated stale bindings from confirmed loss. |

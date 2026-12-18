@@ -33,6 +33,13 @@
 #include "platform/windows_include.hpp"
 #include "platform/threading/thread_lifetime.hpp"
 #include <vulkan/vulkan_win32.h>
+#else
+#include <cstdlib>
+#include <thread>
+#include <chrono>
+#include <sys/socket.h>
+#include <xcb/xcb.h>
+#include <vulkan/vulkan_xcb.h>
 #endif
 
 namespace platform::runtime
@@ -183,6 +190,46 @@ struct SNative
     std::uint64_t deadline{ UINT64_MAX }, remaining{};
     modules::CHostRestrictionPublication* retry_after_create{};
     modules::CHostRestrictionPublication* retry_after_dispatch{};
+#if MV_PLATFORM_LINUX
+    bool wrong_identity{}, stale_replacement{};
+    const char* display{};
+    xcb_connection_t* connection{};
+    xcb_window_t client{};
+    bool create_client(platform::native::SWindow& window)
+    {
+        int selected{};
+        if (!connection) connection = xcb_connect(display, &selected);
+        if (!connection || xcb_connection_has_error(connection))
+        {
+            return false;
+        }
+        // Keep the fixture connection and deliberately reuse the same retired XID.
+        const xcb_screen_t& screen = *xcb_setup_roots_iterator(xcb_get_setup(connection)).data;
+        if (!client) client = xcb_generate_id(connection);
+        window.kind = ENativeWindow::x11;
+        window.x11 = { display, static_cast<std::uint32_t>(std::strlen(display)), static_cast<unsigned>(selected),
+            screen.root, client, screen.root_visual, { 1u, 2u, 3u, created } };
+        constexpr char name[] = "_MORPHIC_WINDOW_ID";
+        const auto cookie = xcb_intern_atom(connection, 0u, (sizeof(name) - 1u), name);
+        xcb_intern_atom_reply_t* const atom = xcb_intern_atom_reply(connection, cookie, nullptr);
+        if (!atom) return false;
+        xcb_create_window(connection, XCB_COPY_FROM_PARENT, client, screen.root, 0, 0, 320u, 200u, 0u,
+            XCB_WINDOW_CLASS_INPUT_OUTPUT, screen.root_visual, 0u, nullptr);
+        const auto property = xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE, client,
+            atom->atom, XCB_ATOM_CARDINAL, 32u, 4u, window.x11.identity);
+        if (wrong_identity) ++window.x11.identity[3];
+        if (stale_replacement && (created == 2u)) window.x11.identity[3] = 1u;
+        std::free(atom);
+        xcb_generic_error_t* const error = xcb_request_check(connection, property);
+        if (!error) return true;
+        std::free(error);
+        return false;
+    }
+    ~SNative()
+    {
+        if (connection) xcb_disconnect(connection);
+    }
+#endif
     static inline SNative* current{ nullptr };
     static EServiceStatus create(platform::native::SWindow& window) noexcept
     {
@@ -199,6 +246,12 @@ struct SNative
             if (current->pending_close) window.runtime->native_close();
             return EServiceStatus::success;
         }
+#if MV_PLATFORM_LINUX
+        if (current->display && !current->create_client(window))
+        {
+            return EServiceStatus::native_failure;
+        }
+#endif
         window.handle = 71u;
         window.instance = 72u;
         window.runtime->enter_native_callback();
@@ -244,6 +297,13 @@ struct SNative
     static bool destroy(platform::native::SWindow& window) noexcept
     {
         if (current->fail_destroy) return false;
+#if MV_PLATFORM_LINUX
+        if (current->connection)
+        {
+            xcb_destroy_window(current->connection, current->client);
+            xcb_flush(current->connection);
+        }
+#endif
         ++current->destroyed;
         window.runtime->enter_native_callback();
         ++current->callbacks;
@@ -589,8 +649,6 @@ struct SFixture
     }
 };
 
-#if MV_PLATFORM_WINDOWS
-
 //==============================================================================
 //  Device input and rendering session probes
 //==============================================================================
@@ -691,14 +749,20 @@ struct SRenderingSessionProbe
     rendering::vulkan::CWindowSession window;
     modules::SImplementationIdentity identity;
     std::int32_t dependency_slot{ -1 };
-    unsigned surfaces{}, destroyed_surfaces{};
+    unsigned surfaces{}, destroyed_surfaces{}, scenario{};
+#if MV_PLATFORM_LINUX
+    xcb_connection_t* private_connection{};
+#endif
     const SWindowAvailabilityViewV1* observer{};
-    bool fail_surface{}, transport_busy{};
+    bool fail_surface{}, transport_busy{}, deferred{};
     static inline SRenderingSessionProbe* active{};
 
     explicit SRenderingSessionProbe(SFixture& fixture) noexcept : fixture{ fixture }
     {
         active = this;
+#if MV_PLATFORM_LINUX
+        fixture.native.display = std::getenv("MORPHIC_TEST_XCB_DISPLAY");
+#endif
         identity.role = mount_point_ids::platform;
     }
     static modules::ESubmission MV_STD_ABI_CALL post(void* const cookie, const modules::SDestination& destination,
@@ -776,13 +840,27 @@ struct SRenderingSessionProbe
             else if (pod.copy_payload_to(close)) fixture.router.close(close, pod.query_async_slot(), fixture.other);
             else if (pod.copy_payload_to(request)) fixture.router.request(request, pod.query_async_slot(), fixture.other);
             else if (pod.copy_payload_to(registration)) fixture.router.register_notification(fixture.other, registration, pod.query_async_slot());
-            else if (pod.copy_payload_to(release)) fixture.router.release_borrow(fixture.other, release);
+            else if (pod.copy_payload_to(release))
+            {
+                TEST_EXPECT(fixture.tests, !(device_owner ? audit_tests::native_window_pending(*device_owner) : window.native_pending()));
+                fixture.router.release_borrow(fixture.other, release);
+            }
             else if (pod.copy_payload_to(cancel)) fixture.router.cancel_request(fixture.other, cancel);
-            else if (pod.copy_payload_to(quiescent)) fixture.router.quiesce_borrow(fixture.other, quiescent);
+            else if (pod.copy_payload_to(quiescent))
+            {
+                TEST_EXPECT(fixture.tests, !(device_owner ? audit_tests::native_window_pending(*device_owner) : window.native_pending()));
+                fixture.router.quiesce_borrow(fixture.other, quiescent);
+            }
             else TEST_EXPECT(fixture.tests, false);
             fixture.other.accounted_pod();
         }
         fixture.step();
+#if MV_PLATFORM_LINUX
+        if (fixture.native.connection && (surfaces < fixture.native.created))
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+        }
+#endif
         while (fixture.other.pending())
         {
             const threading::CErasedPodMsg message = fixture.other.received(0u);
@@ -810,6 +888,14 @@ struct SRenderingSessionProbe
     {
         SRenderingSessionProbe& probe = *static_cast<SRenderingSessionProbe*>(cookie);
         SFixture& fixture = probe.fixture;
+#if MV_PLATFORM_LINUX
+        if (action == 14u)
+        {
+            TEST_EXPECT(fixture.tests, probe.private_connection &&
+                !shutdown(xcb_get_file_descriptor(probe.private_connection), SHUT_RDWR));
+            return;
+        }
+#endif
         if ((action == 8u) || (action == 9u))
         {
             SWindowTestAccess::retry(platform::runtime::SPlatformTestAccess::window_publication(*fixture.runtime));
@@ -889,15 +975,33 @@ struct SRenderingSessionProbe
             TEST_EXPECT(fixture.tests, fixture.restrictions.end_invocation());
         }
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL create(const VkInstance, const VkWin32SurfaceCreateInfoKHR* const info,
+#if MV_PLATFORM_WINDOWS
+    using TSurfaceInfo = VkWin32SurfaceCreateInfoKHR;
+    static constexpr const char* operation = "vkCreateWin32SurfaceKHR";
+#else
+    using TSurfaceInfo = VkXcbSurfaceCreateInfoKHR;
+    static constexpr const char* operation = "vkCreateXcbSurfaceKHR";
+#endif
+    static VKAPI_ATTR VkResult VKAPI_CALL create(const VkInstance, const TSurfaceInfo* const info,
         const VkAllocationCallbacks* const allocator, VkSurfaceKHR* const surface)
     {
+#if MV_PLATFORM_WINDOWS
         TEST_EXPECT(active->fixture.tests, (!allocator && !info->flags && !info->pNext &&
             (reinterpret_cast<std::uintptr_t>(info->hwnd) == 71u) && (reinterpret_cast<std::uintptr_t>(info->hinstance) == 72u)));
+#else
+        active->private_connection = info->connection;
+        const SNative& native = active->fixture.native;
+        TEST_EXPECT(active->fixture.tests, !allocator && !info->flags && !info->pNext &&
+            (info->sType == VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR) && (info->window == native.client) &&
+            info->connection && (info->connection != native.connection) && !xcb_connection_has_error(info->connection));
+#endif
         if (active->fail_surface)
         {
             return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
+        if (active->scenario == 24u) active->fixture.runtime->native_close();
+        if (active->scenario == 25u) device_change(active, 3u);
+        if (active->scenario == 26u) device_change(active, 8u);
         const std::uint64_t bits = ++active->surfaces;
         std::memcpy(surface, &bits, sizeof(*surface));
         return VK_SUCCESS;
@@ -906,26 +1010,47 @@ struct SRenderingSessionProbe
     {
         TEST_EXPECT(active->fixture.tests, (!allocator && surface &&
             (active->fixture.native.destroyed < active->fixture.native.created)));
+#if MV_PLATFORM_LINUX
+        TEST_EXPECT(active->fixture.tests, active->private_connection &&
+            (xcb_get_file_descriptor(active->private_connection) >= 0));
+        active->private_connection = nullptr;
+#endif
         ++active->destroyed_surfaces;
     }
     static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolve(const VkInstance, const char* const name)
     {
-        if (std::strcmp(name, "vkCreateWin32SurfaceKHR") == 0)
+        if (std::strcmp(name, operation) == 0)
         {
             return reinterpret_cast<PFN_vkVoidFunction>(&create);
         }
         if (std::strcmp(name, "vkDestroySurfaceKHR") == 0)
         {
+            if (active->scenario == 22u) return nullptr;
+            if ((active->scenario == 39u) && !active->deferred)
+            {
+                active->deferred = true;
+                device_change(active, 8u);
+            }
             return reinterpret_cast<PFN_vkVoidFunction>(&destroy);
         }
         return nullptr;
     }
 };
-#endif
 
 void rendering_window_session(TTestContext& ctx)
 {
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_LINUX
+    if (!std::getenv("MORPHIC_TEST_XCB_DISPLAY"))
+    {
+        rendering::vulkan::CWindowSession window;
+        TEST_EXPECT(ctx, window.begin() == rendering::vulkan::EDeviceOutcome::success);
+        window.close();
+        bool more{};
+        rendering::CPlatformDependency dependency;
+        TEST_EXPECT(ctx, window.progress({}, dependency, more) && !window.pending());
+        return;
+    }
+#endif
     using namespace rendering::vulkan;
     for (unsigned scenario = 0u; scenario < 5u; ++scenario)
     {
@@ -948,7 +1073,19 @@ void rendering_window_session(TTestContext& ctx)
             TEST_EXPECT(ctx, probe.window.ready());
             SObservations observations;
             observations.enabled[0] = VK_KHR_SURFACE_EXTENSION_NAME;
+#if MV_PLATFORM_WINDOWS
             observations.enabled[1] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+#else
+            observations.enabled[1] = VK_KHR_XCB_SURFACE_EXTENSION_NAME;
+            bool verified{};
+            for (unsigned turn = 0u; !verified && !probe.window.closing() && (turn < 100u); ++turn)
+            {
+                bool more{};
+                verified = probe.window.verify_client(more);
+                probe.step();
+            }
+            TEST_EXPECT(ctx, verified);
+#endif
             observations.enabled_count = 2u;
             SAccess instance;
             instance.instance = reinterpret_cast<VkInstance>(std::uintptr_t{ 1u });
@@ -978,21 +1115,33 @@ void rendering_window_session(TTestContext& ctx)
         TEST_EXPECT(ctx, (!probe.window.pending() && !probe.window.surface() && (fixture.native.destroyed == 1u)));
         TEST_EXPECT(ctx, (probe.surfaces == probe.destroyed_surfaces));
     }
-#else
-    rendering::vulkan::CWindowSession window;
-    TEST_EXPECT(ctx, (window.begin() == rendering::vulkan::EDeviceOutcome::unsupported));
-    TEST_EXPECT(ctx, !window.pending());
-#endif
 }
 
-void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, const unsigned last)
+void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, const unsigned last,
+    const bool pipeline = false)
 {
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_LINUX
+    if (!std::getenv("MORPHIC_TEST_XCB_DISPLAY"))
+    {
+        TEST_EXPECT(ctx, false);
+        return;
+    }
+#endif
     for (unsigned scenario = first; scenario < last; ++scenario)
     {
         SFixture fixture{ ctx };
         fixture.native.pending_close = scenario == 4u;
         SRenderingSessionProbe probe{ fixture };
+        if (!pipeline)
+        {
+            probe.scenario = scenario;
+            probe.fail_surface = scenario == 23u;
+            fixture.native.fail_create = scenario == 34u;
+#if MV_PLATFORM_LINUX
+            fixture.native.wrong_identity = scenario == 21u;
+            fixture.native.stale_replacement = scenario == 40u;
+#endif
+        }
         const std::uint64_t acquired = fixture.submit(EWindowCommand::acquire_availability);
         fixture.step();
         const SPreparedServiceBorrow observer = fixture.prepared(acquired);
@@ -1007,15 +1156,18 @@ void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, c
         TEST_EXPECT(ctx, (fixture.terminal(acquired) == EServiceStatus::success));
         const audit_tests::SDeviceWindowBridge bridge{ probe.communication, &probe,
             &SRenderingSessionProbe::device_step, &SRenderingSessionProbe::device_change, &SRenderingSessionProbe::resolve };
-        if (scenario >= 20u) audit_tests::pipeline_window_cases(ctx, bridge, (scenario - 20u));
+        if (pipeline) audit_tests::pipeline_window_cases(ctx, bridge, (scenario - 20u));
         else audit_tests::device_window_cases(ctx, bridge, scenario);
         fixture.step();
-        const unsigned expected_windows = ((scenario >= 6u) && (scenario < 9u)) ? 2u : 1u;
+        const bool third_window = (probe.scenario == 31u) || (probe.scenario == 40u);
+        const unsigned expected_windows = third_window ? 3u : (((scenario >= 6u) && (scenario < 9u)) ? 2u : 1u);
         TEST_EXPECT(ctx, ((fixture.native.created == expected_windows) && (fixture.native.destroyed == expected_windows) &&
             (probe.surfaces == probe.destroyed_surfaces)));
         SWindowAvailabilitySnapshot snapshot;
-        TEST_EXPECT(ctx, ((probe.observer->state->read(snapshot) == EWindowRead::success) && !snapshot.window &&
-            (snapshot.state == (((scenario == 5u) || (scenario == 60u) || (scenario == 94u)) ?
+        const EWindowRead expected_read = (probe.scenario == 34u) ? EWindowRead::failed : EWindowRead::success;
+        TEST_EXPECT(ctx, ((probe.observer->state->read(snapshot) == expected_read) && !snapshot.window &&
+            (snapshot.state == (((scenario == 5u) || (probe.scenario == 25u) || (probe.scenario == 34u) ||
+                (scenario == 60u) || (scenario == 94u)) ?
                 EWindowAvailability::unavailable : EWindowAvailability::no_window))));
         fixture.release(observer);
         fixture.step(); fixture.step();
@@ -1023,13 +1175,6 @@ void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, c
             scenario, fixture.native.created, fixture.native.destroyed, probe.surfaces, probe.destroyed_surfaces,
             static_cast<unsigned>(snapshot.state), static_cast<unsigned long long>(snapshot.revision));
     }
-#else
-    (void)first;
-    (void)last;
-    rendering::vulkan::CWindowSession window;
-    TEST_EXPECT(ctx, (window.begin() == rendering::vulkan::EDeviceOutcome::unsupported));
-    TEST_EXPECT(ctx, !window.pending());
-#endif
 }
 
 const SWindowAvailabilityViewV1* availability_view(TTestContext& ctx, const SPreparedServiceBorrow& borrow)
@@ -2374,13 +2519,19 @@ int run_platform_device_window_focused(const bool loss)
 {
     tests::TTestContext ctx;
     rendering_device_window_sessions(ctx, (loss ? 6u : 0u), (loss ? 9u : 6u));
+#if MV_PLATFORM_LINUX
+    if (!loss)
+    {
+        rendering_device_window_sessions(ctx, 21u, 44u);
+    }
+#endif
     return ctx.report("PlatformDeviceWindow");
 }
 
 void run_platform_pipeline_cases(tests::TTestContext& ctx, const unsigned scenario)
 {
     const tests::TMemoryContextScope scope{ test_environment::executable_memory_context() };
-    rendering_device_window_sessions(ctx, (20u + scenario), (21u + scenario));
+    rendering_device_window_sessions(ctx, (20u + scenario), (21u + scenario), true);
 }
 
 int run_platform_device_reuse_focused(const unsigned group)

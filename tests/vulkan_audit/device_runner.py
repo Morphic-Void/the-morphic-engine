@@ -13,6 +13,8 @@ CONTROLLED = ("device", "pipeline-peer-no-compiler", "device-peer-control", "dev
               "selection-worker-owner-first", "selection-worker-prep-first", "device-terminal-peer", "selection",
               "platform-window", "platform-device-window", "platform-device-window-loss",
               *(f"platform-device-reuse-{i}" for i in range(4)),
+              "session-window-33", "session-window-34", "session-window-35", "session-window-36",
+              "session-window-37", "session-window-39", "session-window-41",
               "platform-availability-input", "input-availability-admission")
 PURPOSES = {"compute": 1, "graphics": 2, "presentation": 6, "compute-graphics": 3, "compute-presentation": 7}
 SCENARIOS = (*PURPOSES, *(name + "-transition" for name in PURPOSES), "presentation-close",

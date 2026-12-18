@@ -58,11 +58,13 @@ private:
     friend class CComputeOwner;
     friend struct SDevicePeerTestAccess;
     friend struct SXcbWindowTestAccess;
+
     enum class EPhase { idle, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
     void finish(const EDeviceOutcome outcome) noexcept;
     void describe() noexcept;
     bool begin(const EControl control, const SDeviceRequest& request) noexcept;
     bool device_draining() const noexcept;
+    bool pending_presentation() const noexcept;
     void cancel() noexcept;
     bool retire_device() noexcept;
     bool grant(const std::int32_t slot, const SDeviceMessage& request) noexcept;

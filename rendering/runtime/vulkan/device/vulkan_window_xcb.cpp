@@ -13,6 +13,7 @@
 #if MV_PLATFORM_LINUX
 #include "platform/threading/awake_clock.hpp"
 #include <cstdlib>
+#include <poll.h>
 #include <xcb/xcb.h>
 #include <xcb/xcbext.h>
 
@@ -24,8 +25,22 @@ bool CWindowSession::fail_client(const char* const operation, const unsigned pro
     const int connection = m_xcb.connection ? xcb_connection_has_error(m_xcb.connection) : 0;
     MV_LOG_RICH(info, "Vulkan XCB verification failed at %s connection %d protocol %u client %u",
         operation, connection, protocol, m_xcb.client);
+    m_operation = operation;
     fail(EDeviceOutcome::query_failed);
     return false;
+}
+
+bool CWindowSession::connected() noexcept
+{
+    if (!m_xcb.connection) return false;
+    // A peer hangup may precede XCB's next read. Leave WSI events untouched.
+    pollfd descriptor{ xcb_get_file_descriptor(m_xcb.connection), 0, 0 };
+    if (xcb_connection_has_error(m_xcb.connection) || (descriptor.fd < 0) ||
+        ((poll(&descriptor, 1u, 0) > 0) && descriptor.revents))
+    {
+        return fail_client("XCB connection");
+    }
+    return true;
 }
 
 bool CWindowSession::connect_client() noexcept
@@ -150,10 +165,7 @@ bool CWindowSession::verify_client(bool& continuation) noexcept
     {
         return fail_client("descriptor changed");
     }
-    if (xcb_connection_has_error(m_xcb.connection))
-    {
-        return fail_client("connection");
-    }
+    if (!connected()) return false;
     std::uint64_t now{};
     if (m_xcb.deadline != UINT64_MAX)
     {

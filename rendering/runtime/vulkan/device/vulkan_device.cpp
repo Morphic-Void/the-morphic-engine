@@ -568,7 +568,8 @@ bool enabled_device_valid(const SEnabledDeviceProfile& profile) noexcept
 static bool device_failure_valid(const SDeviceFailure& failure) noexcept
 {
     return (failure.outcome <= EDeviceOutcome::exhausted) && (failure.has_native <= 1u) &&
-        (failure.has_native || (failure.native == VK_SUCCESS)) && (failure.calls <= 8192u)
+        (failure.has_native || (failure.native == VK_SUCCESS)) && (failure.calls <= 8192u) &&
+        ((failure.outcome != EDeviceOutcome::surface_lost) || (failure.native == VK_ERROR_SURFACE_LOST_KHR))
 #if UINTPTR_MAX == UINT32_MAX
         && !failure.pointer_padding
 #endif
@@ -725,7 +726,8 @@ bool CDevice::retire() noexcept
 }
 
 bool CDeviceSelection::begin(const SAccess& access, const SSelectionView& view, const SDeviceRequest& request,
-    const VkSurfaceKHR surface, const platform::windows::SWindowSnapshot& window, const SSurfaceBinding binding) noexcept
+    const VkSurfaceKHR surface, const platform::windows::SWindowSnapshot& window, const SSurfaceBinding binding,
+    const std::uint32_t previous_calls) noexcept
 {
     if (m_view || !request.valid() || (view.size != sizeof(SSelectionView)) || (view.version != 1u) || view.reserved ||
         !view.owner || !view.capture || !view.instance || (view.instance != request.instance) || !view.facts ||
@@ -766,6 +768,7 @@ bool CDeviceSelection::begin(const SAccess& access, const SSelectionView& view, 
     m_binding = binding;
     m_window = window;
     m_calls = (request.selection == EDeviceSelection::current) ? 0u : view.facts->native_calls;
+    if (previous_calls > m_calls) m_calls = previous_calls;
     if (m_calls > request.limits.calls)
     {
         m_failure = { EDeviceOutcome::limit, VK_SUCCESS, 0u, m_calls, m_calls, request.limits.calls, "native calls" };

@@ -487,3 +487,38 @@ only its own disposable server. Linux CI uses Xvfb.
 python3 -B tests/vulkan_audit/run_xcb.py --binary "$bin/MorphicTests" \
   --output-directory "$out/verification" --server Xephyr
 ```
+
+### Surface lifetime and recreation
+
+Production Linux setup uses the creator handshake and the verified client
+for `vkCreateXcbSurfaceKHR`. A retry defers the next dependent operation.
+The owner rereads after dispatch lookup, after native creation and before
+sending a successful result. A new presentation revision restarts selection
+across candidates under the remaining native call budget. During idle use
+a live Linux surface schedules a one-second connection check. The zero-time
+socket check observes hangup without reading Platform or WSI events.
+
+Cancellation during a committed reselection now stops further queries.
+Review also covered generation exhaustion and a close while result delivery
+was busy. Unpublished success remains provisional. Missing or mismatched
+bindings give a stale result and closure can cancel the request. A
+`surface_lost` result requires `VK_ERROR_SURFACE_LOST_KHR`. On retirement
+dependent native work drains before surface destruction and disconnect.
+Release and quiescence follow local cleanup. A healthy device can remain
+granted through this sequence.
+
+The GCC Debug fixtures used real XCB clients on authenticated Xephyr and
+controlled Vulkan dispatch. The 23 focused runs passed 76,673 checks.
+Five focused runs after the binding corrections passed 29,532 checks.
+The tests included a changed winning device, stale identity with numeric
+XID reuse, withdrawal and close during creation, delayed reads and output,
+blocked retirement, private disconnect and injected surface loss before
+and after commitment. Explicit setup reused a sufficient device. Changed
+queue requirements needed an explicit transition. Review corrected a
+test dispatch overlap that had sent reuse scenario 20 to a pipeline case.
+
+For the combined cases use `--suite device-controlled --controlled-server Xephyr`
+with `--case platform-device-window`, `platform-device-window-loss` or
+`platform-device-reuse-0` through `platform-device-reuse-3`. The Linux
+workflow uses Xvfb and includes controlled session refresh. Physical
+driver qualification follows separately.

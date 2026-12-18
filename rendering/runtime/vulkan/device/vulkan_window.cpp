@@ -15,6 +15,9 @@
 #if MV_PLATFORM_WINDOWS
 #include "platform/windows_include.hpp"
 #include <vulkan/vulkan_win32.h>
+#elif MV_PLATFORM_LINUX
+#include <xcb/xcb.h>
+#include <vulkan/vulkan_xcb.h>
 #endif
 
 namespace rendering::vulkan
@@ -54,9 +57,6 @@ EDeviceOutcome CWindowSession::begin() noexcept
         return EDeviceOutcome::cancelled;
     }
     if (pending()) return EDeviceOutcome::busy;
-#if !MV_PLATFORM_WINDOWS
-    return EDeviceOutcome::unsupported;
-#else
     //  Preserve the non-reused slot/surface counters across explicit replacement.
     m_active = true;
     m_stopping = m_open_sent = m_open_complete = m_create_begun = m_create_sent = m_acknowledged = m_terminal = false;
@@ -66,12 +66,14 @@ EDeviceOutcome CWindowSession::begin() noexcept
     m_releasing = m_quiescent = m_close_sent = false;
     m_outcome = EDeviceOutcome::success;
     m_service_status = EServiceStatus::success;
+    m_native = VK_SUCCESS;
+    m_operation = nullptr;
+    m_provider = {};
     m_snapshot = {};
     m_window = {};
     m_close_sequence = 0u;
     m_open_slot = m_create_slot = m_registration_slot = m_ready_slot = m_answer_slot = m_close_slot = -1;
     return EDeviceOutcome::success;
-#endif
 }
 
 void CWindowSession::close(const bool admission_closed) noexcept
@@ -143,7 +145,11 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
             return false;
         }
         m_registration_complete = true;
-        if (registration.status != EServiceStatus::success) fail(EDeviceOutcome::query_failed);
+        if (registration.status != EServiceStatus::success)
+        {
+            if (m_service_status == EServiceStatus::success) m_service_status = registration.status;
+            fail(EDeviceOutcome::query_failed);
+        }
         else if (!m_stopping) m_reader = m_client.notification(m_borrow);
         return true;
     }
@@ -190,7 +196,12 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
                     return true;
                 }
                 const auto* const view = static_cast<const platform::windows::SWindowViewV1*>(descriptor.descriptor);
-                if (!view->is_valid() || (view->kind != platform::windows::ENativeWindow::windows) ||
+#if MV_PLATFORM_WINDOWS
+                constexpr auto kind = platform::windows::ENativeWindow::windows;
+#else
+                constexpr auto kind = platform::windows::ENativeWindow::x11;
+#endif
+                if (!view->is_valid() || (view->kind != kind) ||
                     (view->creation.requested != platform::windows::EWindowMode::windowed) ||
                     (view->provider.value != m_provider.value) || (view->controller != 1u))
                 {
@@ -204,7 +215,7 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
         else if (reply.notice == services::EServiceNotice::completed)
         {
             m_terminal = true;
-            m_service_status = reply.status;
+            if (m_service_status == EServiceStatus::success) m_service_status = reply.status;
             if (reply.status != EServiceStatus::success) fail(EDeviceOutcome::creation_failed);
         }
         return true;
@@ -251,7 +262,7 @@ bool CWindowSession::host(const threading::CErasedPodMsg& message) noexcept
     else if (reply.notice == services::EServiceNotice::completed)
     {
         complete = true;
-        m_service_status = reply.status;
+        if (m_service_status == EServiceStatus::success) m_service_status = reply.status;
         if (reply.status != EServiceStatus::success) fail(EDeviceOutcome::query_failed);
     }
     else return false;
@@ -269,6 +280,12 @@ platform::windows::EWindowRead CWindowSession::current_observation(platform::win
 {
     binding = {};
     snapshot = {};
+#if MV_PLATFORM_LINUX
+    if (ready() && m_surface && !connected())
+    {
+        return platform::windows::EWindowRead::failed;
+    }
+#endif
     if (!ready() || !m_surface || !m_view->state || (m_reader.is_valid() && m_reader.failed()))
     {
         return platform::windows::EWindowRead::failed;
@@ -293,6 +310,11 @@ std::uint64_t CWindowSession::next_wake() const noexcept
     std::uint64_t deadline = m_read_deadline;
 #if MV_PLATFORM_LINUX
     if (m_xcb.deadline < deadline) deadline = m_xcb.deadline;
+    // Check for an idle private connection hangup without adding a Host wait source.
+    if (m_surface && !m_stopping && (deadline == UINT64_MAX))
+    {
+        return 1000000000u;
+    }
 #endif
     if (deadline == UINT64_MAX) return UINT64_MAX;
     std::uint64_t now{};
@@ -333,10 +355,21 @@ bool CWindowSession::read(bool& continuation) noexcept
     const platform::windows::EWindowRead read = m_view->state->read(m_snapshot);
     if (read == platform::windows::EWindowRead::retry)
     {
-        m_read_deadline = (now > (UINT64_MAX - 1000000u)) ? UINT64_MAX : (now + 1000000u);
+        if (now >= (UINT64_MAX - 1000000u))
+        {
+            fail(EDeviceOutcome::exhausted);
+            continuation = true;
+            return true;
+        }
+        m_read_deadline = now + 1000000u;
         return true;
     }
-    if ((read == platform::windows::EWindowRead::failed) || (m_snapshot.phase == platform::windows::EWindowPhase::closing))
+    if (read == platform::windows::EWindowRead::failed)
+    {
+        fail(EDeviceOutcome::query_failed);
+        return true;
+    }
+    if (m_snapshot.phase == platform::windows::EWindowPhase::closing)
     {
         close();
         return true;
@@ -451,12 +484,24 @@ bool CWindowSession::transmit(const modules::CCommunication& communication, bool
     return sent == modules::ESubmission::accepted;
 }
 
+bool CWindowSession::refresh(bool& continuation) noexcept
+{
+#if MV_PLATFORM_LINUX
+    if (!m_stopping && m_xcb.connection && !connected())
+    {
+        continuation = true;
+        return true;
+    }
+#endif
+    return read(continuation);
+}
+
 bool CWindowSession::progress(const modules::CCommunication& communication, CPlatformDependency& dependency,
     bool& continuation) noexcept
 {
     if (!m_active) return true;
     if (m_provider.value && !dependency.available()) close();
-    if (!read(continuation)) return false;
+    if (!refresh(continuation)) return false;
     if (m_stopping && !m_create_sent && m_create_begun)
     {
         if (!m_client.abandon_unsubmitted(m_route, { static_cast<std::uint64_t>(m_create_slot) }))
@@ -589,7 +634,7 @@ bool CWindowSession::progress(const modules::CCommunication& communication, CPla
 
 EDeviceOutcome CWindowSession::create_surface(const SAccess& access, const std::uint64_t instance) noexcept
 {
-    if (!ready() || !instance || !access.instance || !access.resolve)
+    if (!open() || !instance || !access.instance || !access.resolve)
     {
         return EDeviceOutcome::invalid_request;
     }
@@ -601,10 +646,20 @@ EDeviceOutcome CWindowSession::create_surface(const SAccess& access, const std::
     {
         return EDeviceOutcome::exhausted;
     }
-#if !MV_PLATFORM_WINDOWS
-    return EDeviceOutcome::unsupported;
+#if MV_PLATFORM_WINDOWS
+    constexpr const char* backend = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+    constexpr const char* operation = "vkCreateWin32SurfaceKHR";
+    using TCreate = PFN_vkCreateWin32SurfaceKHR;
 #else
-    bool surface{}, win32{};
+    if ((m_xcb.step != EXcbStep::verified) || !connected())
+    {
+        return EDeviceOutcome::query_failed;
+    }
+    constexpr const char* backend = VK_KHR_XCB_SURFACE_EXTENSION_NAME;
+    constexpr const char* operation = "vkCreateXcbSurfaceKHR";
+    using TCreate = PFN_vkCreateXcbSurfaceKHR;
+#endif
+    bool surface{}, native{};
     if (access.observations && (access.observations->enabled_count <= 7u))
     {
         for (std::uint32_t i = 0u; i < access.observations->enabled_count; ++i)
@@ -615,35 +670,48 @@ EDeviceOutcome CWindowSession::create_surface(const SAccess& access, const std::
                 return EDeviceOutcome::invalid_request;
             }
             surface |= std::strcmp(name, VK_KHR_SURFACE_EXTENSION_NAME) == 0;
-            win32 |= std::strcmp(name, VK_KHR_WIN32_SURFACE_EXTENSION_NAME) == 0;
+            native |= std::strcmp(name, backend) == 0;
         }
     }
-    if (!surface || !win32)
+    if (!surface || !native)
     {
         return EDeviceOutcome::instance_transition_required;
     }
-    const PFN_vkCreateWin32SurfaceKHR create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(access.resolve(access.instance, "vkCreateWin32SurfaceKHR"));
+    const TCreate create = reinterpret_cast<TCreate>(access.resolve(access.instance, operation));
     m_destroy_surface = reinterpret_cast<PFN_vkDestroySurfaceKHR>(access.resolve(access.instance, "vkDestroySurfaceKHR"));
     if (!create || !m_destroy_surface)
     {
+        m_operation = create ? "vkDestroySurfaceKHR" : operation;
         return EDeviceOutcome::dispatch_failed;
     }
+    // Resolving dispatch can enter the loader. Re-read after both lookups.
+    bool more{};
+    if (!refresh(more)) return EDeviceOutcome::query_failed;
+    if (!open()) return EDeviceOutcome::busy;
+#if MV_PLATFORM_WINDOWS
     VkWin32SurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
     info.hinstance = reinterpret_cast<HINSTANCE>(m_view->native_instance);
     info.hwnd = reinterpret_cast<HWND>(m_view->native_window);
+    const std::uintptr_t client = m_view->native_window;
+#else
+    VkXcbSurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR };
+    info.connection = m_xcb.connection;
+    info.window = m_xcb.client;
+    const std::uint32_t client = m_xcb.client;
+#endif
     m_native = create(access.instance, &info, nullptr, &m_surface);
     if ((m_native != VK_SUCCESS) || !m_surface)
     {
+        m_operation = operation;
         m_surface = VK_NULL_HANDLE;
-        return EDeviceOutcome::creation_failed;
+        return (m_native == VK_ERROR_SURFACE_LOST_KHR) ? EDeviceOutcome::surface_lost : EDeviceOutcome::creation_failed;
     }
     m_instance = access.instance;
     m_instance_generation = instance;
     m_surface_generation = ++m_next_surface_generation;
     MV_LOG(info, "Vulkan created surface instance {} surface {} provider {} window {} native {} observation {}", instance,
-        m_surface_generation, m_provider.value, m_window.value, m_view->native_window, m_snapshot.presentation_revision);
+        m_surface_generation, m_provider.value, m_window.value, client, m_snapshot.presentation_revision);
     return EDeviceOutcome::success;
-#endif
 }
 
 bool CWindowSession::retire_surface() noexcept

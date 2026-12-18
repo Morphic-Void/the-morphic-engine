@@ -44,6 +44,8 @@ void lifetime_cases(tests::TTestContext& test, const char* const scenario);
 
 namespace audit_tests
 {
+bool native_window_pending(const rendering::vulkan::COwnerPeer& owner) noexcept;
+
 struct SDeviceWindowBridge
 {
     modules::CCommunication communication;

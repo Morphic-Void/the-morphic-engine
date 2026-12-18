@@ -230,6 +230,10 @@ void surface_support(const std::uint32_t family, const bool malformed) noexcept
     active->present_family = family;
     active->invalid_support = malformed;
 }
+void exclude_first_device() noexcept
+{
+    active->unsupported = reinterpret_cast<VkPhysicalDevice>(std::uintptr_t{ 1u });
+}
 void presentation_setup() noexcept
 {
     active->presentation = active->khr = true;
@@ -713,6 +717,12 @@ void cases(tests::TTestContext& test)
         failed.generation = 0u;
         failed.enabled = {};
         failed.failure.outcome = EDeviceOutcome::creation_failed;
+        TEST_EXPECT(test, device_result_valid(failed));
+        failed.failure.outcome = EDeviceOutcome::surface_lost;
+        TEST_EXPECT(test, !device_result_valid(failed));
+        failed.failure.has_native = 1u;
+        TEST_EXPECT(test, !device_result_valid(failed));
+        failed.failure.native = VK_ERROR_SURFACE_LOST_KHR;
         TEST_EXPECT(test, device_result_valid(failed));
         failed.selected.capture = 0u;
         TEST_EXPECT(test, !device_result_valid(failed));

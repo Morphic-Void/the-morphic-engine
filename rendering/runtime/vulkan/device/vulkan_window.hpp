@@ -43,8 +43,15 @@ public:
 #if MV_PLATFORM_LINUX
     bool verify_client(bool& continuation) noexcept;
 #endif
+    bool refresh(bool& continuation) noexcept;
+    bool open() const noexcept
+    {
+        return ready() && (m_read_deadline == UINT64_MAX) && m_snapshot.presentation_revision &&
+            (m_snapshot.phase == platform::windows::EWindowPhase::open);
+    }
+    const char* operation() const noexcept { return m_operation; }
     bool closing() const noexcept { return m_stopping; }
-    bool ready() const noexcept { return m_ready_complete && !m_stopping && m_view; }
+    bool ready() const noexcept { return m_terminal && m_ready_complete && !m_stopping && m_view; }
     const platform::windows::SWindowSnapshot& snapshot() const noexcept { return m_snapshot; }
     EDeviceOutcome outcome() const noexcept { return m_outcome; }
     services::EServiceStatus service_status() const noexcept { return m_service_status; }
@@ -79,6 +86,7 @@ private:
     };
 
     SXcbClient m_xcb;
+    bool connected() noexcept;
     bool connect_client() noexcept;
     bool accept_reply(const void* const reply) noexcept;
     bool fail_client(const char* const operation, const unsigned protocol = 0u) noexcept;
@@ -116,6 +124,7 @@ private:
     VkInstance m_instance{};
     PFN_vkDestroySurfaceKHR m_destroy_surface{};
     std::uint64_t m_instance_generation{}, m_surface_generation{}, m_next_surface_generation{};
+    const char* m_operation{};
     VkResult m_native{ VK_SUCCESS };
 };
 

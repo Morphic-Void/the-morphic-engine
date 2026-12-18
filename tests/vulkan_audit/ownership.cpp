@@ -44,6 +44,7 @@ void lose_surface(const bool lost) noexcept;
 unsigned support_calls() noexcept;
 unsigned dependent_calls() noexcept;
 void surface_support(const std::uint32_t family, const bool malformed) noexcept;
+void exclude_first_device() noexcept;
 void presentation_setup() noexcept;
 void headless_setup() noexcept;
 void session_capability(const unsigned variant) noexcept;
@@ -310,6 +311,38 @@ struct SDevicePeerTestAccess
     static bool candidate_created(const COwnerPeer& owner) noexcept { return owner.m_devices.m_phase == CDeviceOwner::EPhase::created; }
     static const CWindowSession& window(const COwnerPeer& owner) noexcept { return owner.m_devices.m_window; }
     static void close_window(COwnerPeer& owner) noexcept { owner.m_devices.m_window.close(); }
+    static bool reselecting(const COwnerPeer& owner) noexcept
+    {
+        return owner.m_devices.m_committed && (owner.m_devices.m_phase == CDeviceOwner::EPhase::select);
+    }
+    static void exhaust_device_generation(COwnerPeer& owner) noexcept
+    {
+        owner.m_devices.m_next_generation = UINT64_MAX;
+    }
+    static bool stale_target(const COwnerPeer& owner, const unsigned scenario) noexcept
+    {
+        const CDeviceOwner& devices = owner.m_devices;
+        if (scenario == 41u)
+        {
+            return devices.m_phase == CDeviceOwner::EPhase::recheck;
+        }
+        if (scenario == 42u)
+        {
+            return (devices.m_phase == CDeviceOwner::EPhase::rechecking) && devices.m_recheck.finished();
+        }
+        return devices.m_phase == CDeviceOwner::EPhase::create;
+    }
+    static bool invalidate_target(COwnerPeer& owner, const unsigned scenario) noexcept
+    {
+        CDeviceOwner& devices = owner.m_devices;
+        if (scenario == 42u)
+        {
+            // Retire after the last query returns, before its evidence is consumed.
+            return devices.m_recheck.failure().has_native && devices.m_window.retire_surface();
+        }
+        ++devices.m_plan.binding.surface;
+        return true;
+    }
     static bool surface_rechecking(const COwnerPeer& owner, const bool committed) noexcept
     {
         return owner.m_devices.m_phase == (committed ? CDeviceOwner::EPhase::rechecking : CDeviceOwner::EPhase::preflight_query);
@@ -397,6 +430,7 @@ void controlled_compute_noncoherent() noexcept;
 void controlled_driver_version(const std::uint32_t version) noexcept;
 void controlled_pipeline_requirement(const unsigned requirement) noexcept;
 void controlled_session_capability(const unsigned variant) noexcept;
+void controlled_competitors() noexcept;
 
 static bool source_report(CBakedDocumentBlock& result, const std::uint64_t capture, const bool captured = false) noexcept
 {
@@ -492,7 +526,7 @@ public:
 private:
     static const SLoader& functions() noexcept
     {
-        static const SLoader value = vulkan_tests::loader();
+        static const SLoader value = vulkan_tests::loader(native_loader().backend);
         return value;
     }
 };
@@ -2811,8 +2845,8 @@ static void device_window_reuse(SProbe& probe, COwnerPeer& owner, const SDeviceW
         request = {};
         request.instance = instance.generation;
         request.device = observed.generation;
+        request.purposes = k_purpose_compute;
         TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success));
-        TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
         TEST_EXPECT(test, (finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
             (result.generation == 3u) && (device_tests::created_devices() == 3u)));
         for (unsigned turn = 0u; turn < 4u; ++turn) probe.turn();
@@ -2840,6 +2874,211 @@ static void device_window_reuse(SProbe& probe, COwnerPeer& owner, const SDeviceW
         device_tests::created_devices(), device_tests::destroyed_devices());
 }
 
+bool native_window_pending(const COwnerPeer& owner) noexcept
+{
+    return SDevicePeerTestAccess::window(owner).native_pending();
+}
+
+static void window_setup_fault(SProbe& probe, COwnerPeer& owner, const SDeviceWindowBridge& bridge,
+    const unsigned scenario, SDeviceRequest request)
+{
+    tests::TTestContext& test = probe.test;
+    const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+    SDeviceResult result;
+    const auto until = [&](const auto& ready)
+    {
+        for (unsigned turn = 0u; !ready() && (turn < 2000u); ++turn) probe.turn();
+        TEST_EXPECT(test, ready());
+    };
+    const auto change = [&](const unsigned action) { bridge.change(bridge.context, action); };
+    const auto cancel = [&]()
+    {
+        TEST_EXPECT(test, probe.prep.devices().cancel());
+        TEST_EXPECT(test, probe.prep.service(probe.communication, { 71u }, false, probe.dependency));
+        TEST_EXPECT(test, !probe.pods.empty());
+        if (!probe.pods.empty())
+        {
+            TEST_EXPECT(test, owner.receive(probe.pods.front(), false));
+            probe.pods.erase(probe.pods.begin());
+        }
+    };
+    if ((scenario >= 41u) && (scenario <= 43u))
+    {
+        until([&]() { return SDevicePeerTestAccess::stale_target(owner, scenario); });
+        TEST_EXPECT(test, SDevicePeerTestAccess::invalidate_target(owner, scenario));
+    }
+    if (scenario == 39u)
+    {
+        until([&]() { return window.ready() && window.native_pending() && !window.open(); });
+        for (unsigned i = 0u; i < 8u; ++i) probe.turn();
+        TEST_EXPECT(test, !window.surface() && !device_tests::support_calls());
+        change(9u);
+    }
+    if (scenario == 26u)
+    {
+        until([&]() { return window.surface() != VK_NULL_HANDLE; });
+        for (unsigned i = 0u; i < 8u; ++i) probe.turn();
+        TEST_EXPECT(test, !window.open() && !device_tests::support_calls());
+        change(9u);
+    }
+    if ((scenario == 27u) || (scenario == 28u) || (scenario == 32u))
+    {
+        until([&]() { return SDevicePeerTestAccess::candidate_created(owner); });
+        if (scenario == 27u) change(2u);
+        if (scenario == 28u)
+        {
+            change(8u);
+            for (unsigned i = 0u; i < 8u; ++i) probe.turn();
+            TEST_EXPECT(test, SDevicePeerTestAccess::candidate_created(owner) && !window.open());
+            change(9u);
+        }
+        if (scenario == 32u) cancel();
+    }
+    if (scenario == 29u)
+    {
+        until([&]() { return SDevicePeerTestAccess::preflight(owner); });
+        TEST_EXPECT(test, device_tests::support_calls() == 3u);
+        device_tests::exclude_first_device();
+        change(0u);
+    }
+    if ((scenario >= 35u) && (scenario <= 38u))
+    {
+        probe.device_result_busy = true;
+        until([&]() { return SDevicePeerTestAccess::result_pending(owner); });
+        const unsigned calls = device_tests::support_calls();
+        change(0u);
+        until([&]() { return SDevicePeerTestAccess::reselecting(owner); });
+        TEST_EXPECT(test, !SDevicePeerTestAccess::live(owner) && (device_tests::destroyed_devices() == 1u));
+        if (scenario == 35u) change(2u);
+        if (scenario == 36u) cancel();
+        if (scenario == 37u) SDevicePeerTestAccess::exhaust_device_generation(owner);
+        probe.device_result_busy = false;
+        if (scenario <= 36u)
+        {
+            until([&]() { return !window.pending(); });
+            TEST_EXPECT(test, device_tests::support_calls() == calls);
+        }
+    }
+    if (scenario == 33u)
+    {
+        probe.device_result_busy = true;
+        until([&]() { return SDevicePeerTestAccess::result_pending(owner); });
+        change(2u);
+        until([&]() { return !window.pending(); });
+        probe.device_result_busy = false;
+    }
+    TEST_EXPECT(test, finish_device(probe, result));
+    TEST_EXPECT(test, result.cleanup_complete);
+    if ((scenario == 26u) || (scenario == 28u) || (scenario == 29u) || (scenario == 30u) ||
+        (scenario == 31u) || (scenario == 38u) || (scenario == 39u) || (scenario == 40u))
+    {
+        TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::success) && window.open() && result.generation);
+        if (scenario == 38u)
+        {
+            TEST_EXPECT(test, (result.generation == 2u) && (result.observation == window.binding().revision) &&
+                (result.configuration.extent.width == 1280u));
+        }
+        if (scenario == 29u)
+        {
+            TEST_EXPECT(test, (result.candidate_count == 2u) && (result.selected.local == 2u) &&
+                (result.candidates[0].eligibility == EEligibility::ineligible) &&
+                (result.candidates[1].eligibility == EEligibility::eligible) &&
+                (result.observation == window.binding().revision) && (result.configuration.extent.width == 1280u));
+        }
+        if ((scenario == 30u) || (scenario == 31u) || (scenario == 40u))
+        {
+            const SSurfaceBinding original_binding = window.binding();
+            request.device = result.generation;
+            TEST_EXPECT(test, probe.prep.devices().request_access(request.instance, request.device) == EDeviceOutcome::success);
+            SDeviceAccess original;
+            for (unsigned i = 0u; !original.device && (i < 100u); ++i)
+            {
+                probe.turn();
+                (void)probe.prep.devices().query(&copy_device_access, &original);
+            }
+            TEST_EXPECT(test, original.device && (window.next_wake() != UINT64_MAX));
+            change((scenario == 30u) ? 14u : 2u);
+            until([&]() { return !window.pending(); });
+            TEST_EXPECT(test, !window.native_pending() && !device_tests::destroyed_devices());
+            if (scenario == 30u)
+            {
+                TEST_EXPECT(test, window.outcome() == EDeviceOutcome::query_failed);
+            }
+            else
+            {
+                change(7u);
+                if (scenario == 31u) device_tests::surface_support(2u, false);
+                const unsigned calls = device_tests::support_calls();
+                TEST_EXPECT(test, probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success);
+                const EDeviceOutcome expected = (scenario == 31u) ?
+                    EDeviceOutcome::device_transition_required : EDeviceOutcome::query_failed;
+                TEST_EXPECT(test, finish_device(probe, result) && (result.failure.outcome == expected) &&
+                    !window.pending() && (result.generation == request.device) && !result.old_retired);
+                if (scenario == 40u)
+                {
+                    TEST_EXPECT(test, !result.failure.has_native && !result.surface &&
+                        (result.window != original_binding.window) && (device_tests::support_calls() == calls));
+                    for (unsigned i = 0u; i < 8u; ++i) probe.turn();
+                    TEST_EXPECT(test, probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success);
+                    TEST_EXPECT(test, finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+                        (result.generation == request.device) && (result.surface > original_binding.surface) &&
+                        (result.window != original_binding.window) && (device_tests::created_devices() == 1u));
+                }
+            }
+            SDeviceAccess held;
+            TEST_EXPECT(test, probe.prep.devices().query(&copy_device_access, &held) &&
+                !std::memcmp(&original, &held, sizeof(held)));
+            if (scenario == 31u)
+            {
+                for (unsigned i = 0u; i < 8u; ++i) probe.turn();
+                TEST_EXPECT(test, probe.prep.devices().control(EControl::transition, request) == EDeviceOutcome::success);
+                TEST_EXPECT(test, finish_device(probe, result) && (result.failure.outcome == EDeviceOutcome::success) &&
+                    result.old_retired && (result.generation > request.device) && (result.enabled.queues.present == 2u));
+            }
+        }
+    }
+    else
+    {
+        TEST_EXPECT(test, !window.pending() && !window.native_pending());
+        if ((scenario >= 41u) && (scenario <= 43u))
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::stale) && !result.failure.has_native &&
+                (result.failure.native == VK_SUCCESS) && !result.failure.operation && result.failure.calls &&
+                !result.generation && !device_tests::created_devices());
+        }
+        else if (scenario == 21u)
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::query_failed) && !result.failure.has_native &&
+                result.failure.operation && !device_tests::support_calls());
+        }
+        else if (scenario == 22u)
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::dispatch_failed) && !result.failure.has_native &&
+                result.failure.operation && !std::strcmp(result.failure.operation, "vkDestroySurfaceKHR"));
+        }
+        else if (scenario == 23u)
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::creation_failed) && result.failure.has_native &&
+                (result.failure.native == VK_ERROR_OUT_OF_HOST_MEMORY));
+        }
+        else if (scenario == 37u)
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::exhausted) && !result.generation &&
+                (device_tests::created_devices() == 1u));
+        }
+        else if (scenario == 34u)
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::creation_failed) && !result.failure.has_native &&
+                (result.window_status == static_cast<std::uint32_t>(services::EServiceStatus::native_failure)));
+        }
+        else
+        {
+            TEST_EXPECT(test, (result.failure.outcome == EDeviceOutcome::cancelled) && !result.failure.has_native);
+            TEST_EXPECT(test, !result.generation);
+        }
+    }
+}
+
 void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& bridge, const unsigned scenario)
 {
     SProbe probe{ test };
@@ -2847,11 +3086,13 @@ void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& b
     device_audit_dispatch = controlled_setup();
     device_creation_dispatch = device_tests::controlled_dispatch(test);
     device_tests::presentation_setup();
+    if (scenario == 29u) controlled_competitors();
+    if (scenario == 31u) controlled_session_capability(0u);
     device_surface_dispatch = bridge.surface;
     vulkan_tests::driver() = {};
     vulkan_tests::driver().khr = true;
     vulkan_tests::driver().supplementary = &device_supplement;
-    const SLoader loader = vulkan_tests::loader();
+    const SLoader loader = vulkan_tests::loader(native_loader().backend);
     COwnerPeer owner{ loader, probe.owner_communication };
     probe.device_owner = &owner;
     owner.activate({ { 71u }, { 9u }, { 10u } });
@@ -2870,14 +3111,15 @@ void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& b
     request.purposes = ((scenario == 3u) || (scenario == 8u)) ? k_purpose_mask : device_purposes(k_purpose_presentation);
     TEST_EXPECT(test, (probe.prep.devices().control(EControl::ensure, request) == EDeviceOutcome::success));
     SDeviceResult result;
-    TEST_EXPECT(test, finish_device(probe, result));
     const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+    if (scenario >= 21u) window_setup_fault(probe, owner, bridge, scenario, request);
+    else TEST_EXPECT(test, finish_device(probe, result));
     if (scenario == 4u)
     {
-        TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::surface_lost) && result.cleanup_complete &&
+        TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::cancelled) && !result.failure.has_native && result.cleanup_complete &&
             !result.generation && !window.pending() && !device_tests::created_devices()));
     }
-    else
+    else if (scenario < 21u)
     {
         TEST_EXPECT(test, ((result.failure.outcome == EDeviceOutcome::success) && (result.generation == 1u) &&
             window.ready() && window.surface()));
@@ -2981,20 +3223,21 @@ void device_window_cases(tests::TTestContext& test, const SDeviceWindowBridge& b
                     probe.turn();
                 }
                 TEST_EXPECT(test, SDevicePeerTestAccess::surface_rechecking(owner, committed));
-                // The revision changes after the query begins. Neither its negative
-                // answer nor the fresh negative may lead to dependent Vulkan calls.
+                // Discard the stale recheck before polling it. Fresh selection
+                // records the negative and skips dependent Vulkan calls.
                 const unsigned before = device_tests::support_calls();
                 const unsigned dependent = device_tests::dependent_calls();
                 device_tests::surface_support(k_no_queue, false);
                 bridge.change(bridge.context, 0u);
                 TEST_EXPECT(test, finish_device(probe, result));
-                TEST_EXPECT(test, (device_tests::support_calls() == (before + 2u)) &&
-                    (device_tests::dependent_calls() == dependent) && result.failure.has_native &&
-                    (result.failure.native == VK_SUCCESS));
+                TEST_EXPECT(test, (device_tests::support_calls() == (before + 1u)) &&
+                    (device_tests::dependent_calls() == dependent) && (result.candidate_count == 1u) &&
+                    (result.candidates[0].failure.outcome == EDeviceOutcome::ineligible) &&
+                    result.candidates[0].failure.has_native && (result.candidates[0].failure.native == VK_SUCCESS));
                 device_tests::surface_support(0u, false);
             }
             else TEST_EXPECT(test, finish_device(probe, result));
-            TEST_EXPECT(test, ((result.failure.outcome == ((scenario == 0u) ? EDeviceOutcome::creation_failed : EDeviceOutcome::ineligible)) &&
+            TEST_EXPECT(test, ((result.failure.outcome == ((scenario == 0u) ? EDeviceOutcome::creation_failed : EDeviceOutcome::absent)) &&
                 result.cleanup_complete && (result.previous == 1u) && (result.old_retired == (scenario != 1u)) &&
                 (result.generation == ((scenario == 1u) ? 1u : 0u))));
             for (unsigned turn = 0u; turn < 8u; ++turn) probe.turn();
@@ -4036,7 +4279,7 @@ void pipeline_window_cases(tests::TTestContext& test, const SDeviceWindowBridge&
     vulkan_tests::driver() = {};
     vulkan_tests::driver().khr = true;
     vulkan_tests::driver().supplementary = &device_supplement;
-    const SLoader loader = vulkan_tests::loader();
+    const SLoader loader = vulkan_tests::loader(native_loader().backend);
     COwnerPeer direct_owner{ loader, probe.owner_communication };
     rendering::SWorkerConfiguration owner_configuration{ { 8u }, thread_ids::rendering };
     modules::SExecutionContext owner_context = probe.context;

@@ -35,7 +35,8 @@ Platform, the Input Platform fixture and MorphicTests link the [native adapter](
 privately, including [display reporting](../modules/linux_x11_display_reporting.md#session-and-topology).
 MorphicRendering links only the base XCB library for its
 [private verification connection](../modules/linux_x11_vulkan_surfaces.md#private-xcb-verification).
-The isolated Xvfb check exercises reply scheduling, identity and retirement.
+The isolated Xvfb checks exercise reply scheduling, identity, surface
+retirement, device reuse and session refresh with controlled Vulkan calls.
 The shared libraries must be installed even on headless hosts. A server
 and server-side DRI3 support are optional for engine startup.
 The pump consumer fixtures use XCB to verify the window independently.
