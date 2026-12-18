@@ -686,6 +686,20 @@ void CInputExecution::x11_pass() noexcept
             fail();
             return;
         }
+        // Measure idle CPU only after cold report work has settled. Keep the
+        // acquisition through the idle sample and the subsequent input burst.
+        if (x11.injected && !x11.cycle)
+        {
+            if (!display_report.active() && !display_report.start(pump_tests::CReportExecution::EMode::live))
+            {
+                fail();
+                return;
+            }
+            if (!display_report.live_current_acquired())
+            {
+                return;
+            }
+        }
         MV_LOG(info, "Input Host: X11 desktop ready cycle {} window {} connection {}", x11.cycle, window.value, token.value);
         if (x11.cycle == 1u)
         {
@@ -771,15 +785,33 @@ void CInputExecution::x11_pass() noexcept
     {
         case 2u:
         {
-            drive("press");
+            if (display_report.live_update_pending()) drive("press");
+            else if (display_report.live_ready()) fail();
             break;
         }
         case 3u:
         {
-            if ((x11.keys != 2u) || (x11.buttons != 1u) || (x11.wheel != 1u))
+            if ((geometry.pixel_width != 518u) || (x11.keys != 2u) || (x11.buttons != 1u) || (x11.wheel != 1u))
             {
                 return;
             }
+            if (!x11.refresh_overlap)
+            {
+                if (!display_report.live_update_pending())
+                {
+                    fail();
+                    return;
+                }
+                std::uint64_t observed{};
+                if (platform::threading::query_awake_nanoseconds(observed).code != platform::threading::EWaitError::none)
+                {
+                    fail();
+                    return;
+                }
+                x11.refresh_overlap = true;
+                MV_LOG(info, "Input Host: X11 resize, ordered press, wheel and button read during pending display refresh at {}", observed);
+            }
+            if (!display_report.live_ready()) return;
             x11.generation = state.action_generation;
             if (!command(ECommand::set_capture, SSetCapture{ token, state.transition, x11.generation })) fail();
             x11.grant = operation.request.request.value;

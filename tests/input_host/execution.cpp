@@ -24,7 +24,8 @@ using platform::threading::EWaitError;
 
 CInputExecution::CInputExecution(const modules::SExecutionContext& context, const bool is_secondary) noexcept
     : communication{ *context.communication }, instance{ context.instance }, endpoint{ context.endpoint },
-      source{ communication }, borrows{ communication }, rendering_fixture{ context }, secondary{ is_secondary }
+      source{ communication }, borrows{ communication }, rendering_fixture{ context },
+      display_report{ communication, false }, secondary{ is_secondary }
 {
     native = option("MORPHIC_INPUT_SOURCE", "native");
     ordinary = option("MORPHIC_INPUT_SOURCE", "ordinary");
@@ -56,7 +57,8 @@ bool CInputExecution::option(const char* const name, const char* const expected)
 
 bool CInputExecution::complete() const noexcept
 {
-    return stopping && !unsafe && (stage == EStage::done) && source.complete() && borrows.complete() && !rendering_fixture.pending() &&
+    return stopping && !unsafe && (stage == EStage::done) && display_report.domain_complete() &&
+        source.complete() && borrows.complete() && !rendering_fixture.pending() &&
         (framework_shutdown || (!installations[0].value && !installations[1].value));
 }
 
@@ -247,6 +249,11 @@ void CInputExecution::publish_operation() noexcept
 
 bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
 {
+    if (display_report.active() && ((message.query_async_slot() == 264) || (message.query_async_slot() == 265)))
+    {
+        display_report.receive(message);
+        return true;
+    }
     if (source.owns(message.query_async_slot()))
     {
         source.receive(message);
@@ -1069,6 +1076,7 @@ void CInputExecution::begin_cleanup() noexcept
     cleaning = true;
     x11.publication = nullptr;
     source.stop();
+    if (display_report.active()) display_report.stop();
     measuring = nullptr;
     capture_installation();
     // Preparation still receives accepted value-only outcomes. Keep their exact
@@ -1516,7 +1524,10 @@ modules::EExecutionStatus CInputExecution::handle(const modules::SInvocation& in
         borrows.advance(borrow_runnable, next_wake);
         publish_operation();
         rendering_fixture.advance(runnable);
-        runnable |= source_runnable || borrow_runnable;
+        bool report_runnable{};
+        display_report.advance(report_runnable, next_wake, (scenario_step < 2u));
+        if (display_report.failed()) fail();
+        runnable |= source_runnable || borrow_runnable || report_runnable;
         if (!report_frozen && !cleaning) service();
         if (source.failed() || borrows.failed()) fail();
         if ((stage != EStage::done) && (stage != EStage::self_stop))

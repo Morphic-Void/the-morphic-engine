@@ -72,6 +72,7 @@ public:
         progress.disposition = m_settled ? modules::EPreparationDisposition::complete : modules::EPreparationDisposition::pending;
     }
     bool failed() const noexcept { return m_failed; }
+    bool live_current_acquired() const noexcept { return (m_mode == EMode::live) && m_views[1].acquisition; }
     bool live_ready() const noexcept { return m_live_done && !m_failed; }
     bool live_update_pending() const noexcept { return (m_mode == EMode::live) && (m_phase == EPhase::refresh) && m_report_waiting; }
     bool done() const noexcept { return m_active && m_stopping && domain_complete(); }
@@ -241,7 +242,7 @@ public:
         }
         unsafe();
     }
-    void advance(bool& runnable, std::uint64_t& next_wake) noexcept
+    void advance(bool& runnable, std::uint64_t& next_wake, const bool hold_live_refresh = false) noexcept
     {
         if (!m_active || m_unsafe)
         {
@@ -315,6 +316,10 @@ public:
                 }
                 else if (next_wake > 1000000u) next_wake = 1000000u;
             }
+            return;
+        }
+        if (hold_live_refresh && live_current_acquired() && (m_phase == EPhase::refresh))
+        {
             return;
         }
         if (!m_timing && (m_phase != EPhase::waiting))

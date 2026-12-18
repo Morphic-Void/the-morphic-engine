@@ -12,6 +12,7 @@
 #pragma once
 
 #include "tests/input_host/source_execution.hpp"
+#include "tests/host_pump/report_execution.hpp"
 #include "tests/input_host/borrow_execution.hpp"
 #include "tests/input_host/rendering_fixture.hpp"
 #include "tests/input_host/control.hpp"
@@ -155,6 +156,7 @@ private:
     CSourceExecution source;
     CBorrowExecution borrows;
     CRenderingFixture rendering_fixture;
+    pump_tests::CReportExecution display_report;
     platform::system::CPerfCountConversion conversion;
     SOperation operation;
     SRoute input_route, window_route, control_route;
@@ -170,7 +172,7 @@ private:
         std::uint64_t grant{}, generation{}, previous_window{}, previous_connection{}, passes{}, last_time_ns{};
         unsigned cycle{}, keys{}, text{}, buttons{}, wheel{}, outside{}, edits{};
         float horizontal{}, vertical{};
-        bool desktop{}, injected{}, physical{}, fullscreen{};
+        bool desktop{}, injected{}, physical{}, fullscreen{}, refresh_overlap{};
     } x11;
 
     const platform::windows::SWindowAvailabilityViewV1* availability_view{};

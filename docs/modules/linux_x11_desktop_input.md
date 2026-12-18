@@ -515,3 +515,17 @@ retirement to Platform shutdown. The fixture verifies unload without claiming
 an explicit configuration retirement acknowledgement for that case.
 Physical keyboards and pointing devices, actual smooth scrolling and the
 interactive Windows desktop remain outside this automated evidence.
+
+### LP05 display refresh · 18 December 2026
+
+Both Debug jobs in the [hardware identity run](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50220615732)
+passed all 43 CTests, then exceeded the 150 ms idle CPU limit. GCC used
+170 ms and Clang used 180 ms in 350 ms. The sample included work on the
+cold display report. The isolated input consumer now acquires that report
+before sampling and retains it throughout the idle interval.
+
+After sampling, the consumer requests a refresh. The driver resizes the
+window and supplies ordered key, wheel and button input while the request
+is pending. The consumer records the observation time and saves the refreshed
+report. GCC Debug used 40–50 ms of idle CPU with one and two effective
+workers on authenticated Xephyr and Xvfb. The limit and duration are unchanged.

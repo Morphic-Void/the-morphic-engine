@@ -92,6 +92,7 @@ def drive(xcb, xtest, connection, env, step, client):
         resize(512)
         xcb.xcb_set_input_focus(connection, 0, client, 0)
     elif step == "press":
+        resize(518)
         key(38)
         event(6, 0, 160, 120)
         event(4, 4)
@@ -131,7 +132,9 @@ def verify(args, runtime, events):
     required = ["Module unloaded on Host worker, mount platform", "Module unloaded on Host worker, mount executive",
                 "X11 desktop ready cycle 2"]
     if args.source == "x11-isolated":
-        required += ["X11 ordered actions", "X11 retarget with queued text", "X11 shutdown with unread input",
+        if not (runtime / "window-refresh.bsd").stat().st_size:
+            raise RuntimeError(f"Missing live display refresh; inspect {runtime}")
+        required += ["X11 resize, ordered press, wheel and button read during pending display refresh", "X11 ordered actions", "X11 retarget with queued text", "X11 shutdown with unread input",
                      "consumer access ended; configuration retirement remains with Platform shutdown"]
     if any(marker not in events for marker in required):
         raise RuntimeError(f"Incomplete X11 acceptance; inspect {runtime}")
