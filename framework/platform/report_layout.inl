@@ -16,11 +16,13 @@ enum class PlatformReportKind : std::uint32_t
 enum class PlatformBackend : std::uint32_t
 {
     windows = 1u,
+    linux_x11 = 2u,
 };
 
 enum class PlatformQueryProfile : std::uint32_t
 {
     windows_desktop_discovery_v1 = 1u,
+    linux_x11_randr_v1 = 2u,
 };
 
 enum class PlatformClock : std::uint32_t
@@ -63,6 +65,13 @@ enum class PlatformNativeIdentityKind : std::uint32_t
     windows_gdi_source_name = 6u,
     windows_dxgi_output_name = 7u,
     windows_monitor_interface_name = 8u,
+    randr_provider = 9u,
+    randr_crtc = 10u,
+    randr_output = 11u,
+    drm_primary = 12u,
+    drm_render = 13u,
+    pci_address = 14u,
+    drm_connector = 15u,
 };
 
 enum class PlatformQueryKind : std::uint32_t
@@ -78,6 +87,12 @@ enum class PlatformQueryKind : std::uint32_t
     adapter_output_inventory = 9u,
     mode_catalogue = 10u,
     current_desktop_settings = 11u,
+    provider_inventory = 12u,
+    logical_monitors = 13u,
+    source_transform = 14u,
+    output_properties = 15u,
+    primary_output = 16u,
+    device_identity = 17u,
 };
 
 enum class PlatformQueryApi : std::uint32_t
@@ -87,6 +102,9 @@ enum class PlatformQueryApi : std::uint32_t
     windows_gdi_devices = 3u,
     windows_gdi_settings = 4u,
     windows_dxgi = 5u,
+    x11_randr = 6u,
+    x11_dri3 = 7u,
+    linux_sysfs = 8u,
 };
 
 enum class PlatformSubjectKind : std::uint32_t
@@ -204,6 +222,25 @@ enum class PlatformErrorDomain : std::uint32_t
     none = 0u,
     win32 = 1u,
     hresult = 2u,
+    xcb = 3u,
+    x11 = 4u,
+    linux_errno = 5u,
+};
+
+enum class PlatformTiming : std::uint32_t
+{
+    reported = 0u,
+    absent = 1u,
+    derived = 2u,
+    unusable = 3u,
+};
+
+enum class PlatformIdentityScope : std::uint32_t
+{
+    capture = 0u,
+    session = 1u,
+    system = 2u,
+    persistent = 3u,
 };
 
 namespace PlatformDesktopFields
@@ -252,6 +289,13 @@ inline constexpr std::uint32_t interlaced = 0x00000004u;
 inline constexpr std::uint32_t scaled = 0x00000008u;
 inline constexpr std::uint32_t stereo_excluded = 0x00000010u;
 inline constexpr std::uint32_t explicit_format = 0x00000020u;
+}
+
+namespace PlatformIdentityUses
+{
+inline constexpr std::uint32_t inspection = 0x00000001u;
+inline constexpr std::uint32_t correlation = 0x00000002u;
+inline constexpr std::uint32_t historical = 0x00000004u;
 }
 
 struct PlatformNativeLimits
@@ -343,6 +387,8 @@ struct PlatformDesktopState
     PlatformRotationValue rotation;
     PlatformScalingValue scaling;
     std::uint32_t query_id;
+    std::uint32_t applicable_fields;
+    std::uint32_t expected_fields;
 };
 
 struct PlatformSignalState
@@ -356,6 +402,9 @@ struct PlatformSignalState
     PlatformRotationValue rotation;
     PlatformScalingValue scaling;
     std::uint32_t query_id;
+    std::uint32_t applicable_fields;
+    std::uint32_t expected_fields;
+    PlatformTiming timing;
 };
 
 struct PlatformDesktopImageState
@@ -365,11 +414,25 @@ struct PlatformDesktopImageState
     PlatformRect image_region;
     PlatformRect image_clip;
     std::uint32_t query_id;
+    std::uint32_t applicable_fields;
+    std::uint32_t expected_fields;
 };
 
 struct PlatformByte
 {
     std::uint8_t value;
+};
+
+struct PlatformDeviceAddress
+{
+    std::uint32_t xid;
+    std::uint32_t major_number;
+    std::uint32_t minor_number;
+    std::uint32_t domain;
+    std::uint32_t bus;
+    std::uint32_t device;
+    std::uint32_t function_number;
+    std::uint32_t connector;
 };
 
 struct PlatformNativeIdentity
@@ -379,6 +442,9 @@ struct PlatformNativeIdentity
     std::uint32_t query_id;
     ::schema::SSpanReference bytes;
     ::schema::STextReference text;
+    PlatformIdentityScope scope;
+    std::uint32_t permitted_uses;
+    PlatformDeviceAddress address;
 };
 
 struct PlatformAdapter
@@ -390,6 +456,22 @@ struct PlatformAdapter
     std::uint32_t discovery_query_id;
 };
 
+struct PlatformTransform
+{
+    std::uint32_t query_id;
+    PlatformTruth reflect_x;
+    PlatformTruth reflect_y;
+    std::int32_t m00;
+    std::int32_t m01;
+    std::int32_t m02;
+    std::int32_t m10;
+    std::int32_t m11;
+    std::int32_t m12;
+    std::int32_t m20;
+    std::int32_t m21;
+    std::int32_t m22;
+};
+
 struct PlatformDisplaySource
 {
     std::uint32_t id;
@@ -399,10 +481,11 @@ struct PlatformDisplaySource
     PlatformTruth primary;
     ::schema::SSpanReference identities;
     PlatformDesktopState desktop;
-    PlatformDesktopState gdi_current;
+    PlatformDesktopState current_settings;
     std::uint32_t native_flags;
     std::uint32_t topology_query_id;
     std::uint32_t annotation_query_id;
+    PlatformTransform transform;
 };
 
 struct PlatformDisplay
@@ -418,6 +501,11 @@ struct PlatformDisplay
     ::schema::SSpanReference identities;
     std::uint32_t native_flags;
     std::uint32_t state_query_id;
+    PlatformTruth primary;
+    PlatformTruth non_desktop;
+    PlatformExtent millimetres;
+    PlatformExtent estimated_millidpi;
+    std::uint32_t properties_query_id;
 };
 
 struct PlatformDisplayPath
@@ -429,6 +517,7 @@ struct PlatformDisplayPath
     PlatformDesktopImageState desktop_image;
     std::uint32_t native_flags;
     std::uint32_t query_id;
+    PlatformTruth image_supplied;
 };
 
 struct PlatformDisplayModeValue
@@ -440,6 +529,7 @@ struct PlatformDisplayModeValue
     PlatformScanValue scan;
     PlatformScalingValue scaling;
     PlatformRotationValue rotation;
+    PlatformTiming timing;
 };
 
 struct PlatformModeCatalogue
@@ -455,6 +545,10 @@ struct PlatformModeCatalogue
     std::uint32_t filter_flags;
     std::uint32_t query_id;
     ::schema::SSpanReference modes;
+    std::uint32_t applicable_fields;
+    std::uint32_t expected_fields;
+    std::uint32_t active_ordinal;
+    ::schema::SSpanReference preferred;
 };
 
 struct PlatformQueryResult
@@ -504,6 +598,32 @@ struct PlatformReportHeader
     ::schema::SSpanReference mode_catalogues;
     ::schema::SSpanReference native_identities;
     ::schema::SSpanReference queries;
+    std::uint32_t provider_query_id;
+    std::uint32_t monitor_query_id;
+    std::uint32_t primary_query_id;
+    ::schema::SSpanReference monitors;
+};
+
+struct PlatformModeReference
+{
+    std::uint32_t ordinal;
+};
+
+struct PlatformMonitorMember
+{
+    std::uint32_t display_id;
+};
+
+struct PlatformLogicalMonitor
+{
+    std::uint32_t id;
+    ::schema::STextReference name;
+    PlatformRect rectangle;
+    PlatformExtent millimetres;
+    PlatformTruth primary;
+    PlatformTruth automatic;
+    ::schema::SSpanReference members;
+    std::uint32_t query_id;
 };
 
 }
@@ -571,7 +691,7 @@ static_assert(sizeof(PlatformConnectionValue) == 8u);
 static_assert(alignof(PlatformConnectionValue) == 4u);
 static_assert(offsetof(PlatformConnectionValue, value) == 0u);
 static_assert(offsetof(PlatformConnectionValue, native_code) == 4u);
-static_assert(sizeof(PlatformDesktopState) == 64u);
+static_assert(sizeof(PlatformDesktopState) == 72u);
 static_assert(alignof(PlatformDesktopState) == 4u);
 static_assert(offsetof(PlatformDesktopState, known_fields) == 0u);
 static_assert(offsetof(PlatformDesktopState, rectangle) == 4u);
@@ -581,7 +701,9 @@ static_assert(offsetof(PlatformDesktopState, refresh) == 32u);
 static_assert(offsetof(PlatformDesktopState, rotation) == 44u);
 static_assert(offsetof(PlatformDesktopState, scaling) == 52u);
 static_assert(offsetof(PlatformDesktopState, query_id) == 60u);
-static_assert(sizeof(PlatformSignalState) == 76u);
+static_assert(offsetof(PlatformDesktopState, applicable_fields) == 64u);
+static_assert(offsetof(PlatformDesktopState, expected_fields) == 68u);
+static_assert(sizeof(PlatformSignalState) == 88u);
 static_assert(alignof(PlatformSignalState) == 4u);
 static_assert(offsetof(PlatformSignalState, known_fields) == 0u);
 static_assert(offsetof(PlatformSignalState, extent) == 4u);
@@ -592,23 +714,31 @@ static_assert(offsetof(PlatformSignalState, scan) == 48u);
 static_assert(offsetof(PlatformSignalState, rotation) == 56u);
 static_assert(offsetof(PlatformSignalState, scaling) == 64u);
 static_assert(offsetof(PlatformSignalState, query_id) == 72u);
-static_assert(sizeof(PlatformDesktopImageState) == 48u);
+static_assert(offsetof(PlatformSignalState, applicable_fields) == 76u);
+static_assert(offsetof(PlatformSignalState, expected_fields) == 80u);
+static_assert(offsetof(PlatformSignalState, timing) == 84u);
+static_assert(sizeof(PlatformDesktopImageState) == 56u);
 static_assert(alignof(PlatformDesktopImageState) == 4u);
 static_assert(offsetof(PlatformDesktopImageState, known_fields) == 0u);
 static_assert(offsetof(PlatformDesktopImageState, path_source_extent) == 4u);
 static_assert(offsetof(PlatformDesktopImageState, image_region) == 12u);
 static_assert(offsetof(PlatformDesktopImageState, image_clip) == 28u);
 static_assert(offsetof(PlatformDesktopImageState, query_id) == 44u);
+static_assert(offsetof(PlatformDesktopImageState, applicable_fields) == 48u);
+static_assert(offsetof(PlatformDesktopImageState, expected_fields) == 52u);
 static_assert(sizeof(PlatformByte) == 1u);
 static_assert(alignof(PlatformByte) == 1u);
 static_assert(offsetof(PlatformByte, value) == 0u);
-static_assert(sizeof(PlatformNativeIdentity) == 28u);
+static_assert(sizeof(PlatformNativeIdentity) == 68u);
 static_assert(alignof(PlatformNativeIdentity) == 4u);
 static_assert(offsetof(PlatformNativeIdentity, id) == 0u);
 static_assert(offsetof(PlatformNativeIdentity, kind) == 4u);
 static_assert(offsetof(PlatformNativeIdentity, query_id) == 8u);
 static_assert(offsetof(PlatformNativeIdentity, bytes) == 12u);
 static_assert(offsetof(PlatformNativeIdentity, text) == 24u);
+static_assert(offsetof(PlatformNativeIdentity, scope) == 28u);
+static_assert(offsetof(PlatformNativeIdentity, permitted_uses) == 32u);
+static_assert(offsetof(PlatformNativeIdentity, address) == 36u);
 static_assert(sizeof(PlatformAdapter) == 28u);
 static_assert(alignof(PlatformAdapter) == 4u);
 static_assert(offsetof(PlatformAdapter, id) == 0u);
@@ -616,7 +746,7 @@ static_assert(offsetof(PlatformAdapter, label) == 4u);
 static_assert(offsetof(PlatformAdapter, label_query_id) == 8u);
 static_assert(offsetof(PlatformAdapter, identities) == 12u);
 static_assert(offsetof(PlatformAdapter, discovery_query_id) == 24u);
-static_assert(sizeof(PlatformDisplaySource) == 172u);
+static_assert(sizeof(PlatformDisplaySource) == 236u);
 static_assert(alignof(PlatformDisplaySource) == 4u);
 static_assert(offsetof(PlatformDisplaySource, id) == 0u);
 static_assert(offsetof(PlatformDisplaySource, adapter_id) == 4u);
@@ -625,11 +755,12 @@ static_assert(offsetof(PlatformDisplaySource, desktop_attached) == 12u);
 static_assert(offsetof(PlatformDisplaySource, primary) == 16u);
 static_assert(offsetof(PlatformDisplaySource, identities) == 20u);
 static_assert(offsetof(PlatformDisplaySource, desktop) == 32u);
-static_assert(offsetof(PlatformDisplaySource, gdi_current) == 96u);
-static_assert(offsetof(PlatformDisplaySource, native_flags) == 160u);
-static_assert(offsetof(PlatformDisplaySource, topology_query_id) == 164u);
-static_assert(offsetof(PlatformDisplaySource, annotation_query_id) == 168u);
-static_assert(sizeof(PlatformDisplay) == 56u);
+static_assert(offsetof(PlatformDisplaySource, current_settings) == 104u);
+static_assert(offsetof(PlatformDisplaySource, native_flags) == 176u);
+static_assert(offsetof(PlatformDisplaySource, topology_query_id) == 180u);
+static_assert(offsetof(PlatformDisplaySource, annotation_query_id) == 184u);
+static_assert(offsetof(PlatformDisplaySource, transform) == 188u);
+static_assert(sizeof(PlatformDisplay) == 84u);
 static_assert(alignof(PlatformDisplay) == 4u);
 static_assert(offsetof(PlatformDisplay, id) == 0u);
 static_assert(offsetof(PlatformDisplay, adapter_id) == 4u);
@@ -642,16 +773,22 @@ static_assert(offsetof(PlatformDisplay, connection_query_id) == 32u);
 static_assert(offsetof(PlatformDisplay, identities) == 36u);
 static_assert(offsetof(PlatformDisplay, native_flags) == 48u);
 static_assert(offsetof(PlatformDisplay, state_query_id) == 52u);
-static_assert(sizeof(PlatformDisplayPath) == 144u);
+static_assert(offsetof(PlatformDisplay, primary) == 56u);
+static_assert(offsetof(PlatformDisplay, non_desktop) == 60u);
+static_assert(offsetof(PlatformDisplay, millimetres) == 64u);
+static_assert(offsetof(PlatformDisplay, estimated_millidpi) == 72u);
+static_assert(offsetof(PlatformDisplay, properties_query_id) == 80u);
+static_assert(sizeof(PlatformDisplayPath) == 168u);
 static_assert(alignof(PlatformDisplayPath) == 4u);
 static_assert(offsetof(PlatformDisplayPath, id) == 0u);
 static_assert(offsetof(PlatformDisplayPath, source_id) == 4u);
 static_assert(offsetof(PlatformDisplayPath, display_id) == 8u);
 static_assert(offsetof(PlatformDisplayPath, signal) == 12u);
-static_assert(offsetof(PlatformDisplayPath, desktop_image) == 88u);
-static_assert(offsetof(PlatformDisplayPath, native_flags) == 136u);
-static_assert(offsetof(PlatformDisplayPath, query_id) == 140u);
-static_assert(sizeof(PlatformDisplayModeValue) == 52u);
+static_assert(offsetof(PlatformDisplayPath, desktop_image) == 100u);
+static_assert(offsetof(PlatformDisplayPath, native_flags) == 156u);
+static_assert(offsetof(PlatformDisplayPath, query_id) == 160u);
+static_assert(offsetof(PlatformDisplayPath, image_supplied) == 164u);
+static_assert(sizeof(PlatformDisplayModeValue) == 56u);
 static_assert(alignof(PlatformDisplayModeValue) == 4u);
 static_assert(offsetof(PlatformDisplayModeValue, known_fields) == 0u);
 static_assert(offsetof(PlatformDisplayModeValue, extent) == 4u);
@@ -660,7 +797,8 @@ static_assert(offsetof(PlatformDisplayModeValue, bits_per_pixel) == 24u);
 static_assert(offsetof(PlatformDisplayModeValue, scan) == 28u);
 static_assert(offsetof(PlatformDisplayModeValue, scaling) == 36u);
 static_assert(offsetof(PlatformDisplayModeValue, rotation) == 44u);
-static_assert(sizeof(PlatformModeCatalogue) == 68u);
+static_assert(offsetof(PlatformDisplayModeValue, timing) == 52u);
+static_assert(sizeof(PlatformModeCatalogue) == 92u);
 static_assert(alignof(PlatformModeCatalogue) == 4u);
 static_assert(offsetof(PlatformModeCatalogue, id) == 0u);
 static_assert(offsetof(PlatformModeCatalogue, scope) == 4u);
@@ -673,6 +811,10 @@ static_assert(offsetof(PlatformModeCatalogue, orientation_filter) == 40u);
 static_assert(offsetof(PlatformModeCatalogue, filter_flags) == 48u);
 static_assert(offsetof(PlatformModeCatalogue, query_id) == 52u);
 static_assert(offsetof(PlatformModeCatalogue, modes) == 56u);
+static_assert(offsetof(PlatformModeCatalogue, applicable_fields) == 68u);
+static_assert(offsetof(PlatformModeCatalogue, expected_fields) == 72u);
+static_assert(offsetof(PlatformModeCatalogue, active_ordinal) == 76u);
+static_assert(offsetof(PlatformModeCatalogue, preferred) == 80u);
 static_assert(sizeof(PlatformQueryResult) == 72u);
 static_assert(alignof(PlatformQueryResult) == 8u);
 static_assert(offsetof(PlatformQueryResult, id) == 0u);
@@ -691,7 +833,7 @@ static_assert(offsetof(PlatformQueryResult, call_count) == 48u);
 static_assert(offsetof(PlatformQueryResult, elapsed_ns) == 56u);
 static_assert(offsetof(PlatformQueryResult, blocked_by_query_id) == 64u);
 static_assert(offsetof(PlatformQueryResult, diagnostic) == 68u);
-static_assert(sizeof(PlatformReportHeader) == 272u);
+static_assert(sizeof(PlatformReportHeader) == 296u);
 static_assert(alignof(PlatformReportHeader) == 8u);
 static_assert(offsetof(PlatformReportHeader, kind) == 0u);
 static_assert(offsetof(PlatformReportHeader, schema_version) == 4u);
@@ -718,4 +860,48 @@ static_assert(offsetof(PlatformReportHeader, paths) == 220u);
 static_assert(offsetof(PlatformReportHeader, mode_catalogues) == 232u);
 static_assert(offsetof(PlatformReportHeader, native_identities) == 244u);
 static_assert(offsetof(PlatformReportHeader, queries) == 256u);
+static_assert(offsetof(PlatformReportHeader, provider_query_id) == 268u);
+static_assert(offsetof(PlatformReportHeader, monitor_query_id) == 272u);
+static_assert(offsetof(PlatformReportHeader, primary_query_id) == 276u);
+static_assert(offsetof(PlatformReportHeader, monitors) == 280u);
+static_assert(sizeof(PlatformModeReference) == 4u);
+static_assert(alignof(PlatformModeReference) == 4u);
+static_assert(offsetof(PlatformModeReference, ordinal) == 0u);
+static_assert(sizeof(PlatformMonitorMember) == 4u);
+static_assert(alignof(PlatformMonitorMember) == 4u);
+static_assert(offsetof(PlatformMonitorMember, display_id) == 0u);
+static_assert(sizeof(PlatformTransform) == 48u);
+static_assert(alignof(PlatformTransform) == 4u);
+static_assert(offsetof(PlatformTransform, query_id) == 0u);
+static_assert(offsetof(PlatformTransform, reflect_x) == 4u);
+static_assert(offsetof(PlatformTransform, reflect_y) == 8u);
+static_assert(offsetof(PlatformTransform, m00) == 12u);
+static_assert(offsetof(PlatformTransform, m01) == 16u);
+static_assert(offsetof(PlatformTransform, m02) == 20u);
+static_assert(offsetof(PlatformTransform, m10) == 24u);
+static_assert(offsetof(PlatformTransform, m11) == 28u);
+static_assert(offsetof(PlatformTransform, m12) == 32u);
+static_assert(offsetof(PlatformTransform, m20) == 36u);
+static_assert(offsetof(PlatformTransform, m21) == 40u);
+static_assert(offsetof(PlatformTransform, m22) == 44u);
+static_assert(sizeof(PlatformDeviceAddress) == 32u);
+static_assert(alignof(PlatformDeviceAddress) == 4u);
+static_assert(offsetof(PlatformDeviceAddress, xid) == 0u);
+static_assert(offsetof(PlatformDeviceAddress, major_number) == 4u);
+static_assert(offsetof(PlatformDeviceAddress, minor_number) == 8u);
+static_assert(offsetof(PlatformDeviceAddress, domain) == 12u);
+static_assert(offsetof(PlatformDeviceAddress, bus) == 16u);
+static_assert(offsetof(PlatformDeviceAddress, device) == 20u);
+static_assert(offsetof(PlatformDeviceAddress, function_number) == 24u);
+static_assert(offsetof(PlatformDeviceAddress, connector) == 28u);
+static_assert(sizeof(PlatformLogicalMonitor) == 56u);
+static_assert(alignof(PlatformLogicalMonitor) == 4u);
+static_assert(offsetof(PlatformLogicalMonitor, id) == 0u);
+static_assert(offsetof(PlatformLogicalMonitor, name) == 4u);
+static_assert(offsetof(PlatformLogicalMonitor, rectangle) == 8u);
+static_assert(offsetof(PlatformLogicalMonitor, millimetres) == 24u);
+static_assert(offsetof(PlatformLogicalMonitor, primary) == 32u);
+static_assert(offsetof(PlatformLogicalMonitor, automatic) == 36u);
+static_assert(offsetof(PlatformLogicalMonitor, members) == 40u);
+static_assert(offsetof(PlatformLogicalMonitor, query_id) == 52u);
 }

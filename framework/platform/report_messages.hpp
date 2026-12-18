@@ -32,7 +32,7 @@ enum class EReason : std::uint8_t
     allocation_failed, transport_failed, closing, clock_failed, unsupported_backend
 };
 
-enum class EErrorDomain : std::uint8_t { none, win32, hresult };
+enum class EErrorDomain : std::uint8_t { none, win32, hresult, xcb, x11, linux_errno };
 
 struct SFailure
 {
@@ -83,7 +83,7 @@ inline constexpr std::uint16_t k_refresh = 1u;
 {
     if ((source.count != sizeof(source.bytes)) || (source.bytes[12] > static_cast<unsigned>(ELastUpdate::cancelled)) ||
         (source.bytes[13] > static_cast<unsigned>(EStage::authoring)) || (source.bytes[14] > static_cast<unsigned>(EReason::unsupported_backend)) ||
-        (source.bytes[15] > static_cast<unsigned>(EErrorDomain::hresult)) || (source.bytes[16] > 1u) ||
+        (source.bytes[15] > static_cast<unsigned>(EErrorDomain::linux_errno)) || (source.bytes[16] > 1u) ||
         source.bytes[17] || source.bytes[18] || source.bytes[19])
     {
         return false;

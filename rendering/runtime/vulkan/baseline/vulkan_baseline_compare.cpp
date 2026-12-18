@@ -1830,7 +1830,7 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
         {
             return fail();
         }
-        const bool state = (selected == EField::PlatformDisplaySource_desktop) || (selected == EField::PlatformDisplaySource_gdi_current) ||
+        const bool state = (selected == EField::PlatformDisplaySource_desktop) || (selected == EField::PlatformDisplaySource_current_settings) ||
             (selected == EField::PlatformDisplayPath_signal) || (selected == EField::PlatformDisplayPath_desktop_image);
         if (state && !scalar(snapshot, value, "query_id", query_id))
         {
@@ -1847,7 +1847,7 @@ bool SCompareState::records(SSnapshot& snapshot, const unsigned table_index, con
         if (state)
         {
             SBaselineFields coverage;
-            if ((selected == EField::PlatformDisplaySource_desktop) || (selected == EField::PlatformDisplaySource_gdi_current))
+            if ((selected == EField::PlatformDisplaySource_desktop) || (selected == EField::PlatformDisplaySource_current_settings))
             {
                 PlatformDesktopState desktop{};
                 if (!read_row(view, value, desktop)) return fail();

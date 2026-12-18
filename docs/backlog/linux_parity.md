@@ -21,7 +21,7 @@ owns general engine failure and lifetime coverage.
 
 | Order | Area | Completion evidence |
 |---|---|---|
-| 1 | [LP05 Display reporting](#lp05) | Independently inspect a published native capture and demonstrate recapture and partial failure. |
+| 1 | [LP05 Display reporting](#lp05) | Independently inspect a published native capture, demonstrate recapture and partial failure, and verify Vulkan audit correlation and replay. |
 | 2 | [LP08 Vulkan surfaces](#lp08) | Rendering verifies the window, selects a presentation-capable device and retires the XCB surface safely. |
 | 3 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
 | 4 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
@@ -114,12 +114,17 @@ and [implementation scope](../modules/linux_host_wait_and_x11_window.md#scope-fo
 
 ### LP05
 
-**Platform hardware and display reporting.** Compare the [report validation record](../modules/platform_report_validation.md)
-with the [unsupported capture adapter](../../platform/native/unsupported/report_unsupported.cpp).
+**Platform hardware and display reporting.** The [agreed design and review sections](../modules/linux_x11_display_reporting.md)
+cover the selected desktop session and reliably associated hardware. The
+[report validation record](../modules/platform_report_validation.md) describes
+the existing worker and [unsupported Linux adapter](../../platform/native/unsupported/report_unsupported.cpp).
 
-- [ ] Investigate RandR and Linux device information for adapters, sources, monitors, paths and active topology. Use a [separate reporting connection](../modules/linux_host_wait_and_x11_window.md#x11-connection-ownership) and isolate capture failures.
+- [x] Investigate RandR, Linux device information and Vulkan correlation. Agree the discovery scope and portable coverage and identity semantics.
+- [x] Agree the six simplifications and decisions H–J. Authorise implementation and independent review in seven sections.
+- [ ] Extend the report contract and remove native discovery assumptions from Rendering's baseline comparison.
+- [ ] Capture providers, sources, displays, logical monitors and active paths on a [separate reporting connection](../modules/linux_host_wait_and_x11_window.md#x11-connection-ownership). Isolate capture failures.
 - [ ] Establish reliable mode, refresh rate, scaling, physical dimension, identity and connection facts.
-- [ ] Assess correlation with Vulkan physical devices and document uncertain or unavailable matches.
+- [ ] Correlate Vulkan devices in the Core audit and preserve ambiguous and unavailable matches through validation and replay.
 - [ ] Handle topology changes, recapture, partial results and query failures.
 - [ ] Reuse the existing publication and replay paths. Independently inspect native reports and compare replay with captured facts.
 
@@ -304,3 +309,6 @@ feature. Separate runtime dependencies from workstation administration.
 | 17 Dec 2026 | LP06, LP16 | GCC and Clang Debug and Release each passed 43/43 CTests headlessly, then [isolated input acceptance](../project/building_and_testing.md#linux-x11-input-acceptance) with one and two effective workers. Private library checks passed. |
 | 17 Dec 2026 | LP06, LP16 | Final timestamp assertions passed in all four focused input builds and through the isolated reader with one and two workers. The [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50070729480) and [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50070728720) matrices passed the initial attachment commit `4b6dad0`. |
 | 17 Dec 2026 | LP03, LP04, LP06, LP16 | Final [LP03](https://github.com/Morphic-Void/the-morphic-engine/commit/6f440f3), [LP04](https://github.com/Morphic-Void/the-morphic-engine/commit/7ea8e94) and [LP06](https://github.com/Morphic-Void/the-morphic-engine/commit/a237ba2) revisions passed both CI matrices. Final LP06 [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50111284323) and [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50111284448) ran four jobs each. Xvfb input runs used one effective worker. Local Xephyr covered one and two. |
+| 17 Dec 2026 | LP05 | [Design and review plan](../modules/linux_x11_display_reporting.md) at `03cbbbe`. Agreed desktop scope, portable coverage and identity, Rendering abstraction and Vulkan Core audit correlation. [Simplifications](../modules/linux_x11_display_reporting.md#recommendations-after-review) and seven sections proposed for review. Documentation only. |
+| 18 Dec 2026 | LP05 | Ritchie approved [H–J](../modules/linux_x11_display_reporting.md#decision-register) on mixed mode timing, baseline adoption and reply deadlines. Implementation, review and delivery authorised in seven sections. |
+| 18 Dec 2026 | LP05 | [Portable contract](../modules/platform_report_validation.md#lp05-portable-contract--18-december-2026) passed 510 GCC Debug checks, injected Host capture and focused Vulkan regressions. Independent review verified rejection of the prior version-1 layout. Native Linux capture and Rendering policy follow separately. |

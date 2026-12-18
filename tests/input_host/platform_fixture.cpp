@@ -133,6 +133,9 @@ static native::EReportStep report_step(native::SReportSession& session) noexcept
     {
         return native::EReportStep::more;
     }
+    header.platform = PlatformBackend::windows;
+    header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
+    header.monitors = { -1, 0, 0u };
     header.discovery = denied ? PlatformDiscovery::unavailable : PlatformDiscovery::captured;
     header.coverage = denied ? PlatformCoverage::limited : PlatformCoverage::complete;
     header.inventory_query_id = 1u;

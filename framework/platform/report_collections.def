@@ -17,3 +17,6 @@ MV_PLATFORM_COLLECTION(modes,      PlatformDisplayModeValue, "mode_values",     
 MV_PLATFORM_COLLECTION(identities, PlatformNativeIdentity,   "native_identities", fact_id)
 MV_PLATFORM_COLLECTION(bytes,      PlatformByte,             "identity_bytes",    none)
 MV_PLATFORM_COLLECTION(queries,    PlatformQueryResult,      "queries",           fact_id)
+MV_PLATFORM_COLLECTION(monitors,   PlatformLogicalMonitor,   "monitors",          fact_id)
+MV_PLATFORM_COLLECTION(members,    PlatformMonitorMember,    "monitor_members",   none)
+MV_PLATFORM_COLLECTION(preferred,  PlatformModeReference,    "preferred_modes",   none)

@@ -401,6 +401,7 @@ static bool source_report(CBakedDocumentBlock& result, const std::uint64_t captu
     PlatformReportHeader& h = candidate.header;
     h.kind = PlatformReportKind::platform_report;
     h.schema_version = 1u;
+    h.monitors = { -1, 0, 0u };
     h.platform = PlatformBackend::windows;
     h.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
     h.clock = PlatformClock::system_awake_ns;
@@ -1017,10 +1018,12 @@ struct SProbe
             candidate.header.capture_id = source_capture;
             if (partial_platform == 1u)
             {
-                candidate.sources[0].gdi_current = {};
-                candidate.sources[0].gdi_current.query_id = 11u;
-                candidate.sources[0].gdi_current.known_fields = PlatformDesktopFields::depth;
-                candidate.sources[0].gdi_current.bits_per_pixel = 32u;
+                candidate.sources[0].current_settings = {};
+                candidate.sources[0].current_settings.applicable_fields =
+                    candidate.sources[0].current_settings.expected_fields = platform::reports::windows::settings_fields;
+                candidate.sources[0].current_settings.query_id = 11u;
+                candidate.sources[0].current_settings.known_fields = PlatformDesktopFields::depth;
+                candidate.sources[0].current_settings.bits_per_pixel = 32u;
             }
             else if (partial_platform == 6u)
             {

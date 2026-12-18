@@ -24,9 +24,9 @@ foreach ($screen in $screens) {
     if ($matchedSources.Count -ne 1) { throw "Source identity mismatch for $($screen.DeviceName)." }
     $row = $matchedSources[0]
     if (($row.primary -eq 'yes') -ne $screen.Primary) { throw "Primary source mismatch for $($screen.DeviceName)." }
-    $r = $row.gdi_current.rectangle
+    $r = $row.current_settings.rectangle
     $b = $screen.Bounds
-    if (!$row.gdi_current.known_fields.rectangle -or $r.x -ne $b.X -or $r.y -ne $b.Y -or
+    if (!$row.current_settings.known_fields.rectangle -or $r.x -ne $b.X -or $r.y -ne $b.Y -or
         $r.width -ne $b.Width -or $r.height -ne $b.Height) {
         throw "Current GDI desktop rectangle mismatch for $($screen.DeviceName)."
     }
@@ -34,6 +34,6 @@ foreach ($screen in $screens) {
     $ccd = $row.desktop.rectangle
     $rotations = @($report.data.PlatformDisplayPath.paths.data | Where-Object source_id -eq $row.id |
         ForEach-Object { $_.signal.rotation.value })
-    Write-Output "$($screen.DeviceName) $($screen.Bounds) primary=$($screen.Primary) GDI refresh=$($row.gdi_current.refresh.numerator)/$($row.gdi_current.refresh.denominator) CCD source=$($ccd.width)x$($ccd.height) path rotation=$($rotations -join ',')"
+    Write-Output "$($screen.DeviceName) $($screen.Bounds) primary=$($screen.Primary) GDI refresh=$($row.current_settings.refresh.numerator)/$($row.current_settings.refresh.denominator) CCD source=$($ccd.width)x$($ccd.height) path rotation=$($rotations -join ',')"
 }
 Get-CimInstance Win32_VideoController | Select-Object Name, CurrentRefreshRate

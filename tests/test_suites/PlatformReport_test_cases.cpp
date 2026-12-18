@@ -30,6 +30,9 @@ using services::EServiceStatus;
 static bool limitation(platform::runtime::SReportCandidate& candidate, const std::uint64_t end) noexcept
 {
     PlatformReportHeader& header = candidate.header;
+    header.platform = PlatformBackend::windows;
+    header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
+    header.monitors = { -1, 0, 0u };
     header.capture_end_ns = end;
     header.discovery = PlatformDiscovery::unsupported;
     header.coverage = PlatformCoverage::limited;
@@ -482,10 +485,320 @@ static void status_bytes(tests::TTestContext& tests)
         invalid.bytes[i] = 2u;
         TEST_EXPECT(tests, !decode_status(invalid, observed));
     }
+    for (const EErrorDomain domain : { EErrorDomain::xcb, EErrorDomain::x11, EErrorDomain::linux_errno })
+    {
+        input.failure.domain = domain;
+        TEST_EXPECT(tests, (decode_status(encode_status(input), observed) && (observed.failure.domain == domain)));
+    }
+    wire.bytes[15] = 6u;
+    TEST_EXPECT(tests, !decode_status(wire, observed));
     wire.count = 19u;
     TEST_EXPECT(tests, !decode_status(wire, observed));
     TEST_EXPECT(tests, decode_status(encode_status({}), observed));
     TEST_EXPECT(tests, (!observed.completed_capture && (observed.last_update == ELastUpdate::none)));
+}
+
+static void randr_contract(tests::TTestContext& tests)
+{
+    using Q = PlatformQueryKind;
+    using S = PlatformSubjectKind;
+    using I = PlatformNativeIdentityKind;
+    constexpr SCaptureIdentity capture{ { 7u }, 9u };
+    constexpr schema::SSpanReference absent{ -1, 0, 0u };
+    platform::runtime::SReportCandidate candidate;
+    PlatformReportHeader& h = candidate.header;
+    h.kind = PlatformReportKind::platform_report;
+    h.schema_version = k_report_version;
+    h.platform = PlatformBackend::linux_x11;
+    h.query_profile = PlatformQueryProfile::linux_x11_randr_v1;
+    h.clock = PlatformClock::system_awake_ns;
+    h.visibility_scope = PlatformVisibilityScope::calling_session;
+    h.platform_instance = capture.platform_instance.value;
+    h.capture_id = capture.capture_id;
+    h.capture_attempts = 1u;
+    h.native_limits = k_native_limits;
+    h.schema_limits = schema_limits({});
+    h.discovery = PlatformDiscovery::captured;
+    h.coverage = PlatformCoverage::limited;
+    const auto query = [&](const Q kind, const S subject = S::report, const std::uint32_t id = 0u,
+        const std::uint32_t count = 0u) noexcept
+    {
+        PlatformQueryResult row{};
+        row.kind = kind;
+        row.subject_kind = subject;
+        row.subject_id = id;
+        row.api = PlatformQueryApi::x11_randr;
+        row.id = ++h.queries.count;
+        row.status = PlatformQueryStatus::success;
+        row.call_count = row.attempts = 1u;
+        row.returned_count = count;
+        row.diagnostic = { -1 };
+        ++h.native_calls;
+        TEST_EXPECT(tests, candidate.queries.push_back(row));
+        return row.id;
+    };
+    const auto expect = [&](const EReason reason)
+    {
+        CBakedDocumentBlock complete;
+        schema::CBakedDataBlock block;
+        schema::SDataBlockDiagnostic storage;
+        TEST_EXPECT(tests, (tests::compose_report(candidate, complete) && block.adopt_local(std::move(complete), storage)));
+        TEST_EXPECT(tests, (validate_report(block, capture, {}).reason == reason));
+    };
+    h.inventory_query_id = query(Q::inventory);
+    h.consistency_query_id = query(Q::consistency_check);
+    h.discovery = PlatformDiscovery::unsupported;
+    h.adapters = h.sources = h.displays = h.paths = h.mode_catalogues = h.monitors = absent;
+    candidate.queries[0].status = PlatformQueryStatus::unsupported;
+    candidate.queries[0].reason = PlatformQueryReason::api_not_supported;
+    candidate.queries[1].status = PlatformQueryStatus::blocked;
+    candidate.queries[1].reason = PlatformQueryReason::dependency_missing;
+    candidate.queries[1].blocked_by_query_id = h.inventory_query_id;
+    candidate.queries[1].call_count = candidate.queries[1].attempts = 0u;
+    --h.native_calls;
+    expect(EReason::none);
+    h.discovery = PlatformDiscovery::captured;
+    h.adapters = h.sources = h.displays = h.paths = h.mode_catalogues = h.monitors = {};
+    candidate.queries[0].status = candidate.queries[1].status = PlatformQueryStatus::success;
+    candidate.queries[0].reason = candidate.queries[1].reason = PlatformQueryReason::none;
+    candidate.queries[1].blocked_by_query_id = 0u;
+    candidate.queries[1].call_count = candidate.queries[1].attempts = 1u;
+    ++h.native_calls;
+    h.provider_query_id = query(Q::provider_inventory);
+    h.monitor_query_id = query(Q::logical_monitors);
+    h.primary_query_id = query(Q::primary_output);
+    expect(EReason::none);
+    h.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
+    expect(EReason::invalid_data);
+    h.query_profile = PlatformQueryProfile::linux_x11_randr_v1;
+    candidate.queries[2].status = PlatformQueryStatus::failed;
+    candidate.queries[2].reason = PlatformQueryReason::native_failure;
+    candidate.queries[2].error_domain = PlatformErrorDomain::x11;
+    candidate.queries[2].native_error = 2u;
+    expect(EReason::invalid_data);
+    h.adapters = absent;
+    expect(EReason::none);
+
+    const auto xid = [&](const I kind, const std::uint32_t query_id)
+    {
+        PlatformNativeIdentity row{};
+        row.id = ++h.native_identities.count;
+        row.kind = kind;
+        row.query_id = query_id;
+        row.text = { -1 };
+        row.bytes = absent;
+        row.address.xid = row.id + 100u;
+        identity_permissions(row);
+        TEST_EXPECT(tests, candidate.identities.push_back(row));
+        return schema::SSpanReference{ 1, static_cast<std::int32_t>(row.id - 1u), 1u };
+    };
+    PlatformDisplaySource source{};
+    source.id = 1u;
+    source.active = source.desktop_attached = PlatformTruth::yes;
+    source.topology_query_id = source.desktop.query_id = query(Q::source_identity, S::source, 1u);
+    source.identities = xid(I::randr_crtc, source.topology_query_id);
+    source.desktop.rectangle = { -1920, 0, 1920u, 1080u };
+    source.desktop.applicable_fields = source.desktop.expected_fields = source.desktop.known_fields = PlatformDesktopFields::rectangle;
+    source.transform.query_id = query(Q::source_transform, S::source, 1u);
+    source.transform.reflect_x = source.transform.reflect_y = PlatformTruth::no;
+    source.transform.m00 = source.transform.m11 = source.transform.m22 = 65536;
+    TEST_EXPECT(tests, candidate.sources.push_back(source));
+    h.sources = h.paths = h.monitors = { 1, 0, 1u };
+    h.displays = h.mode_catalogues = { 1, 0, 2u };
+    PlatformLogicalMonitor monitor{};
+    monitor.id = 1u;
+    monitor.query_id = h.monitor_query_id;
+    monitor.primary = monitor.automatic = PlatformTruth::yes;
+    monitor.members = { 1, 0, 1u };
+    monitor.rectangle = source.desktop.rectangle;
+    candidate.queries[3].returned_count = 1u;
+    TEST_EXPECT(tests, candidate.monitors.push_back(monitor));
+    TEST_EXPECT(tests, candidate.members.push_back({ 1u }));
+
+    PlatformDisplayModeValue mode{};
+    mode.extent = { 1920u, 1080u };
+    mode.scan = { PlatformScan::progressive, 0u };
+    PlatformDisplayPath path{};
+    path.id = path.source_id = path.display_id = 1u;
+    path.query_id = path.signal.query_id = source.topology_query_id;
+    path.signal.extent = mode.extent;
+    path.signal.scan = mode.scan;
+    path.signal.rotation = { PlatformRotation::identity, 1u };
+    path.signal.timing = PlatformTiming::derived;
+    path.signal.physical_refresh = { PlatformRefreshPrecision::rational, 60000u, 1001u };
+    path.signal.applicable_fields = path.signal.expected_fields = path.signal.known_fields =
+        PlatformSignalFields::extent | PlatformSignalFields::scan | PlatformSignalFields::rotation | PlatformSignalFields::physical_refresh;
+    TEST_EXPECT(tests, candidate.paths.push_back(path));
+    TPodVector<PlatformDisplayModeValue> values;
+    for (std::uint32_t id = 1u; id <= 2u; ++id)
+    {
+        PlatformDisplay display{};
+        display.id = id;
+        display.available = PlatformTruth::yes;
+        display.active = display.primary = (id == 1u) ? PlatformTruth::yes : PlatformTruth::no;
+        display.label_query_id = display.state_query_id = query(Q::display_identity, S::display, id, 4u);
+        display.identities = xid(I::randr_output, display.state_query_id);
+        display.properties_query_id = display.connection_query_id = query(Q::output_properties, S::display, id);
+        TEST_EXPECT(tests, candidate.displays.push_back(display));
+        PlatformModeCatalogue list{};
+        list.id = list.display_id = id;
+        list.query_id = display.state_query_id;
+        list.scope = PlatformModeScope::display;
+        list.identities = absent;
+        list.applicable_fields = list.expected_fields = randr_mode_fields;
+        list.active_ordinal = (id == 1u) ? 1u : 0u;
+        list.modes = { 1, static_cast<std::int32_t>(candidate.modes.size()), 4u };
+        list.preferred = { 1, static_cast<std::int32_t>(candidate.preferred.size()), 2u };
+        TEST_EXPECT(tests, candidate.preferred.push_back({ 1u }));
+        TEST_EXPECT(tests, candidate.preferred.push_back({ 4u }));
+        TEST_EXPECT(tests, candidate.catalogues.push_back(list));
+        for (const PlatformTiming timing : { PlatformTiming::derived, PlatformTiming::unusable,
+            PlatformTiming::absent, PlatformTiming::derived })
+        {
+            mode.timing = timing;
+            mode.known_fields = PlatformModeFields::extent | PlatformModeFields::scan;
+            mode.refresh = {};
+            if (timing == PlatformTiming::derived)
+            {
+                mode.known_fields |= PlatformModeFields::refresh;
+                mode.refresh = path.signal.physical_refresh;
+            }
+            TEST_EXPECT(tests, candidate.modes.push_back(mode));
+        }
+    }
+    TEST_EXPECT(tests, candidate.compact_list(0u, values));
+    TEST_EXPECT(tests, candidate.compact_list(1u, values));
+    candidate.modes = std::move(values);
+    PlatformModeCatalogue& list = candidate.catalogues[0];
+    TEST_EXPECT(tests, ((candidate.modes.size() == 3u) && (candidate.preferred.size() == 2u) &&
+        (list.modes.first == candidate.catalogues[1].modes.first) && (list.active_ordinal == 3u) &&
+        (candidate.preferred[0].ordinal == 3u) && (candidate.preferred[1].ordinal == 3u)));
+    TEST_EXPECT(tests, ((candidate.modes[0].timing == PlatformTiming::absent) &&
+        (candidate.modes[1].timing == PlatformTiming::unusable) &&
+        !(mode_expected(list, candidate.modes[0]) & PlatformModeFields::refresh) &&
+        (mode_expected(list, candidate.modes[1]) & PlatformModeFields::refresh)));
+    expect(EReason::none);
+    candidate.displays[0].millimetres.width = 508u;
+    candidate.displays[0].estimated_millidpi.width = 96000u;
+    expect(EReason::none);
+    ++candidate.displays[0].estimated_millidpi.width;
+    expect(EReason::invalid_data);
+    --candidate.displays[0].estimated_millidpi.width;
+
+    monitor.id = 2u;
+    monitor.members = {};
+    TEST_EXPECT(tests, candidate.monitors.push_back(monitor));
+    ++candidate.queries[3].returned_count;
+    ++h.monitors.count;
+    expect(EReason::invalid_data);
+    candidate.monitors[1].primary = PlatformTruth::no;
+    expect(EReason::none);
+    candidate.members[0].display_id = 3u;
+    expect(EReason::invalid_data);
+    candidate.members[0].display_id = 1u;
+    list.expected_fields &= ~PlatformModeFields::refresh;
+    expect(EReason::invalid_data);
+    list.expected_fields = randr_mode_fields;
+    list.active_ordinal = 2u;
+    expect(EReason::invalid_data);
+    list.active_ordinal = 3u;
+    candidate.preferred[0].ordinal = 4u;
+    expect(EReason::invalid_data);
+    candidate.preferred[0].ordinal = 3u;
+    candidate.identities[0].permitted_uses |= PlatformIdentityUses::historical;
+    expect(EReason::invalid_data);
+    identity_permissions(candidate.identities[0]);
+    candidate.identities[0].address.connector = 1u;
+    expect(EReason::invalid_data);
+    candidate.identities[0].address.connector = 0u;
+    candidate.sources[0].desktop.applicable_fields = 0u;
+    expect(EReason::invalid_data);
+    candidate.sources[0].desktop.applicable_fields = PlatformDesktopFields::rectangle;
+    candidate.modes[2].timing = PlatformTiming::unusable;
+    expect(EReason::invalid_data);
+    candidate.modes[2].timing = PlatformTiming::derived;
+    expect(EReason::none);
+
+    PlatformSignalState& signal = candidate.paths[0].signal;
+    signal.physical_refresh = {};
+    signal.known_fields &= ~PlatformSignalFields::physical_refresh;
+    signal.timing = PlatformTiming::absent;
+    list.active_ordinal = 1u;
+    expect(EReason::invalid_data);
+    signal.expected_fields &= ~PlatformSignalFields::physical_refresh;
+    expect(EReason::none);
+    list.active_ordinal = 2u;
+    expect(EReason::invalid_data);
+    signal.timing = PlatformTiming::unusable;
+    expect(EReason::invalid_data);
+    signal.expected_fields |= PlatformSignalFields::physical_refresh;
+    expect(EReason::none);
+
+    // Loss of the catalogue must leave independent active timing evidence.
+    list.query_id = query(Q::mode_catalogue, S::display, 1u);
+    PlatformQueryResult& failure = candidate.queries[list.query_id - 1u];
+    failure.status = PlatformQueryStatus::failed;
+    failure.reason = PlatformQueryReason::native_failure;
+    list.active_ordinal = 0u;
+    list.modes = list.preferred = absent;
+    candidate.catalogues[1].preferred.first = 0;
+    TEST_EXPECT(tests, candidate.preferred.resize(1u));
+    expect(EReason::none);
+    signal.expected_fields &= ~PlatformSignalFields::physical_refresh;
+    expect(EReason::invalid_data);
+    signal.timing = PlatformTiming::absent;
+    expect(EReason::none);
+
+    // Restore successful queries. Missing required rates alone prevent
+    // complete coverage, including on an inactive output's shared list.
+    candidate.queries[2] = candidate.queries[3];
+    candidate.queries[2].id = h.provider_query_id;
+    candidate.queries[2].kind = Q::provider_inventory;
+    candidate.queries[2].returned_count = 0u;
+    h.adapters = {};
+    failure.status = PlatformQueryStatus::success;
+    failure.reason = PlatformQueryReason::none;
+    failure.returned_count = 4u;
+    list.active_ordinal = 1u;
+    list.modes = candidate.catalogues[1].modes;
+    list.preferred = {};
+    h.coverage = PlatformCoverage::complete;
+    expect(EReason::invalid_data);
+    candidate.modes[1].timing = PlatformTiming::absent;
+    candidate.modes[1].extent.width = 1921u;
+    expect(EReason::none);
+
+    PlatformAdapter adapter{};
+    adapter.id = 1u;
+    adapter.discovery_query_id = h.provider_query_id;
+    adapter.label_query_id = query(Q::adapter_description, S::adapter, 1u);
+    adapter.identities = xid(I::randr_provider, adapter.label_query_id);
+    PlatformNativeIdentity pci{};
+    pci.id = ++h.native_identities.count;
+    pci.kind = I::pci_address;
+    pci.bytes = absent;
+    pci.text = { -1 };
+    pci.address = { 0u, 0u, 0u, 1u, 2u, 3u, 0u, 0u };
+    pci.query_id = query(Q::device_identity, S::adapter, 1u);
+    candidate.queries[pci.query_id - 1u].api = PlatformQueryApi::linux_sysfs;
+    identity_permissions(pci);
+    TEST_EXPECT(tests, candidate.identities.push_back(pci));
+    ++adapter.identities.count;
+    TEST_EXPECT(tests, candidate.adapters.push_back(adapter));
+    h.adapters = { 1, 0, 1u };
+    candidate.queries[2].returned_count = 1u;
+    expect(EReason::none);
+    candidate.identities[pci.id - 1u].address.function_number = 8u;
+    expect(EReason::invalid_data);
+    candidate.identities[pci.id - 1u] = pci;
+    candidate.identities[pci.id - 1u].query_id = adapter.label_query_id;
+    expect(EReason::invalid_data);
+    candidate.identities[pci.id - 1u] = pci;
+    candidate.queries[2].returned_count = 2u;
+    TEST_EXPECT(tests, (collection_coverage(candidate.queries[2], h.adapters.count) == ECollectionCoverage::partial));
+    expect(EReason::invalid_data);
+    h.coverage = PlatformCoverage::limited;
+    expect(EReason::none);
 }
 
 static void shared_mode_values(tests::TTestContext& tests)
@@ -599,8 +912,6 @@ static void malformed(tests::TTestContext& tests)
         PlatformReportHeader& h = candidate.header;
         h.kind = PlatformReportKind::platform_report;
         h.schema_version = k_report_version;
-        h.platform = PlatformBackend::windows;
-        h.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
         h.clock = PlatformClock::system_awake_ns;
         h.visibility_scope = PlatformVisibilityScope::calling_session;
         h.platform_instance = identity.platform_instance.value;
@@ -697,6 +1008,7 @@ static void fact_provenance(tests::TTestContext& tests)
     PlatformReportHeader& h = candidate.header;
     h.kind = PlatformReportKind::platform_report;
     h.schema_version = k_report_version;
+    h.monitors = { -1, 0, 0u };
     h.platform = PlatformBackend::windows;
     h.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
     h.clock = PlatformClock::system_awake_ns;
@@ -745,16 +1057,23 @@ static void fact_provenance(tests::TTestContext& tests)
     TEST_EXPECT(tests, candidate.identities.push_back({ 3u, I::windows_ccd_target, h.inventory_query_id, { 1, 20, 12u }, { -1 } }));
     TEST_EXPECT(tests, candidate.adapters.push_back({ 1u, { label }, adapter_label, { 1, 0, 1u }, h.inventory_query_id }));
     TEST_EXPECT(tests, candidate.adapters.push_back({ 2u, { -1 }, other_label, absent, inventory }));
+    for (std::size_t i = 0u; i < candidate.identities.size(); ++i)
+    {
+        platform::reports::identity_permissions(candidate.identities[i]);
+    }
     PlatformDisplaySource source{};
+    source.desktop.applicable_fields = platform::reports::windows::desktop_fields;
+    source.desktop.expected_fields = platform::reports::windows::desktop_expected(0u);
+    source.current_settings.applicable_fields = source.current_settings.expected_fields = platform::reports::windows::settings_fields;
     source.id = source.adapter_id = 1u;
     source.active = PlatformTruth::yes;
     source.primary = PlatformTruth::no;
     source.identities = { 1, 1, 1u };
     source.desktop.query_id = source.topology_query_id = h.inventory_query_id;
     source.annotation_query_id = annotation;
-    source.gdi_current.query_id = settings;
-    source.gdi_current.known_fields = PlatformDesktopFields::depth;
-    source.gdi_current.bits_per_pixel = 32u;
+    source.current_settings.query_id = settings;
+    source.current_settings.known_fields = PlatformDesktopFields::depth;
+    source.current_settings.bits_per_pixel = 32u;
     TEST_EXPECT(tests, candidate.sources.push_back(source));
     PlatformDisplay display{};
     display.id = display.adapter_id = 1u;
@@ -765,6 +1084,8 @@ static void fact_provenance(tests::TTestContext& tests)
     display.state_query_id = display.connection_query_id = h.inventory_query_id;
     TEST_EXPECT(tests, candidate.displays.push_back(display));
     PlatformDisplayPath path{};
+    path.image_supplied = PlatformTruth::no;
+    path.signal.applicable_fields = path.signal.expected_fields = platform::reports::windows::signal_fields;
     path.id = path.source_id = path.display_id = 1u;
     path.query_id = path.signal.query_id = path.desktop_image.query_id = h.inventory_query_id;
     TEST_EXPECT(tests, candidate.paths.push_back(path));
@@ -785,6 +1106,12 @@ static void fact_provenance(tests::TTestContext& tests)
     };
     // One known setting, one known-false annotation, and two observed labels.
     expect(EReason::none);
+    candidate.sources[0].current_settings.expected_fields &= ~PlatformDesktopFields::refresh;
+    expect(EReason::invalid_data);
+    candidate.sources[0].current_settings.expected_fields = windows::settings_fields;
+    candidate.paths[0].native_flags |= 0x10u;
+    expect(EReason::invalid_data);
+    candidate.paths[0].native_flags = 0u;
     PlatformQueryResult& current = candidate.queries[settings - 1u];
     current.status = PlatformQueryStatus::failed;
     current.reason = PlatformQueryReason::native_failure;
@@ -792,8 +1119,9 @@ static void fact_provenance(tests::TTestContext& tests)
     current.native_error = 31u;
     current.returned_count = 0u;
     expect(EReason::invalid_data);
-    candidate.sources[0].gdi_current = {};
-    candidate.sources[0].gdi_current.query_id = settings;
+    candidate.sources[0].current_settings = source.current_settings;
+    candidate.sources[0].current_settings.known_fields = candidate.sources[0].current_settings.bits_per_pixel = 0u;
+    candidate.sources[0].current_settings.query_id = settings;
     expect(EReason::none);
 
     PlatformQueryResult& annotations = candidate.queries[annotation - 1u];
@@ -855,6 +1183,7 @@ void run_platform_report_tests(tests::TTestContext& tests)
     shared_mode_values(tests);
     malformed(tests);
     fact_provenance(tests);
+    randr_contract(tests);
 #if MV_PLATFORM_WINDOWS
     run_platform_report_windows_tests(tests);
 #endif

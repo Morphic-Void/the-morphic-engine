@@ -512,7 +512,7 @@ static void run(tests::TTestContext& tests, const ECase scenario)
             }
             if (scenario == ECase::missing_fields)
             {
-                TEST_EXPECT(tests, (rows.sources.size() && (rows.sources[0].gdi_current.known_fields == PlatformDesktopFields::depth)));
+                TEST_EXPECT(tests, (rows.sources.size() && (rows.sources[0].current_settings.known_fields == PlatformDesktopFields::depth)));
             }
             if (scenario == ECase::unknown_codes)
             {
@@ -543,8 +543,8 @@ static void run(tests::TTestContext& tests, const ECase scenario)
                 constexpr SCaptureIdentity capture{ { 7u }, 1u };
                 header.kind = PlatformReportKind::platform_report;
                 header.schema_version = k_report_version;
-                header.platform = PlatformBackend::windows;
-                header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
+                TEST_EXPECT(tests, ((header.platform == PlatformBackend::windows) &&
+                    (header.query_profile == PlatformQueryProfile::windows_desktop_discovery_v1)));
                 header.clock = PlatformClock::system_awake_ns;
                 header.visibility_scope = PlatformVisibilityScope::calling_session;
                 header.platform_instance = capture.platform_instance.value;

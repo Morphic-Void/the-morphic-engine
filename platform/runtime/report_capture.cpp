@@ -304,8 +304,6 @@ void CReportCapture::native_step() noexcept
         auto& header = session.candidate.header;
         header.kind = PlatformReportKind::platform_report;
         header.schema_version = k_report_version;
-        header.platform = PlatformBackend::windows;
-        header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
         header.clock = PlatformClock::system_awake_ns;
         header.visibility_scope = PlatformVisibilityScope::calling_session;
         header.platform_instance = m_instance.value;

@@ -368,7 +368,7 @@ static void remap_platform(platform::runtime::SReportCandidate& native) noexcept
     id(source.topology_query_id);
     id(source.annotation_query_id);
     id(source.desktop.query_id);
-    id(source.gdi_current.query_id);
+    id(source.current_settings.query_id);
     auto& display = native.displays[0];
     id(display.id);
     id(display.adapter_id);
@@ -474,9 +474,9 @@ static bool second_geometry_display(platform::runtime::SReportCandidate& candida
         }
     }
     source.id = display.id = 2u;
-    source.gdi_current.query_id = query_id(source.gdi_current.query_id);
+    source.current_settings.query_id = query_id(source.current_settings.query_id);
     display.label_query_id = query_id(display.label_query_id);
-    source.desktop.rectangle.x = source.gdi_current.rectangle.x = 1920;
+    source.desktop.rectangle.x = source.current_settings.rectangle.x = 1920;
     PlatformDisplayPath path = candidate.paths[0];
     path.id = path.source_id = path.display_id = 2u;
     if (!candidate.sources.push_back(source) || !candidate.displays.push_back(display) || !candidate.paths.push_back(path))
@@ -518,15 +518,15 @@ void pipeline_geometry_comparison(tests::TTestContext& test, SBaselineComparison
     TEST_EXPECT(test, previous.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid);
     bytes = {};
     changed.sources[0].desktop.rectangle.width += 160u;
-    changed.sources[0].gdi_current.rectangle.width += 160u;
+    changed.sources[0].current_settings.rectangle.width += 160u;
     changed.paths[0].signal.extent.width += 160u;
     if (variant == 4u)
     {
         changed.sources[1].desktop.rectangle.width += 320u;
-        changed.sources[1].gdi_current.rectangle.width += 320u;
+        changed.sources[1].current_settings.rectangle.width += 320u;
         changed.paths[1].signal.extent.width += 320u;
     }
-    if (variant == 1u) changed.sources[0].gdi_current.bits_per_pixel = 24u;
+    if (variant == 1u) changed.sources[0].current_settings.bits_per_pixel = 24u;
     if (variant == 2u)
     {
         changed.sources[0].desktop.known_fields &= ~platform_report_v1::PlatformDesktopFields::rectangle;
@@ -928,6 +928,8 @@ static bool inactive_display(platform::runtime::SReportCandidate& native) noexce
     ++native.header.native_calls;
     ++native.header.queries.count;
     ++native.header.displays.count;
+    platform::reports::identity_permissions(native.identities[identity - 1u]);
+    platform::reports::identity_permissions(native.identities[identity]);
     native.header.native_identities.count += 2u;
     return true;
 }
@@ -956,7 +958,7 @@ static void required_field_cases(tests::TTestContext& test, const unsigned group
         TEST_EXPECT(test, baseline_platform(native));
         if (group == 8u) TEST_EXPECT(test, inactive_display(native));
         PlatformDesktopState& desktop = native.sources[0].desktop;
-        PlatformDesktopState& gdi = native.sources[0].gdi_current;
+        PlatformDesktopState& gdi = native.sources[0].current_settings;
         PlatformSignalState& signal = native.paths[0].signal;
         PlatformDesktopImageState& image = native.paths[0].desktop_image;
         PlatformDisplayModeValue& mode = native.modes[0];
@@ -1048,6 +1050,14 @@ static void required_field_cases(tests::TTestContext& test, const unsigned group
                 TEST_EXPECT(test, inactive_display(native));
             }
         }
+        desktop.expected_fields = platform::reports::windows::desktop_expected(desktop.format.native_code);
+        signal.applicable_fields = signal.expected_fields =
+            platform::reports::windows::signal_expected(native.queries[0].native_flags, native.paths[0].native_flags);
+        if ((group == 6u) || ((group == 9u) && (scenario == 4u)))
+        {
+            native.paths[0].image_supplied = PlatformTruth::yes;
+            image.applicable_fields = image.expected_fields = 7u;
+        }
         bytes = {};
         CBaselineReport candidate;
         TEST_EXPECT(test, compose_baseline(query.facts(), { 72u, scenario + 1u }, bytes, &native));
@@ -1091,10 +1101,12 @@ void baseline_required_cases(tests::TTestContext& test, const unsigned group)
     TEST_EXPECT(test, baseline_platform(native, group ? 5u : 0u));
     if (!group)
     {
-        native.sources[0].gdi_current = {};
-        native.sources[0].gdi_current.query_id = 11u;
-        native.sources[0].gdi_current.known_fields = platform_report_v1::PlatformDesktopFields::depth;
-        native.sources[0].gdi_current.bits_per_pixel = 32u;
+        native.sources[0].current_settings = {};
+        native.sources[0].current_settings.applicable_fields =
+            native.sources[0].current_settings.expected_fields = platform::reports::windows::settings_fields;
+        native.sources[0].current_settings.query_id = 11u;
+        native.sources[0].current_settings.known_fields = platform_report_v1::PlatformDesktopFields::depth;
+        native.sources[0].current_settings.bits_per_pixel = 32u;
     }
     if (group == 1u)
     {
@@ -1251,8 +1263,10 @@ void baseline_usability_cases(tests::TTestContext& test, const unsigned group)
             q.returned_count = 0u;
             if (scenario == 4u)
             {
-                native.sources[0].gdi_current = {};
-                native.sources[0].gdi_current.query_id = q.id;
+                native.sources[0].current_settings = {};
+                native.sources[0].current_settings.applicable_fields =
+                    native.sources[0].current_settings.expected_fields = platform::reports::windows::settings_fields;
+                native.sources[0].current_settings.query_id = q.id;
             }
         }
         else if (scenario >= 6u)
@@ -1736,7 +1750,7 @@ static constexpr char k_device_type[] = "VulkanAuditDevice";
 // Keep expected spellings independent of both production inventories.
 static void collection_cases(tests::TTestContext& test, const CBaselineReport& report)
 {
-    static_assert(sizeof(platform_report_v1::PlatformAdapter) == sizeof(platform_report_v1::PlatformNativeIdentity));
+    static_assert(sizeof(platform_report_v1::PlatformDisplayModeValue) == 56u);
     const schema::CDataBlockView& view = report.view();
     struct SExpected { const char* type; const char* name; };
     constexpr SExpected expected[]{

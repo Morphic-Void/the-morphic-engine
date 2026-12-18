@@ -33,6 +33,10 @@ struct SReportCandidate
     TPodVector<platform_report_v1::PlatformNativeIdentity> identities;
     TPodVector<platform_report_v1::PlatformByte> bytes;
     TPodVector<platform_report_v1::PlatformQueryResult> queries;
+    TPodVector<platform_report_v1::PlatformLogicalMonitor> monitors;
+    TPodVector<platform_report_v1::PlatformMonitorMember> members;
+    TPodVector<platform_report_v1::PlatformModeReference> preferred;
+    std::uint32_t compact_preferred{};
     CStableStrings text;
 
     // Native rows are still counted before any canonicalisation.

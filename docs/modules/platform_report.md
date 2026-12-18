@@ -1,12 +1,16 @@
 # Host-owned Platform report
 
-**Current status, 3 December 2026: scopes A and B implemented, reviewed and committed.**
+**LP05 · 18 December 2026.** The [portable report](linux_x11_display_reporting.md#portable-contract)
+now records the discovery profile selected by the adapter. For qualification
+see the [validation record](platform_report_validation.md). The earlier
+worker and facility decisions remain in effect.
+
+**Scope A and B status on 3 December 2026.**
 Scope A supplies generic Host facilities in `d46d496b`; scope B integrates the
 Platform report in `83e40985`. The user accepted both coordinator clarifications,
 R1 and R2, before implementation. Scope B's implementation and evidence were
 [independently reviewed](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026)
-with no blocking or actionable findings. This documentation update runs no new
-qualification and does not authorise further implementation or a commit.
+with no blocking or actionable findings.
 
 The current sections below describe the delivered worker, compact report, generic
 Host schema/facility handoff and independent reader lifetimes. Platform owns report
@@ -194,13 +198,14 @@ Activation then starts initial capture; setup failure prevents Platform readines
 
 Each capture authors one owned document containing only `instances` and `data`:
 the `PlatformReportHeader` instance named `report`, plus adapters, sources, displays,
-paths, catalogues, shared 52-byte mode values, native identities, identity bytes
-and query outcomes. Preserve provenance and identical-complete-list sharing. Author
+paths, catalogues, shared mode values, preferred references, logical monitors,
+monitor members, native identities, identity bytes and query outcomes. Preserve
+provenance and identical-complete-list sharing. Author
 logical text/span values and absent/present-empty forms; include complete referenced
 target collections without native pointers, temporary string IDs or external targets.
 
 [Platform authoring](../../platform/runtime/report_candidate.cpp) pairs the generated
-header and [nine typed collections](../../framework/platform/report_collections.def)
+header and [twelve typed collections](../../framework/platform/report_collections.def)
 with the installation's stationary, unedited canonical declarations. The
 [Foundation traversal](../../foundation/schema/document/data_reconstruction.cpp)
 checks the record extent, alignment and stride and emits positional values. Each
@@ -305,12 +310,18 @@ per-capture heap measurement. See the
 
 ## Implemented compaction and deferred optimisations
 
-Scope B uses one RGBA8-filtered DXGI catalogue per output and 52-byte mode values,
-without per-mode IDs, catalogue back-references or repeated format qualifiers.
-Lists are sorted by exact retained values, deduplicated and shared when their
-complete contents and interpretation context match. Document text uses existing
-interning. Separate query/provenance records and distinct CCD/GDI observations
-remain intentional.
+Windows retains one RGBA8-filtered DXGI catalogue per output and distinct CCD
+desktop and GDI `current_settings` observations. LP05 adds a four-byte timing
+qualifier to the former 52-byte mode. A reported refresh, a rate derived from
+timings, absent timings and unusable timings are distinct. The catalogue sets
+applicable and expected fields. Only absent timing removes the mode's refresh
+expectation. Readers check the masks against the recorded discovery profile.
+
+Sort and deduplicate by the complete 56-byte value. Remap active and preferred
+references to one-based ordinals in the resulting catalogue. Zero denotes no
+active reference. Each catalogue retains its own references even when two
+catalogues share the same values. Sharing requires identical complete lists,
+filters, scope and field masks. Document text uses existing interning.
 
 On 3 December 2026 the user confirmed that partial mode-list overlap factoring
 and binary identity-payload interning remain deferred optional optimisations.

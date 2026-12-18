@@ -27,6 +27,7 @@ inline bool baseline_platform(platform::runtime::SReportCandidate& candidate, co
     PlatformReportHeader& h = candidate.header;
     h.kind = PlatformReportKind::platform_report;
     h.schema_version = 1u;
+    h.monitors = { -1, 0, 0u };
     h.platform = PlatformBackend::windows;
     h.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
     h.clock = PlatformClock::system_awake_ns;
@@ -137,7 +138,14 @@ inline bool baseline_platform(platform::runtime::SReportCandidate& candidate, co
     {
         return false;
     }
+    for (std::size_t i = 0u; i < candidate.identities.size(); ++i)
+    {
+        platform::reports::identity_permissions(candidate.identities[i]);
+    }
     PlatformDisplaySource source{};
+    source.desktop.applicable_fields = platform::reports::windows::desktop_fields;
+    source.desktop.expected_fields = platform::reports::windows::desktop_expected(4u);
+    source.current_settings.applicable_fields = source.current_settings.expected_fields = platform::reports::windows::settings_fields;
     source.id = source.adapter_id = 1u;
     source.active = PlatformTruth::yes;
     source.primary = (subsidiary == 4u) ? PlatformTruth::unknown : PlatformTruth::no;
@@ -149,14 +157,14 @@ inline bool baseline_platform(platform::runtime::SReportCandidate& candidate, co
     source.desktop.format = { PlatformFormat::desktop_32bpp, 4u };
     source.desktop.bits_per_pixel = 32u;
     source.annotation_query_id = 3u;
-    source.gdi_current.query_id = 11u;
-    source.gdi_current.known_fields = PlatformDesktopFields::rectangle | PlatformDesktopFields::depth |
+    source.current_settings.query_id = 11u;
+    source.current_settings.known_fields = PlatformDesktopFields::rectangle | PlatformDesktopFields::depth |
         PlatformDesktopFields::refresh | PlatformDesktopFields::rotation | PlatformDesktopFields::scaling;
-    source.gdi_current.rectangle = source.desktop.rectangle;
-    source.gdi_current.bits_per_pixel = 32u;
-    source.gdi_current.refresh = { PlatformRefreshPrecision::integer_hz, 60u, 1u };
-    source.gdi_current.rotation = { PlatformRotation::identity, 0u };
-    source.gdi_current.scaling = { PlatformScaling::preferred, 0u };
+    source.current_settings.rectangle = source.desktop.rectangle;
+    source.current_settings.bits_per_pixel = 32u;
+    source.current_settings.refresh = { PlatformRefreshPrecision::integer_hz, 60u, 1u };
+    source.current_settings.rotation = { PlatformRotation::identity, 0u };
+    source.current_settings.scaling = { PlatformScaling::preferred, 0u };
     if (!candidate.sources.push_back(source)) return false;
     PlatformDisplay display{};
     display.id = display.adapter_id = 1u;
@@ -171,6 +179,8 @@ inline bool baseline_platform(platform::runtime::SReportCandidate& candidate, co
         return false;
     }
     PlatformDisplayPath path{};
+    path.image_supplied = PlatformTruth::no;
+    path.signal.applicable_fields = path.signal.expected_fields = platform::reports::windows::signal_fields;
     path.id = path.source_id = path.display_id = 1u;
     path.query_id = path.signal.query_id = path.desktop_image.query_id = 1u;
     path.native_flags = 1u;
@@ -185,6 +195,7 @@ inline bool baseline_platform(platform::runtime::SReportCandidate& candidate, co
     for (unsigned i = 0u; i < 2u; ++i)
     {
         PlatformModeCatalogue catalogue{};
+        platform::reports::windows::catalogue_fields(catalogue, (i != 0u));
         catalogue.id = i + 1u;
         catalogue.adapter_id = catalogue.source_id = 1u;
         catalogue.query_id = i + 12u;

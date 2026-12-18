@@ -115,7 +115,11 @@ bool SReportCandidate::compact_list(const std::size_t index,
 {
     using namespace platform_report_v1;
     auto& list = catalogues[index];
-    if (!list.modes.count) return true;
+    if (!list.modes.count)
+    {
+        return !list.active_ordinal && !list.preferred.count &&
+            (((index + 1u) < catalogues.size()) || preferred.resize(compact_preferred));
+    }
     if ((list.modes.first < 0) || (static_cast<std::size_t>(list.modes.first) > modes.size()) ||
         (list.modes.count > (modes.size() - static_cast<std::size_t>(list.modes.first))))
     {
@@ -123,10 +127,51 @@ bool SReportCandidate::compact_list(const std::size_t index,
     }
     PlatformDisplayModeValue* const begin = modes.data() + list.modes.first;
     PlatformDisplayModeValue* const end = begin + list.modes.count;
+    // Ordinals are one-based within this catalogue. Save the referenced
+    // values before sorting so a duplicate maps to its surviving row.
+    TPodVector<PlatformDisplayModeValue> references;
+    if ((list.active_ordinal > list.modes.count) || (list.preferred.count > list.modes.count) ||
+        (list.preferred.first < 0) || (static_cast<std::size_t>(list.preferred.first) > preferred.size()) ||
+        (list.preferred.count > (preferred.size() - static_cast<std::size_t>(list.preferred.first))) ||
+        (list.preferred.count && (static_cast<std::uint32_t>(list.preferred.first) < compact_preferred)))
+    {
+        return false;
+    }
+    const PlatformDisplayModeValue active = list.active_ordinal ? begin[list.active_ordinal - 1u] : PlatformDisplayModeValue{};
+    for (std::uint32_t i = 0u; i < list.preferred.count; ++i)
+    {
+        const std::uint32_t ordinal = preferred[list.preferred.first + i].ordinal;
+        if (!ordinal || (ordinal > list.modes.count) || !references.push_back(begin[ordinal - 1u]))
+        {
+            return false;
+        }
+    }
     std::sort(begin, end, [](const auto& a, const auto& b) noexcept { return reports::compare_modes(a, b) < 0; });
     const auto* const unique = std::unique(begin, end,
         [](const auto& a, const auto& b) noexcept { return reports::compare_modes(a, b) == 0; });
     list.modes.count = static_cast<std::uint32_t>(unique - begin);
+    const auto ordinal_of = [&](const PlatformDisplayModeValue& value) noexcept
+    {
+        const auto* const match = std::lower_bound(begin, (begin + list.modes.count), value,
+            [](const auto& a, const auto& b) noexcept { return reports::compare_modes(a, b) < 0; });
+        return static_cast<std::uint32_t>(match - begin) + 1u;
+    };
+    if (list.active_ordinal) list.active_ordinal = ordinal_of(active);
+    if (references.size())
+    {
+        PlatformModeReference* const first = preferred.data() + compact_preferred;
+        for (std::size_t i = 0u; i < references.size(); ++i) first[i].ordinal = ordinal_of(references[i]);
+        std::sort(first, (first + references.size()), [](const auto a, const auto b) noexcept { return a.ordinal < b.ordinal; });
+        const auto* const last = std::unique(first, (first + references.size()),
+            [](const auto a, const auto b) noexcept { return a.ordinal == b.ordinal; });
+        list.preferred.first = static_cast<std::int32_t>(compact_preferred);
+        list.preferred.count = static_cast<std::uint32_t>(last - first);
+        compact_preferred += list.preferred.count;
+    }
+    if (((index + 1u) == catalogues.size()) && !preferred.resize(compact_preferred))
+    {
+        return false;
+    }
     for (std::size_t previous = 0u; previous < index; ++previous)
     {
         const PlatformModeCatalogue& prior = catalogues[previous];

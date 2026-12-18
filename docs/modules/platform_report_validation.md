@@ -1,6 +1,37 @@
 # Platform report implementation and validation
 
-**Current delivery status, 3 December 2026:** scope A is committed in `d46d496b`
+## LP05 portable contract · 18 December 2026
+
+The [approved plan](linux_x11_display_reporting.md#review-and-validation-sections)
+starts from `03cbbbe`. The adapter identifies the discovery profile. A reader
+checks the profile's declaration, masks, query evidence and identity permissions
+on either OS. Production Linux still uses the unsupported adapter at this stage.
+
+GCC Debug rebuilt the engine and affected consumers. The focused Platform
+suite passed 510 checks. The two profiles cover absent and empty collections,
+partial provider enumeration, identity permissions, invalid PCI evidence,
+shared lists and mixed timing. Review exposed interchangeable active modes
+with equal extents and unknown rates. The signal now records timing even
+when catalogue acquisition fails. Negative cases also check duplicate
+primary monitors, false completeness and density against the signal axes.
+
+The one-worker injected Host case and eight controlled Vulkan cases passed
+(admission, composition, modes, section, required fields 5 and 9, usability
+0 and 1). The baseline inventory classified 561 fields and rejected eight
+deliberate mismatches. Regenerating `platform-layout` reproduced the tracked
+layout byte for byte. Its SHA-256 is
+`7469d564c918f3dc5cc0efdfd4c0f6c47a094513571053ed82d04ad750c79b7c`.
+
+For an independent version check, compose the controlled Windows topology
+with the author and declarations at `03cbbbe` and again with the revised
+ones. Both blocks bound to a generic schema view. The original reader
+accepted its own version-1 block. The revised Framework validator returned
+`validation/invalid_data` for that block and accepted its replacement using
+the same installation 7 and capture 9. No baked snapshot is tracked.
+
+## Earlier delivery
+
+**Status on 3 December 2026**. Scope A is committed in `d46d496b`
 and scope B in `83e40985`. The worker/facility/payload, validation, consumer
 completion and metadata contracts are implemented. The scope B evidence below is
 [independently cleared](platform_report_review.md#scope-b-independent-implementation-review-2-december-2026),

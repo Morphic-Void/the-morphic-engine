@@ -129,7 +129,7 @@ EBaselineValidation CBaselineReport::open(const CByteConstView bytes,
     if ((value.platform_last_update > static_cast<unsigned>(platform::reports::ELastUpdate::cancelled)) ||
         (value.platform_failure_stage > static_cast<unsigned>(platform::reports::EStage::authoring)) ||
         (value.platform_failure_reason > static_cast<unsigned>(platform::reports::EReason::unsupported_backend)) ||
-        (value.platform_error_domain > static_cast<unsigned>(platform::reports::EErrorDomain::hresult)))
+        (value.platform_error_domain > static_cast<unsigned>(platform::reports::EErrorDomain::linux_errno)))
     {
         diagnostic.reason = schema::EDataOperationReason::invalid_input;
         return EBaselineValidation::rejected;
@@ -268,9 +268,9 @@ static bool required_facts(const schema::CDataBlockView& checked, const schema::
                 PlatformDisplaySource value{};
                 if (!row_value(checked, row, value) ||
                     (query(value.desktop.query_id).api != PlatformQueryApi::windows_ccd) ||
-                    (query(value.gdi_current.query_id).api != PlatformQueryApi::windows_gdi_settings) ||
+                    (query(value.current_settings.query_id).api != PlatformQueryApi::windows_gdi_settings) ||
                     !baseline_fields(value.desktop, query(value.desktop.query_id).api).complete() ||
-                    !baseline_fields(value.gdi_current, query(value.gdi_current.query_id).api).complete())
+                    !baseline_fields(value.current_settings, query(value.current_settings.query_id).api).complete())
                 {
                     return false;
                 }

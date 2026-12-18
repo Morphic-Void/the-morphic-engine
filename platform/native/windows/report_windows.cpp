@@ -167,7 +167,7 @@ static debug_system::CInlineText16 phase_name(const EQueryPhase phase) noexcept
         case EQueryPhase::target_name: return CInlineText16{ "target_name" };
         case EQueryPhase::gdi_adapter: return CInlineText16{ "gdi_adapter" };
         case EQueryPhase::gdi_monitor: return CInlineText16{ "gdi_monitor" };
-        case EQueryPhase::current_settings: return CInlineText16{ "gdi_current" };
+        case EQueryPhase::current_settings: return CInlineText16{ "settings" };
         case EQueryPhase::factory: return CInlineText16{ "factory" };
         case EQueryPhase::dxgi_adapter: return CInlineText16{ "dxgi_adapter" };
         case EQueryPhase::adapter_desc: return CInlineText16{ "adapter_desc" };
@@ -625,9 +625,12 @@ bool CWindowsQueries::observe(const DISPLAYCONFIG_PATH_INFO& p, SCoreObservation
                 return false;
             }
             o.image.path_source_extent = { static_cast<UINT32>(image.PathSourceSize.x), static_cast<UINT32>(image.PathSourceSize.y) };
-            o.image.known_fields = 7u;
+            o.image.applicable_fields = o.image.expected_fields = o.image.known_fields = 7u;
         }
     }
+    o.desktop.applicable_fields = reports::windows::desktop_fields;
+    o.desktop.expected_fields = reports::windows::desktop_expected(o.desktop.format.native_code);
+    o.signal.applicable_fields = o.signal.expected_fields = reports::windows::signal_expected(k_profiles[w.profile], p.flags);
     const auto& t = p.targetInfo;
     o.signal.reported_refresh = rational(t.refreshRate.Numerator, t.refreshRate.Denominator);
     o.signal.scan = scan(t.scanLineOrdering);
@@ -726,7 +729,7 @@ bool CWindowsQueries::record(const SCoreObservation& o) noexcept
         row.identities = k_absent;
         row.desktop = o.desktop;
         row.native_flags = o.source_flags;
-        row.topology_query_id = row.annotation_query_id = row.gdi_current.query_id = row.desktop.query_id = w.query;
+        row.topology_query_id = row.annotation_query_id = row.current_settings.query_id = row.desktop.query_id = w.query;
         if (!row.adapter_id || !r.sources.push_back(row) || !w.sources.push_back({ o.source }) ||
             !evidence(PlatformSubjectKind::source, source, PlatformNativeIdentityKind::windows_ccd_source, w.query, o.source))
         {
@@ -750,6 +753,7 @@ bool CWindowsQueries::record(const SCoreObservation& o) noexcept
     path.display_id = target;
     path.signal = o.signal;
     path.desktop_image = o.image;
+    path.image_supplied = o.image.applicable_fields ? PlatformTruth::yes : PlatformTruth::no;
     path.query_id = path.desktop_image.query_id = path.signal.query_id = w.query;
     path.native_flags = o.path_flags;
     return r.paths.push_back(path);
@@ -1005,8 +1009,9 @@ EReportStep CWindowsQueries::gdi() noexcept
         ++w.index;
         const UINT32 qid = query(PlatformQueryKind::current_desktop_settings, PlatformQueryApi::windows_gdi_settings, PlatformSubjectKind::source, id);
         if (!qid) return EReportStep::failed;
-        PlatformDesktopState& desktop = r.sources[id - 1u].gdi_current;
+        PlatformDesktopState& desktop = r.sources[id - 1u].current_settings;
         desktop.query_id = qid;
+        desktop.applicable_fields = desktop.expected_fields = reports::windows::settings_fields;
         PlatformDisplaySource& row = r.sources[id - 1u];
         if (row.annotation_query_id == w.inventory_id)
         {
@@ -1160,6 +1165,7 @@ std::uint32_t CWindowsQueries::catalogue(const bool dxgi) noexcept
 {
     PlatformModeCatalogue row{};
     row.id = static_cast<UINT32>(r.catalogues.size() + 1u);
+    reports::windows::catalogue_fields(row, dxgi);
     row.scope = dxgi ? PlatformModeScope::native_output : PlatformModeScope::source;
     row.adapter_id = w.adapter_id;
     row.source_id = w.source_id;
@@ -1580,6 +1586,7 @@ EReportStep CWindowsQueries::finalise() noexcept
         if (!span->count) *span = { 1, static_cast<std::int32_t>(r.identities.size()), 0u };
         ++span->count;
         evidence.identity.id = static_cast<UINT32>(r.identities.size() + 1u);
+        reports::identity_permissions(evidence.identity);
         if (!r.identities.push_back(evidence.identity))
         {
             return failure(s, EReason::allocation_failed);
@@ -1587,6 +1594,9 @@ EReportStep CWindowsQueries::finalise() noexcept
         if (++count == k_report_batch) return EReportStep::more;
     }
     PlatformReportHeader& header = r.header;
+    header.platform = PlatformBackend::windows;
+    header.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
+    header.monitors = { -1, 0, 0u };
     const bool absent = header.discovery != PlatformDiscovery::captured;
     header.adapters = root_span(r.adapters.size(), absent);
     header.sources = root_span(r.sources.size(), absent);
