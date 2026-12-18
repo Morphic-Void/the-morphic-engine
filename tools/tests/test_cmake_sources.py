@@ -138,12 +138,20 @@ class SourceManifestTests(unittest.TestCase):
             '<AdditionalIncludeDirectories>$(ProjectDir)..\\build\\dependencies\\dxc\\inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>'
             '</ClCompile></ItemGroup>'
         )
-        project = self.project(body, "visual_studio/MorphicRendering.vcxproj")
-        self.assertEqual(collect_sources(project, self.root)[0], [source])
-        for changed in (body.replace('</ClCompile>', '<ExceptionHandling>Sync</ExceptionHandling></ClCompile>'), body.replace('</ClCompile>',
-                        '<ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>')):
-            with self.assertRaisesRegex(ValueError, "per-file ClCompile"):
-                collect_sources(self.project(changed, "visual_studio/MorphicRendering.vcxproj"), self.root)
+        for name in ("MorphicRendering", "MorphicRenderingWorkersFixture", "MorphicTests"):
+            path = f"visual_studio/{name}.vcxproj"
+            self.assertEqual(collect_sources(self.project(body, path), self.root)[0], [source])
+            for changed in (
+                body.replace("dxc\\inc", "dxc\\other"),
+                body.replace("shader_compiler.cpp", "other.cpp"),
+                body.replace("<AdditionalIncludeDirectories>", '<AdditionalIncludeDirectories Condition="false">'),
+                body.replace("</ClCompile>", "<ExceptionHandling>Sync</ExceptionHandling></ClCompile>"),
+                body.replace("</ClCompile>", "<ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>"),
+            ):
+                with self.subTest(project=name, body=changed), self.assertRaisesRegex(ValueError, "per-file ClCompile"):
+                    collect_sources(self.project(changed, path), self.root)
+        with self.assertRaisesRegex(ValueError, "per-file ClCompile"):
+            collect_sources(self.project(body, "visual_studio/MorphicLifecycleFixture.vcxproj"), self.root)
 
     def test_reflection_exception_metadata_is_rejected(self):
         source = self.root / "rendering/runtime/shader/spirv_reflect_adapter.cpp"

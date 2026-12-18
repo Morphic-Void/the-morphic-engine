@@ -1,20 +1,23 @@
 # Linux X11 Vulkan rendering
 
-**[LP09](../backlog/linux_parity.md#lp09) · Agreed design · 18 December 2026**
+**[LP09](../backlog/linux_parity.md#lp09) · Implementation in progress**
 
 Investigation at `bc46870`, after [LP08](linux_x11_vulkan_surfaces.md).
 The first target is native Linux x86-64 on X11, AMD Radeon RX 7600 with
 RADV. Preserve Windows and headless operation. The engine already has both
 workloads. The main gaps are running them with verifiable Linux evidence
 and following a live session through changes of window, surface and device.
-No LP09 build, engine run, desktop action or machine change has taken place.
+The investigation below describes the baseline. See
+[implementation and qualification](#implementation-and-qualification)
+for subsequent work.
 
 ## Discussion and decisions
 
 On 18 December Ritchie agreed decisions A–F, the
 [six review sections](#review-and-validation-sections) and the
-[validation split](#evidence-and-regression). This agreement covers
-design only. Implementation and qualification remain open.
+[validation split](#evidence-and-regression). He authorised implementation,
+review and delivery in those sections, including an early check of the
+installed layer and progress checks around each live sighting.
 
 ### Implementation discretion
 
@@ -480,8 +483,54 @@ broad regression.
   concern. Record actual observed coverage, omissions and reasons before
   checking any [backlog item](../backlog/linux_parity.md#lp09).
 
-## Open qualification question
+## Implementation and qualification
 
-Does the installed layer produce enough attributable status and diagnostic
-evidence for both workloads? If it does not, refer the exact shortfall to
-Morphic Linux Administration. No driver or package change is part of LP09.
+### Installed layer probe
+
+On 18 December, a headless `vulkaninfo --summary` probe reported the RX 7600
+(`1002:7480`, UUID `00000000-2300-0000-0000-000000000000`, RADV NAVI33,
+Mesa 25.2.8) and llvmpipe. With information reporting enabled, Khronos
+1.3.275 named the isolated file supplied by `VK_LAYER_SETTINGS_PATH` and
+reported `Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION.`
+and `Current Disables: None.` The dynamic loader reported initialisation
+and finalisation of `/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so`.
+This established that the installed layer can report its settings. Each
+Morphic workload still needs its own evidence through shutdown.
+
+### Worker process qualification
+
+[Linux CI](../project/linux_ci.md#rendering-workers) and local CTest use
+the same Lifecycle Executive, WorkerPlatform and Rendering worker fixture
+sources as Windows. The [Linux launcher](../../tests/rendering_workers/run_process.py)
+uses a fresh runtime per process with `DISPLAY` unset. Each directory
+contains the configuration, inventory, normal and direct logs, merged
+`ordered.log`, console and `process-result.json` with the command, PID,
+worker counts, exit and watchdog outcome. A Host unload event establishes
+the lifecycle milestone. ELF unmapping remains under LP11.
+
+Review compared the [Python checker](../../tests/rendering_workers/process_checks.py)
+with [PowerShell](../../tests/rendering_workers/process_checks.ps1) and the
+[nine triggers and outcomes](#worker-process-cases). Both use incident
+sequence and check destruction, join and endpoint retirement, including
+the two exit-1 cases. Linux also checks cancellations in the shared
+settlement log. Each endpoint settled eight cancellations in drain and
+child-first, and eight successful results under pressure. The receiver
+can prepare locally inside delivery before the fixture logs consumption.
+The check requires pending status and Prep's child result before delivery,
+then consumption before the receiver's preparation result.
+
+GCC Debug passed 1,305 controlled checks and all nine processes with
+each of one and two effective Host workers. No watchdog expired. The
+worker independence case compiled a pixel shader on Prep and proved
+independent CPU progress on Rendering. Hardware execution needs separate
+evidence. All 11 source extraction tests passed, including rejection of
+altered DXC metadata and an unapproved project.
+
+PowerShell accepted the same 18 Linux logs. Review tightened the Linux
+link-failure check when closure beats coordinator readiness. Both workers
+must participate and stop with the injected token. Prep can miss its
+availability callback, but any observed activation must match the peer
+and token. The corrected checker rejected 39 corrupted records and
+accepted two simulated partial activations. The workstation retained the
+logs and replay checks under `logs/Morphic-gcc-Debug/lp09-s1` and the
+individual runs under `build/Morphic-gcc-Debug/rendering-workers`.

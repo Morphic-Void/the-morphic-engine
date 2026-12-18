@@ -14,6 +14,7 @@
 #include "foundation/platform/platform_defines.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace module_lifecycle_tests
 {
@@ -26,6 +27,23 @@ namespace module_lifecycle_tests
     return (fopen_s(&file, path, mode) == 0) ? file : nullptr;
 #else
     return std::fopen(path, mode);
+#endif
+}
+
+template<std::size_t Size>
+inline bool read_fixture_option(const char* const name, char (&value)[Size]) noexcept
+{
+    value[0] = '\0';
+#if MV_PLATFORM_WINDOWS
+    std::size_t required{};
+    return (getenv_s(&required, value, Size, name) == 0) && (required != 0u);
+#else
+    const char* const selected = std::getenv(name);
+    if (!selected) return false;
+    const std::size_t length = std::strlen(selected);
+    if (length >= Size) return false;
+    std::memcpy(value, selected, (length + 1u));
+    return true;
 #endif
 }
 

@@ -10,9 +10,9 @@
 //  Real DLL fixtures for the Host's asynchronous module lifecycle.
 
 #include "framework/system/system_ids.hpp"
-#include <cstdlib>
 #include <cstring>
 
+#include "tests/module_lifecycle/fixture_io.hpp"
 #include "tests/module_lifecycle/local_type_ids.hpp"
 #include "tests/rendering_workers/platform_fixture.hpp"
 #include "framework/module/module_binding_context.hpp"
@@ -103,8 +103,7 @@ public:
             return modules::EExecutionStatus::failed;
         }
         char selected[40]{};
-        std::size_t required = 0u;
-        (void)getenv_s(&required, selected, sizeof(selected), "MORPHIC_LIFECYCLE_CASE");
+        (void)read_fixture_option("MORPHIC_LIFECYCLE_CASE", selected);
 #if MV_LIFECYCLE_RENDERING_DISPOSAL
         // This fixture role accepts only its maintained Rendering scenarios.
         if ((std::strncmp(selected, "acquire-render-", 15u) != 0) &&
@@ -259,9 +258,7 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity
     const auto status = modules::advertise_implementation(identity, version, capacity, output);
 #if MV_LIFECYCLE_EXECUTIVE
     char fault[40]{};
-    std::size_t size{};
-    if ((status == modules::EBindingResult::success) &&
-        (getenv_s(&size, fault, sizeof(fault), "MORPHIC_INVENTORY_FIXTURE") == 0))
+    if ((status == modules::EBindingResult::success) && read_fixture_option("MORPHIC_INVENTORY_FIXTURE", fault))
     {
         if (std::strcmp(fault, "descriptor-size") == 0) --output->size;
         if (std::strcmp(fault, "descriptor-version") == 0) ++output->version;
@@ -307,8 +304,7 @@ MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_executio
 #endif
 #if MV_LIFECYCLE_EXECUTIVE
     char fault[40]{};
-    std::size_t size{};
-    if (getenv_s(&size, fault, sizeof(fault), "MORPHIC_INVENTORY_FIXTURE") == 0)
+    if (module_lifecycle_tests::read_fixture_option("MORPHIC_INVENTORY_FIXTURE", fault))
     {
         if (std::strcmp(fault, "execution-old-size") == 0)
         {

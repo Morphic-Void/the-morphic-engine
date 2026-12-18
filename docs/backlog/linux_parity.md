@@ -188,7 +188,8 @@ compares the [rendering qualification record](../modules/rendering_vulkan.md)
 with the [audit runner](../../tests/vulkan_audit/run_tests.py) and shared implementation.
 The [six review sections](../modules/linux_x11_vulkan_rendering.md#review-and-validation-sections)
 and [validation split](../modules/linux_x11_vulkan_rendering.md#evidence-and-regression)
-are agreed. Implementation and qualification remain open.
+are agreed. See [implementation and qualification](../modules/linux_x11_vulkan_rendering.md#implementation-and-qualification)
+for progress.
 
 The shared renderer already handles swapchains, submission, completion and
 retirement. LP04 added drawability and presentation revisions. Linux Core
@@ -196,7 +197,7 @@ audit and LP08 surface and device selection passed on RADV. Software compute
 and the workstation smoke test leave engine compute readback on hardware
 to verify.
 
-- [ ] Qualify Linux equivalents of the [nine worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-cases) using shared C++ fixtures and the Windows case expectations.
+- [x] Qualify Linux equivalents of the [nine worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification) using shared C++ fixtures and the Windows case expectations.
 - [ ] Qualify engine compute readback on the RX 7600. Require [effective core and synchronisation checks](../modules/linux_x11_vulkan_rendering.md#proving-validation) for compute and presentation.
 - [ ] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion.
 - [ ] Cover resize, minimisation, zero extent, swapchain recreation, surface loss, healthy device reuse and a separate explicit logical-device replacement on the same RX 7600 during rendering.
@@ -356,3 +357,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP09 | [Investigation at `bc46870`](../modules/linux_x11_vulkan_rendering.md#evidence-at-the-baseline) identified gaps in Linux worker process coverage, layer verification, session admission, window identity and accounting across swapchain generations. Design only. |
 | 18 Dec 2026 | LP09 | Ritchie agreed [A–F](../modules/linux_x11_vulkan_rendering.md#discussion-and-decisions) on validation, live observation, recovery, bounded scenarios and all nine worker process cases. |
 | 18 Dec 2026 | LP09 | Ritchie approved the [six review sections and validation split](../modules/linux_x11_vulkan_rendering.md#review-and-validation-sections). The design clarifies [implementation discretion](../modules/linux_x11_vulkan_rendering.md#implementation-discretion), including reuse of checks and evidence across compatible scenarios. Design only. |
+| 18 Dec 2026 | LP09 | [Worker qualification](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification) passed on GCC Debug with one and two effective Host workers. A [headless probe](../modules/linux_x11_vulkan_rendering.md#installed-layer-probe) confirmed that Khronos 1.3.275 can report the effective settings. |

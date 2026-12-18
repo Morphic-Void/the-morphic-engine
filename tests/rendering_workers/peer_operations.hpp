@@ -92,6 +92,7 @@ public:
                     return false;
                 }
                 if (result.status == EWorkStatus::failed) ++m_failed;
+                if (result.status == EWorkStatus::cancelled) ++m_cancelled;
                 ++m_results;
                 row = {};
                 return true;
@@ -167,6 +168,7 @@ public:
     }
     std::uint32_t results() const noexcept { return m_results; }
     std::uint32_t failures() const noexcept { return m_failed; }
+    std::uint32_t cancellations() const noexcept { return m_cancelled; }
 
 private:
     struct SRecord
@@ -197,7 +199,7 @@ private:
     }
     SRecord m_outgoing[8], m_incoming[8];
     std::int64_t m_next{}, m_expected{};
-    std::uint32_t m_results{}, m_failed{};
+    std::uint32_t m_results{}, m_failed{}, m_cancelled{};
     bool m_closed{}, m_blocked{};
 };
 

@@ -24,6 +24,18 @@ logs, generated source manifests, compile commands, CMake configuration logs,
 CTest logs, test output, Host acceptance diagnostics, and policy reports. Checkout/setup failures may occur
 before these files exist.
 
+## Rendering workers
+
+Run `ctest --test-dir <build> -R '^MorphicRenderingWorkers' --output-on-failure`
+after a full build. The controlled test and two headless Host tests use the
+[worker fixtures](../../tests/rendering_workers). Each Host test exercises
+[nine process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-cases)
+with one or two requested background workers. The two Rendering service
+threads are separate from this count. Check the effective count in the
+per-process results under `rendering-workers/` in the build or CI artifact.
+The independence case needs the pinned DXC library. These tests require
+neither a display nor a Vulkan device.
+
 ## X11 window checks
 
 The Linux build needs system XCB and XKB development files. On Ubuntu
@@ -98,12 +110,14 @@ substitution are explicit sources only in Host and the test executable.
 
 The extractor handles unconditional source entries, relative paths, and the
 `MSBuildThisFileDirectory` and `ProjectDir` path prefixes used by this repository.
-It rejects conditional source selection, per-file compile metadata, wildcards,
+It rejects conditional source selection, unrecognised per-file compile metadata, wildcards,
 unknown path variables, unrecognised custom imports, missing files, paths
 outside the repository, and shared-import cycles. It does not evaluate arbitrary
 MSBuild logic or translate compiler settings, include paths, target types, or
 project dependencies; those are explicitly defined in CMake and must be reviewed
-when their Visual Studio equivalents change.
+when their Visual Studio equivalents change. The DXC exception accepts
+only the reviewed metadata for `shader_compiler.cpp` in Rendering,
+RenderingWorkersFixture and Tests.
 
 Foundation and Framework sources are compiled once into `MorphicCore`, matching
 the Visual Studio ownership. Linux symbols default to hidden visibility, with module

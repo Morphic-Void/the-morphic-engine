@@ -52,7 +52,9 @@ def collect_sources(project, repository):
                 }
                 reviewed_dxc = (
                     path.relative_to(repository).as_posix() in {
-                        "visual_studio/MorphicRendering.vcxproj", "visual_studio/MorphicTests.vcxproj"}
+                        "visual_studio/MorphicRendering.vcxproj",
+                        "visual_studio/MorphicRenderingWorkersFixture.vcxproj",
+                        "visual_studio/MorphicTests.vcxproj"}
                     and element.get("Include") == "..\\rendering\\runtime\\shader\\shader_compiler.cpp"
                     and len(element) == len(dxc_metadata)
                     and all(not child.attrib and not len(child) and

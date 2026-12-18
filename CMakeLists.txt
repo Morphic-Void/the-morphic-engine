@@ -104,14 +104,20 @@ add_dependencies(MorphicCore MorphicPolicyCheck)
 add_dependencies(BasisUniversal MorphicPolicyCheck)
 
 morphic_sources(pump_fixture_sources visual_studio/MorphicPumpFixture.vcxproj)
+morphic_sources(lifecycle_fixture_sources visual_studio/MorphicLifecycleFixture.vcxproj)
 foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform MorphicTests MorphicSchemaFixture
+        MorphicLifecycleExecutive MorphicLifecycleWorkerPlatform MorphicRenderingWorkersFixture
         MorphicPumpProvider MorphicPumpExecutive MorphicPumpReplacement MorphicInputPlatform MorphicInputExecutive MorphicInputSecondary)
     if(target MATCHES "^MorphicPump")
         set(target_sources ${pump_fixture_sources})
+    elseif(target MATCHES "^MorphicLifecycle")
+        set(target_sources ${lifecycle_fixture_sources})
     else()
         morphic_sources(target_sources "visual_studio/${target}.vcxproj")
     endif()
-    if(target STREQUAL "MorphicExecutive" OR target STREQUAL "MorphicRendering" OR target STREQUAL "MorphicAudio" OR target STREQUAL "MorphicPlatform" OR target MATCHES "^Morphic(Pump|Input)")
+    if(target STREQUAL "MorphicExecutive" OR target STREQUAL "MorphicRendering" OR target STREQUAL "MorphicAudio"
+            OR target STREQUAL "MorphicPlatform" OR target STREQUAL "MorphicRenderingWorkersFixture"
+            OR target MATCHES "^Morphic(Pump|Input|Lifecycle)")
         add_library(${target} SHARED ${target_sources})
         # Engine modules retain their basename and use the native library suffix.
         set_target_properties(${target} PROPERTIES PREFIX "")
@@ -124,6 +130,10 @@ foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAud
     set_target_properties(${target} PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
     add_dependencies(${target} MorphicPolicyCheck)
 endforeach()
+target_compile_definitions(MorphicLifecycleExecutive PRIVATE MV_LIFECYCLE_EXECUTIVE=1)
+target_compile_definitions(MorphicLifecycleWorkerPlatform PRIVATE MV_LIFECYCLE_WORKER_PLATFORM=1)
+target_compile_definitions(MorphicRenderingWorkersFixture PRIVATE MV_RENDERING_WORKER_FIXTURE=1)
+target_include_directories(MorphicRenderingWorkersFixture PRIVATE "${CMAKE_SOURCE_DIR}/rendering")
 target_compile_definitions(MorphicPumpProvider PRIVATE MV_PUMP_EXECUTIVE=0 MV_PUMP_REPLACEMENT=0)
 target_compile_definitions(MorphicPumpExecutive PRIVATE MV_PUMP_EXECUTIVE=1 MV_PUMP_REPLACEMENT=0)
 target_compile_definitions(MorphicPumpReplacement PRIVATE MV_PUMP_EXECUTIVE=1 MV_PUMP_REPLACEMENT=1)
@@ -157,6 +167,7 @@ target_include_directories(MorphicTests PRIVATE
     "${CMAKE_SOURCE_DIR}/host" "${CMAKE_SOURCE_DIR}/executive" "${CMAKE_SOURCE_DIR}/rendering" "${CMAKE_SOURCE_DIR}/platform")
 
 target_link_libraries(MorphicRendering PRIVATE BasisUniversal)
+target_link_libraries(MorphicRenderingWorkersFixture PRIVATE BasisUniversal)
 target_link_libraries(MorphicTests PRIVATE BasisUniversal)
 # Drive the actual Core owner wait through controlled Linux syscall boundaries.
 # The wrappers pass through outside the selected native test thread.
@@ -174,6 +185,7 @@ if(NOT EXISTS "${dxc_root}/include/dxc/dxcapi.h")
     message(FATAL_ERROR "Run python3 tools/acquire_dxc.py before configuring shader support.")
 endif()
 target_include_directories(MorphicRendering PRIVATE "${dxc_root}/include/dxc")
+target_include_directories(MorphicRenderingWorkersFixture PRIVATE "${dxc_root}/include/dxc")
 target_include_directories(MorphicTests PRIVATE "${dxc_root}/include/dxc")
 add_custom_command(TARGET MorphicRendering POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dxc_root}/lib/libdxcompiler.so" "$<TARGET_FILE_DIR:MorphicRendering>"
@@ -191,6 +203,10 @@ add_dependencies(MorphicTests MorphicExecutive MorphicRendering MorphicAudio Mor
     MorphicInputPlatform MorphicPumpProvider)
 
 enable_testing()
+add_test(NAME MorphicRenderingWorkers COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_SOURCE_DIR}/tests/rendering_workers/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
+    --output-directory "${CMAKE_BINARY_DIR}/rendering-workers/controlled")
+set_tests_properties(MorphicRenderingWorkers PROPERTIES TIMEOUT 30)
 add_test(NAME MorphicVulkanBootstrap COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/vulkan_audit/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     --suite bootstrap-controlled --output-directory "${CMAKE_BINARY_DIR}/vulkan-bootstrap")
@@ -262,6 +278,10 @@ add_test(NAME MorphicEndpointFixtureFatal COMMAND "${Python3_EXECUTABLE}"
     "--output-directory=${CMAKE_BINARY_DIR}/endpoint-fixture-fatal")
 set_tests_properties(MorphicEndpointFixtureFatal PROPERTIES TIMEOUT 30)
 foreach(workers IN ITEMS 1 2)
+    add_test(NAME MorphicRenderingWorkersHost${workers}Worker COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_SOURCE_DIR}/tests/rendering_workers/run_process.py" --engine "$<TARGET_FILE:MorphicHost>"
+        --output-directory "${CMAKE_BINARY_DIR}/rendering-workers" --host-workers ${workers})
+    set_tests_properties(MorphicRenderingWorkersHost${workers}Worker PROPERTIES TIMEOUT 300)
     foreach(input_case IN ITEMS lifecycle pressure transitions history-freshness work-pressure second-consumer shutdown-blocked ingress-loss acquisition-cleanup source-cleanup load-smoke)
         add_test(NAME MorphicInputHost-${input_case}-${workers}Worker COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/tests/input_host/run_tests.py" --engine "$<TARGET_FILE:MorphicHost>"

@@ -138,7 +138,7 @@ jobs:
             printf '| Source extraction tests | %s |\n' "$MANIFEST_RESULT"
             printf '| Configure | %s |\n' "$CONFIGURE_RESULT"
             printf '| Build and policy checks | %s |\n' "$BUILD_RESULT"
-            printf '| Ordinary tests and Host acceptance (assets, textures, filesystem, bundles, display replay, isolated X11 reports, window and input) | %s |\n' "$TEST_RESULT"
+            printf '| Ordinary tests and Host acceptance (Rendering workers, assets, textures, filesystem, bundles, display replay, isolated X11 reports, window and input) | %s |\n' "$TEST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$MANIFEST_RESULT" != success || "$CONFIGURE_RESULT" != success ||
                 "$BUILD_RESULT" != success || "$TEST_RESULT" != success ]]; then
@@ -159,6 +159,7 @@ jobs:
             build/linux-ci/CMakeFiles/CMakeConfigureLog.yaml
             build/linux-ci/Testing/Temporary/
             build/linux-ci/test-output/
+            build/linux-ci/rendering-workers/
             build/linux-ci/schema-completion/
             build/linux-ci/schema-prepare/
             build/linux-ci/host-acceptance/

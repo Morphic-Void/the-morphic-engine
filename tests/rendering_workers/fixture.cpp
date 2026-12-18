@@ -10,6 +10,7 @@
 //  Native worker fixtures sharing the production lifecycle handlers and resource implementation.
 
 #include "framework/system/system_ids.hpp"
+#include "tests/module_lifecycle/fixture_io.hpp"
 #include "tests/rendering_workers/local_type_ids.hpp"
 #include "tests/rendering_workers/peer_operations.hpp"
 #include "rendering/runtime/render_worker.hpp"
@@ -20,7 +21,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -30,9 +30,8 @@ namespace render_worker_tests
 static bool scenario(const char* const expected) noexcept
 {
     char selected[40]{};
-    std::size_t length{};
-    return (getenv_s(&length, selected, sizeof(selected), "MORPHIC_LIFECYCLE_CASE") == 0) &&
-        length && (std::strcmp(selected, expected) == 0);
+    return module_lifecycle_tests::read_fixture_option("MORPHIC_LIFECYCLE_CASE", selected) &&
+        (std::strcmp(selected, expected) == 0);
 }
 
 // This gate belongs only to the bounded independence fixture. It synchronises
@@ -103,8 +102,8 @@ public:
         if (closed && !pending() && !m_settled)
         {
             m_settled = true;
-            MV_LOG(info, "Worker fixture settled endpoint {} token {} results {} failed {} outstanding 0",
-                m_endpoint.value, token.value, results(), failures());
+            MV_LOG(info, "Worker fixture settled endpoint {} token {} results {} failed {} outstanding 0 cancelled {}",
+                m_endpoint.value, token.value, results(), failures(), cancellations());
         }
         return true;
     }
