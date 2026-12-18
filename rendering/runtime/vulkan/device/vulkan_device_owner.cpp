@@ -231,7 +231,7 @@ bool CDeviceOwner::pending() const noexcept
 
 bool CDeviceOwner::retains_instance() const noexcept
 {
-    return m_device.live() || m_window.pending() || m_window.surface() || m_session.native_pending() ||
+    return m_device.live() || m_window.pending() || m_session.native_pending() ||
         m_compute.native_pending() ||
         ((m_phase != EPhase::idle) && (m_phase != EPhase::result));
 }
@@ -408,6 +408,13 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
                 break;
             }
             if (!m_window.ready()) break;
+#if MV_PLATFORM_LINUX
+            if (!m_window.verify_client(continuation))
+            {
+                if (m_window.closing()) finish(m_window.outcome());
+                break;
+            }
+#endif
             const SAccess& access = m_owner.m_active->access();
             const EDeviceOutcome outcome = m_window.create_surface(access, m_owner.m_generation);
             if (outcome != EDeviceOutcome::success)
@@ -584,7 +591,7 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
         if (!retire_device()) return false;
         continuation = true;
     }
-    if (m_window.closing() && !m_session.native_pending() && m_window.surface())
+    if (m_window.closing() && !m_session.native_pending() && m_window.native_pending())
     {
         if (!m_window.retire_surface()) return false;
         continuation = true;

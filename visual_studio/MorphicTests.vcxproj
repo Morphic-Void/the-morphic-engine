@@ -108,6 +108,7 @@
     <ClCompile Include="..\tests\vulkan_audit\bootstrap_cases.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\audit_cases.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\device_cases.cpp" />
+    <ClCompile Include="..\tests\vulkan_audit\xcb_cases.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\compute_controlled.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\pipeline_artifact.cpp" />
     <ClCompile Include="..\tests\vulkan_audit\pipeline_native.cpp" />
@@ -462,6 +463,7 @@
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device_owner.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_window.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_window_xcb.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_artifact.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_native.cpp" />

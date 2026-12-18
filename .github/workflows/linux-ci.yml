@@ -97,6 +97,8 @@ jobs:
             --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/host-pump \
             --mode isolated --server Xvfb --host-workers 2 2>&1 | tee build/linux-ci/logs/x11.log
 
+          python3 -B tests/vulkan_audit/run_xcb.py --binary build/linux-ci/bin/MorphicTests \
+            --output-directory build/linux-ci/logs/xcb-client --server Xvfb
           python3 -B tests/vulkan_audit/run_tests.py --suite device-controlled --case device \
             --binary build/linux-ci/bin/MorphicTests --output-directory build/linux-ci/logs/device
 

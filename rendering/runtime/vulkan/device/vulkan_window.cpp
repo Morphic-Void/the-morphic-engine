@@ -53,7 +53,7 @@ EDeviceOutcome CWindowSession::begin() noexcept
     {
         return EDeviceOutcome::cancelled;
     }
-    if (m_active) return EDeviceOutcome::busy;
+    if (pending()) return EDeviceOutcome::busy;
 #if !MV_PLATFORM_WINDOWS
     return EDeviceOutcome::unsupported;
 #else
@@ -79,6 +79,9 @@ void CWindowSession::close(const bool admission_closed) noexcept
     m_admission_closed |= admission_closed;
     m_stopping = true;
     m_read_deadline = UINT64_MAX;
+#if MV_PLATFORM_LINUX
+    m_xcb.deadline = UINT64_MAX;
+#endif
     //  No more descriptor/latch reads. Native dependent cleanup is separate.
     m_reader = {};
     m_view = nullptr;
@@ -287,13 +290,17 @@ platform::windows::EWindowRead CWindowSession::current_observation(platform::win
 
 std::uint64_t CWindowSession::next_wake() const noexcept
 {
-    if (m_read_deadline == UINT64_MAX) return UINT64_MAX;
+    std::uint64_t deadline = m_read_deadline;
+#if MV_PLATFORM_LINUX
+    if (m_xcb.deadline < deadline) deadline = m_xcb.deadline;
+#endif
+    if (deadline == UINT64_MAX) return UINT64_MAX;
     std::uint64_t now{};
     if (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none)
     {
         return 0u;
     }
-    return (m_read_deadline > now) ? (m_read_deadline - now) : 0u;
+    return (deadline > now) ? (deadline - now) : 0u;
 }
 
 bool CWindowSession::read(bool& continuation) noexcept
@@ -472,7 +479,7 @@ bool CWindowSession::progress(const modules::CCommunication& communication, CPla
     if (m_post != EPost::none) return true;
     if (m_stopping)
     {
-        if (m_surface || (m_open_sent && !m_open_complete))
+        if (native_pending() || (m_open_sent && !m_open_complete))
         {
             return true;
         }
@@ -655,6 +662,9 @@ bool CWindowSession::retire_surface() noexcept
     m_instance = VK_NULL_HANDLE;
     m_instance_generation = m_surface_generation = 0u;
     m_destroy_surface = nullptr;
+#if MV_PLATFORM_LINUX
+    disconnect_client();
+#endif
     return true;
 }
 

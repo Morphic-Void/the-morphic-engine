@@ -10,9 +10,14 @@
 
 #pragma once
 
+#include "platform/platform_defines.hpp"
 #include "runtime/vulkan/device/vulkan_device.hpp"
 #include "runtime/platform_dependency.hpp"
 #include "framework/services/service_borrow_client.hpp"
+
+#if MV_PLATFORM_LINUX
+struct xcb_connection_t;
+#endif
 
 namespace rendering::vulkan
 {
@@ -26,7 +31,18 @@ public:
     bool host(const threading::CErasedPodMsg& message) noexcept;
     bool progress(const modules::CCommunication& communication, CPlatformDependency& dependency,
         bool& continuation) noexcept;
-    bool pending() const noexcept { return m_active; }
+    bool pending() const noexcept { return m_active || native_pending(); }
+    bool native_pending() const noexcept
+    {
+#if MV_PLATFORM_LINUX
+        return m_surface || m_xcb.connection;
+#else
+        return m_surface != VK_NULL_HANDLE;
+#endif
+    }
+#if MV_PLATFORM_LINUX
+    bool verify_client(bool& continuation) noexcept;
+#endif
     bool closing() const noexcept { return m_stopping; }
     bool ready() const noexcept { return m_ready_complete && !m_stopping && m_view; }
     const platform::windows::SWindowSnapshot& snapshot() const noexcept { return m_snapshot; }
@@ -48,6 +64,26 @@ public:
     std::uint64_t next_wake() const noexcept;
 
 private:
+#if MV_PLATFORM_LINUX
+    friend struct SXcbWindowTestAccess;
+
+    enum class EXcbStep { geometry, attributes, atom, property, verified };
+
+    struct SXcbClient
+    {
+        xcb_connection_t* connection{};
+        std::uint32_t sequences[4]{};
+        std::uint32_t client{}, screen{}, root{}, visual{}, identity[4]{};
+        EXcbStep step{};
+        std::uint64_t deadline{ UINT64_MAX };
+    };
+
+    SXcbClient m_xcb;
+    bool connect_client() noexcept;
+    bool accept_reply(const void* const reply) noexcept;
+    bool fail_client(const char* const operation, const unsigned protocol = 0u) noexcept;
+    void disconnect_client() noexcept;
+#endif
     enum class EPost { none, open, create, registration, ready, answer, release, cancel, quiesce, close_route };
     bool reserve(std::int32_t& slot) noexcept;
     bool read(bool& continuation) noexcept;

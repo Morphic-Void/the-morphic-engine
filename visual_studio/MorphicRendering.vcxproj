@@ -103,6 +103,7 @@
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device_prep.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device_owner.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_window.cpp" />
+    <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_window_xcb.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\device\vulkan_device.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_artifact.cpp" />
     <ClCompile Include="..\rendering\runtime\vulkan\pipeline\vulkan_pipeline_native.cpp" />

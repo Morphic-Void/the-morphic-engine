@@ -458,3 +458,32 @@ For the main case run `--suite device-controlled --case device` with
 [the runner](../../tests/vulkan_audit/run_tests.py) and `--binary` pointing
 to MorphicTests. The combined recheck and session cases still require the
 window fixture. Linux window admission remains disabled at this checkpoint.
+
+### Private XCB verification
+
+[Rendering's verifier](../../rendering/runtime/vulkan/device/vulkan_window_xcb.cpp)
+uses the borrowed display name and checks geometry, attributes, the existing
+atom and the exact four-word property. Verification runs on the owner lane.
+The first unanswered reply schedules a one-millisecond check. Earlier work
+can run without moving that deadline. Cleanup retains the instance and
+window borrow until the private connection is gone, even without a surface.
+
+GCC Debug passed all 11 source extraction tests, policy checks and both
+standalone profiles headlessly with required validation and zero Platform
+acquisitions. The Rendering ELF depends on `libxcb.so.1` directly. It has
+no direct Vulkan, Xlib, RandR, DRI3 or input library dependency. This
+checkpoint still rejects production Linux window setup.
+
+On authenticated Xephyr the [isolated fixture](../../tests/vulkan_audit/run_xcb.py)
+passed 476 checks. It changed `DISPLAY`, resized the client, varied the
+descriptor, class and identity property and exercised buffered replies,
+cancellation during a server pause and loss before surface creation.
+Review separated the real one-millisecond scheduling check from two sets
+of 64 early callbacks under an injected future deadline. This avoids
+depending on how long CI leaves a process scheduled. The runner controls
+only its own disposable server. Linux CI uses Xvfb.
+
+```sh
+python3 -B tests/vulkan_audit/run_xcb.py --binary "$bin/MorphicTests" \
+  --output-directory "$out/verification" --server Xephyr
+```

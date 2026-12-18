@@ -202,7 +202,9 @@ fit the Host pump. Platform takes responsibility for window-manager protocols.
 Link system `libxcb` directly and privately on Linux wherever the XCB adapter
 is built. The adapter builds in `MorphicPlatform`, `MorphicInputPlatform` and
 `MorphicTests`. The independent test consumer also uses XCB in the pump
-fixtures. Loading those binaries requires the shared library even headlessly.
+fixtures. [Rendering](linux_x11_vulkan_surfaces.md#private-xcb-verification)
+links XCB privately for its independent client. Loading these binaries
+requires the shared library even headlessly.
 Loading Platform needs no X server. Reconsider dynamic loading if deployment
 or CI warrants it. Keep SDK types out of shared
 contracts and XCB dependencies out of Foundation, Framework and Host.

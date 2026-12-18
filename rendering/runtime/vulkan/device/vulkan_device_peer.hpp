@@ -57,6 +57,7 @@ private:
     friend class CSessionOwner;
     friend class CComputeOwner;
     friend struct SDevicePeerTestAccess;
+    friend struct SXcbWindowTestAccess;
     enum class EPhase { idle, window, select, preflight, preflight_query, drain, recheck, rechecking, create, created, result };
     void finish(const EDeviceOutcome outcome) noexcept;
     void describe() noexcept;

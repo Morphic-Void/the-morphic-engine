@@ -23,6 +23,9 @@
 #include <limits>
 
 namespace device_tests { void cases(tests::TTestContext& test); }
+#if MV_PLATFORM_LINUX
+namespace device_tests { void xcb_cases(tests::TTestContext& test); }
+#endif
 namespace session_tests { void native_cases(tests::TTestContext& test); }
 namespace compute_tests { void controlled_cases(tests::TTestContext& test); }
 namespace pipeline_tests
@@ -1144,6 +1147,9 @@ int run_vulkan_audit(const char* const scenario)
     }
     else if (std::strcmp(scenario, "selection") == 0) audit_tests::selection_cases(test);
     else if (std::strcmp(scenario, "device") == 0) device_tests::cases(test);
+#if MV_PLATFORM_LINUX
+    else if (std::strcmp(scenario, "xcb-client") == 0) device_tests::xcb_cases(test);
+#endif
     else if (std::strcmp(scenario, "pipeline-artifact") == 0) pipeline_tests::artifact_cases(test);
     else if (std::strcmp(scenario, "pipeline-fixtures") == 0) pipeline_tests::fixture_cases(test);
     else if (std::strcmp(scenario, "pipeline-native") == 0) pipeline_tests::native_cases(test, true);

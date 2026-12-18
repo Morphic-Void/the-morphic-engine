@@ -33,6 +33,9 @@ use `pkg-config`, `libxcb1-dev`, `libxcb-xinput-dev`, `libxcb-xkb-dev`,
 `xkb-data` for layouts and `libx11-data` for Compose tables.
 Platform, the Input Platform fixture and MorphicTests link the [native adapter](../modules/linux_x11_desktop_input.md#portability-and-dependencies)
 privately, including [display reporting](../modules/linux_x11_display_reporting.md#session-and-topology).
+MorphicRendering links only the base XCB library for its
+[private verification connection](../modules/linux_x11_vulkan_surfaces.md#private-xcb-verification).
+The isolated Xvfb check exercises reply scheduling, identity and retirement.
 The shared libraries must be installed even on headless hosts. A server
 and server-side DRI3 support are optional for engine startup.
 The pump consumer fixtures use XCB to verify the window independently.

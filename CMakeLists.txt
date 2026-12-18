@@ -132,7 +132,7 @@ target_include_directories(MorphicHost PRIVATE
 target_include_directories(MorphicExecutive PRIVATE "${CMAKE_SOURCE_DIR}/executive")
 target_include_directories(MorphicRendering PRIVATE "${CMAKE_SOURCE_DIR}/rendering" "${CMAKE_SOURCE_DIR}/rendering/module/types")
 find_library(MORPHIC_XCB_LIBRARY NAMES xcb REQUIRED)
-foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicTests MorphicPumpExecutive MorphicPumpReplacement)
+foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicRendering MorphicTests MorphicPumpExecutive MorphicPumpReplacement)
     target_link_libraries(${target} PRIVATE "${MORPHIC_XCB_LIBRARY}")
 endforeach()
 
