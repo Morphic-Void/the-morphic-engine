@@ -1,0 +1,469 @@
+# Linux X11 Vulkan rendering
+
+**[LP09](../backlog/linux_parity.md#lp09) · Design discussion · 18 December 2026**
+
+Investigation at `bc46870`, after [LP08](linux_x11_vulkan_surfaces.md).
+The first target is native Linux x86-64 on X11, AMD Radeon RX 7600 with
+RADV. Preserve Windows and headless operation. The engine already has both
+workloads. The main gaps are running them with verifiable Linux evidence
+and following a live session through changes of window, surface and device.
+This record covers design only. No LP09 build, engine run, desktop action
+or machine change has taken place.
+
+## Discussion and decisions
+
+Ritchie asked to preserve this draft for review on 18 December. The
+[six review sections](#proposed-review-and-validation-sections) and
+validation split remain proposals. The individual decisions below stand.
+No design change was requested when review paused.
+
+### Agreed with Ritchie
+
+- **A. Validation, 18 December.** Require demonstrably active core and
+  synchronisation checks for hardware compute and presentation. Try the
+  installed layer first. Refer any machine shortfall to **Morphic Linux
+  Administration**. A core-only pass leaves qualification open.
+- **B. Visible output, 18 December.** Use a witnessed live observation on
+  the physical X11 desktop with window identity and timing. Retain no desktop
+  pixels. This trades replayable images and automated image comparison for
+  a contemporaneous witness record.
+- **C. Recovery, 18 December.** Exercise real resize, minimisation, restore,
+  ordinary close, explicit fresh setup and resumed drawing on RADV. Also
+  require a separate explicit logical-device replacement during rendering
+  on the same RX 7600. Force zero extent, precise loss points and held
+  completions in controlled cases. Keep destructive faults off the desktop.
+- **D. Session control, 18 December.** Preserve the strict 600-present
+  baseline. Add separate bounded, explicitly stopped interactive `RunTests`
+  scenarios with progress checkpoints, per-generation counts and fixture-only
+  reporting. A finite run alone could finish before a witness or window
+  manager responds.
+- **E. Worker process parity, 18 December.** Include Linux equivalents of
+  **all nine** Windows Rendering worker process cases in LP09. The initial
+  proposal to leave unmatched worker process schedules for LP11 was
+  superseded. [LP11](../backlog/linux_parity.md#lp11) retains the broader
+  lifecycle comparison, ELF image removal, fresh state and symbol isolation.
+- **F. Worker fixtures, 18 December.** Share the existing C++ fixtures and
+  lifecycle Executive. Keep the Windows PowerShell checker. Compare the
+  Linux Python checker against the same case expectations. This preserves
+  Windows coverage and requires explicit review for drift between checkers.
+
+### Inherited constraints
+
+Keep [LP08 C1 and G](linux_x11_vulkan_surfaces.md#discussion-and-decisions).
+Confirmed surface loss retires that window session. Only a new explicit
+setup after retirement can obtain a fresh ordinary window, identity,
+Rendering connection and surface. Revalidate support and reuse a sufficient
+healthy device. Insufficiency requires an explicit transition. Never reopen
+automatically on close or shutdown. Platform still owns native events and
+the backing window. Other borrows can delay its destruction.
+
+Keep [current scope](../backlog/current_scope_backlog.md) and the
+[existing worker split](rendering_vulkan.md#workers-and-ownership).
+This investigation does not authorise implementation or extend ordinary
+startup, the public application workflow, the shader roadmap or the saved
+capability audit.
+
+## Evidence at the baseline
+
+| Evidence | What it establishes | Limit |
+|---|---|---|
+| Workstation administration record, 16 December | The separate smoke program verified 4,096 integers. A bounded `vkcube` run used RADV. | Neither executed Morphic's workloads. |
+| [Earlier Rendering evidence](rendering_vulkan.md#earlier-qualification) | Windows x64 had native compute and triangle runs with validation and a process-bound visual capture. Linux had engine compute on software. | Earlier binaries and platforms. No Linux hardware readback or visible engine output follows. |
+| [Windows consolidation](rendering_vulkan.md#consolidation-evidence-on-12-december-2026) at `32ed2636` | Required validation passed on x64 Release with two 256-word readbacks and 600 graphics completions and presentation releases. Controlled transition with a held present was corrected on x64 and Win32 Release. | No fresh visual capture at that checkpoint. Native Windows desktop coverage at the LP08 revision remains open. |
+| [LP05 Core](rendering_vulkan.md#lp05-core-audit--18-december-2026) and [LP08 physical desktop](linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures) | RX 7600, RADV NAVI33, Mesa 25.2.8. LP08 selected family 0 for graphics and presentation, EXT maintenance, FIFO, 1280 × 720, B8G8R8A8 sRGB, four requested images. Device 1 and grant 1 remained usable through ordinary close and explicit setup. | Surface selection only. No actual swapchain image count, draw, present or live recovery. Xephyr used llvmpipe. |
+| [LP08 integrated and regression checks](linux_x11_vulkan_surfaces.md#integrated-qualification) | Real Host workers, input and report refresh across replacement on Xephyr. Headless GCC and Clang Debug and Release passed 43/43 CTests each. | Preserve those paths. Neither a headless pass nor controlled Vulkan establishes hardware execution. |
+
+The saved GCC Debug `lp08-s6/radv-close` surface record and ordered log
+agree with the LP08 selection, destruction and protected queue use. The
+separate `lp08-s6/sync` log stops at preflight for missing
+`VK_EXT_layer_settings`. These are observations from saved files. Reconfirm
+the device UUID, driver and layer for the actual LP09 processes.
+
+## What the existing fixtures cover
+
+Apply the [runtime audit's comparison rule](../project/runtime_test_instrumentation_audit.md#reading-the-remaining-work).
+Match the trigger, what is still held, and the observable result. A successful
+shutdown cannot establish refusal to retire early.
+
+| Path | Existing checks | Remaining distinction |
+|---|---|---|
+| [Controlled workers](../../tests/rendering_workers/controlled.cpp) and [bound coordinator](../../tests/rendering_workers/coordinator_cases.hpp) | Partial startup with zero to two children, late or rejected links, activation, pressure, drains in both orders, marker ordering, invalid messages, failed wakes and Platform acquisition. | `MorphicTests --rendering-workers` has a [watchdog runner](../../tests/rendering_workers/run_tests.py). The GCC Debug compile database includes it. [CMake](../../CMakeLists.txt) does not register that runner as a CTest. Callback tests cannot prove two real threads ran or joined. |
+| [Windows lifecycle script](../../tests/module_lifecycle/run_tests.ps1) and [process assertions](../../tests/rendering_workers/process_checks.ps1) | Startup and reactivation, Platform first use and reuse, drain and pressure with eight requests each way and a busy ninth, held child result, late creation, worker and link failure, independent progress while Prep is held after compilation. | A separate [fixture](../../tests/rendering_workers/fixture.cpp) built with MSBuild uses `getenv_s` and synthetic peer work. Its independent Rendering operation shifts an integer. No Linux CMake fixture target or GPU proof. |
+| [Production Host runner](../../tests/vulkan_audit/run_tests.py) | Normal peer closure markers, pair preparation before stop, zero outstanding at destruction and actual joins for both endpoints. [Device checks](../../tests/vulkan_audit/device_runner.py) add protected access, ordinary close and replacement. | Reuse these checks for real workloads. The [worker process cases](#worker-process-cases) still need to force failure, held results, late creation and independence on Linux. |
+| [Controlled Vulkan dispatch](../../tests/vulkan_audit/session_native.cpp), [compute](../../tests/vulkan_audit/compute_controlled.cpp) and [peer schedules](../../tests/vulkan_audit/ownership.cpp) | Test exact native failures, delayed completions, cleanup and retained parents, cancellation, resource replacement and exclusion between workloads. | `MorphicTests --vulkan-audit session-native` drives a controlled dispatch. `run_tests.py --suite session-native --host …` drives the real engine. Label these separately. |
+
+The [case dispatcher](../../tests/vulkan_audit/audit_cases.cpp) adds four to
+the `session-window-N` suffix for the internal pipeline scenario.
+[Linux CI](../../.github/workflows/linux-ci.yml) selects 33–37, 39 and 41
+using isolated X11 with controlled Vulkan. [Windows CI](../../.github/workflows/windows-ci.yml)
+selects 33, 34, 39 and 41. These cover DPI-only change, zero surface extent,
+family changes and admission against fresh support including loss. Linux
+also selects close with pending use and transition with a held present.
+The [Python list](../../tests/vulkan_audit/device_runner.py) is a subset.
+Additional C++ cases exist for resize with both proofs held (5), initial
+minimisation (6), suboptimal acquisition (8), repeated out-of-date acquisition
+(9), shutdown with graphics or present held (19–20), format change (42)
+and coalesced resize (58). Check actual dispatch, assertions and required
+[isolated XCB setup](../../tests/test_suites/PlatformWindow_test_cases.cpp)
+before counting any additional case as passed.
+
+### Worker process cases
+
+The [lifecycle Executive](../../tests/module_lifecycle/executive_execution.hpp)
+requests production `rendering.main` for startup and
+`rendering.workers-fixture` for the other eight. The latter uses the
+[fixture binding](../../rendering/module/binding/rendering_binding.cpp),
+production coordinator and worker handlers, [controlled gates](../../tests/rendering_workers/lifecycle_gates.hpp)
+and its own peer types. The Platform case also selects the
+[pumped provider](../../tests/rendering_workers/platform_fixture.hpp).
+These cases need a real Host and native threads. They can run headless
+without a physical GPU.
+
+| `render-workers-` suffix | Required trigger and outcome |
+|---|---|
+| `startup` | Load, unload and activate production Rendering again. Observe two ready pairs with new endpoints and connection tokens. |
+| `drain` | Hold peer results until closure. Each side admits eight, refuses the ninth as busy and settles all eight without failure or outstanding work. [Cancelled results](../../tests/rendering_workers/peer_operations.hpp) count as settled. |
+| `pressure` | Exercise the same bidirectional limit with normal publication enabled. Check actual settlement on both endpoints. |
+| `child-first` | Hold one admitted result. Observe Prep locally prepared and the receiver still pending before delivery. Verify consumption, receiver preparation and full drain. |
+| `late-create` | Hold admitted creation into preparation, release during preparation, then observe both children prepare and stop without a ready pair or published closure marker. |
+| `failure` | Refuse required Rendering startup once. Correlate the failed endpoint and Host failure with exit 1. |
+| `link-failure` | Close the required sibling link. Distinguish this failure from startup refusal and verify the matching worker and Host failure with exit 1. |
+| `independent` | Compile the [probe pixel shader](../../tests/rendering_workers/shader_probe.hpp) on Prep, hold Prep, observe Rendering complete its own work before releasing Prep. |
+| `platform` | Trigger first use after readiness on both endpoints of both activations. Check one provider, one dependency edge per pair and provider preparation after Rendering endpoints retire. |
+
+For every case retain the expected exit (zero except the two failures),
+PID, requested and effective workers, watchdog outcome and sequence-ordered
+normal and direct logs. Check distinct threads within a connected pair,
+participation and activation before readiness, exact peer tokens and
+one closure marker published and consumed per endpoint on normal linked
+shutdown. Require local drain before preparation and both prepared before
+ordinary stop. Check zero outstanding at destruction, then join, then
+endpoint retirement even for the failures. Reject unrelated diagnostics,
+unexpected Platform acquisition and timeouts. Do not infer actual ELF
+unmapping from a Host retirement event.
+
+**Proposed Linux integration.** Use the existing project source extraction
+and role definitions for the [Lifecycle Executive and WorkerPlatform](../../visual_studio/MorphicLifecycleFixture.vcxproj)
+and [Rendering worker fixture](../../visual_studio/MorphicRenderingWorkersFixture.vcxproj).
+Keep the production module unchanged. Mirror private module visibility,
+identity, type registry, Basis and DXC dependencies. The [extractor](../../tools/cmake_sources.py)
+currently admits the exact shader compiler metadata only for Rendering and
+Tests. Extend the reviewed list narrowly and test altered metadata rejection.
+Handle bounded environment reads in both [lifecycle](../../tests/module_lifecycle/fixture.cpp)
+and worker selectors. Use the existing [instance signals](../../tests/rendering_workers/fixture_progress.hpp)
+with a fresh runtime and inventory for each process. Keep the 30-second
+process watchdog and separate 20-second controlled worker runner.
+
+## Linux integration gaps
+
+### Running the workloads
+
+- [Runner admission](../../tests/vulkan_audit/run_tests.py) already permits
+  Linux Core compute and graphics pipeline creation with
+  `--allow-linux-native`. Preserve this opt-in. The runner limits the
+  Linux presentation profile to bootstrap, audit and device suites.
+  `session-native` requires presentation, `required`, a layer manifest,
+  source bundle and an explicit watchdog. Its monitor uses Win32 `user32`.
+  Enabling the argument alone would still fail.
+- [Qualification](../../rendering/runtime/vulkan/vulkan_qualification.cpp)
+  already uses explicit Rendering `RunTests` to ensure a device, use a
+  protected queue, prepare a pipeline and collect artifacts. It excludes
+  transition, close and reuse selectors when running a pipeline. The
+  [device fixture flag](../../rendering/runtime/vulkan/vulkan_qualification.hpp)
+  also excludes pipeline runs. The LP08 surface files with the X11 identity
+  therefore cannot simply be assumed present. Keep recording identity
+  independent of the device close fixture's special status wait.
+- [Device qualification](../../tests/vulkan_audit/device_runner.py) checks
+  requested UUID words. The pipeline and session checks lack that comparison.
+  [Compute](../../tests/vulkan_audit/compute_runner.py) checks that the two
+  reports agree on a UUID. Agreement alone could qualify the wrong device.
+  Bind every workload to an explicit, independently identified RX 7600 UUID
+  and RADV driver, with the selected capture, family, generation and grant.
+  The first enumerated device, a name substring or a numeric XID is inadequate.
+- [Pipeline checks](../../tests/vulkan_audit/pipeline_runner.py) expect
+  a single device lifetime and a single sequence of three graphics jobs.
+  The [session runner](../../tests/vulkan_audit/session_runner.py) checks
+  that terminal bytes exist, then relies on logs for the counts. Neither
+  establishes an ordered history across multiple generations. Bind the
+  actual [terminal](../../rendering/runtime/vulkan/session/vulkan_session.hpp)
+  to the run, validate size, version, identities, outcome, failures, counts
+  and cleanup, and reject missing or contradictory evidence. Keep raw
+  native structures local to their matching build.
+
+### Proving validation
+
+The [engine](../../rendering/runtime/vulkan/vulkan_instance.cpp) in
+`required` mode enables Khronos validation and debug utilities. Its separate
+`synchronisation` mode requires `VK_EXT_layer_settings` and supplies
+`validate_sync` at instance creation. The Windows session harness uses
+`required` with isolated layer settings. The engine's `validate_sync` log
+reports its own request. Only the layer can confirm what took effect.
+
+The installed 1.3.275 manifest names `libVkLayer_khronos_validation.so`
+without a directory. [Session configuration and checks](../../tests/vulkan_audit/session_runner.py)
+assume a file beside the manifest or an absolute path, a loader line ending
+in a Windows DLL and a `Current Validation Enabled` list. This also affects
+validated compute. The installed library contains the earlier
+`Current Enables` and `Current Disables` format. Khronos documents
+[synchronisation and queue checks](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/v1.3.275/docs/synchronization_usage.md).
+The matching [settings reader](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/v1.3.275/layers/layer_options.cpp#L319-L439)
+reads per-process settings and the [startup report](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/v1.3.275/layers/vulkan/generated/chassis.cpp#L197-L246)
+reports the effective flags. This makes the installed layer worth trying.
+Its suitability for these runs is unproved.
+
+**Proposed checks for decision A**
+
+1. Use the existing `required` path and isolated settings for each process.
+   Scrub conflicting inherited overrides, including legacy enables and
+   disables. Keep the engine's explicit synchronisation preflight strict.
+   Resolve the intended Linux library and verify the actual mapped file
+   in the launched PID while loaded. Retain canonical identity and hashes
+   for manifest, binary and settings, with loader and layer output.
+2. Recognise the observed layer version and status format. For 1.3.275
+   require the expected settings file, an explicit synchronisation enable
+   and no disables defeating core, parameter, lifetime, thread, object-use
+   or queue-submit checks. Preserve Windows evidence checks. Reject missing,
+   conflicting, unreadable or unknown status and a different loaded module.
+3. Check layer and engine output through destruction. Require zero errors,
+   hazards, dropped, truncated or invalid diagnostics. Investigate warnings
+   and settings errors. Test rejection by altering saved evidence, including
+   a missing enable, a queue-submit disable and a clean but empty log.
+   Report an unavailable configuration separately from a rendering failure.
+   Send machine requirements to Administration if that prevents proof.
+
+## Workloads and acceptance evidence
+
+### Shader preparation and compute
+
+Use the current [fixture generator](../../tests/vulkan_audit/pipeline_artifact.cpp)
+from the matching build to regenerate both source bundles. Record HLSL,
+bundle, loaded DXC, original and derived SPIR-V, both reflections and
+transformation counts or hashes. Check stage entry points, physical
+interfaces and the exact allowed removals with the
+[artifact checks](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_artifact.cpp).
+The compiler's rich output stays intact. [Native creation](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_native.cpp)
+uses the derived modules. Follow batch completion, temporary module release,
+accepted resource identity, pinning, withdrawal or replacement, destruction
+and retirement. Exercise compiler absence, malformed artifacts and partial
+creation through existing controlled cases.
+
+For [compute-u32](../../tests/vulkan_audit/fixtures/compute_u32.hlsl) run
+the real engine with Core, no `DISPLAY` and no WSI or optional device
+features. RenderPrep fills a fresh 1,024-byte storage range with sentinels,
+flushing if noncoherent. [Rendering](../../rendering/runtime/vulkan/compute/vulkan_compute_native.cpp)
+orders host writes before compute and shader writes before host reads,
+dispatches four groups of 64 and polls the submission fence.
+[Prep](../../rendering/runtime/vulkan/compute/vulkan_compute_buffer.cpp)
+invalidates if required, copies and verifies the words, unmaps and frees.
+Verify two distinct operations using the same pipeline and grant. For each,
+require one submission and completion, all 256 owned words equal to
+`3 * i + 7`, zero mismatches, execution quiescence, buffer return and
+cleanup. Retain both reports, allocation, memory type, coherency and queue
+facts. Use controlled noncoherent, cancellation, mismatch and unproved
+completion cases where hardware did not take those paths.
+
+For the [triangle](../../tests/vulkan_audit/fixtures/triangle.hlsl) use the
+existing vertex and fragment recipes and one colour attachment. Keep a
+creation-only result separate from execution. Successful preparation and
+retirement in the full session can supply common pipeline evidence.
+Run a separate presentation creation case to isolate a failure or qualify
+a distinct path.
+
+### From a drawable window to retirement
+
+The shared [owner](../../rendering/runtime/vulkan/session/vulkan_session_owner.cpp)
+and [native session](../../rendering/runtime/vulkan/session/vulkan_session_native.cpp)
+already implement the following sequence. These are separate facts to
+establish in qualification.
+
+| Stage | What to verify |
+|---|---|
+| Admission | A live provider, window and surface match the prepared resource and device. Read the current presentation revision, recheck support and configuration, use only created queues. Hold the pipeline read and the exclusive workload reservation even while paused. |
+| Swapchain | Record generation, actual extent, format and colour space, transform, alpha, usage, FIFO, requested and enumerated image counts, families and maintenance branch. Use exclusive sharing for one family and concurrent sharing for distinct families. Check image enumeration and the 16-image bound. A generation number assigned before native creation cannot prove success. |
+| Acquire | A zero-timeout acquire returning timeout or not-ready defers. Success or suboptimal transfers one image and an acquire semaphore obligation. Wait for any prior presentation proof for that image before reusing its resources. |
+| Draw and submit | One graphics submission in flight. Reset commands safely, clear black, use the current viewport and scissor, draw three vertices and transition to present layout. Wait on acquisition at colour output, signal that image's render-finished semaphore and track the graphics fence. |
+| Accept a present | The present queue waits on the render-finished semaphore. Only success and suboptimal advance the frame budget. An out-of-date or surface-lost present still enqueues queue work under [Vulkan's present rules](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html). |
+| Prove completion | Successful graphics fence observation proves submitted work finished. A separate [maintenance fence](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainPresentFenceInfoKHR.html) per image proves the relevant presentation resources can be released. It may signal before display completes. Neither proves scanout or visible output. |
+| Drain | If acquisition was interrupted, consume an outstanding acquire signal by a wait-only submit when needed. Prove device uses ended before [releasing an unused acquired image](https://docs.vulkan.org/refpages/latest/refpages/source/vkReleaseSwapchainImagesKHR.html). Account for pending presents independently. Keep the first failure and cleanup failure distinct. |
+| Retire | After proof, destroy command resources, framebuffers before views, per-image and shared synchronisation objects and the swapchain. Release the session pin and reservation. An ordinary stop can retain the installed pipeline, device and surface. Their final retirement needs its own evidence. |
+
+**Two different counting rules.** The existing `triangle-present` scenario
+starts a session with a budget of 600. The [Prep fixture](../../rendering/runtime/vulkan/vulkan_qualification.cpp)
+requires 600 accepted presents, one graphics completion per submission
+and as many releases as acceptances. Python additionally requires all
+five counts to be 600.
+Keep that test intact for uninterrupted drawing. Neither checker currently
+requires zero rebuilds. Record the observed generation history.
+
+For a changing session, reconcile the following counts per generation
+and against its terminal. Aggregate equality alone can hide a missing
+release offset by an unrelated one.
+
+- On a clean drain, successful acquisitions equal images handed to enqueued
+  presents plus acquired images explicitly released. Distinguish timeouts,
+  failed enqueue and loss.
+- Successful submissions include draws and wait-only cleanup. Graphics
+  completions must cover both. A submitted draw can be drained without a
+  present.
+- Accepted presents count only success and suboptimal. Presentation releases
+  must cover **all** enqueued present obligations, including out-of-date
+  returns. For example, one rejected out-of-date present followed by 600
+  accepted presents can require 601 releases.
+- Check image ownership and pending fences at each generation boundary.
+  A loss outcome, ambiguous operation or failed cleanup has its own
+  assertions. Never turn device loss, timeout, a diagnostic poll, a worker
+  join or a retained-parent exit into a successful fence observation.
+
+### Witness record
+
+For decision B, identify the launched process and its isolated run
+directory. Use the [LP08 verification pattern](../../tests/vulkan_audit/device_runner.py)
+on a separate monitor connection. Match the reported display, client XID
+and all four words of `_MORPHIC_WINDOW_ID` to the live property. Bind these
+to provider, window, surface, session, device and swapchain generation.
+Recheck process liveness, mapping, identity and geometry around observation
+and before each action. A reused number, title or focus cannot establish
+identity. Act only on this client. Never read Platform's event stream.
+
+Record the witness, run, observation time bracket, matching progress
+before and after, client extent and what was visible. Look for the expected
+triangle against black with opposing red and green gradients and a constant
+blue component. Repeat after resize and restore and identify the fresh draw
+after replacement. Mark an obscured, missed, stale or unmatched sighting
+unverified. Store text and identity evidence only. No screenshot, desktop
+recording or pixel readback is needed for this observation.
+
+The witness establishes that the triangle was visible during the interval.
+Only the session and retirement evidence can account for operations and
+resources. A complete automated run can still lack its witness.
+
+## Proposed session checks
+
+### Control and observation
+
+Extend the explicit [qualification driver](../../rendering/runtime/vulkan/vulkan_qualification.cpp)
+and [Python monitor](../../tests/vulkan_audit/run_tests.py). Use the
+[existing session start and stop](../../rendering/runtime/vulkan/session/vulkan_session_prep.cpp)
+with zero frame budget for the interactive scenarios. Keep a finite
+scenario deadline and an independent process watchdog. Continue Host,
+window, cancellation and cleanup service while waiting. Expiry requests
+an orderly stop where possible and fails the case. A killed process
+cannot pass cleanup.
+
+Keep observations on the owning lanes. Record successful creation and
+enumeration, first accepted present, sparse progress, observed pause and
+resume, rebuild reason, and one final accounting record for each generation.
+Report the last pending obligations on failure. Bound storage and fail
+evidence collection visibly on overflow. Avoid per-frame log traffic,
+unbounded polling and cross-thread reads of worker state. Use existing
+ordered logs and isolated fixture acknowledgements tied to the exact run,
+session and generation. Acknowledge actual effects before advancing.
+Neither elapsed sleep nor a sent window request establishes the effect.
+No new public session API, persistent schema or general fault hook is
+proposed.
+
+### Changes during rendering
+
+| Trigger | Required observation | Where to prove it |
+|---|---|---|
+| Resize and coalesced changes | Observe the settled client dimensions and presentation revision. Drain the old generation, query the live surface, rebuild for the new configuration and draw at the final extent. Reuse a compatible pipeline, surface and device. | Real X11 manager and RADV, plus controlled holds and changes between acquire, submit and present. |
+| Minimise and restore | Confirm manager-reported minimisation, even with retained nonzero geometry. Suspend new acquisition and drawing while still servicing outstanding work. On restore at unchanged size require a later revision, fresh checks and resumed progress. | RADV using the [desktop probe's state checks](../../tests/host_pump/x11_probe.hpp). Unmap alone is insufficient. |
+| Zero extent | Distinguish a non-drawable client from a drawable client with zero Vulkan extent. Keep the borrow. Prove no new frames or zero-sized swapchain, no spin, continued fence service and wake on a new revision. Exercise stop while paused too. | Controlled Platform and Vulkan facts. Record real zero extent only if observed. |
+| Constant-size change | Recheck families, format, colour space and configuration. Rebuild on a changed queue assignment even at fixed size. A changed recipe format needs preparation. Missing enabled support needs setup. A DPI-only change need not rebuild. | Controlled, including split-family sharing. Do not claim that the physical run exercised a different family. |
+| Suboptimal or out of date | Count suboptimal presentation as accepted. Drain before recreation. Distinguish acquire without an image from present with an enqueued wait. Check the existing suppression of repeated identical suboptimal rebuilds and pause on repeated unchanged out-of-date results until a new revision. | Controlled at acquire and present. Retain natural RADV outcomes without requiring a particular resize return code. |
+| Ordinary close during drawing | Match the verified client and close protocol. Stop admission, drain, retire the surface and disconnect. Verify protected use of the same healthy device and grant after close. Wait for availability, explicitly set up a fresh window and surface, prepare for the fresh binding and present again. | RADV, plus controlled delayed graphics and presentation and an independent input borrow. |
+| Confirmed surface loss | Exercise [C1](linux_x11_vulkan_surfaces.md#recovery-after-surface-loss) after work was enqueued. Prove the held obligations block premature retirement, then finish cleanup, explicitly recreate and draw again. | Controlled Vulkan with XCB clients. Keep Platform connection loss and private client failure distinct from a Vulkan loss result. |
+| Explicit transition | Request replacement during live drawing, targeting the same UUID. Observe commitment, session closure, old work and grant retirement, a new logical-device generation, a fresh grant, compatible preparation and another accepted and released present. | Separate RADV case. Also hold presentation across commitment in controlled dispatch and check failed preflight leaves a healthy generation usable. |
+| Device loss or unresolved proof | Stop affected admission. Distinguish device loss from surface loss and from explicit replacement. Refuse healthy reuse of a lost device. Preserve affected parents when safe cleanup cannot be established. | Controlled results only. No deliberate GPU reset, driver disruption or destruction of a desktop connection. |
+
+The [device owner](../../rendering/runtime/vulkan/device/vulkan_device_owner.cpp)
+can retire a surface once dependent native session work has settled.
+The [pipeline consumer](../../rendering/runtime/vulkan/pipeline/vulkan_pipeline_consumer.cpp)
+keeps accepted objects alive until their last reader releases them.
+Withdraw or replace a resource tied to a retired surface. Never admit
+its stale binding on the fresh window, including numeric XID reuse.
+Retaining a device does not make an old pipeline descriptor current.
+
+**Specific missing proof.** Case 41 tests a surface query failure before
+submission. The controlled native cases separately test acquire and present
+loss and the LP08 device cases separately test explicit setup. Join these
+paths in one controlled scenario. Present successfully, allow reuse of that
+image, then inject `VK_ERROR_SURFACE_LOST_KHR` at the next present and hold
+its fence. The [controlled driver](../../tests/vulkan_audit/session_native.cpp)
+normally returns image zero, so holding the first fence too soon would
+block the second draw. Check that the rejected present still owes release.
+While held, check that the swapchain, surface, private client and parents
+remain live and that no further draw is admitted. Release the proofs,
+verify the loss terminal and retirement, then deliberately request fresh
+setup with the original healthy grant.
+Check a new draw and both completions on the replacement. Repeat the
+relevant refusal check for a newly required queue outside the created set.
+
+### Shutdown evidence
+
+Verify resource dependencies in their own order. Do not impose a single
+global ordering between independent consumers or racing log writers.
+
+- Prove final graphics and presentation drain and session child destruction
+  before retiring the swapchain's surface. Destroy the surface before
+  disconnecting Rendering's XCB client. Disconnect before quiescence.
+  Platform can wait longer for independent users.
+- Check pipeline retirement exactly once, compute allocation return and
+  outstanding batch completion before the parent grant can be returned.
+  Verify consumed returns, device destruction, instance destruction,
+  diagnostics and loader unload. A healthy device can outlive a surface.
+- Follow both worker endpoints through closure, preparation, stop, zero
+  outstanding destruction, actual join and retirement. Exercise preparation
+  with unconsumed results and withheld completions in controlled cases.
+  Record deliberate retention separately from fully drained exits.
+
+## Proposed review and validation sections
+
+These are review boundaries within LP09. They imply no delivery or
+implementation authority. Review changed behaviour with focused checks
+before broad regression.
+
+| Section | Review focus | Evidence for review |
+|---|---|---|
+| 1. Worker process parity | Shared fixtures, CMake extraction, Linux runner and comparison with PowerShell. | Extraction acceptance and rejection, controlled workers and all nine headless processes with one and two requested Host workers. Check the actual counts. Replay altered logs to reject a missing join, early retirement, incorrect failure and missing held interval. |
+| 2. Validation and identity | Opt-in, layer loading, settings and device selection. | Establish the loaded Linux layer and effective checks on the first hardware workload. Reject mismatched UUID, loader or settings, missing status and disabled checks. Preserve existing Windows and Core profile checks. |
+| 3. Fixed pipelines and readback | Regenerate fixtures, verify both shader paths, native preparation and deterministic compute. | Controlled reflection, artifact, native failure and compute cases, plus the two validated hardware readbacks. Reuse section 2's run if complete. Record exact sources, outputs and resource release. |
+| 4. Presentation baseline | Admit Linux pipeline and session presentation explicitly. Bind client identity and collect bounded generation evidence. | Controlled native session and pipeline cases, RADV 600-present baseline, independently confirmed release and cleanup, and a live witness record. Reject mismatched identities, counts, truncated result and missing generations. |
+| 5. Window changes | Separate interactive scenarios for resize, minimisation, same-size restore and explicit stop. | Before and after extents, revisions, pause interval, progress and witness records on RADV. Controlled zero extent, held proofs, out-of-date and suboptimal paths, family and format changes. |
+| 6. Recovery and shutdown | Ordinary close and fresh setup, active surface loss, explicit transition, device loss and retained parents. | RADV close, reuse and redraw, separate same-GPU replacement and redraw. Controlled refusal to retire early, full C1 sequence, failed preflight and unproved completion. Verify shutdown independently in every section. |
+
+### Evidence and regression
+
+- Keep a fresh directory per run. Record revision and local changes, compiler,
+  configuration, binary and fixture hashes, command, selected scenario, PID,
+  worker counts, deadlines, exit and ordered logs. Retain layer, driver,
+  device, selection and shader records alongside the relevant terminals,
+  generation summaries and witness text. Bind evidence to the same run.
+  Keep monitor failures, timeouts and incomplete observations visible.
+- Start on GCC Debug with a real authorised X11 desktop for presentation
+  and unset `DISPLAY` for Core compute and headless worker cases. Use the
+  workstation's existing private audio wrapper where required. Exercise
+  both effective Host worker counts across the hardware scenarios.
+  Confirm the two readbacks and steady presentation on Clang Release
+  to sample optimised code from the other compiler. Keep interactive
+  fault schedules on the focused build unless a difference needs review.
+- Keep hosted checks headless or isolated. Run the new worker cases and
+  affected controlled checks with GCC and Clang x86-64 Debug and Release.
+  Preserve the [Windows](../project/windows_ci.md) x64 and Win32 Debug
+  and Release coverage, including the existing lifecycle script. Use
+  [Linux CI](../project/linux_ci.md) for portable and Xvfb checks. Report
+  native Windows desktop results separately. A hosted job cannot replace
+  the physical RADV run.
+- Review effects on affected consumers and the final current version-1
+  contracts if any change. Regenerate affected data from the final build.
+  Avoid repeating a passing matrix without a relevant change or unresolved
+  concern. Record actual observed coverage, omissions and reasons before
+  checking any [backlog item](../backlog/linux_parity.md#lp09).
+
+## Open questions
+
+- Does the installed layer produce enough attributable status and diagnostic
+  evidence for both workloads? If it does not, refer the exact shortfall to
+  Administration. No driver or package change is part of this investigation.
+- Confirm the review boundaries and division of native and controlled runs
+  with Ritchie. Arrange live observation only when execution is authorised.

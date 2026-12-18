@@ -183,8 +183,9 @@ cover refresh, ordered input and explicit recreation on Xephyr.
 
 ### LP09
 
-**Vulkan rendering and presentation.** Use the [rendering qualification record](../modules/rendering_vulkan.md)
-and [audit runner](../../tests/vulkan_audit/run_tests.py) as references.
+**Vulkan rendering and presentation.** The [LP09 investigation and design discussion](../modules/linux_x11_vulkan_rendering.md)
+compares the [rendering qualification record](../modules/rendering_vulkan.md)
+with the [audit runner](../../tests/vulkan_audit/run_tests.py) and shared implementation.
 
 The shared renderer already handles swapchains, submission, completion and
 retirement. LP04 added drawability and presentation revisions. Linux Core
@@ -192,10 +193,11 @@ audit and LP08 surface and device selection passed on RADV. Software compute
 and the workstation smoke test leave engine compute readback on hardware
 to verify.
 
-- [ ] Build on [LP08](#lp08) presentation discovery. Compare [rendering worker fixtures](../../tests/rendering_workers) with existing controlled coverage and qualify engine compute readback on hardware.
+- [ ] Qualify Linux equivalents of the [nine worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-cases) using shared C++ fixtures and the Windows case expectations.
+- [ ] Qualify engine compute readback on the RX 7600. Require [effective core and synchronisation checks](../modules/linux_x11_vulkan_rendering.md#proving-validation) for compute and presentation.
 - [ ] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion.
-- [ ] Cover resize, minimisation, zero extent, swapchain recreation, surface loss and device transitions during rendering.
-- [ ] Qualify shaders, pipelines and visible triangle output with required validation.
+- [ ] Cover resize, minimisation, zero extent, swapchain recreation, surface loss, healthy device reuse and a separate explicit logical-device replacement on the same RX 7600 during rendering.
+- [ ] Qualify shaders, pipelines and visible triangle output with a [timed live witness record](../modules/linux_x11_vulkan_rendering.md#witness-record) and no retained desktop pixels.
 - [ ] Verify accepted presents, resource retirement and shutdown separately from visual evidence.
 
 ### LP10
@@ -348,3 +350,5 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP08 | [Native surface qualification](../modules/linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures) on RADV selected family 0 and reused device 1 and grant 1 after ordinary close. Required validation passed through destruction. Synchronisation validation was unavailable. Xephyr used llvmpipe. |
 | 18 Dec 2026 | LP08 | [Integrated Host checks](../modules/linux_x11_vulkan_surfaces.md#integrated-qualification) passed with one and two effective workers on Xephyr and llvmpipe. Ordered input, close and explicit setup with a reused XID completed during a native RandR refresh. Server loss was a separate Host check. Live presentation remains under LP09. |
 | 18 Dec 2026 | LP08 | [External regression](../modules/linux_x11_vulkan_surfaces.md#regression-coverage) passed 43/43 headless CTests per build on GCC and Clang Debug and Release. The hosted profile replay checkpoint used one effective Host pump worker on Linux and Windows. Native Windows desktop checks remain separate. |
+| 18 Dec 2026 | LP09 | [Investigation at `bc46870`](../modules/linux_x11_vulkan_rendering.md#evidence-at-the-baseline) identified gaps in Linux worker process coverage, layer verification, session admission, window identity and accounting across swapchain generations. Design only. |
+| 18 Dec 2026 | LP09 | Ritchie agreed [A–F](../modules/linux_x11_vulkan_rendering.md#discussion-and-decisions) on validation, live observation, recovery, bounded scenarios and all nine worker process cases. The [review and validation proposal](../modules/linux_x11_vulkan_rendering.md#proposed-review-and-validation-sections) remains open for discussion. |

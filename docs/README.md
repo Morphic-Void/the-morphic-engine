@@ -95,6 +95,9 @@ ordering are unchanged by this source-layout reconfiguration.
 - [Linux X11 Vulkan surfaces](modules/linux_x11_vulkan_surfaces.md) records
   the LP08 investigation, agreed decisions, [implementation](modules/linux_x11_vulkan_surfaces.md#implementation-and-validation)
   and [integrated qualification](modules/linux_x11_vulkan_surfaces.md#integrated-qualification).
+- [Linux X11 Vulkan rendering](modules/linux_x11_vulkan_rendering.md) tracks
+  the LP09 design discussion, hardware compute and triangle qualification,
+  recovery and the evidence needed for safe retirement.
 - [Module batch runners](modules/batch_runners.md): Host-owned execution of
   coarse module work, return channels and requester lifetime rules.
 - [Direct POD connections](modules/direct_pod_connections.md): explicit pump/thread
