@@ -34,11 +34,10 @@ creation, presentation support, device selection and visible rendering.
 ## Responsibilities and existing code
 
 - **Platform** owns native calls, interpretation of native results and the
-  capture workflow. Add Linux alongside the [Windows adapter](../../platform/native/windows/report_windows.cpp)
-  and narrow the [unsupported adapter](../../platform/native/unsupported/report_unsupported.cpp)
-  to the remaining unsupported builds. Have each adapter identify its profile.
-  The [worker](../../platform/runtime/report_capture.cpp#L287) currently stamps
-  every finished candidate as Windows, including injected candidates.
+  capture workflow. The [Linux](../../platform/native/x11/report_randr.cpp)
+  and [Windows](../../platform/native/windows/report_windows.cpp) adapters
+  and injected fixtures select their own profiles. Other builds retain the
+  [unsupported adapter](../../platform/native/unsupported/report_unsupported.cpp).
 - **Framework** owns the [portable declarations](../../framework/platform/report_types.inl),
   typed access and [independent validation](../../framework/platform/report_validation.cpp).
   Validate the recorded profile, relationships, coverage, provenance and
@@ -46,9 +45,9 @@ creation, presentation support, device selection and visible rendering.
 - **Rendering** prefers shared representations. It can understand a specialised
   datum where explicit report evidence or Vulkan capabilities establish its
   applicability. The reader's operating system cannot establish this, including
-  during replay. Replace [Windows coverage rules](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp#L158)
-  and [native path selection](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp#L850)
-  with portable semantics. Rendering retains Vulkan queries, comparison,
+  during replay. [Coverage](../../rendering/runtime/vulkan/baseline/vulkan_baseline_report.cpp)
+  and [historical identity](../../rendering/runtime/vulkan/baseline/vulkan_baseline_compare.cpp)
+  use the portable contract. Rendering retains Vulkan queries, comparison,
   baseline adoption and decisions about the impact of a difference.
 - **Host** retains generic routing, schema processing and [immutable publication](../../host/runtime/services/service_facilities.cpp#L192).
   Reuse the [report facility](platform_report.md#reading-the-registered-report-facility),
@@ -171,6 +170,9 @@ the numerator for interlaced field rate and the denominator for doublescan,
 following [X.Org's convention](https://github.com/NetBSD/xsrc/blob/trunk/external/mit/xrandr/dist/xrandr.c#L526-L548).
 Reduce before storing. Missing or unrepresentable timing leaves the rate
 unknown with a reason. Keep the desktop rectangle separate from signal pixels.
+An absent clock with no sync information and totals that are zero or repeat
+the pixel extents denotes absent timing, as observed under Xephyr. Partial
+timing information or an unrepresentable result leaves an unmet expectation.
 Preserve reported millimetres. Estimate density per physical axis only when
 the corresponding pixel extent and dimensions are meaningful.
 

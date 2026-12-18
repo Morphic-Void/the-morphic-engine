@@ -21,6 +21,7 @@
 #include "platform/threading/wait_deadline.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "debug/macros.hpp"
+#include <cstdlib>
 #include <string>
 
 namespace pump_tests
@@ -928,7 +929,21 @@ private:
             next((m_phase == EPhase::initial) ? EPhase::refresh : EPhase::release_all);
             return;
         }
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_LINUX
+        if (!std::getenv("DISPLAY"))
+        {
+            if (((m_phase != EPhase::refresh) && ((result.failure.reason != EReason::native_failure) ||
+                (result.failure.domain != EErrorDomain::xcb))) ||
+                ((m_phase == EPhase::refresh) ? (result.status != EStatus::failed) : (result.status != EStatus::not_ready)))
+            {
+                fail();
+                return;
+            }
+            next((m_phase == EPhase::initial) ? EPhase::refresh :
+                ((m_phase == EPhase::refresh) ? EPhase::unload : EPhase::release_all));
+            return;
+        }
+#endif
         if (result.status != EStatus::success)
         {
             fail();
@@ -951,14 +966,6 @@ private:
         }
         m_views[index] = result;
         result = {};
-#else
-        if (((m_phase != EPhase::refresh) && (result.failure.reason != EReason::unsupported_backend)) ||
-            ((m_phase == EPhase::refresh) ? (result.status != EStatus::failed) : (result.status != EStatus::not_ready)))
-        {
-            fail();
-            return;
-        }
-#endif
         next((m_phase == EPhase::initial) ? EPhase::refresh :
             ((m_phase == EPhase::refresh) ? EPhase::unload : EPhase::release_all));
     }

@@ -396,6 +396,7 @@
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp" />
     <ClCompile Include="..\platform\native\x11\input_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\report_x11.cpp" />
+    <ClCompile Include="..\platform\native\x11\report_randr.cpp" />
     <ClCompile Include="..\platform\native\x11\keyboard_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\pointer_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\window_x11.cpp" />

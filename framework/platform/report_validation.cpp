@@ -540,12 +540,21 @@ bool SReportTables::outcomes(const PlatformReportHeader& header, SQueryValidatio
         {
             return false;
         }
+        if (randr && ((check.native_flags != profile) || (profile > randr_version(1u, 6u)) ||
+            (profile && (profile < randr_version(1u, 0u))) || (normal != (profile >= randr_version(1u, 3u)))))
+        {
+            return false;
+        }
         if (randr && normal)
         {
             PlatformQueryResult provider{}, monitor{}, selection{};
             if (!lookup(queries, providers, provider) || (provider.kind != PlatformQueryKind::provider_inventory) ||
                 !lookup(queries, monitor_query, monitor) || (monitor.kind != PlatformQueryKind::logical_monitors) ||
                 !lookup(queries, primary, selection) || (selection.kind != PlatformQueryKind::primary_output) ||
+                ((profile < randr_version(1u, 4u)) && ((provider.status != PlatformQueryStatus::blocked) ||
+                    (provider.reason != PlatformQueryReason::api_not_supported))) ||
+                ((profile < randr_version(1u, 5u)) && ((monitor.status != PlatformQueryStatus::blocked) ||
+                    (monitor.reason != PlatformQueryReason::api_not_supported))) ||
                 !monitors.covers(header.monitors, (monitor.status != PlatformQueryStatus::success)) ||
                 (monitors.count != monitor.returned_count) || (adapters.count > provider.returned_count) ||
                 (adapters.count && (provider.status != PlatformQueryStatus::success)) ||
@@ -755,6 +764,23 @@ static bool mode_fields(const PlatformDisplayModeValue& row) noexcept
         reports::refresh(row.refresh);
 }
 
+static bool randr_scan(const PlatformScanValue scan) noexcept
+{
+    return scan.value == ((scan.native_code & 16u) ? PlatformScan::interlaced_unspecified : PlatformScan::progressive);
+}
+
+static bool randr_rotation(const PlatformRotationValue rotation) noexcept
+{
+    switch (rotation.native_code)
+    {
+        case 1u: return rotation.value == PlatformRotation::identity;
+        case 2u: return rotation.value == PlatformRotation::counterclockwise_90;
+        case 4u: return rotation.value == PlatformRotation::counterclockwise_180;
+        case 8u: return rotation.value == PlatformRotation::counterclockwise_270;
+        default: return false;
+    }
+}
+
 static bool randr_rate(const PlatformTiming timing, const PlatformRefresh& rate, const bool known_rate) noexcept
 {
     if (timing == PlatformTiming::derived)
@@ -953,7 +979,7 @@ bool SReportTables::topology_row(const EFactTable table, const std::uint32_t i) 
                     (display.estimated_millidpi.width == estimated_millidpi(state.extent.width, display.millimetres.width)) &&
                     (display.estimated_millidpi.height == estimated_millidpi(state.extent.height, display.millimetres.height)) &&
                     state.extent.width && state.extent.height &&
-                    (row.signal.rotation.value != PlatformRotation::unknown) && (row.signal.scan.value != PlatformScan::unknown);
+                    randr_rotation(state.rotation) && randr_scan(state.scan);
             }
             const std::uint32_t signal = windows::signal_expected(profile, row.native_flags);
             const std::uint32_t image = (row.image_supplied == PlatformTruth::yes) ? 7u : 0u;
@@ -1288,8 +1314,7 @@ static bool catalogue_value(const PlatformDisplayModeValue& mode, const Platform
     if (!mode_fields(mode)) return false;
     if (api == PlatformQueryApi::x11_randr)
     {
-        if (!mode.extent.width || !mode.extent.height ||
-            ((mode.scan.value != PlatformScan::progressive) && (mode.scan.value != PlatformScan::interlaced_unspecified)))
+        if (!mode.extent.width || !mode.extent.height || !randr_scan(mode.scan))
         {
             return false;
         }

@@ -180,6 +180,7 @@ static bool randr_platform(platform::runtime::SReportCandidate& candidate, const
         --h.native_calls;
         return true;
     }
+    candidate.queries[0].native_flags = candidate.queries[1].native_flags = platform::reports::randr_version(1u, 6u);
     if (!query(h.provider_query_id, Q::provider_inventory) || !query(h.monitor_query_id, Q::logical_monitors, S::report, 0u, 1u) ||
         !query(h.primary_query_id, Q::primary_output))
     {

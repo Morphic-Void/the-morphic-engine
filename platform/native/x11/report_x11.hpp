@@ -12,6 +12,7 @@
 
 #include "platform/platform_defines.hpp"
 #if MV_PLATFORM_LINUX
+#include "containers/TInstance.hpp"
 #include <cstdint>
 
 struct xcb_connection_t;
@@ -22,8 +23,14 @@ namespace platform::native
 enum class EReportStep;
 struct SReportSession;
 struct SX11Report;
+struct SRandR;
 
-enum class EX11Query { connect, extensions, randr_version, dri3_version, ready };
+enum class EX11Query
+{
+    connect, extensions, randr_version, dri3_version, ready,
+    resources, providers, provider, crtc, transform, primary, output,
+    non_desktop_atom, non_desktop, connector_atom, connector, connector_name, monitors, monitor_name
+};
 
 struct SX11Reply
 {
@@ -33,9 +40,11 @@ struct SX11Reply
     ~SX11Reply() noexcept;
 
     void* data{};
+    std::size_t size{};
     void (*release)(void* const) noexcept{}; // Borrowed bytes need no release.
     std::uint8_t error{};
     bool randr{}, dri3{};
+    std::uint8_t randr_error_base{};
 };
 
 // Replay substitutes the wire exchange. The same cursor owns and interprets
@@ -63,7 +72,7 @@ struct SX11Version
 
 struct SX11Report
 {
-    explicit SX11Report(const SX11ReportApi& source) noexcept : api{ source } {}
+    explicit SX11Report(const SX11ReportApi& source) noexcept;
     SX11Report(const SX11Report&) = delete;
     SX11Report& operator=(const SX11Report&) = delete;
     ~SX11Report() noexcept;
@@ -75,11 +84,18 @@ struct SX11Report
     unsigned sequence{};
     bool pending{}, has_dri3{};
     SX11Version randr{}, dri3{};
-    std::uint8_t dri3_error{};
+    std::uint8_t dri3_error{}, randr_error_base{};
+    std::uint64_t request_start_ns{}, setup_ns{};
+    std::uint32_t timed_query{};
+    std::uint32_t target{}, config_timestamp{}, atom{}, initial_calls{};
+    TInstance<SRandR> topology;
 };
 
 [[nodiscard]] const SX11ReportApi& x11_report_api() noexcept;
-[[nodiscard]] EReportStep x11_capabilities(SReportSession& session, const SX11ReportApi& api) noexcept;
+
+[[nodiscard]] EReportStep begin_randr(SReportSession& session) noexcept;
+[[nodiscard]] EReportStep consume_randr(SReportSession& session, const SX11Reply& reply) noexcept;
+[[nodiscard]] EReportStep x11_report_step(SReportSession& session, const SX11ReportApi& api) noexcept;
 
 }   //  namespace platform::native
 #endif

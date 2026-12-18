@@ -91,6 +91,13 @@ inline constexpr std::uint64_t common_divisor(std::uint64_t a, std::uint64_t b) 
     return a;
 }
 
+// Inventory and consistency native_flags encode the negotiated RandR
+// version. Zero means the server lacks the extension.
+inline constexpr std::uint32_t randr_version(const std::uint32_t major, const std::uint32_t minor) noexcept
+{
+    return (major << 16u) | minor;
+}
+
 inline constexpr std::uint32_t randr_signal_fields = platform_report_v1::PlatformSignalFields::extent |
     platform_report_v1::PlatformSignalFields::physical_refresh | platform_report_v1::PlatformSignalFields::scan |
     platform_report_v1::PlatformSignalFields::rotation;

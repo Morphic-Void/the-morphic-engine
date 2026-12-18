@@ -143,9 +143,12 @@ def main():
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--host-workers", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--x11-report", action="store_true", help="Read the current DISPLAY for platform-report")
     parser.add_argument("--native", action="store_true", help="Explicit Windows visible-window/modal acceptance")
     parser.add_argument("--cases", nargs="+", choices=CASES + NATIVE_CASES)
     args = parser.parse_args()
+    if args.x11_report and (sys.platform != "linux" or not os.environ.get("DISPLAY")):
+        parser.error("--x11-report requires Linux and DISPLAY.")
     if args.native and sys.platform != "win32":
         parser.error("Native acceptance requires a Windows interactive desktop.")
     if args.cases is None:
@@ -158,6 +161,8 @@ def main():
     for case in selected:
         runtime, development, config = create_runtime(args, case)
         env = dict(os.environ, MORPHIC_PUMP_CASE=case)
+        if case == "platform-report" and sys.platform == "linux" and not args.x11_report:
+            env.pop("DISPLAY", None)
         started = time.monotonic()
         result = None
         try:
@@ -251,7 +256,7 @@ def main():
                     if len(placements) != expected_count or any(f"[executable:{worker}]" not in line for line in placements):
                         raise RuntimeError(f"{case}: expected {expected_count} {marker} events on {worker} "
                                            f"({workers} effective workers); inspect {runtime}")
-        if case == "platform-report" and sys.platform == "win32":
+        if case == "platform-report" and (sys.platform == "win32" or args.x11_report):
             for original, historical in (("cold", "historical"), ("refresh", "historical-refresh")):
                 if (runtime / f"{original}.bsd").read_bytes() != (runtime / f"{historical}.bsd").read_bytes():
                     raise RuntimeError(f"Historical {original} changed across unload/reload; inspect {runtime}")

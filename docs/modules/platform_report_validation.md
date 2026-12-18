@@ -47,6 +47,52 @@ packages unpacked in an ignored build directory. The project and filter
 checks covered all 54 common Platform runtime entries. Policy reported
 zero errors and warnings.
 
+## LP05 native topology · 18 December 2026
+
+Production Linux now uses the private RandR adapter. For a read-only native
+run with the headless audio harness configured, use the commands below
+from the checkout with `bin` set to the absolute executable directory and
+`out` to a fresh absolute output directory. Use an authorised `DISPLAY`.
+
+```sh
+mkdir -p "$out"
+python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_tests.py \
+  --engine "$bin/MorphicEngine" --output-directory "$out" --host-workers 1 \
+  --cases platform-report --x11-report
+MORPHIC_TEST_X11_REPORT=1 MORPHIC_TEST_X11_REPLAY="$out/replay.bsd" \
+  "$bin/MorphicTests" --platform-report
+"$bin/MorphicSchemaFixture" inspect-platform "$out"/platform-report-1-*/cold.bsd "$out/cold.json"
+```
+
+Omit `--x11-report` for the missing-display case. The runner clears
+`DISPLAY` in that child. Use the test-only replay on a stable desktop.
+The test captures replies in memory, substitutes them at the adapter
+boundary, validates both baked blocks and compares them after normalising
+timestamps. Inspection alone checks generic storage.
+
+On the RX 7600 workstation a separate Framework reader admitted the real
+Host cold, refresh, reload and fixture replay blocks. After resolving local
+links, all four agreed with separate Xlib RandR reads before and after
+capture. All 53 modes matched the integer clock and totals, including 21
+fractional rates. The active and preferred mode was 3840 × 2160 at 60/1 Hz
+on HDMI-A-0. The logical monitor and output were both primary. The output
+reported 1600 × 900 mm, giving 60,960 milli-DPI on each axis. The provider
+owned the output and CRTC. These observations predate device correlation.
+
+Each desktop capture used 39 native calls in one attempt. The cold and
+refresh SHA-256 values below also matched the copies acquired after reload.
+
+- Cold `bde685b1840cdaf5edc94fe519832f78b5f1089cacdd898b7cdbb51896896399`
+- Refresh `68ea7b050f791519e7f31a41affbc273fe335822306dc2131618519e65371839`
+
+Authenticated Xephyr exercised two attempts and 33 cumulative calls at
+startup, followed by 23 each for refresh and reload. GCC Debug passed 723
+focused checks with live replay, six RandR baseline groups, four focused
+CTests and five headless Host cases. Controlled replies supplied clones,
+rotation, grouped monitors, ambiguous ownership and changing topology.
+Review added measured query times, retained protocol errors, a second
+transform observation and independent version, rotation and scan checks.
+
 ## Earlier delivery
 
 **Status on 3 December 2026**. Scope A is committed in `d46d496b`

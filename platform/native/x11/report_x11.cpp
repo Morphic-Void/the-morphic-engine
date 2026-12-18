@@ -31,11 +31,6 @@ SX11Reply::~SX11Reply() noexcept
     if (release) release(data);
 }
 
-SX11Report::~SX11Report() noexcept
-{
-    if (connection) api.disconnect(*this);
-}
-
 static void open_display(SX11Report& state, const char* const name) noexcept
 {
     int screen{};
@@ -73,6 +68,66 @@ static bool send_query(SX11Report& state) noexcept
             state.sequence = xcb_dri3_query_version(connection, 1u, 0u).sequence;
             break;
         }
+        case EX11Query::resources:
+        {
+            state.sequence = xcb_randr_get_screen_resources_current(connection, state.root).sequence;
+            break;
+        }
+        case EX11Query::providers:
+        {
+            state.sequence = xcb_randr_get_providers(connection, state.root).sequence;
+            break;
+        }
+        case EX11Query::provider:
+        {
+            state.sequence = xcb_randr_get_provider_info(connection, state.target, state.config_timestamp).sequence;
+            break;
+        }
+        case EX11Query::crtc:
+        {
+            state.sequence = xcb_randr_get_crtc_info(connection, state.target, state.config_timestamp).sequence;
+            break;
+        }
+        case EX11Query::transform:
+        {
+            state.sequence = xcb_randr_get_crtc_transform(connection, state.target).sequence;
+            break;
+        }
+        case EX11Query::primary:
+        {
+            state.sequence = xcb_randr_get_output_primary(connection, state.root).sequence;
+            break;
+        }
+        case EX11Query::output:
+        {
+            state.sequence = xcb_randr_get_output_info(connection, state.target, state.config_timestamp).sequence;
+            break;
+        }
+        case EX11Query::non_desktop_atom:
+        case EX11Query::connector_atom:
+        {
+            const char* const name = (state.query == EX11Query::non_desktop_atom) ? "non-desktop" : "ConnectorType";
+            state.sequence = xcb_intern_atom(connection, 1u, static_cast<std::uint16_t>(std::strlen(name)), name).sequence;
+            break;
+        }
+        case EX11Query::non_desktop:
+        case EX11Query::connector:
+        {
+            state.sequence = xcb_randr_get_output_property(connection, state.target, state.atom, XCB_ATOM_ANY,
+                0u, 1u, 0u, 0u).sequence;
+            break;
+        }
+        case EX11Query::connector_name:
+        case EX11Query::monitor_name:
+        {
+            state.sequence = xcb_get_atom_name(connection, state.atom).sequence;
+            break;
+        }
+        case EX11Query::monitors:
+        {
+            state.sequence = xcb_randr_get_monitors(connection, state.root, 0u).sequence;
+            break;
+        }
         default:
         {
             return false;
@@ -94,11 +149,17 @@ static bool poll_reply(const SX11Report& state, SX11Reply& reply) noexcept
         reply.error = error->error_code;
         std::free(error);
     }
-    else if (reply.data && (state.query == EX11Query::extensions))
+    if (reply.data)
+    {
+        const auto* const header = static_cast<const xcb_generic_reply_t*>(reply.data);
+        reply.size = 32u + (static_cast<std::size_t>(header->length) << 2u);
+    }
+    if (reply.data && (state.query == EX11Query::extensions))
     {
         const auto* const randr = xcb_get_extension_data(state.connection, &xcb_randr_id);
         const auto* const dri3 = xcb_get_extension_data(state.connection, &xcb_dri3_id);
         reply.randr = randr && randr->present;
+        if (reply.randr) reply.randr_error_base = randr->first_error;
         reply.dri3 = dri3 && dri3->present;
         if (!randr)
         {
@@ -134,11 +195,15 @@ static EReportStep connection_failure(SReportSession& session, const int error) 
 
 static EReportStep consume(SReportSession& session, SX11Report& state, const SX11Reply& reply) noexcept
 {
+    if (state.query > EX11Query::ready)
+    {
+        return consume_randr(session, reply);
+    }
     if (reply.error && (state.query != EX11Query::dri3_version))
     {
         return fail(session, EReason::native_failure, EErrorDomain::x11, reply.error);
     }
-    if (!reply.error && !reply.data)
+    if (!reply.error && (!reply.data || (reply.size != 32u)))
     {
         return fail(session, EReason::invalid_data);
     }
@@ -146,6 +211,7 @@ static EReportStep consume(SReportSession& session, SX11Report& state, const SX1
     {
         case EX11Query::extensions:
         {
+            state.randr_error_base = reply.randr_error_base;
             state.has_dri3 = reply.dri3;
             state.query = reply.randr ? EX11Query::randr_version : EX11Query::ready;
             break;
@@ -153,6 +219,10 @@ static EReportStep consume(SReportSession& session, SX11Report& state, const SX1
         case EX11Query::randr_version:
         {
             const auto& version = *static_cast<const xcb_randr_query_version_reply_t*>(reply.data);
+            if ((version.major_version != 1u) || (version.minor_version > 6u))
+            {
+                return fail(session, EReason::invalid_data);
+            }
             state.randr = { version.major_version, version.minor_version };
             state.query = (state.has_dri3 && state.randr.supports(4u)) ? EX11Query::dri3_version : EX11Query::ready;
             break;
@@ -200,6 +270,7 @@ static EReportStep exchange(SReportSession& session, SX11Report& state) noexcept
                     return fail(session, EReason::allocation_failed);
                 }
             }
+            state.initial_calls = session.native_calls;
             ++session.native_calls;
             api.connect(state, session.display.data());
             if (!state.connection)
@@ -244,7 +315,7 @@ static EReportStep exchange(SReportSession& session, SX11Report& state) noexcept
     return EReportStep::more;
 }
 
-EReportStep x11_capabilities(SReportSession& session, const SX11ReportApi& api) noexcept
+static EReportStep exchange_step(SReportSession& session, const SX11ReportApi& api) noexcept
 {
     if (!session.x11 && !session.x11.emplace(api))
     {
@@ -261,12 +332,21 @@ EReportStep x11_capabilities(SReportSession& session, const SX11ReportApi& api) 
     {
         return fail(session, EReason::clock_failed);
     }
+    if (!state.pending) state.request_start_ns = start;
     const EReportStep result = exchange(session, state);
     if ((session.clock.read(end).code != EWaitError::none) || (end < start))
     {
         return fail(session, EReason::clock_failed);
     }
     session.maximum_call_ns = std::max(session.maximum_call_ns, (end - start));
+    // Charge the request once on completion, including time parked for
+    // the reply. Repeated polls never restart its observation interval.
+    if (!state.pending && (end >= state.request_start_ns))
+    {
+        const std::uint64_t elapsed = end - state.request_start_ns;
+        if (state.timed_query) session.candidate.queries[state.timed_query - 1u].elapsed_ns += elapsed;
+        else state.setup_ns += elapsed;
+    }
     if (result == EReportStep::failed)
     {
         MV_LOG(info, "X11 report query {} calls {} domain {} error {}", static_cast<unsigned>(state.query),
@@ -282,6 +362,30 @@ EReportStep x11_capabilities(SReportSession& session, const SX11ReportApi& api) 
         session.reply_check_ns = end + delay;
     }
     return result;
+}
+
+EReportStep x11_report_step(SReportSession& session, const SX11ReportApi& api) noexcept
+{
+    const EReportStep step = (session.x11 && (session.x11->query == EX11Query::ready)) ?
+        begin_randr(session) : exchange_step(session, api);
+    if (step == EReportStep::finished)
+    {
+        session.x11.reset();
+        if (session.clock.read(session.candidate.header.capture_end_ns).code != platform::threading::EWaitError::none)
+        {
+            return fail(session, EReason::clock_failed);
+        }
+    }
+    return step;
+}
+
+const SReportAdapter& report_adapter() noexcept
+{
+    static constexpr SReportAdapter adapter{ [](SReportSession& session) noexcept
+    {
+        return x11_report_step(session, x11_report_api());
+    } };
+    return adapter;
 }
 
 }   //  namespace platform::native

@@ -108,12 +108,13 @@ struct SWorkerProbe
                 if (++probe.polls != 4u) return false;
                 // The extension fence payload is opaque to the cursor.
                 reply.data = &probe.polls;
+                reply.size = 32u;
                 reply.randr = true;
                 return true;
             },
             [](const SX11Report& state) noexcept { ++source(state).closes; }
         };
-        const EReportStep step = x11_capabilities(session, api);
+        const EReportStep step = x11_report_step(session, api);
         if ((opens == 1u) && (polls == 4u) && (step == EReportStep::more) && !session.reply_check_ns)
         {
             return EReportStep::topology_changed;
@@ -678,6 +679,8 @@ static void randr_contract(tests::TTestContext& tests)
     candidate.queries[1].call_count = candidate.queries[1].attempts = 0u;
     --h.native_calls;
     expect(EReason::none);
+    candidate.queries[0].native_flags = candidate.queries[1].native_flags = randr_version(1u, 6u);
+    expect(EReason::invalid_data);
     h.discovery = PlatformDiscovery::captured;
     h.adapters = h.sources = h.displays = h.paths = h.mode_catalogues = h.monitors = {};
     candidate.queries[0].status = candidate.queries[1].status = PlatformQueryStatus::success;
@@ -689,6 +692,12 @@ static void randr_contract(tests::TTestContext& tests)
     h.monitor_query_id = query(Q::logical_monitors);
     h.primary_query_id = query(Q::primary_output);
     expect(EReason::none);
+    for (const unsigned minor : { 2u, 3u, 4u, 7u })
+    {
+        candidate.queries[0].native_flags = candidate.queries[1].native_flags = randr_version(1u, minor);
+        expect(EReason::invalid_data);
+    }
+    candidate.queries[0].native_flags = candidate.queries[1].native_flags = randr_version(1u, 6u);
     h.query_profile = PlatformQueryProfile::windows_desktop_discovery_v1;
     expect(EReason::invalid_data);
     h.query_profile = PlatformQueryProfile::linux_x11_randr_v1;
@@ -799,6 +808,12 @@ static void randr_contract(tests::TTestContext& tests)
         !(mode_expected(list, candidate.modes[0]) & PlatformModeFields::refresh) &&
         (mode_expected(list, candidate.modes[1]) & PlatformModeFields::refresh)));
     expect(EReason::none);
+    candidate.paths[0].signal.rotation.native_code = 2u;
+    expect(EReason::invalid_data);
+    candidate.paths[0].signal.rotation.native_code = 1u;
+    candidate.modes[2].scan.native_code = candidate.paths[0].signal.scan.native_code = 16u;
+    expect(EReason::invalid_data);
+    candidate.modes[2].scan.native_code = candidate.paths[0].signal.scan.native_code = 0u;
     candidate.displays[0].millimetres.width = 508u;
     candidate.displays[0].estimated_millidpi.width = 96000u;
     expect(EReason::none);

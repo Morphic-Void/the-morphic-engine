@@ -9,7 +9,7 @@
 //  Reports absence of a native discovery backend on this build.
 
 #include "platform/platform_defines.hpp"
-#if !MV_PLATFORM_WINDOWS
+#if !MV_PLATFORM_WINDOWS && !MV_PLATFORM_LINUX
 #include "native/report.hpp"
 
 namespace platform::native
