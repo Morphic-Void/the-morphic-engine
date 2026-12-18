@@ -49,6 +49,13 @@ terminates a disposable server it started. The CI diagnostics include
 `logs/x11.log` and per-case results under `host-pump`. See the
 [desktop instructions](building_and_testing.md#linux-x11-window-acceptance).
 
+Each job also exercises [report failure and recovery](building_and_testing.md#x11-display-report-acceptance)
+with one and two requested workers. See `logs/display-x11-1.log`,
+`logs/display-x11-2.log` and the saved publications under `host-pump`.
+Controlled combined audits replay RandR and Windows observations in both
+CI workflows. The [native RADV checks](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026)
+run separately on the workstation.
+
 For [X11 desktop input](building_and_testing.md#linux-x11-input-acceptance),
 CI also installs `libxcb-xtest0` and `x11-xkb-utils`. The independent Python
 test client loads XTEST only for an authenticated isolated server. No

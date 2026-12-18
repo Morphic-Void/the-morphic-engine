@@ -2385,6 +2385,15 @@ void association_cases(tests::TTestContext& test, const unsigned group)
         CBakedDocumentBlock bytes;
         schema::SDataOperationDiagnostic diagnostic;
         CBaselineReport current;
+        // Keep both capture intervals independent of the producing OS and build.
+        const bool export_fixture = (scenario == 3u) || (scenario == 12u);
+        if (export_fixture)
+        {
+            facts.begin_ns = 10u;
+            native.header.capture_begin_ns = 20u;
+            native.header.capture_end_ns = 30u;
+            facts.end_ns = 40u;
+        }
         TEST_EXPECT(test, compose_baseline(facts, { 71u, (scenario + 1u) }, bytes, &native, ((scenario == 10u) || (scenario == 13u))));
         TEST_EXPECT(test, (current.open(bytes.buffer_bytes().const_view(), diagnostic) == EBaselineValidation::valid));
         if (!current.ready()) return;
@@ -2393,6 +2402,12 @@ void association_cases(tests::TTestContext& test, const unsigned group)
         {
             TEST_EXPECT(test, ((facts.associations[i].match == item.expected) &&
                 (facts.associations[i].adapter == ((item.expected == M::matched) ? 1u : 0u))));
+        }
+        if (export_fixture)
+        {
+            const std::string path = test_environment::test_output_path(
+                (scenario == 3u) ? "association-randr.bsd" : "association-windows.bsd");
+            TEST_EXPECT(test, platform::filesystem::saveFile(path.c_str(), current.view().file_bytes()));
         }
         if (scenario == 3u)
         {

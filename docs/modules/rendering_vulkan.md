@@ -545,6 +545,33 @@ eight and ten deliberate mismatches respectively. Both earlier native version-1
 audit blocks bound generically and passed their original reader. The revised
 reader rejected both at admission.
 
+The [native baseline runner](../../tests/vulkan_audit/baseline_native.py)
+also supports Linux Core with `--allow-linux-native`. Run it through the
+same audio harness with `--host "$bin/MorphicEngine" --profile core
+--validation required --output-directory "$out/restart"`. The isolated
+Host first saved a combined audit and then restarted. The second process
+inspected the historical report before loading Vulkan. The 121,812 restored
+bytes matched the first save exactly, with SHA-256
+`fdfb5577ce9e4a5ab8f9b96a6c4ed0cdc3a38aa3d852375b5397943e66a88b68`.
+An independent reader admitted the first save, restored block and refreshed
+save. The normal state path remained untouched.
+
+After the empty-inventory correction the full GCC Release
+`audit-controlled` run passed 151 cases with 144,332 assertions and both
+inventory checks. Clang Release replayed the seven pairs of 1,025-mode
+reports from GCC with 161 further assertions. The rebuilt GCC Debug engine
+also passed the desktop sequence with two effective workers, including one
+dedicated conditioning worker. The independent reader verified both matches
+and the standalone result. The controlled association
+fixtures use fixed observation times. Each CI job prints the SHA-256 of
+the exact combined bytes it admitted. GCC and Clang in Debug and Release
+agreed on both values.
+
+| Controlled profile | Combined block SHA-256 |
+|---|---|
+| RandR | `4609d681078e43431cfc754451bda57bdec7647069438c91cf5900c7eccd134b` |
+| Windows | `9ffb217419493bbace121ffb4f6bdc9e9610cbd358c7b427f69354fb949bdd93` |
+
 ### Consolidation evidence on 12 December 2026
 
 The x64 Release controlled cases exercised baseline changes during active

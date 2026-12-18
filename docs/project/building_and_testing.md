@@ -486,6 +486,30 @@ Each run starts the real Host with the pump fixture and Platform. Inspect
 established mode and fallback flag. The [qualification record](../modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026)
 distinguishes verified window behaviour from visual or graphics acceptance.
 
+### X11 display report acceptance
+
+The default Linux pump test clears `DISPLAY` for `platform-report`.
+Use [native capture](../modules/platform_report_validation.md#lp05-native-topology--18-december-2026)
+for a read-only check on the current desktop. For controlled failure and
+recovery, run the same Host consumer on an authenticated disposable Xvfb
+or Xephyr server.
+
+```bash
+b=build/linux-ci
+for workers in 1 2; do
+  python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_tests.py \
+    --engine "$b/bin/MorphicEngine" --output-directory "$b/host-pump" \
+    --cases platform-report --isolated-report Xvfb --host-workers "$workers" || break
+done
+```
+
+The test temporarily withholds a private copy of the child process's
+authority file. The existing publication stays readable through the failed
+refresh. Check the effective worker counts in the runner output and compare
+`refresh.bsd` with `retained.bsd` and `historical-refresh.bsd`. The
+[Core audit](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026)
+has separate desktop and headless entry points.
+
 ### X11 desktop preparation
 
 On Linux, `"$b/bin/MorphicTests" --platform-input-native` uses the selected
@@ -520,6 +544,9 @@ done
 The runner creates the server with a private cookie. It checks that
 the server rejects unauthenticated clients and verifies the connected
 peer before using XTEST. The one-worker run also checks competing grabs.
+After cold report acquisition the runner samples idle CPU, then exercises
+resize and ordered input during a display refresh. The live acquisition is
+saved as `window-refresh.bsd`.
 Only the isolated mode drives input. Do not run an injector on a user's
 desktop.
 
@@ -684,10 +711,12 @@ Windows CI builds Debug/Release on x64 and x86. Every configuration runs ordinar
 suites, plus Lifecycle, Pump and Input acceptance with one and two requested workers,
 including all eleven Input cases (`work-pressure` and `load-smoke` included).
 The Host-worker harness and focused execution fixture regressions also remain
-enabled in every configuration. Debug x86 has a 60-minute job timeout after the
-full suite exceeded 45 minutes; other Windows jobs retain their 45-minute limit.
-Production deadlines and test thresholds are unchanged. Completion within the
-new Debug x86 limit remains to be confirmed by CI.
+enabled in every configuration. Debug x86 has a [75-minute job limit](windows_ci.md)
+after the full suite exceeded 60 minutes. Other Windows jobs retain 45 minutes.
+Production deadlines and test thresholds are unchanged. The LP05 jobs
+exercise combined Vulkan audit replay and [inspect acquired reports](../../tests/host_pump/inspect_reports.ps1)
+after both pump runs. Release jobs use the opposite reader architecture.
+Desktop comparison depends on CCD discovery in the hosted session.
 Diagnostics include the isolated Host-worker and lifecycle logs and output.
 [Linux CI](linux_ci.md) runs GCC/Clang Debug/Release builds, ordinary suites and
 the normal Host acceptance flow with one and two requested workers through CTest.

@@ -622,6 +622,7 @@ def main():
             if args.case not in cases:
                 parser.error("unknown controlled case: " + args.case)
             cases = (args.case,)
+        fixture_profiles = {"association-1": "randr", "association-4": "windows"}
         for case in cases:
             log = output / (case + ".log")
             device = args.suite == "device-controlled"
@@ -641,6 +642,17 @@ def main():
                 "PlatformDeviceWindow" if case.startswith("platform-device-reuse-") else ("VulkanAudit" if (audit or device) else "VulkanBootstrap"))
             record["passed"] = record["exit_code"] == 0 and bool(re.search(
                 rf"^{title}: [1-9]\d* passed, 0 failed$", log.read_text(encoding="utf-8", errors="replace"), re.M))
+            if audit and case in fixture_profiles:
+                profile = fixture_profiles[case]
+                fixture = output / f"association-{profile}.vulkan-bootstrap.p{record['pid']}.bsd"
+                if not fixture.is_file() or not fixture.stat().st_size:
+                    record["passed"] = False
+                    record["missing_fixture"] = str(fixture)
+                    print(f"Missing combined audit fixture {fixture}")
+                else:
+                    digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+                    record["combined_fixture"] = dict(profile=profile, path=str(fixture), sha256=digest)
+                    print(f"Combined audit {profile} SHA-256 {digest} {fixture.name}")
             records.append(record)
     if replay:
         for item in extra["fixture_inputs"]:

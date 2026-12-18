@@ -1,6 +1,6 @@
 # Linux parity working list
 
-Reviewed **17 December 2026** through `a237ba2`. The original baseline was
+Reviewed **18 December 2026** through the LP05 qualification. The original baseline was
 `bff2e67`. Host waiting, X11 windows and desktop input now work together.
 Display capture now uses RandR. The remaining native implementations include
 Vulkan XCB surface integration and controller acquisition. Physical input qualification remains
@@ -21,10 +21,9 @@ owns general engine failure and lifetime coverage.
 
 | Order | Area | Completion evidence |
 |---|---|---|
-| 1 | [LP05 Display reporting](#lp05) | Independently inspect a published native capture, demonstrate recapture and partial failure, and verify Vulkan audit correlation and replay. |
-| 2 | [LP08 Vulkan surfaces](#lp08) | Rendering verifies the window, selects a presentation-capable device and retires the XCB surface safely. |
-| 3 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
-| 4 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
+| 1 | [LP08 Vulkan surfaces](#lp08) | Rendering verifies the window, selects a presentation-capable device and retires the XCB surface safely. |
+| 2 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
+| 3 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
 
 ## Tracking progress
 
@@ -40,7 +39,7 @@ Earlier entries describe their own checkpoints.
 | [LP02 Foundation](#lp02) | Existing facilities | Specialist reviews below own the remaining comparisons. |
 | [LP03 Host event waiting](#lp03) | Complete | Exercised by LP04 and LP06. |
 | [LP04 X11 window](#lp04) | Linux complete | Windows interactive checks remain separate. |
-| [LP05 Display reporting](#lp05) | Implementation | Native capture and validation. |
+| [LP05 Display reporting](#lp05) | Implemented | Physical multi-display and hotplug observations remain separate. |
 | [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
 | [LP07 Controllers](#lp07) | Implementation | Native backend and physical qualification. |
 | [LP08 Vulkan surfaces](#lp08) | Implementation | XCB surface and presentation support. |
@@ -125,8 +124,16 @@ describes the production worker and [RandR adapter](../../platform/native/x11/re
 - [x] Capture providers, sources, displays, logical monitors and active paths on a [separate reporting connection](../modules/linux_host_wait_and_x11_window.md#x11-connection-ownership). Isolate capture failures.
 - [x] Establish reliable mode, refresh rate, scaling, physical dimension, identity and connection facts.
 - [x] Correlate Vulkan devices in the Core audit and preserve ambiguous and unavailable matches through validation and replay.
-- [ ] Handle topology changes, recapture, partial results and query failures.
+- [x] Handle topology changes, recapture, partial results and query failures.
 - [x] Reuse the existing publication and replay paths. Independently inspect native reports and compare replay with captured facts.
+
+The [integrated checks](../modules/platform_report_validation.md#lp05-integrated-qualification--18-december-2026)
+cover the RX 7600 desktop, authenticated isolated servers, headless operation
+and a [saved Core audit](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026).
+Physical hotplug and multiple physical displays remain unqualified. Windows
+hosted checks cover the available runner session. The earlier three-monitor
+Windows observations predate the current layout. LP08 and LP09 retain surface
+support and visible rendering.
 
 ### LP06
 
@@ -318,3 +325,6 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP05 | [Native publication and replay](../modules/platform_report_validation.md#lp05-native-topology--18-december-2026) matched 53 independent desktop mode observations. Historical bytes survived reload on the workstation and Xephyr. Simulated clone and change cases leave physical hotplug and multiple displays untested. |
 | 18 Dec 2026 | LP05 | [Provider hardware evidence](../modules/platform_report_validation.md#lp05-hardware-identity--18-december-2026) matched the workstation DRM nodes, PCI function and HDMI connector ID 106. Xephyr supplied no hardware association. Conflicting relationships were exercised in replay. |
 | 18 Dec 2026 | LP05 | [Core audit and replay](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026) matched RADV to the RX 7600 provider and left llvmpipe unavailable. Desktop and standalone headless runs passed required validation. Review corrected competing claims and partial inventories. Earlier version-1 audits failed revised admission. |
+| 18 Dec 2026 | LP05–06 | [Corrected the idle measurement](../modules/linux_x11_desktop_input.md#lp05-display-refresh--18-december-2026) in `e64284b` after both Linux Debug jobs sampled cold publication work. The fixture now also checks ordered input and resize during refresh. |
+| 18 Dec 2026 | LP05 | The full audit suite caught a Windows saved-equivalence regression before the Core audit changes reached main. Restored positive empty enumeration evidence in `cbddd30`. The three original ownership checks and new cases for both profiles passed. |
+| 18 Dec 2026 | LP03–06 | [Integrated qualification](../modules/platform_report_validation.md#lp05-integrated-qualification--18-december-2026) passed failure, recovery, historical reads and concurrent window and input checks with one and two effective workers on Xephyr and Xvfb. All four Linux builds passed 43 CTests each. Historical Vulkan bytes reloaded before loader access. |

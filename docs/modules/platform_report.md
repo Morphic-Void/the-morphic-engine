@@ -5,6 +5,13 @@ now records the discovery profile selected by the adapter. For qualification
 see the [validation record](platform_report_validation.md). The earlier
 worker and facility decisions remain in effect.
 
+On Linux, activation and explicit refresh use a [private reporting connection](linux_x11_display_reporting.md#session-and-topology)
+to the selected X11 screen. A missing or failed connection preserves the
+prior publication and updates status. A reachable server without RandR
+1.3 can publish an unsupported discovery result. Optional hardware
+identification follows verified provider links. Window placement, scaling
+and input routing remain independent of report availability.
+
 **Scope A and B status on 3 December 2026.**
 Scope A supplies generic Host facilities in `d46d496b`; scope B integrates the
 Platform report in `83e40985`. The user accepted both coordinator clarifications,

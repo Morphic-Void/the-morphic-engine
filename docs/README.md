@@ -71,7 +71,9 @@ ordering are unchanged by this source-layout reconfiguration.
   records the LP03 implementation and the agreed LP04 window design.
 - [Host-owned Platform report](modules/platform_report.md) covers current reads, whole-report updates, historical acquisition lifetime and native qualification.
 - [Linux X11 display reporting](modules/linux_x11_display_reporting.md) records
-  the LP05 design and review plan for portable reports and Vulkan correlation.
+  RandR capture, verified hardware identity and Vulkan correlation. The
+  [qualification record](modules/platform_report_validation.md#lp05-integrated-qualification--18-december-2026)
+  covers native reads, recovery, replay and remaining hardware limits.
 - [Portable input connections](modules/input_connections.md): typed streams,
   readiness, ordered recovery, reader helpers and synthetic validation.
 - [Input configuration installation](modules/input_configuration_installation.md):

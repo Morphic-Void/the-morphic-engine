@@ -8,7 +8,9 @@ The baseline is `03cbbbe`. Ritchie accepted decisions A–J, the portable
 contract, all six [recommendations](#recommendations-after-review) and
 the [seven review sections](#review-and-validation-sections). Each section
 has independent coordinator review, documentation, delivery to main and
-Linux and Windows CI verification.
+Linux and Windows CI verification. See the
+[integrated qualification](platform_report_validation.md#lp05-integrated-qualification--18-december-2026)
+and [Vulkan evidence](rendering_vulkan.md#lp05-core-audit--18-december-2026).
 
 ## Decision register
 
@@ -235,9 +237,10 @@ changes to the implementation approach. They preserve decisions A–G.
    A single output reply can support several facts and counts as one native
    call. Avoid a second status tree and per-scalar provenance records.
 2. **Keep compact modes.** Share applicable and expected masks at catalogue
-   level where uniform. Keep the existing 52-byte values and per-mode known
-   bits. For mixed timing support, retain the smallest evidence needed to
-   distinguish a mode supplied without timings from a failed calculation.
+   level where uniform. Under decision H the [implemented layout](platform_report.md#implemented-compaction-and-deferred-optimisations)
+   retains the per-mode known bits and adds a four-byte qualifier to the
+   original 52 bytes. It distinguishes a mode supplied without timings
+   from a failed calculation.
    Never infer expectations from the known mask. Resolve active and preferred
    membership through [compaction](../../platform/runtime/report_candidate.cpp#L113).
    Share lists only when their interpretation also agrees.

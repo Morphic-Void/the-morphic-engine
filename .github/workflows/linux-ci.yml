@@ -97,7 +97,16 @@ jobs:
             --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/host-pump \
             --mode isolated --server Xvfb --host-workers 2 2>&1 | tee build/linux-ci/logs/x11.log
 
+          for case in association-1 association-4 association-7; do
+            python3 -B tests/vulkan_audit/run_tests.py --suite audit-controlled --case "$case" \
+              --binary build/linux-ci/bin/MorphicTests --output-directory "build/linux-ci/logs/$case"
+          done
+
           for workers in 1 2; do
+            timeout 90s python3 -B tests/audio/run_headless.py python3 -B tests/host_pump/run_tests.py \
+              --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/host-pump \
+              --cases platform-report --isolated-report Xvfb --host-workers "$workers" \
+              2>&1 | tee "build/linux-ci/logs/display-x11-$workers.log"
             timeout 120s python3 -B tests/audio/run_headless.py python3 -B tests/input_host/run_tests.py \
               --engine build/linux-ci/bin/MorphicEngine --output-directory build/linux-ci/input-host \
               --source x11-isolated --server Xvfb --host-workers "$workers" \
@@ -119,7 +128,7 @@ jobs:
             printf '| Source extraction tests | %s |\n' "$MANIFEST_RESULT"
             printf '| Configure | %s |\n' "$CONFIGURE_RESULT"
             printf '| Build and policy checks | %s |\n' "$BUILD_RESULT"
-            printf '| Ordinary tests and Host acceptance (assets, textures, filesystem, bundles, isolated X11 window and input) | %s |\n' "$TEST_RESULT"
+            printf '| Ordinary tests and Host acceptance (assets, textures, filesystem, bundles, display replay, isolated X11 reports, window and input) | %s |\n' "$TEST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$MANIFEST_RESULT" != success || "$CONFIGURE_RESULT" != success ||
                 "$BUILD_RESULT" != success || "$TEST_RESULT" != success ]]; then

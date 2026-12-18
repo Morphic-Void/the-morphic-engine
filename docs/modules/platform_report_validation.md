@@ -119,6 +119,87 @@ checks including live replay, four focused CTests and five headless Host
 cases. All three Visual Studio source/filter pairs included the guarded
 source and the 56-entry input fixture manifest passed.
 
+## LP05 integrated qualification · 18 December 2026
+
+The [real Host consumer](../../tests/host_pump/report_execution.hpp) ran
+headlessly and on private authenticated Xephyr and Xvfb servers. Both one
+and two requested workers were effective on the 20-thread workstation. The
+headless case kept Platform available without a publication. On each isolated
+server the runner withheld only the Host child's private authority copy.
+The next reporting connection failed while the server stayed available.
+
+| Read or attempt | Result |
+|---|---|
+| Cold and explicit refresh | Instance 2, captures 1 and 2, revisions 1 and 2 |
+| Failed refresh | XCB failure on capture 3, current status failed, revision 2 and its bytes retained under a new acquisition |
+| Recovery | Restored authority, capture 4, revision 3 |
+| Unload and reload | Instance 3, capture 1. Both held acquisitions still matched their original bytes. |
+
+The separate [input consumer](../../tests/input_host/execution_scenarios.cpp)
+kept a live window through a report refresh. The driver supplied a resize
+and ordered key, wheel and button input only on its own private server.
+Independent Framework validation accepted eight saved blocks per run,
+including the live refresh. Its acquisition interval contained the logged
+consumer observation in all four runs. Times are observations on this host.
+
+| Server | Effective workers | Input read after capture began | Capture interval | Host CPU in 350 ms idle |
+|---|---:|---:|---:|---:|
+| Xephyr | 1 | 17.79 ms | 31.41 ms | 40 ms |
+| Xephyr | 2 | 20.37 ms | 32.51 ms | 50 ms |
+| Xvfb | 1 | 12.44 ms | 26.11 ms | 50 ms |
+| Xvfb | 2 | 12.14 ms | 25.81 ms | 50 ms |
+
+The initial idle sample overlapped cold publication. The fixture now begins
+the sample after acquiring cold data, with the same CPU limit. See the
+[report commands](../project/building_and_testing.md#x11-display-report-acceptance)
+and [input commands](../project/building_and_testing.md#linux-x11-input-acceptance).
+Physical hotplug, multiple physical displays and manual keyboard or pointer
+operation were outside these runs. The [general runtime audit](../project/runtime_test_instrumentation_audit.md#platform-boundaries-still-open)
+retains its separate coverage questions.
+
+### Final layouts and builds
+
+Platform and the combined audit use their final version-1 declarations.
+The Platform service remains contract number 3, version 1. Regenerating
+the audit schema and both layouts reproduced the tracked files. The audit
+layout SHA-256 was `33a0a9487380d82ef5ab8a9c7f0fe11d6266b7e0f531a8de7032dfc179ca1f27`.
+The [Platform layout](#lp05-portable-contract--18-december-2026) was unchanged
+after the portable contract review. Both readers rejected their respective
+earlier version-1 layouts. The obsolete generated desktop audit pair and
+exports in the build tree were retired after admission of their replacements.
+
+GCC and Clang x86-64 Debug and Release each passed all 43 CTests.
+The separate [controlled audit suite](rendering_vulkan.md#lp05-core-audit--18-december-2026)
+then exposed the empty-inventory regression. All four configurations rebuilt
+the affected targets and passed the corrected ownership and association
+checks. No system package installation was required for these runs. The
+workstation used extracted Ubuntu development packages for the two new
+XCB dependencies and an extracted Xvfb executable. Permanent provisioning
+remains with Morphic Linux Administration.
+
+### Deliveries before integrated qualification
+
+Each workflow ran four configurations. Both workflows finished for each
+commit before the next push.
+
+| Change | Commit | Linux | Windows |
+|---|---|---|---|
+| Portable contract | `581851c` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50195882519) | [MSVC C2026](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50195882445) |
+| Schema literal split | `0fb3d53` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50197119356) | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50197119385) |
+| Rendering coverage and comparison | `81f9cb9` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50203082770) | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50203082597) |
+| Private XCB capture | `0516d9b` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50210147451) | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50210147267) |
+| RandR publication | `38a4560` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50215477001) | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50215477119) |
+| DRI3 and sysfs identity | `0a166b2` | [Debug idle checks failed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50220615732) | [Win32 Debug timed out](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50220615700) |
+| Idle and ordered input checks | `e64284b` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50228318757) | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50228318823) |
+| Vulkan Core audit | `cbddd30` | [Passed](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50233908257) | [Win32 Debug timed out](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50233908188) |
+
+Splitting the Platform declaration retained all 18,906 schema bytes.
+The [idle measurement](linux_x11_desktop_input.md#lp05-display-refresh--18-december-2026)
+correction kept the test threshold intact. Win32 Debug finished in 42 minutes
+on the next commit, then hit the 60-minute limit during the second input
+pass on `cbddd30`. The [qualification workflow](../project/windows_ci.md)
+allows 75 minutes for that job, including report inspection.
+
 ## Earlier delivery
 
 **Status on 3 December 2026**. Scope A is committed in `d46d496b`

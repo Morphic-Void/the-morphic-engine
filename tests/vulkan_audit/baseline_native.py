@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
 # License: MIT (see LICENSE file in repository root)
-"""Native Windows baseline first-use and real restart in an isolated Host state root."""
+"""Native Vulkan baseline first-use and real restart in an isolated Host state root."""
 
 import argparse
 import hashlib
@@ -21,6 +21,7 @@ def digest(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--allow-linux-native", action="store_true", help="Opt in to Linux Core first-use and restart")
     parser.add_argument("--host", type=Path, required=True)
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--validation", choices=("off", "required", "synchronisation"), default="required")
@@ -29,8 +30,10 @@ def main():
     parser.add_argument("--save-preparation", action="store_true", help="Retain an admitted save terminal until ordinary worker preparation")
     parser.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
-    if os.name != "nt" or args.watchdog < 1:
-        parser.error("This native combined acceptance requires Windows and a positive watchdog")
+    linux = sys.platform == "linux" and args.allow_linux_native and args.profile == "core" and not args.save_preparation
+    if (os.name != "nt" and not linux) or args.watchdog < 1:
+        parser.error("Requires Windows or explicit Linux Core restart and a positive watchdog")
+    suffix = ".so" if linux else ".dll"
     output = args.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=False)
     runtime = output / "runtime"
@@ -40,8 +43,8 @@ def main():
     args.suite = "audit-native"
     args.shutdown = "none"
     results = dict(processes=[], binaries={}, inputs={}, normal_baseline_before=normal_before,
-                   qualification="Native Windows discovery and Host file replacement; isolated single writer, no universal durability claim.")
-    for path in (args.host.resolve(), *(args.host.resolve().with_name(name + ".dll") for name in
+                   qualification="Native discovery and Host file replacement; isolated single writer, no universal durability claim.")
+    for path in (args.host.resolve(), *(args.host.resolve().with_name(name + suffix) for name in
                  ("MorphicRendering", "MorphicPlatform", "MorphicExecutive", "MorphicAudio"))):
         results["binaries"][str(path)] = digest(path)
     for path in (Path(__file__).resolve(), Path(run_tests.__file__).resolve(),

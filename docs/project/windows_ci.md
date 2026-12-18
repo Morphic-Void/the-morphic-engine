@@ -7,8 +7,8 @@ The workflow in `.github/workflows/windows-ci.yml` runs on pushes, pull requests
 and manual dispatch. It builds `MorphicEngine.sln` on GitHub-hosted
 `windows-2022` runners using Visual Studio 2022 and the projects' v143 toolset.
 Each run has four independent jobs: Debug and Release on x64 and x86.
-Debug x86 has a 60-minute job limit for the full test suite and fixture builds;
-the other configurations have a 45-minute limit.
+Debug x86 has a 75-minute job limit for the full test suite and fixture builds.
+The other configurations have a 45-minute limit.
 One failed job does not cancel the other configurations. A newer run for the
 same workflow, event, and ref cancels an older run still in progress.
 
@@ -81,13 +81,21 @@ provider validation, replacement, service borrows, notifications, modal work,
 deadlines, and shutdown. The visible native-window cases require an interactive
 desktop and are not part of CI.
 
+After both pump runs, the [report reader](../../tests/host_pump/inspect_reports.ps1)
+checks capture and instance numbers and compares historical reports with the
+originals. Release uses a reader of the opposite architecture. The runner
+compares the reloaded report with the desktop if CCD captured it and records
+any skipped comparison. Separate [combined audit cases](../modules/rendering_vulkan.md#lp05-core-audit--18-december-2026)
+exercise Windows and RandR evidence on both Windows and Linux.
+
 The real Host Input fixtures use the same worker-pass selection. All four Windows
 configurations run both worker passes and all eleven synthetic Input cases,
 including `load-smoke` and `work-pressure`. CI does not pass `-CompatibilityCheck`.
 Ordinary suites, Host-worker checks and execution fixture regressions also run in
-every configuration. The full x86 Debug run exceeded its previous 45-minute limit,
-so its job timeout is now 60 minutes. Production deadlines and acceptance thresholds
-are unchanged. Completion within the new limit remains to be confirmed by CI.
+every configuration. The [LP05 x86 Debug run](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50220615700/job/154886984337)
+reached 60 minutes during the input fixture build. The extra 15 minutes
+apply to this job only. Production deadlines, fixture timeouts and test
+thresholds remain unchanged.
 
 The Pump `cleanup-credits` case remains required on every configuration. Its
 512 sequential transfer/acquisition pairs and disposal-credit setup have a fixed

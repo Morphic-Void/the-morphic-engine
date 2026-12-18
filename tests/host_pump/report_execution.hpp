@@ -21,6 +21,7 @@
 #include "platform/threading/wait_deadline.hpp"
 #include "tests/environment/test_paths.hpp"
 #include "debug/macros.hpp"
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -34,6 +35,7 @@ struct SReportObservation
     platform::reports::ELastUpdate last_update{};
     platform::reports::SFailure failure;
     bool update_in_progress{};
+    std::uint64_t completed_capture{};
     CAssetAcquisitionId acquisition;
     CByteConstView bytes;
     const services::SFacilitySnapshotV1* descriptor{};
@@ -617,6 +619,7 @@ private:
             observation.bytes = grant.descriptor->bytes;
             observation.status = EStatus::success;
         }
+        observation.completed_capture = status.completed_capture;
         observation.last_update = status.last_update;
         observation.failure = status.failure;
         observation.update_in_progress = status.in_progress;
@@ -935,6 +938,48 @@ private:
             return;
         }
 #if MV_PLATFORM_LINUX
+        const bool isolated = std::getenv("MORPHIC_ISOLATED_REPORT") != nullptr;
+        if (isolated && (m_phase == EPhase::failed_update))
+        {
+            if ((std::rename("authority-held", "authority-private") != 0) || (result.status != EStatus::failed))
+            {
+                fail();
+                return;
+            }
+            next(EPhase::retained);
+            return;
+        }
+        if (isolated && (m_phase == EPhase::retained))
+        {
+            const SReportObservation& prior = m_views[2];
+            if ((result.status != EStatus::success) || (result.last_update != ELastUpdate::failed) ||
+                (result.completed_capture != (prior.completed_capture + 1u)) ||
+                (result.failure.reason != EReason::native_failure) || (result.failure.domain != EErrorDomain::xcb) ||
+                (result.bytes.data() != prior.bytes.data()) || (result.acquisition == prior.acquisition) ||
+                (result.descriptor->revision != prior.descriptor->revision) || !save("retained", result.bytes))
+            {
+                fail();
+                return;
+            }
+            MV_LOG(info, "Isolated XCB failure capture {} retained revision {}", result.completed_capture, result.descriptor->revision);
+            release(0u, EPhase::refresh);
+            return;
+        }
+        if (isolated && (m_phase == EPhase::refresh) && m_views[2].acquisition)
+        {
+            const SReportObservation& prior = m_views[2];
+            if ((result.status != EStatus::success) || (result.last_update != ELastUpdate::succeeded) ||
+                (result.completed_capture != (prior.completed_capture + 2u)) ||
+                (result.descriptor->revision != (prior.descriptor->revision + 1u)) ||
+                (result.acquisition == prior.acquisition) || !save("recovery", result.bytes))
+            {
+                fail();
+                return;
+            }
+            MV_LOG(info, "Isolated XCB recovery capture {} revision {}", result.completed_capture, result.descriptor->revision);
+            release(0u, EPhase::unload);
+            return;
+        }
         if (!std::getenv("DISPLAY"))
         {
             if (((m_phase != EPhase::refresh) && ((result.failure.reason != EReason::native_failure) ||
@@ -971,6 +1016,20 @@ private:
         }
         m_views[index] = result;
         result = {};
+#if MV_PLATFORM_LINUX
+        if (isolated && (index == 2u))
+        {
+            // The runner supplies a private copy for this Host only. Existing
+            // connections stay authorised. Only the next fresh setup fails.
+            if (std::rename("authority-private", "authority-held") != 0)
+            {
+                fail();
+                return;
+            }
+            next(EPhase::failed_update);
+            return;
+        }
+#endif
         next((m_phase == EPhase::initial) ? EPhase::refresh :
             ((m_phase == EPhase::refresh) ? EPhase::unload : EPhase::release_all));
     }

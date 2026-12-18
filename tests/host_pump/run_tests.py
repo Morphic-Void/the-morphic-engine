@@ -4,6 +4,7 @@
 """Portable real-module pump lifecycle acceptance, using a fresh runtime per case."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -138,15 +139,36 @@ def create_runtime(args, case):
     return runtime, development, config
 
 
+@contextmanager
+def report_display(args, env, runtime):
+    env.pop("MORPHIC_ISOLATED_REPORT", None)
+    if not args.isolated_report:
+        yield
+        return
+    from run_x11 import isolated
+    with isolated(args.isolated_report, env, runtime):
+        private = runtime / "authority-private"
+        try:
+            shutil.copy(env["XAUTHORITY"], private)
+            env.update(XAUTHORITY=str(private), MORPHIC_ISOLATED_REPORT="1")
+            yield
+        finally:
+            private.unlink(missing_ok=True)
+            (runtime / "authority-held").unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--host-workers", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--isolated-report", choices=("Xvfb", "Xephyr"), help="Exercise real X11 report failure and recovery")
     parser.add_argument("--x11-report", action="store_true", help="Read the current DISPLAY for platform-report")
     parser.add_argument("--native", action="store_true", help="Explicit Windows visible-window/modal acceptance")
     parser.add_argument("--cases", nargs="+", choices=CASES + NATIVE_CASES)
     args = parser.parse_args()
+    if args.isolated_report and (sys.platform != "linux" or args.x11_report or args.cases != ["platform-report"]):
+        parser.error("--isolated-report requires Linux and --cases platform-report alone")
     if args.x11_report and (sys.platform != "linux" or not os.environ.get("DISPLAY")):
         parser.error("--x11-report requires Linux and DISPLAY.")
     if args.native and sys.platform != "win32":
@@ -166,7 +188,7 @@ def main():
         started = time.monotonic()
         result = None
         try:
-            with (runtime / "console.log").open("w", encoding="utf-8") as console:
+            with report_display(args, env, runtime), (runtime / "console.log").open("w", encoding="utf-8") as console:
                 result = subprocess.run([str(args.engine.resolve()), str(config)], cwd=runtime, env=env,
                                         stdin=subprocess.DEVNULL if case.startswith("linux-") else None,
                                         stdout=console, stderr=subprocess.STDOUT, timeout=35)
@@ -256,7 +278,16 @@ def main():
                     if len(placements) != expected_count or any(f"[executable:{worker}]" not in line for line in placements):
                         raise RuntimeError(f"{case}: expected {expected_count} {marker} events on {worker} "
                                            f"({workers} effective workers); inspect {runtime}")
-        if case == "platform-report" and (sys.platform == "win32" or args.x11_report):
+        if case == "platform-report":
+            workers = verify_worker_count(case, runtime, events, args.host_workers)
+            worker_summary += f", {workers} effective"
+            if args.isolated_report:
+                if ("Isolated XCB failure capture 3 retained revision 2" not in events or
+                        "Isolated XCB recovery capture 4 revision 3" not in events or
+                        (runtime / "retained.bsd").read_bytes() != (runtime / "refresh.bsd").read_bytes() or
+                        not (runtime / "recovery.bsd").stat().st_size):
+                    raise RuntimeError(f"Report failure or recovery unproved; inspect {runtime}")
+        if case == "platform-report" and (sys.platform == "win32" or args.x11_report or args.isolated_report):
             for original, historical in (("cold", "historical"), ("refresh", "historical-refresh")):
                 if (runtime / f"{original}.bsd").read_bytes() != (runtime / f"{historical}.bsd").read_bytes():
                     raise RuntimeError(f"Historical {original} changed across unload/reload; inspect {runtime}")

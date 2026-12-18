@@ -19,7 +19,7 @@ jobs:
   build-and-test:
     name: Windows ${{ matrix.configuration }} ${{ matrix.platform }}
     runs-on: windows-2022
-    timeout-minutes: ${{ matrix.configuration == 'Debug' && matrix.platform == 'x86' && 60 || 45 }}
+    timeout-minutes: ${{ matrix.configuration == 'Debug' && matrix.platform == 'x86' && 75 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -99,6 +99,16 @@ jobs:
             --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
             --output-directory build/ci/vulkan-bootstrap
           exit $LASTEXITCODE
+
+      - name: Replay combined Vulkan audits with Windows and RandR report evidence
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          foreach ($case in 'association-1', 'association-4', 'association-7') {
+            python -B tests/vulkan_audit/run_tests.py --suite audit-controlled --case $case --watchdog 90 `
+              --binary "build/bin/$outputPlatform/$env:BUILD_CONFIGURATION/MorphicTests.exe" `
+              --output-directory "build/ci/vulkan-display/$case"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Test controlled Vulkan window and surface changes
         run: |
@@ -222,6 +232,12 @@ jobs:
           ./tests/host_pump/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
             -Platform $outputPlatform -WorkerCount 2 -SkipBuild 2>&1 |
             Tee-Object -FilePath build/ci/pump-two-workers-console.log
+
+      - name: Inspect acquired Platform reports and compare the available desktop
+        run: |
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          ./tests/host_pump/inspect_reports.ps1 -Platform $outputPlatform -Configuration $env:BUILD_CONFIGURATION `
+            2>&1 | Tee-Object -FilePath build/ci/report-inspection.log
 
       - name: Build and test real Host input fixtures with one worker
         run: |
