@@ -390,6 +390,11 @@ bool CDeviceOwner::recheck(bool& complete) noexcept
         return true;
     }
     m_plan.binding = evidence.binding;
+    if (m_fixture && (m_committed || ((m_operation == EControl::ensure) && m_device.live())) &&
+        !m_window.write_fixture(m_control_slot, m_surface_facts, m_surface_device, evidence, m_plan))
+    {
+        MV_LOG(warning, "Vulkan device fixture could not record slot {}", m_control_slot);
+    }
     m_recheck = {};
     complete = true;
     return true;
@@ -848,6 +853,7 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
     {
         return false;
     }
+    m_fixture = setup->fixture;
     m_view = setup->selection;
     return begin(message.control, *request);
 }
@@ -879,7 +885,11 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
             return false;
         }
     }
-    if ((m_phase == EPhase::result) && !m_result_exposed && (m_control_slot >= 0))
+    // Only the explicit close fixture holds a status reply until its local
+    // creator session is fully retired. Keep servicing grant and Host traffic.
+    const bool awaiting_close = m_fixture && (m_operation == EControl::status) &&
+        (m_result.failure.outcome == EDeviceOutcome::success) && m_window.pending() && !m_closed && !m_cancel_seen;
+    if ((m_phase == EPhase::result) && !m_result_exposed && (m_control_slot >= 0) && !awaiting_close)
     {
         const bool publish_surface = pending_presentation();
         if (publish_surface)

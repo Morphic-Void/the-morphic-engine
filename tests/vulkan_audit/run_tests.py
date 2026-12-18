@@ -212,7 +212,7 @@ def run(command, directory, log, environment, watchdog, on_poll=None):
     return record
 
 
-def native(args, output, watchdog, runtime=None, label=None):
+def native(args, output, watchdog, runtime=None, label=None, availability_server=None):
     runtime = runtime or Path(tempfile.mkdtemp(prefix="native-", dir=output))
     runtime.mkdir(parents=True, exist_ok=True)
     development = runtime / "development"
@@ -262,7 +262,7 @@ def native(args, output, watchdog, runtime=None, label=None):
         environment["MORPHIC_VULKAN_AUDIT_TEST"] = getattr(args, "audit_selector", None) or ("stop-cancel" if args.shutdown == "cancelled-refresh" else
             ("capture" if args.shutdown == "none" else "stop-" + args.shutdown))
     if args.suite == "device-native":
-        environment["MORPHIC_VULKAN_DEVICE_TEST"] = args.device_scenario
+        environment["MORPHIC_VULKAN_DEVICE_TEST"] = args.device_scenario + ("-observed" if args.availability_order else "")
         environment["MORPHIC_VULKAN_DEVICE_SELECTION"] = args.device_selection or "automatic"
         if args.device_uuid:
             environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
@@ -271,13 +271,16 @@ def native(args, output, watchdog, runtime=None, label=None):
                                MORPHIC_INPUT_RETIRE_ORDER=args.retire_order)
     before_logs = set((development / "logical-roots/test-logs").glob("morphic_debug*.log"))
     actions = []
-    on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order)) if (
+    focus = []
+    on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order), availability_server, focus) if (
         args.suite == "device-native" and args.device_scenario.endswith("-close")) else None
     if args.suite == "session-native":
         on_poll = session_runner.observe_window(runtime)
     record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog, on_poll)
     if on_poll:
         record["window_actions"] = actions
+        if availability_server is not None:
+            record["isolated_focus"] = focus
     record["selection"] = selector
     record["fixture_controls"] = {key: value for key, value in environment.items() if key.startswith("MORPHIC_VULKAN_")}
     logs = sorted(set((development / "logical-roots/test-logs").glob("morphic_debug*.log")) - before_logs)
@@ -307,6 +310,9 @@ def native(args, output, watchdog, runtime=None, label=None):
         matches[4] = re.search(checks[4], ordered)
     if args.suite in ("device-native", "pipeline-native", "session-native", "compute-native"):
         checks[4] = r"Vulkan device protected dispatch instance \d+ device \d+ resolved (true|1) purposes \d+"
+        matches[4] = re.search(checks[4], ordered)
+    if args.suite == "device-native" and args.device_scenario == "presentation-unavailable":
+        checks[4] = r"Vulkan device fixture unavailable verified (?:true|1) Platform status 2 native 0"
         matches[4] = re.search(checks[4], ordered)
     record["missing"] = [pattern for pattern, match in zip(checks, matches) if match is None]
     record["passed"] = False
@@ -430,7 +436,10 @@ def native(args, output, watchdog, runtime=None, label=None):
         record["schema_acquisitions"] = len(schema_grants)
         record["passed"] &= bool(balanced)
     if args.suite == "device-native":
-        device_runner.qualify(record, ordered, args.device_scenario, args.device_selection or "automatic")
+        if args.device_scenario == "presentation-unavailable":
+            device_runner.unavailable(record, ordered)
+        else:
+            device_runner.qualify(record, ordered, args.device_scenario, args.device_selection or "automatic")
         if args.availability_order:
             device_runner.qualify_availability(record, ordered, args.availability_order, args.retire_order)
     if args.suite in ("pipeline-native", "session-native"):
@@ -550,6 +559,7 @@ def main():
     parser.add_argument("--device-selection", choices=("automatic", "current", "uuid"),
                         help="After automatic setup, optionally verify explicit current/UUID reuse of the discovered GPU")
     parser.add_argument("--device-uuid", help="32 hex digits for explicit UUID selection from the first setup; requires --device-selection uuid")
+    parser.add_argument("--availability-server", choices=("Xephyr", "Xvfb"), help="Run availability on a new authenticated disposable server and focus only its verified fixture")
     parser.add_argument("--availability-order", choices=("before", "after"))
     parser.add_argument("--retire-order", choices=("input-first", "graphics-first"), default="input-first")
     parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,025-mode previous report for a bounds replay")
@@ -586,6 +596,11 @@ def main():
     if args.device_uuid and (args.suite not in ("device-native", "pipeline-native", "session-native", "compute-native") or args.device_selection != "uuid" or
                             not re.fullmatch(r"[0-9a-fA-F]{32}", args.device_uuid) or not int(args.device_uuid, 16)):
         parser.error("--device-uuid requires a device/pipeline native suite, --device-selection uuid, and a nonzero 32-digit hex UUID")
+    if args.device_scenario == "presentation-unavailable" and (sys.platform != "linux" or
+            os.environ.get("DISPLAY", "") not in ("", "invalid-display") or args.device_selection or args.device_uuid):
+        parser.error("presentation-unavailable requires Linux, automatic selection and unset DISPLAY or DISPLAY=invalid-display")
+    if args.availability_server and (sys.platform != "linux" or not args.availability_order):
+        parser.error("--availability-server requires Linux and --availability-order")
     if args.availability_order and (args.suite != "device-native" or args.device_scenario != "presentation-close"):
         parser.error("--availability-order requires device-native presentation-close")
     if args.suite == "device-native" and "presentation" in args.device_scenario and args.profile != "presentation":
@@ -602,8 +617,8 @@ def main():
     if real and os.name != "nt":
         if sys.platform != "linux" or not args.allow_linux_native:
             parser.error("Linux native qualification requires --allow-linux-native")
-        if args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native"):
-            parser.error("Linux presentation qualification supports windowless bootstrap and audit only")
+        if args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native", "device-native"):
+            parser.error("Linux presentation qualification supports bootstrap, audit and device qualification only")
     if real != bool(args.host) or (args.watchdog is not None and args.watchdog < 1):
         parser.error("native requires --host, controlled and lifetime require --binary, and watchdog must be positive")
     output = args.output_directory.resolve()
@@ -624,7 +639,16 @@ def main():
             assert hashlib.sha256(copied.read_bytes()).hexdigest() == value
             extra["fixture_inputs"].append(dict(role=role, producer_artifact=str(original), owned_input=str(copied), sha256_before=value))
             controlled_environment["MORPHIC_BASELINE_" + role.upper() + "_INPUT"] = str(copied)
-    if real:
+    if args.availability_server:
+        from run_xcb import isolated
+        from unittest.mock import patch
+        env = os.environ.copy()
+        with isolated(args.availability_server, env, output) as server:
+            if env["DISPLAY"] in (":0", os.environ.get("DISPLAY")):
+                raise RuntimeError("refusing a desktop display for availability focus")
+            with patch.dict(os.environ, DISPLAY=env["DISPLAY"], XAUTHORITY=env["XAUTHORITY"]):
+                records = native(args, output, watchdog, availability_server=server)
+    elif real:
         records = native(args, output, watchdog)
     elif budget:
         records, extra["budget"] = export_budget(args, output, watchdog)

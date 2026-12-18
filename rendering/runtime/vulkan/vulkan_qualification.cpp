@@ -89,6 +89,8 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
     m_test_slot = pod.query_async_slot();
     m_device_test_purposes = m_device_test_initial = 0u;
     m_device_test_transition = m_device_test_closing = false;
+    m_device_test_observer = m_device_test_unavailable = false;
+    m_device_test_binding = {};
     m_device_test_reuse = m_device_test_reused = false;
     m_device_test_original = {};
     m_device_test_grant = 0u;
@@ -163,9 +165,11 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
             }
             const char* const suffix = device_selection + length;
             const bool transition = std::strcmp(suffix, "-transition") == 0;
-            const bool closing = (i == 2u) && (std::strcmp(suffix, "-close") == 0);
+            m_device_test_observer = (i == 2u) && (std::strcmp(suffix, "-close-observed") == 0);
+            m_device_test_unavailable = (i == 2u) && (std::strcmp(suffix, "-unavailable") == 0);
+            const bool closing = m_device_test_observer || ((i == 2u) && (std::strcmp(suffix, "-close") == 0));
             const bool reuse = !(masks[i] & k_purpose_presentation) && (std::strcmp(suffix, "-reuse") == 0);
-            if (*suffix && !transition && !closing && !reuse)
+            if (*suffix && !transition && !closing && !reuse && !m_device_test_unavailable)
             {
                 continue;
             }
@@ -272,9 +276,89 @@ static bool write_audit_fixture(const char* const name, const CDocumentWriteResu
         { inspection.output.data(), inspection.report.logical_text_byte_size, 1u });
 }
 
+// Owner-side evidence is copied from the final actual-surface recheck. Only
+// explicit device qualification emits it, before the borrowed view is released.
+bool CWindowSession::write_fixture(const std::int32_t slot, const SAuditFacts& facts, const SAuditDevice& device,
+    const SSurfaceEvidence& evidence, const SDevicePlan& plan) const noexcept
+{
+    if (!open() || !m_surface || !evidence.complete) return false;
+    char path[64]{};
+    std::snprintf(path, sizeof(path), "vulkan-surface-%d.json", slot);
+    FILE* file{};
+#if MV_PLATFORM_WINDOWS
+    (void)fopen_s(&file, path, "wb");
+    const auto native = static_cast<unsigned long long>(m_view->native_window);
+#else
+    file = std::fopen(path, "wb");
+    const auto native = static_cast<unsigned long long>(m_xcb.client);
+#endif
+    if (!file) return false;
+    const auto hex = [file](const void* const data, const std::size_t count)
+    {
+        const auto* const bytes = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0u; i < count; ++i) std::fprintf(file, "%02x", static_cast<unsigned>(bytes[i]));
+    };
+    const auto number = [](const std::uint64_t value) { return static_cast<unsigned long long>(value); };
+    std::fprintf(file, "{\"slot\":%d,\"instance\":%llu,\"provider\":%llu,\"window\":%llu,\"surface\":%llu,"
+        "\"revision\":%llu,\"native\":%llu,\"identity\":[%u,%u,%u,%u],\"capture\":%llu,\"local\":%u,\"uuid\":\"",
+        slot, number(plan.instance), number(m_provider.value), number(m_window.value), number(m_surface_generation),
+        number(evidence.binding.revision), native, m_view->x11.identity[0], m_view->x11.identity[1],
+        m_view->x11.identity[2], m_view->x11.identity[3], number(plan.capture), plan.local);
+    hex(device.identity.deviceUUID, VK_UUID_SIZE);
+    std::fprintf(file, "\",\"name\":\"");
+    hex(device.properties.deviceName, std::strlen(device.properties.deviceName));
+    std::fprintf(file, "\",\"driver\":\"");
+    hex(device.driver.driverName, std::strlen(device.driver.driverName));
+    std::fprintf(file, "\",\"info\":\"");
+    hex(device.driver.driverInfo, std::strlen(device.driver.driverInfo));
+    std::fprintf(file, "\",\"driver_id\":%u,\"driver_version\":%u,\"maintenance\":[%d,%d,%d,%d,%d,%d,%d],\"families\":[",
+        static_cast<unsigned>(device.driver.driverID), device.properties.driverVersion, device.swapchain,
+        device.maintenance_queried, device.maintenance, device.khr_maintenance, device.khr_dependencies,
+        device.ext_maintenance, device.ext_dependencies);
+    for (std::size_t i = 0u; i < evidence.support.size(); ++i)
+    {
+        const VkQueueFamilyProperties& queue = facts.queues[i].value;
+        std::fprintf(file, "%s[%u,%u,%u]", (i ? "," : ""), queue.queueCount, queue.queueFlags, evidence.support[i]);
+    }
+    std::fprintf(file, "],\"formats\":[");
+    for (std::size_t i = 0u; i < evidence.formats.size(); ++i)
+    {
+        const VkSurfaceFormatKHR& pair = evidence.formats[i];
+        std::fprintf(file, "%s[%u,%u]", (i ? "," : ""), static_cast<unsigned>(pair.format), static_cast<unsigned>(pair.colorSpace));
+    }
+    std::fprintf(file, "],\"features\":[");
+    for (std::size_t i = 0u; i < facts.formats.size(); ++i)
+    {
+        std::fprintf(file, "%s[%u,%u]", (i ? "," : ""), static_cast<unsigned>(facts.formats[i].format),
+            facts.formats[i].value.optimalTilingFeatures);
+    }
+    std::fprintf(file, "],\"modes\":[");
+    for (std::size_t i = 0u; i < evidence.modes.size(); ++i)
+    {
+        std::fprintf(file, "%s%u", (i ? "," : ""), static_cast<unsigned>(evidence.modes[i]));
+    }
+    const VkSurfaceCapabilitiesKHR& caps = evidence.capabilities;
+    const SSurfaceConfiguration& chosen = plan.surface;
+    std::fprintf(file, "],\"images\":[%u,%u,%u],\"extent\":[%u,%u],\"min\":[%u,%u],\"max\":[%u,%u],"
+        "\"pixels\":[%u,%u],\"usage\":%u,\"transforms\":[%u,%u],\"alpha\":%u,\"chosen\":[%u,%u,%u,%u,%u]}\n",
+        caps.minImageCount, caps.maxImageCount, caps.maxImageArrayLayers, caps.currentExtent.width, caps.currentExtent.height,
+        caps.minImageExtent.width, caps.minImageExtent.height, caps.maxImageExtent.width, caps.maxImageExtent.height,
+        m_snapshot.pixel_width, m_snapshot.pixel_height, caps.supportedUsageFlags, caps.supportedTransforms,
+        static_cast<unsigned>(caps.currentTransform), caps.supportedCompositeAlpha, chosen.images, chosen.layers, chosen.usage,
+        static_cast<unsigned>(chosen.transform), static_cast<unsigned>(chosen.alpha));
+    const bool written = !std::ferror(file);
+    return (std::fclose(file) == 0) && written;
+}
+
 static bool device_fixture_query(void*, const SDeviceAccess& access) noexcept
 {
-    const bool resolved = access.resolve(access.device, "vkCreateShaderModule") != nullptr;
+    const auto get_queue = reinterpret_cast<PFN_vkGetDeviceQueue>(access.resolve(access.device, "vkGetDeviceQueue"));
+    VkQueue queue{};
+    if (get_queue && access.enabled.queues.count)
+    {
+        get_queue(access.device, access.enabled.queues.families[0], 0u, &queue);
+    }
+    const bool resolved = queue != VK_NULL_HANDLE;
     MV_LOG(info, "Vulkan device protected dispatch instance {} device {} resolved {} purposes {}", access.instance,
         access.generation, resolved, access.enabled.purposes);
     return resolved;
@@ -531,6 +615,22 @@ void CPrepQualification::device_result(bool& continuation) noexcept
     SDeviceResult device;
     if (!devices.take_result(device)) return;
     device_fixture_result(device);
+    if (m_device_test_unavailable)
+    {
+        m_test_ok &= (device.failure.outcome == EDeviceOutcome::creation_failed) && !device.failure.has_native &&
+            (device.window_status == static_cast<std::uint32_t>(services::EServiceStatus::unavailable)) &&
+            !device.generation && !device.surface && !device.window && device.cleanup_complete;
+        MV_LOG(info, "Vulkan device fixture unavailable verified {} Platform status {} native {}",
+            m_test_ok, device.window_status, device.failure.has_native);
+        m_prep.return_access();
+        m_test = ETest::using_access;
+        continuation = true;
+        return;
+    }
+    if (m_device_test_closing)
+    {
+        m_device_test_binding = { device.provider, device.window, device.surface, device.observation };
+    }
     const std::uint32_t expected = (m_test == ETest::device_ensure) ? m_device_test_initial : m_device_test_purposes;
     m_test_ok &= (device.failure.outcome == EDeviceOutcome::success) && device.generation && device.cleanup_complete &&
         (device.enabled.purposes == expected);
@@ -642,6 +742,12 @@ void CPrepQualification::device_access(bool& continuation) noexcept
             MV_LOG(info, "Vulkan device fixture awaiting ordinary close instance {} device {}", m_device_instance, m_device_test_generation);
             static constexpr std::uint8_t ready[]{ 'r', 'e', 'a', 'd', 'y', '\n' };
             m_test_ok &= write_audit_fixture_bytes("vulkan-device-close.ready", { ready, sizeof(ready) });
+            m_device_test_grant = devices.m_grant;
+            SDeviceRequest status;
+            status.instance = m_device_instance;
+            status.device = m_device_test_generation;
+            m_test_ok = m_test_ok && devices.query(&device_fixture_copy, &m_device_test_original) &&
+                (devices.control(EControl::status, status) == EDeviceOutcome::success);
             m_test = m_test_ok ? ETest::device_close : ETest::device_return;
             if (!m_test_ok) devices.return_access();
         }
@@ -1079,15 +1185,56 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             break;
         }
         case ETest::device_close:
+        case ETest::device_replaced:
         {
-            if (m_prep.devices().m_access_phase != CDevicePrep::EAccessPhase::idle)
+            CDevicePrep& devices = m_prep.devices();
+            SDeviceResult device;
+            if (!devices.take_result(device)) break;
+            const bool replaced = m_test == ETest::device_replaced;
+            if (replaced) device_fixture_result(device);
+            const bool same = (device.failure.outcome == EDeviceOutcome::success) && device.cleanup_complete &&
+                !device.old_retired && (device.instance == m_device_instance) && (device.generation == m_device_test_generation) &&
+                (device.previous == m_device_test_generation) && (device.provider == m_device_test_binding.provider) &&
+                (devices.m_grant == m_device_test_grant) && devices.query(&device_fixture_unchanged, &m_device_test_original);
+            const bool binding = replaced ? (device.window && (device.window != m_device_test_binding.window) &&
+                (device.surface > m_device_test_binding.surface) && device.observation) :
+                ((device.window == m_device_test_binding.window) && !device.surface);
+            m_test_ok = m_test_ok && same && binding && devices.query(&device_fixture_query, nullptr);
+            MV_LOG(info, "Vulkan held vkGetDeviceQueue verified {} replaced {} instance {} device {} grant {} window {} surface {}",
+                m_test_ok, replaced, device.instance, device.generation, devices.m_grant, device.window, device.surface);
+            if (m_test_ok && !replaced)
+            {
+                static constexpr std::uint8_t ready[]{ 'r', 'e', 'a', 'd', 'y', '\n' };
+                m_test_ok &= write_audit_fixture_bytes("vulkan-device-close.retired", { ready, sizeof(ready) });
+            }
+            if (m_test_ok && !replaced && !m_device_test_observer) m_test = ETest::device_replace;
+            else
+            {
+                m_device_test_original = {};
+                devices.return_access();
+                m_test = ETest::device_return;
+            }
+            continuation = true;
+            break;
+        }
+        case ETest::device_replace:
+        {
+            CDevicePrep& devices = m_prep.devices();
+            if (devices.m_control_phase != CDevicePrep::EControlPhase::idle)
             {
                 break;
             }
             SDeviceRequest request;
             request.instance = m_device_instance;
-            m_test_ok &= m_prep.devices().control(EControl::status, request) == EDeviceOutcome::success;
-            m_test = m_test_ok ? ETest::device_retire : ETest::using_access;
+            request.device = m_device_test_generation;
+            request.purposes = m_device_test_purposes;
+            request.selection = EDeviceSelection::uuid;
+            std::memcpy(request.uuid, devices.m_selected.uuid, VK_UUID_SIZE);
+            MV_LOG(info, "Vulkan device fixture explicit replacement instance {} device {} grant {}",
+                request.instance, request.device, devices.m_grant);
+            m_test_ok &= devices.control(EControl::ensure, request) == EDeviceOutcome::success;
+            m_test = m_test_ok ? ETest::device_replaced : ETest::device_return;
+            if (!m_test_ok) devices.return_access();
             continuation = true;
             break;
         }
@@ -1181,6 +1328,7 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             request.instance = m_device_instance;
             request.device = m_device_test_generation;
             const bool admitted = m_prep.devices().control(EControl::retire, request) == EDeviceOutcome::success;
+            MV_LOG(info, "Vulkan device fixture retire admitted {} instance {} device {}", admitted, request.instance, request.device);
             m_test_ok &= admitted;
             m_test = admitted ? ETest::device_retire : ETest::using_access;
             if (!admitted) m_prep.return_access();
@@ -1193,12 +1341,7 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             if (!m_prep.devices().take_result(device)) break;
             device_fixture_result(device);
             m_test_ok &= (device.failure.outcome == EDeviceOutcome::success) && !device.generation && device.cleanup_complete;
-            if (!m_device_test_closing) m_test_ok &= device.old_retired && (device.previous == m_device_test_generation);
-            if (m_device_test_closing && m_test_ok)
-            {
-                static constexpr std::uint8_t ready[]{ 'r', 'e', 'a', 'd', 'y', '\n' };
-                m_test_ok &= write_audit_fixture_bytes("vulkan-device-close.retired", { ready, sizeof(ready) });
-            }
+            m_test_ok &= device.old_retired && (device.previous == m_device_test_generation);
             m_prep.return_access();
             m_test = ETest::using_access;
             continuation = true;

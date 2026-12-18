@@ -522,3 +522,53 @@ with `--case platform-device-window`, `platform-device-window-loss` or
 `platform-device-reuse-0` through `platform-device-reuse-3`. The Linux
 workflow uses Xvfb and includes controlled session refresh. Physical
 driver qualification follows separately.
+
+### Native device and close fixtures
+
+The [runner](../../tests/vulkan_audit/device_runner.py) checks the owner’s
+final surface recheck against the device results, enabled extensions,
+protected grant and retirement log. Each explicit fixture operation writes
+its evidence in the isolated run directory. The saved capability audit
+does not change. The ordinary close targets only the reported client after
+checking the complete X11 identity and WM protocol, or the exact Win32
+handle, process and class.
+
+Set `bin` to the external executable directory and `out` to a fresh parent.
+Use the private audio wrapper path in the [workstation setup](rendering_vulkan.md#lp05-core-audit--18-december-2026).
+The UUID below belongs to this workstation. Check local identity before use.
+
+```sh
+python3 -B tests/audio/run_headless.py python3 -B tests/vulkan_audit/run_tests.py \
+  --suite device-native --host "$bin/MorphicEngine" --allow-linux-native \
+  --profile presentation --validation required --workers 2 \
+  --device-scenario presentation-close --device-selection uuid \
+  --device-uuid 00000000230000000000000000000000 \
+  --output-directory "$out/radv-close"
+```
+
+| GCC Debug on the physical X11 desktop | Observed result |
+|---|---|
+| Identity | AMD Radeon RX 7600, RADV NAVI33, Mesa 25.2.8. A separate `vulkaninfo --summary` agreed on device UUID and driver. Two requested and effective background workers. |
+| Maintenance | EXT surface maintenance, `VK_KHR_swapchain`, `VK_EXT_swapchain_maintenance1` and the enabled maintenance feature. |
+| Actual support | Families 0 and 1 supported presentation, family 2 did not. Family 0 supplied graphics and presentation on queue 0. |
+| Configuration | Fixed 1280 × 720, B8G8R8A8 sRGB with nonlinear sRGB colour space, FIFO, colour attachment, identity transform and opaque alpha. Minimum three images with no reported upper bound. Selected four and one layer. No swapchain created. |
+| Ordinary close | Surface 1 destroyed and client disconnected. Protected `vkGetDeviceQueue` succeeded with device 1 and grant 1 still held. |
+| Explicit setup | Window and surface 2 had fresh identities. Capture 3 revalidated support. The same grant worked again. Grant return preceded explicit device retirement, then final surface destruction, disconnect and instance teardown. |
+| Diagnostics | Khronos validation 1.3.275 through destruction, zero reported errors, drops or truncations. Separate synchronisation preflight stopped before creation because `VK_EXT_layer_settings` was unavailable. |
+
+For explicit failure use `--device-scenario presentation-unavailable`
+without selection options, with `DISPLAY` unset or set to `invalid-display`.
+Both returned Platform `unavailable` and completed cleanup without a surface
+or a Vulkan device. On authenticated Xephyr, llvmpipe exercised explicit
+transition and replacement. The availability variants use
+`--availability-server Xephyr` with `--availability-order before` or
+`after` and `--retire-order graphics-first` or `input-first`. They
+observe retirement without requesting another window.
+
+An unfocused client initially blocked input readiness. Review retained the
+settled-ingress requirement. The runner verifies the disposable server PID,
+client identity and focus before proceeding. Both orders recorded zero
+pending ingress and retained the independent controller and observer.
+The one-worker run retired graphics first and the two-worker run retired
+input first. Five saved runs passed evidence replay and 25 deliberate
+corruptions failed. Native Windows desktop execution remains separate.

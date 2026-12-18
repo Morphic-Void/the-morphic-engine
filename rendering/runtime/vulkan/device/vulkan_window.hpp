@@ -65,6 +65,8 @@ public:
     platform::windows::SWindowToken window() const noexcept { return m_window; }
     VkResult native_result() const noexcept { return m_native; }
     SSurfaceBinding binding() const noexcept { return { m_provider.value, m_window.value, m_surface_generation, m_snapshot.presentation_revision }; }
+    bool write_fixture(const std::int32_t slot, const SAuditFacts& facts, const SAuditDevice& device,
+        const SSurfaceEvidence& evidence, const SDevicePlan& plan) const noexcept;
     bool current_binding(SSurfaceBinding& binding) noexcept;
     platform::windows::EWindowRead current_observation(platform::windows::SWindowSnapshot& snapshot,
         SSurfaceBinding& binding) noexcept;

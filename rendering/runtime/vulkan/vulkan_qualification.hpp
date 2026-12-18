@@ -24,6 +24,7 @@ public:
         : m_prep{ prep }, m_communication{ communication } {}
     bool handle_external(const connections::SToken token, const threading::CErasedPodMsg& pod, bool& handled) noexcept;
     bool active() const noexcept { return m_test != ETest::idle; }
+    bool device_fixture() const noexcept { return active() && m_device_test_purposes && !m_pipeline_test; }
     bool pending() const noexcept { return active() || m_reject_client.value; }
     bool external_pending(const connections::SToken token) const noexcept
     {
@@ -54,7 +55,7 @@ private:
     enum class ETest
     {
         idle, ensuring, acquiring, device_ensure, device_access, device_transition,
-        device_reselect, device_reuse, device_return, device_retire, device_close,
+        device_reselect, device_reuse, device_return, device_retire, device_close, device_replace, device_replaced,
         pipeline_prepare, session_run, compute_start, compute_run, pipeline_return,
         auditing_current, auditing_refresh, auditing_none, auditing_shutdown,
         baseline_current, baseline_refresh, baseline_retry, using_access, retiring, replying
@@ -65,7 +66,8 @@ private:
     bool m_test_ok{};
     std::uint32_t m_device_test_purposes{}, m_device_test_initial{};
     std::uint64_t m_device_instance{}, m_device_test_generation{}, m_device_test_previous{};
-    bool m_device_test_transition{}, m_device_test_closing{};
+    bool m_device_test_transition{}, m_device_test_closing{}, m_device_test_observer{}, m_device_test_unavailable{};
+    SSurfaceBinding m_device_test_binding;
     bool m_device_test_reuse{}, m_device_test_reused{};
     SDeviceAccess m_device_test_original;
     std::uint64_t m_device_test_grant{};

@@ -132,6 +132,13 @@ void CInputExecution::availability_exercise() noexcept
                 fail();
                 break;
             }
+            platform::input::SInputSnapshot desktop;
+            if ((pipes[0].view->state->read(desktop) != platform::input::EStateRead::success) || desktop.ingress_pending)
+            {
+                poll();
+                break;
+            }
+            MV_LOG(info, "Input availability desktop ingress pending {}", desktop.ingress_pending);
             MV_LOG(info, "Input availability desktop direct provider {} window {} connection {} controller {}",
                 availability_snapshot.provider, window.value, pipes[0].view->connection.value, pipes[1].view->connection.value);
             if (!availability_graphics_first) close_reader(0u);
@@ -144,6 +151,11 @@ void CInputExecution::availability_exercise() noexcept
             if (!availability_graphics_first && borrows.record(3u).live)
             {
                 break;
+            }
+            if (!availability_graphics_first)
+            {
+                MV_LOG(info, "Input availability released desktop before graphics provider {} window {}",
+                    availability_snapshot.provider, window.value);
             }
             if (availability_snapshot.state != EWindowAvailability::ready)
             {

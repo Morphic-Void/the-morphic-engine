@@ -520,6 +520,13 @@ operations on a retained pipeline, every owned value, cleanup and actual joins.
 The session runner separately checks accepted presents, both completion duties
 and cleanup. A screenshot proves observed output only, not every present or scanout.
 
+### LP08 XCB surface qualification
+
+The [device and close fixtures](linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures)
+record the supported families, exact format and configuration, maintenance
+path and actual grant use across retirement. The RX 7600 passed explicit
+recreation with required validation. Live swapchain work remains with LP09.
+
 ### LP05 Core audit · 18 December 2026
 
 The desktop runner requires a successful current read and refresh on both
