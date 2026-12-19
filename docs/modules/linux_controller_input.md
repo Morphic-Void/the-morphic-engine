@@ -587,3 +587,108 @@ establishing simultaneous hardware report times.
 Record witnessed results per model and transport. Leave missing hardware
 and unobserved cases open. A clean exit or Windows evidence alone cannot
 qualify Linux controls, wireless operation, SteamOS or physical latency.
+
+### Witnessed USB observations
+
+Ritchie operated the pads on 19 December 2026. The initial runs used
+`69dfb47`, Linux x86-64 `6.8.0-155-generic`, GCC Debug, ordinary Platform
+and an X11 Host window. The runner requested two Host workers and
+confirmed two effective workers. Run names below identify directories
+under `input-host` in the external build. Each contains `console.log`,
+`report.json` and Host logs. Tokens identify connections within one run.
+
+- **Xbox Series S|X, USB `045e:0b12`, xpad** (`lifecycle-2-xdk0gv6l`).
+  The first action after about 4.6 seconds of idle was A on pipe 2.
+  Ritchie confirmed the first press, directions and displayed positions,
+  including A, A, X, Y, Y, B in order. All 14 buttons went down and up,
+  all four D-pad diagonals registered, and both sticks reached ±1 on
+  each axis. Each trigger reached 1 alone and both reached 1 together.
+  All axes returned to neutral. The DualSense stayed idle on pipe 1.
+  The run retained 64 button edges and 84 axis transitions, with zero
+  losses or omissions. Escape closed the session.
+- **DualSense, USB `054c:0ce6`, playstation** (`lifecycle-2-gox8xqor`).
+  Cross, Circle, Square and Triangle went down and up in that order on
+  pipe 1. Ritchie confirmed the display used directional names for
+  these buttons. South, east, west and north are the positions shared
+  with the Xbox layouts. The Series stayed idle and Escape closed the
+  session cleanly after the eight edges.
+
+#### DualSense interruption
+
+In the first full DualSense run (`lifecycle-2-rjy79t6r`), Ritchie
+reported that stick and trigger movement stopped and started. Both
+individual triggers reached full travel early in the trace. All 14
+buttons registered, but the reader did not establish all directions,
+diagonals or simultaneous full triggers. Pipe 1 recorded 89 ingress
+losses and no action losses between 52.21 and 82.28 seconds. A retained
+stick transition reached the reader about 99 ms after its source time.
+The idle Series had no losses.
+
+The window remained focused through the losses. The X11 focus
+observation changed to unfocused at 92.30 seconds and stayed there.
+Ritchie reported no intentional focus change and did press Escape.
+No desktop action reached the reader. Escape uses the focused desktop
+pipe, and the trace cannot establish when he pressed it or why focus
+changed. The session closed at the 120-second deadline. This run did
+not qualify analogue delivery.
+
+#### Continuation after time-sliced mapping
+
+One Platform service call can submit a report and leave its mapper
+unfinished. On the next call, discovery refreshes its own work flag.
+The controller loop skips a busy mapper. If mapping then finishes in
+that call, the Host could park with more reports queued. One report
+per 120 Hz opportunity cannot keep up with sustained 250 Hz input.
+
+The [controlled regression](../../tests/test_suites/PlatformInput_test_cases.cpp)
+offers one DualSense stick update every 4 ms. It services immediate
+requests between 120 Hz ticks. Before correction a forced split delivered
+23 of 250 actions, with five history losses at 200 ms intervals. The
+same stream without a split delivered all 250. The common interval in
+the physical run was about 208 ms.
+
+The [evdev adapter](../../platform/native/evdev/controllers_evdev.cpp)
+opts into one more read opportunity after an accepted report. The
+[connection](../../platform/runtime/controller_input.cpp) keeps that
+request across mapping turns, clears it on the next read attempt and
+cancels it on an action boundary. An empty read lets the Host park.
+Windows, the controller and mapping budgets, the Host cadence and the
+100 ms history limit are unchanged.
+
+GCC Debug passed 112,113 PlatformInput checks. Split and unsplit
+mapping delivered all 250 updates with the expected values, order and
+source times, draining to idle at each tick. Focus loss and unassignment
+cancelled the continuation during suspended mapping.
+
+The loaded Host delivery case now also schedules 250 left-stick changes
+on pipe 4 with a DualSense layout and the monotonic clock. This extends
+the section 4 result to 522 axis transitions. Each local run received
+all 250 changes without loss. Maximum source age at the reader measured
+0.891 ms with one effective worker and 0.816 ms with two. The fixture
+supplies the reports at read time. These are software measurements.
+
+#### Desktop setup and boundary acknowledgement
+
+The first physical retry (`lifecycle-2-axwosc4q`) found both controllers,
+established the X11 window and settled four controller focus boundaries.
+It failed during desktop acquisition before the panel appeared. The
+fixture released the borrows and the process exited with failure. The
+existing log did not retain the acquisition reply. The cause is unknown.
+
+Review found a separate reproducible problem. If a boundary submission
+was refused as busy, a second boundary could supersede it before the
+fixture retried. The [consumer](../../tests/input_host/execution.cpp)
+now drops an obsolete request only while it is still local. Accepted
+requests retain their reply obligations. A [controlled overlap](../../tests/test_suites/InputExecution_test_cases.cpp)
+checks the newer generation and confirms that an actual desktop
+acquisition error still fails. Diagnostics identify the borrow, pending
+acknowledgements and any X11 attachment failure step.
+
+In the second retry (`lifecycle-2-cm8i7vm7`) the new diagnostics
+identified X11 desktop attachment step 6, native failure without a
+protocol error. The Host failed before observation and again quiesced
+its borrows. A single authorised check of the master pointer class
+headers found two words after the declared classes, which the parser
+rejected. The [LP06 record](linux_x11_desktop_input.md#xorg-pointer-query-padding)
+distinguishes that length observation from Xorg's zero-padding behaviour.
+Neither failed startup supplies physical evidence.

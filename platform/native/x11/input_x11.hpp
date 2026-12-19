@@ -119,12 +119,14 @@ struct SX11Scroll
 
 struct SX11Pointer
 {
+    enum class EClassPacket { device_changed, pointer_query };
+
     static constexpr unsigned k_sources = 256u;
     SX11Scroll sources[k_sources]{};
 
     void gap() noexcept;
     bool classes(const unsigned source, const void* const data, const unsigned count,
-        const unsigned words, const bool seed) noexcept;
+        const unsigned words, const bool seed, const EClassPacket packet = EClassPacket::device_changed) noexcept;
     bool initial(const void* const data) noexcept;
     bool hierarchy(const void* const data, const unsigned pointer, const unsigned keyboard, bool& replaced) noexcept;
     bool crossing(const SWindow& window, const void* const data, const unsigned pointer) noexcept;

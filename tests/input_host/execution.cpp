@@ -80,6 +80,28 @@ void CInputExecution::fail(const bool retain) noexcept
         MV_LOG(error, "Input Host: failed operation {}, request {}, opcode {}, sent {}, done {}",
             static_cast<unsigned>(operation.kind), operation.request.request.value,
             static_cast<unsigned>(operation.request.opcode), operation.sent, operation.done);
+        if ((stage == EStage::setup) && (index < k_pipe_count) &&
+            ((setup == ESetup::pipe_acquire) || (setup == ESetup::pipe_notification) || (setup == ESetup::pipe_ready)))
+        {
+            const CBorrowExecution::SRecord& record = borrows.record(3u + index);
+            MV_LOG(error, "Input Host: pipe {} acquisition request {} opcode {} submitted {} acknowledged {} prepared {}",
+                index, record.request.request.value, static_cast<unsigned>(record.request.opcode),
+                record.submitted, record.acknowledged, record.prepared);
+            MV_LOG(error, "Input Host: borrow {} terminal {} status {} closing {} registered {} helper failed {}",
+                record.token.value, record.terminal, static_cast<unsigned>(record.status), record.closing,
+                record.registration_done, borrows.failed());
+            for (unsigned slot = 0u; slot < k_pipe_count; ++slot)
+            {
+                const SPipe& pipe = pipes[slot];
+                if (!pipe.boundary_prepared && !pipe.pending)
+                {
+                    continue;
+                }
+                MV_LOG(error, "Input Host: pipe {} boundary request {} generations {}/{} sent {} acknowledged {}",
+                    slot, pipe.boundary_request.request.value, pipe.boundary.action_generation, pipe.boundary.text_generation,
+                    (pipe.pending != 0u), pipe.boundary_acknowledged);
+            }
+        }
     }
     if (!failed && (stage == EStage::freeze) && shared)
     {
@@ -272,7 +294,18 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
     }
     if (borrows.owns(message))
     {
+        const bool healthy = !borrows.failed();
         borrows.receive(message);
+        if (healthy && borrows.failed())
+        {
+            ServiceReply reply;
+            if (message.copy_payload_to(reply))
+            {
+                MV_LOG(error, "Input Host: borrow reply slot {} request {} opcode {} notice {} status {} size {}",
+                    message.query_async_slot(), reply.request.value, static_cast<unsigned>(reply.opcode),
+                    static_cast<unsigned>(reply.notice), static_cast<unsigned>(reply.status), static_cast<unsigned>(reply.payload_size));
+            }
+        }
         return true;
     }
     const std::int32_t correlation = message.query_async_slot();
@@ -599,12 +632,21 @@ void CInputExecution::advance_setup() noexcept
                 {
                     if (!descriptor.descriptor || (descriptor.size != sizeof(SInputEndpointV4)) || (descriptor.version != 4u))
                     {
+                        MV_LOG(error, "Input Host: pipe {} invalid descriptor present {} size {} version {}",
+                            index, (descriptor.descriptor != nullptr), descriptor.size, descriptor.version);
                         fail();
                         break;
                     }
                     SPipe& pipe = pipes[index];
-                    pipe.view = static_cast<const SInputEndpointV4*>(descriptor.descriptor);
-                    if (!pipe.reader.emplace() || !pipe.reader->install(*pipe.view, instance)) fail();
+                    const SInputEndpointV4* const input = static_cast<const SInputEndpointV4*>(descriptor.descriptor);
+                    if (!pipe.reader.emplace() || !pipe.reader->install(*input, instance))
+                    {
+                        MV_LOG(error, "Input Host: pipe {} reader allocated {} valid endpoint {} consumer {} expected {}",
+                            index, bool(pipe.reader), input->is_valid(), input->consumer.value, instance.value);
+                        fail();
+                        break;
+                    }
+                    pipe.view = input;
                     next_setup(ESetup::pipe_notification);
                 }
             }
@@ -799,7 +841,13 @@ void CInputExecution::service() noexcept
                     pipe.has_retained = pipe.boundary_prepared = false;
                 }
                 else if ((cleaning || availability) && (result == EInputRead::closing)) close_reader(pipe_index);
-                else fail();
+                else
+                {
+                    MV_LOG(error, "Input Host: pipe {} read result {} phase {} failure {}", pipe_index,
+                        static_cast<unsigned>(result), static_cast<unsigned>(pipe.reader->snapshot().phase),
+                        pipe.reader->snapshot().failure);
+                    fail();
+                }
                 break;
             }
             if (result != EInputRead::record)
@@ -872,6 +920,16 @@ void CInputExecution::service() noexcept
             if (count == 31u) runnable = true;
         }
         if ((evdev.observe || evdev.delivery) && pipe_index && pipe.view) evdev_refresh(pipe_index);
+        //  A busy submission left this request entirely local. A newer
+        //  boundary may have arrived while we waited for capacity. Keep
+        //  accepted requests intact until the corresponding reply.
+        if (pipe.view && pipe.boundary_prepared &&
+            ((pipe.boundary.action_generation != pipe.reader->snapshot().action_generation) ||
+                (pipe.boundary.text_generation != pipe.reader->snapshot().text_generation)))
+        {
+            pipe.boundary_prepared = false;
+            runnable = true;
+        }
         if (pipe.view && !pipe.pending && !pipe.boundary_prepared && !publication_pending() &&
             pipe.reader->boundary_ready(pipe.boundary))
         {
@@ -893,7 +951,12 @@ void CInputExecution::service() noexcept
                 pipe.pending = pipe.boundary_request.request.value;
                 pipe.boundary_prepared = false;
             }
-            else if (result != modules::ESubmission::busy) fail();
+            else if (result != modules::ESubmission::busy)
+            {
+                MV_LOG(error, "Input Host: pipe {} boundary request {} submission failed {}",
+                    pipe_index, pipe.boundary_request.request.value, static_cast<unsigned>(result));
+                fail();
+            }
         }
     }
 }

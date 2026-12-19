@@ -519,7 +519,7 @@ static EControllerRead read_controller(SControllers& source, const std::uint64_t
 
 const SControllerAdapter& controller_adapter() noexcept
 {
-    static const SControllerAdapter adapter{ &initialise, &dispatch, &read_controller, &destroy, &eligibility };
+    static const SControllerAdapter adapter{ &initialise, &dispatch, &read_controller, &destroy, &eligibility, true };
     return adapter;
 }
 

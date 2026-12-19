@@ -442,6 +442,35 @@ and removed a master, changed a slave attachment and used XTEST motion.
 It confirmed the XCB event layout and a zero source ID during detach.
 Physical scrolling remains unqualified.
 
+#### Xorg pointer query padding
+
+On 19 December 2026 an [LP07 observation](linux_controller_input.md#desktop-setup-and-boundary-acknowledgement)
+failed while checking the selected master pointer. Ritchie authorised
+one read-only XI 2.1 class metadata query and approved the following
+correction. The master pointer reply was 81 words long. Its seven
+classes started at word 8 and occupied 71 words. Their lengths were
+15, 11, 11, 11, 11, 6 and 6. Two words remained. The diagnostic
+collected lengths and identifiers only. It did not inspect the tail.
+
+In [Xorg 21.1.12](https://www.x.org/releases/individual/xserver/xorg-server-21.1.12.tar.xz),
+`Xi/xiquerydevice.c` includes space for an eight-byte gesture class
+when sizing the device. `ShouldListGestureInfo` omits that class from
+the list for a client negotiating XI 2.1. The server allocates zeroed
+storage and transmits the original length. This explains how an
+eight-byte zero tail can arise.
+
+Accept an exact reply or precisely two zero words after the declared
+classes of a single master pointer query. Keep the class bounds and
+the XI 2.1 negotiation. Reject all other extra bytes and retain exact
+consumption for device change events.
+
+The [controlled reply](../../tests/test_suites/PlatformInput_test_cases.cpp)
+with the observed lengths and a synthetic zero tail failed before
+correction. GCC Debug then passed 112,132 PlatformInput checks. Exact
+and zero-padded replies selected the same scroll axes. One or three
+extra words, either nonzero word, truncated or malformed classes,
+multiple devices, the wrong master type and padded events failed.
+
 ### Native capture and delivery
 
 The [runtime](../../platform/runtime/platform_input.cpp) retains the

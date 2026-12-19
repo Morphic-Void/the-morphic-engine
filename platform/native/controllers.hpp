@@ -62,6 +62,8 @@ struct SControllerAdapter
     //  Synchronous aggregate eligibility changes, including loss and return
     //  between pumps. An absent hook needs no native recovery fence.
     void (*eligibility)(SControllers&, const bool) noexcept{};
+    //  A reading can leave more reports buffered without a new wake.
+    bool recheck_after_mapping{};
 };
 
 [[nodiscard]] const SControllerAdapter& controller_adapter() noexcept;

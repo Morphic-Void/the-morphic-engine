@@ -66,7 +66,7 @@ public:
     std::uint64_t closing_awake{ 0u };
     bool ready{ false }, retirement_started{ false }, diagnosed{ false }, clock_failed{ false }, closing_started{ false };
     std::uint64_t source_generation{};
-    bool source_baseline_pending{}, source_baseline_inflight{};
+    bool source_baseline_pending{}, source_baseline_inflight{}, source_read_pending{};
 
 private:
     friend class CInputMapper;

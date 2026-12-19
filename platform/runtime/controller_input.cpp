@@ -289,6 +289,7 @@ void CPlatformRuntime::progress_controllers(const std::uint64_t budget_ns) noexc
         const SInputSnapshot& snapshot = connection.snapshot();
         m_controllers.request = { connection.view.connection.value, snapshot.action_generation, snapshot.ingress_loss,
             ((snapshot.phase != EPhase::active) || (snapshot.pending & k_actions)) };
+        connection.source_read_pending = false;
         const native::EControllerRead result = m_controller_adapter.read(m_controllers, selected->info.device,
             connection.source_baseline_pending, reading);
         if (result == native::EControllerRead::empty)
@@ -296,7 +297,10 @@ void CPlatformRuntime::progress_controllers(const std::uint64_t budget_ns) noexc
             continue;
         }
         idle = 0u;
-        m_controllers.work_pending = true;
+        if ((result != native::EControllerRead::reading) || !m_controller_adapter.recheck_after_mapping)
+        {
+            m_controllers.work_pending = true;
+        }
         if (result == native::EControllerRead::disconnected)
         {
             controller_departed(selected->info.device);
@@ -351,6 +355,10 @@ void CPlatformRuntime::progress_controllers(const std::uint64_t budget_ns) noexc
         const EInputAdmission admitted = connection.mapper().submit(observation);
         if (admitted == EInputAdmission::accepted)
         {
+            //  Dispatch refreshes the adapter's work flag on each turn.
+            //  Keep this pipe runnable until its mapper yields the next
+            //  read opportunity, or an action boundary cancels it.
+            connection.source_read_pending = m_controller_adapter.recheck_after_mapping;
             if (observation.baseline)
             {
                 connection.source_baseline_pending = false;

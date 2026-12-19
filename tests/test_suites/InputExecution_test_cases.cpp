@@ -117,6 +117,15 @@ struct SInputExecutionTestAccess
         execution.setup = CInputExecution::ESetup::pipe_ready;
         execution.stage_started = false;
     }
+    static bool desktop_acquisition(CInputExecution& execution, const platform::input::SInputEndpointV4& controller) noexcept
+    {
+        execution.input_route = { 17u };
+        execution.window = { 23u };
+        execution.installations[0] = { 29u };
+        execution.setup = CInputExecution::ESetup::pipe_acquire;
+        execution.pipes[1].view = &controller;
+        return execution.pipes[1].reader.emplace() && execution.pipes[1].reader->install(controller, execution.instance);
+    }
 };
 }
 
@@ -964,6 +973,107 @@ void input_freeze_cleanup(tests::TTestContext& ctx)
     }
 }
 
+void input_boundary_during_acquisition(tests::TTestContext& ctx)
+{
+    using namespace platform::input;
+    using SFacade = tests::TPodSubmissionCapture<8u>;
+    static const modules::SCommunicationV1 functions{ &SFacade::pod };
+    SFacade facade;
+    const modules::CCommunication communication{ functions, &facade };
+    modules::SExecutionContext context;
+    context.communication = &communication;
+    context.instance = { 101u };
+    threading::transports::TRingBundle<SActionInputV1> actions;
+    CInputPublication publication;
+    SInputSnapshot snapshot;
+    snapshot.phase = EPhase::active;
+    snapshot.transition = 1u;
+    platform::threading::COwnerWait wake;
+    TEST_EXPECT(ctx, (actions.transport.initialise(k_action_capacity) && publication.publish(snapshot) &&
+        (wake.initialise().code == platform::threading::EWaitError::none)));
+    SInputEndpointV4 view;
+    view.kind = EConnection::controller;
+    view.clock = EClock::source_nanoseconds;
+    view.connection = { 41u };
+    view.provider = { 102u };
+    view.consumer = context.instance;
+    view.action_capacity = k_action_capacity;
+    view.actions = &actions.consumer;
+    view.state = &publication;
+    view.capacity_wake = wake.endpoint();
+    input_host::CInputExecution execution{ context };
+    TEST_EXPECT(ctx, input_host::SInputExecutionTestAccess::desktop_acquisition(execution, view));
+    const auto invoke = [&](const threading::CErasedPodMsg* const message = nullptr)
+    {
+        modules::SInvocation invocation;
+        invocation.event = message ? modules::EExecutionEvent::message : modules::EExecutionEvent::service_async;
+        invocation.message = message;
+        modules::SExecutionProgress progress;
+        return execution.handle(invocation, progress);
+    };
+    const auto boundary = [&]
+    {
+        snapshot.pending = k_actions;
+        SActionInputV1 action;
+        action.kind = EActionKind::boundary;
+        action.sequence = ++snapshot.committed;
+        const SActionBoundary marker{ ++snapshot.action_generation, snapshot.transition };
+        std::memcpy(action.payload, &marker, sizeof(marker));
+        TEST_EXPECT(ctx, (actions.producer.post(action) && publication.publish(snapshot)));
+    };
+    facade.result = modules::ESubmission::accepted;
+    TEST_EXPECT(ctx, (invoke() == modules::EExecutionStatus::success));
+    services::ServiceRequest desktop;
+    TEST_EXPECT(ctx, ((facade.count == 1u) && facade.posts[0].copy_payload_to(desktop) &&
+        (desktop.opcode == static_cast<unsigned>(ECommand::acquire_desktop))));
+    services::ServiceReply reply;
+    reply.route = desktop.route;
+    reply.request = desktop.request;
+    reply.opcode = desktop.opcode;
+    reply.notice = services::EServiceNotice::acknowledged;
+    reply.status = services::EServiceStatus::success;
+    threading::CErasedPodMsg message = threading::make_pod_message(19, reply);
+    //  Desktop preparation overlaps a refused controller acknowledgement.
+    boundary();
+    facade.result = modules::ESubmission::busy;
+    TEST_EXPECT(ctx, ((invoke(&message) == modules::EExecutionStatus::success) &&
+        (facade.count == 1u) && (facade.pod_attempts == 2u)));
+    boundary();
+    facade.result = modules::ESubmission::accepted;
+    TEST_EXPECT(ctx, (invoke() == modules::EExecutionStatus::success));
+    services::ServiceRequest ready;
+    TEST_EXPECT(ctx, (facade.valid && (facade.count == 2u) && facade.posts[1].copy_payload_to(ready) &&
+        (ready.request.value > desktop.request.value) && (ready.opcode == static_cast<unsigned>(ECommand::boundary_ready)) &&
+        (ready.payload_size == sizeof(SBoundaryReady))));
+    SBoundaryReady payload;
+    std::memcpy(&payload, ready.payload, sizeof(payload));
+    TEST_EXPECT(ctx, ((payload.connection.value == view.connection.value) &&
+        (payload.action_generation == snapshot.action_generation)));
+    //  An accepted request remains outstanding until its terminal reply,
+    //  even if yet another generation supersedes it in the meantime.
+    boundary();
+    services::ServiceReply pending;
+    pending.route = ready.route;
+    pending.request = ready.request;
+    pending.opcode = ready.opcode;
+    pending.notice = services::EServiceNotice::acknowledged;
+    pending.status = services::EServiceStatus::success;
+    message = threading::make_pod_message(33, pending);
+    TEST_EXPECT(ctx, ((invoke(&message) == modules::EExecutionStatus::success) && (facade.count == 2u)));
+    pending.notice = services::EServiceNotice::completed;
+    pending.status = services::EServiceStatus::stale;
+    message = threading::make_pod_message(33, pending);
+    TEST_EXPECT(ctx, ((invoke(&message) == modules::EExecutionStatus::success) && (facade.count == 3u) &&
+        facade.posts[2].copy_payload_to(ready) && (ready.request.value > pending.request.value)));
+    std::memcpy(&payload, ready.payload, sizeof(payload));
+    TEST_EXPECT(ctx, (payload.action_generation == snapshot.action_generation));
+    //  An actual acquisition failure must still be reported.
+    reply.notice = services::EServiceNotice::completed;
+    reply.status = services::EServiceStatus::native_failure;
+    message = threading::make_pod_message(19, reply);
+    TEST_EXPECT(ctx, (invoke(&message) == modules::EExecutionStatus::failed));
+}
+
 void input_unexpected_close(tests::TTestContext& ctx)
 {
     static const modules::SCommunicationV1 functions{ &SInputBorrowFacade::pod };
@@ -1157,6 +1267,7 @@ int run_input_freeze_focused()
 int run_input_unexpected_close_focused()
 {
     tests::TTestContext ctx;
+    input_boundary_during_acquisition(ctx);
     input_unexpected_close(ctx);
     return ctx.report("InputUnexpectedClose");
 }
@@ -1197,5 +1308,6 @@ void run_input_fixture_tests(tests::TTestContext& ctx)
     input_freeze_cleanup(ctx);
     input_installation_cleanup(ctx);
     input_secondary_cleanup(ctx);
+    input_boundary_during_acquisition(ctx);
     input_unexpected_close(ctx);
 }

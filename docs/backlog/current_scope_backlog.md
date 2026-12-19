@@ -76,8 +76,11 @@ The subsequent input and communication stages are implemented:
 Windows physical acceptance covers desktop behaviour and two Xbox controllers plus
 a PS5 over USB on x64. Win32 and Linux evidence has its own limits in the linked
 records. [Linux X11 desktop input](../modules/linux_x11_desktop_input.md)
-uses the same reader. Linux controller support remains synthetic. Software-path timing is not physical input-to-display
-latency. Wireless, dead-key/AltGr text and mixed-DPI qualification remain untested.
+uses the same reader. [Linux controller input](../modules/linux_controller_input.md)
+uses evdev with separate USB layouts. Its record distinguishes controlled
+tests from witnessed Host observations. Software timing does not establish
+physical input-to-display latency. Wireless, dead-key/AltGr text and mixed-DPI
+qualification remain untested.
 
 SteamOS, Android and macOS input/UI integration awaits the required
 setup and later design/implementation decisions. IME, relative mouse mode and

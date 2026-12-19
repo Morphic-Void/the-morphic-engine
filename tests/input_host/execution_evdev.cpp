@@ -271,7 +271,29 @@ void CInputExecution::evdev_delivery() noexcept
                 fail();
                 return;
             }
-            MV_LOG(info, "Input Host: evdev 64 desktop actions and 128 actions per controller, stale window connection and device rejected");
+            constexpr unsigned k_burst = 250u;
+            if (!scenario_observation)
+            {
+                SFeed burst;
+                burst.device = 3u;
+                burst.repeats = k_burst;
+                if (!feed(burst)) fail();
+                scenario_observation = next_observation;
+                return;
+            }
+            //  Wait for reader notifications without adding a polling
+            //  deadline faster than ordinary Host housekeeping.
+            if (pipes[4].applied < (128u + k_burst))
+            {
+                return;
+            }
+            if ((pipes[4].applied != (128u + k_burst)) || (pipes[4].values[114][0] != 0.0f))
+            {
+                fail();
+                return;
+            }
+            MV_LOG(info, "Input Host: evdev 64 desktop actions and 128 actions per controller plus 250 more on pipe 4");
+            MV_LOG(info, "Input Host: evdev stale window connection and device rejected");
             MV_LOG(info, "Input Host: evdev replacement {} explicitly assigned after {}", state.device, evdev.devices[1]);
             next_scenario(6u);
             break;

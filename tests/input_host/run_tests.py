@@ -85,7 +85,7 @@ def verify_evdev(args, runtime, events, report):
     if args.source in ("evdev-empty", "evdev-denied", "evdev-delivery"):
         required.append("Input fixture: evdev calls retired and files closed")
     if args.source == "evdev-delivery":
-        required += ["evdev 64 desktop actions and 128 actions per controller", "evdev replacement ",
+        required += ["evdev 64 desktop actions and 128 actions per controller plus 250 more on pipe 4", "evdev replacement ",
                      "evdev controls, metadata, context and assignment passed, Escape observed with pending recovery"]
     snapshots = re.findall(r"Input Host: evdev backend (\d+) devices (\d+) error (\d+) overflow (\d+) revision (\d+)", events)
     if len(snapshots) != 1 or any(events.count(marker) != 1 for marker in required):
@@ -110,6 +110,15 @@ def verify_evdev(args, runtime, events, report):
             raise RuntimeError(f"Missing controlled observation outcomes in {runtime}")
         edges = [fields(line) for line in console if line.startswith("EDGE ")]
         axes = [fields(line) for line in console if line.startswith("AXIS ")]
+        motion = [row for row in axes if row["pipe"] == "4" and row["axis"] == "LX"][64:]
+        times = [int(row["ns"]) for row in motion]
+        ages = [int(row["awake_ns"]) - int(row["ns"]) for row in motion]
+        if (pads["4"]["usb"] != "054c:0ce6" or pads["4"]["loss"] != "0/0" or
+                [float(row["value"]) for row in motion] != [1.0, 0.0] * 125 or
+                any(b - a != 4_000_000 for a, b in zip(times, times[1:])) or min(ages) < 0):
+            raise RuntimeError(f"Invalid 250 Hz controller burst in {runtime}")
+        report["burst"] = dict(reports=len(times), source_span_ns=times[-1] - times[0],
+                               elapsed_ns=int(motion[-1]["awake_ns"]) - times[0], max_age_ns=max(ages))
         if (len(edges) != int(session["edges"]) or len(axes) != int(session["axes"]) or
                 {row["axis"] for row in axes} != {"LX", "LY", "RX", "RY", "LT", "RT"}):
             raise RuntimeError(f"Incomplete controlled event evidence in {runtime}")

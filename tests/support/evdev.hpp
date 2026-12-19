@@ -123,6 +123,7 @@ struct SEvdevCalls
     std::uint64_t* advance_on_read{};
     std::uint64_t* advance_on_query{};
     timespec now{ 10, 50000000 };
+    bool native_time{};
     bool directory{}, disconnect_at_end{};
 
     static int failure(const int error) noexcept
@@ -410,6 +411,10 @@ struct SEvdevCalls
     static int time(const clockid_t clock, timespec* const value) noexcept
     {
         TEST_EXPECT(current->ctx, (clock == CLOCK_MONOTONIC));
+        if (current->native_time)
+        {
+            return ::clock_gettime(clock, value);
+        }
         *value = current->now;
         return 0;
     }

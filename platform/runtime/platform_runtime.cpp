@@ -1068,7 +1068,7 @@ void CPlatformRuntime::progress(modules::SExecutionProgress& progress) noexcept
     for (const TInstance<CInputConnection>& connection : m_inputs)
     {
         if (connection && (connection->snapshot().phase != input::EPhase::closing) &&
-            (!connection->mapper().prepared() || connection->mapper().pending()))
+            (!connection->mapper().prepared() || connection->mapper().pending() || connection->source_read_pending))
         {
             progress.work_pending = 1u;
         }

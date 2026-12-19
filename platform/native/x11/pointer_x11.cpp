@@ -61,7 +61,7 @@ static void configure(SX11Scroll& source, const xcb_input_scroll_class_t& scroll
 }
 
 bool SX11Pointer::classes(const unsigned source, const void* const data, const unsigned count,
-    const unsigned words, const bool seed) noexcept
+    const unsigned words, const bool seed, const EClassPacket packet) noexcept
 {
     if (count > 512u) return false;
     if (source && (source < k_sources)) sources[source] = {};
@@ -107,7 +107,18 @@ bool SX11Pointer::classes(const unsigned source, const void* const data, const u
             cursor += static_cast<unsigned>(header.len) << 2u;
             left -= header.len;
         }
-        if (left) return false;
+        if (left)
+        {
+            //  Xorg sizes XIQueryDevice for a gesture class but omits it
+            //  for XI 2.1 clients. Only its zero-filled reservation may
+            //  follow the declared classes. DeviceChanged stays exact.
+            constexpr std::uint32_t unused_gesture[2]{};
+            if ((packet != EClassPacket::pointer_query) || !count || (left != 2u) ||
+                std::memcmp(cursor, unused_gesture, sizeof(unused_gesture)))
+            {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -122,9 +133,12 @@ bool SX11Pointer::initial(const void* const data) noexcept
     }
     const auto& info = *xcb_input_xi_query_device_infos_iterator(&reply).data;
     const unsigned offset = fixed + ((info.name_len + 3u) >> 2u);
-    if (reply.length < offset) return false;
+    if ((info.type != XCB_INPUT_DEVICE_TYPE_MASTER_POINTER) || (reply.length < offset))
+    {
+        return false;
+    }
     const auto* const first = reinterpret_cast<const std::uint8_t*>(&info) + (offset << 2u);
-    return classes(0u, first, info.num_classes, (reply.length - offset), false);
+    return classes(0u, first, info.num_classes, (reply.length - offset), false, EClassPacket::pointer_query);
 }
 
 bool SX11Pointer::hierarchy(const void* const data, const unsigned pointer, const unsigned keyboard, bool& replaced) noexcept

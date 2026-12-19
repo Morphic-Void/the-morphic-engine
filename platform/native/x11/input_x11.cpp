@@ -12,6 +12,7 @@
 #if MV_PLATFORM_LINUX
 #include "native/x11/input_x11.hpp"
 #include "runtime/platform_runtime.hpp"
+#include "debug/macros.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <xcb/xcb.h>
@@ -465,8 +466,14 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
         return true;
     }
 
-    const auto finish = [&](const EServiceStatus result)
+    const EStep attempt = step;
+    const auto finish = [&](const EServiceStatus result, const unsigned protocol_error = 0u)
     {
+        if (result != EServiceStatus::success)
+        {
+            MV_LOG(warning, "Platform X11: desktop attachment failed at step {} status {} protocol error {} recovering {}",
+                static_cast<unsigned>(attempt), static_cast<unsigned>(result), protocol_error, recovering);
+        }
         window.desktop_status = result;
         window.attachment = EDesktopAttachment::complete;
         if (recovering && (result != EServiceStatus::success)) window.runtime->desktop_failure();
@@ -483,7 +490,8 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
         pending = false;
         if (error || !data)
         {
-            finish(reply_failure(step, (error ? error->error_code : 0u)));
+            const unsigned code = error ? error->error_code : 0u;
+            finish(reply_failure(step, code), code);
             std::free(error);
             std::free(data);
             return true;
@@ -581,7 +589,8 @@ bool SX11Input::advance(SWindow& window, xcb_connection_t* const connection) noe
             if (xi_error || xkb_error || !master(data, pointer, XCB_INPUT_DEVICE_TYPE_MASTER_POINTER, keyboard) ||
                 !mouse.initial(data))
             {
-                finish(EServiceStatus::native_failure);
+                const unsigned code = xi_error ? xi_error->error_code : (xkb_error ? xkb_error->error_code : 0u);
+                finish(EServiceStatus::native_failure, code);
             }
             std::free(xi_error);
             std::free(xkb_error);

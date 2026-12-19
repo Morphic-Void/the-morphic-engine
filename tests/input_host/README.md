@@ -192,6 +192,11 @@ python3 -B tests/input_host/run_tests.py --engine "$b/bin/MorphicEngine" \
 CTest runs `evdev-empty`, `evdev-denied` and `evdev-delivery` with one and two
 requested Host workers. The instrumented Platform supplies controlled Linux
 calls, desktop input and window state. These cases need no display or devices.
+Delivery includes a one-second burst on a DualSense layout. The fixture
+makes reports due every 4 ms against the monotonic clock, independently
+of reader progress. The runner checks all 250 left-stick transitions and
+their source timestamps. The `burst` entry in `report.json` includes the
+source span, elapsed time and maximum age at the reader.
 The separate `evdev-smoke` command loads ordinary Platform without a display.
 It requires a ready backend, records the native discovery result and leaves
 all four pipes unassigned. Check the device count, error and overflow in

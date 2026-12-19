@@ -63,6 +63,8 @@ struct SState
 #if MV_PLATFORM_LINUX
     tests::TTestContext checks;
     TInstance<tests::SEvdevCalls> evdev;
+    std::uint64_t next_report{};
+    unsigned remaining_reports{};
 #endif
 };
 static TInstance<SState>& state_owner() noexcept
@@ -271,6 +273,11 @@ bool initialise(const modules::SExecutionContext& context) noexcept
             return false;
         }
         state.evdev->count = delivery ? 4u : (denied ? 1u : 0u);
+        if (delivery)
+        {
+            state.evdev->native_time = true;
+            state.evdev->nodes[3].dualsense();
+        }
         if (denied) state.evdev->nodes[0].open_error = EACCES;
     }
 #endif
@@ -608,6 +615,30 @@ static void arrival(runtime::CPlatformRuntime& runtime, const std::uint32_t inde
     }
     state.shared.device_instance[index].store(device.instance);
 }
+#if MV_PLATFORM_LINUX
+//  Model reports already due at read time. No producer thread or wake
+//  for the next report, and no dependency on the reader acknowledging it.
+static void evdev_burst(tests::SEvdevNode& node) noexcept
+{
+    SState& state = *state_owner();
+    std::uint64_t now{};
+    if (threading::query_awake_nanoseconds(now).code != threading::EWaitError::none)
+    {
+        state.shared.failed.store(true);
+        return;
+    }
+    if (!state.next_report) state.next_report = now;
+    for (unsigned i = 0u; (i < 16u) && state.remaining_reports && (state.next_report <= now); ++i)
+    {
+        node.event(EV_ABS, ABS_X, ((state.remaining_reports & 1u) ? 128 : 255));
+        node.report((state.next_report / 1000000000u), ((state.next_report % 1000000000u) / 1000u));
+        --state.remaining_reports;
+        state.next_report += 4000000u;
+    }
+    if (!state.remaining_reports) node.before_read = nullptr;
+}
+#endif
+
 static void drain(runtime::CPlatformRuntime& runtime, const std::uint64_t budget_ns) noexcept
 {
     SState& state = *state_owner();
@@ -648,10 +679,17 @@ static void drain(runtime::CPlatformRuntime& runtime, const std::uint64_t budget
                 if (state.evdev)
                 {
                     tests::SEvdevNode& node = state.evdev->nodes[frame.device];
+                    if (frame.repeats > 1u)
+                    {
+                        state.remaining_reports = frame.repeats;
+                        node.before_read = &evdev_burst;
+                        break;
+                    }
                     if (frame.value <= 1u)
                     {
                         node.event(EV_KEY, BTN_SOUTH, (frame.value ? 1 : 0));
-                        node.event(EV_ABS, ABS_X, (frame.value ? 32767 : 0));
+                        const int centre = (frame.device == 3u) ? 128 : 0;
+                        node.event(EV_ABS, ABS_X, (frame.value ? node.absolute[ABS_X].maximum : centre));
                     }
                     else
                     {
@@ -670,7 +708,9 @@ static void drain(runtime::CPlatformRuntime& runtime, const std::uint64_t budget
                         node.event(EV_ABS, ABS_Z, (sign ? 1023 : 0));
                         node.event(EV_ABS, ABS_RZ, (sign ? 1023 : 0));
                     }
-                    node.report();
+                    timespec now{};
+                    if (::clock_gettime(CLOCK_MONOTONIC, &now)) state.shared.failed.store(true);
+                    node.report(now.tv_sec, (now.tv_nsec / 1000));
                     break;
                 }
 #endif

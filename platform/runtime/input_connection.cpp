@@ -100,6 +100,7 @@ bool CInputConnection::boundary(const std::uint32_t mask, const EReason reason) 
     if (mask & k_actions)
     {
         if (m_state.capture_grant) capture(0u, ECaptureReason::invalidated);
+        source_read_pending = false;
         m_mapper.invalidate(!(mask & k_text));
         ++m_state.action_generation;
         m_state.action_reasons = static_cast<std::uint32_t>(reason);

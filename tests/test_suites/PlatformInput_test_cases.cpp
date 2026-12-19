@@ -201,15 +201,17 @@ using platform::runtime::SPlatformInputTestAccess;
 struct SClock
 {
     std::uint64_t time{ 100u };
+    std::uint64_t charge{};
     bool native_time{};
     static platform::threading::WaitError read(void* const context, std::uint64_t& time) noexcept
     {
-        const SClock& clock = *static_cast<SClock*>(context);
+        SClock& clock = *static_cast<SClock*>(context);
         if (clock.native_time)
         {
             return platform::threading::query_awake_nanoseconds(time);
         }
         time = clock.time;
+        clock.time += clock.charge;
         return {};
     }
     platform::threading::SAwakeClock source() noexcept { return { this, &read }; }
@@ -2253,6 +2255,101 @@ struct SHierarchyPacket
     xcb_input_hierarchy_event_t event{};
     xcb_input_hierarchy_info_t device{};
 };
+
+void x11_pointer_query(TTestContext& ctx)
+{
+    using namespace platform::native;
+    //  Seven class headers at reply word offsets 8, 23, 34, 45, 56,
+    //  67 and 73. All payloads and the trailing words are synthetic.
+    struct SClasses
+    {
+        xcb_input_button_class_t buttons{};
+        std::uint32_t mask{};
+        xcb_atom_t labels[12]{};
+        xcb_input_valuator_class_t values[4]{};
+        xcb_input_scroll_class_t scroll[2]{};
+    };
+    static_assert(sizeof(SClasses) == (71u << 2u));
+
+    struct SQuery
+    {
+        xcb_input_xi_query_device_reply_t reply{};
+        xcb_input_xi_device_info_t info{};
+        char name[20]{};
+        SClasses classes;
+        std::uint32_t tail[3]{};
+    };
+    static_assert(offsetof(SQuery, classes) == (sizeof(xcb_input_xi_query_device_reply_t) + (8u << 2u)));
+
+    SQuery query;
+    query.reply.num_infos = 1u;
+    query.info.deviceid = 2u;
+    query.info.type = XCB_INPUT_DEVICE_TYPE_MASTER_POINTER;
+    query.info.attachment = 3u;
+    query.info.enabled = 1u;
+    query.info.name_len = sizeof(query.name);
+    query.info.num_classes = 7u;
+    SClasses& classes = query.classes;
+    classes.buttons = { XCB_INPUT_DEVICE_CLASS_TYPE_BUTTON, 15u, 13u, 12u };
+    for (unsigned i = 0u; i < 4u; ++i)
+    {
+        xcb_input_valuator_class_t& value = classes.values[i];
+        value.type = XCB_INPUT_DEVICE_CLASS_TYPE_VALUATOR;
+        value.sourceid = 13u;
+        value.len = 11u;
+        value.number = i;
+    }
+    for (unsigned i = 0u; i < 2u; ++i)
+    {
+        xcb_input_scroll_class_t& axis = classes.scroll[i];
+        axis.type = XCB_INPUT_DEVICE_CLASS_TYPE_SCROLL;
+        axis.sourceid = 13u;
+        axis.len = 6u;
+        axis.number = 2u + i;
+        axis.scroll_type = i ? XCB_INPUT_SCROLL_TYPE_HORIZONTAL : XCB_INPUT_SCROLL_TYPE_VERTICAL;
+        axis.increment.integral = 1;
+    }
+    for (const unsigned words : { 79u, 81u })
+    {
+        SX11Pointer mouse;
+        query.reply.length = words;
+        TEST_EXPECT(ctx, mouse.initial(&query));
+        const SX11Scroll& axes = mouse.sources[13];
+        TEST_EXPECT(ctx, ((axes.horizontal.increment == 1.0) && (axes.horizontal.number == 3u) &&
+            (axes.vertical.increment == 1.0) && (axes.vertical.number == 2u) &&
+            !axes.horizontal.known && !axes.vertical.known));
+    }
+    SX11Pointer mouse;
+    for (const unsigned words : { 7u, 78u, 80u, 82u })
+    {
+        query.reply.length = words;
+        TEST_EXPECT(ctx, !mouse.initial(&query));
+    }
+    query.reply.length = 81u;
+    query.reply.num_infos = 2u;
+    TEST_EXPECT(ctx, !mouse.initial(&query));
+    query.reply.num_infos = 1u;
+    query.info.type = XCB_INPUT_DEVICE_TYPE_MASTER_KEYBOARD;
+    TEST_EXPECT(ctx, !mouse.initial(&query));
+    query.info.type = XCB_INPUT_DEVICE_TYPE_MASTER_POINTER;
+    for (unsigned i = 0u; i < 2u; ++i)
+    {
+        query.tail[i] = i ? 0x01000000u : 1u;
+        TEST_EXPECT(ctx, !mouse.initial(&query));
+        query.tail[i] = 0u;
+    }
+    //  DeviceChanged has no query padding, even with a detached source.
+    TEST_EXPECT(ctx, !mouse.classes(0u, &classes, 7u, 73u, false));
+    TEST_EXPECT(ctx, !mouse.classes(13u, &classes, 7u, 73u, true));
+    query.info.num_classes = 8u;
+    TEST_EXPECT(ctx, !mouse.initial(&query));
+    query.info.num_classes = 7u;
+    for (const unsigned length : { 0u, 1u, 5u, 9u })
+    {
+        classes.scroll[1].len = length;
+        TEST_EXPECT(ctx, !mouse.initial(&query));
+    }
+}
 
 void x11_pointer(TTestContext& ctx)
 {
@@ -4580,6 +4677,110 @@ static void evdev_held_hotplug(TTestContext& ctx)
         !survivor.ingress_loss && !survivor.action_loss && !pad.closes && !fixture.progress.work_pending));
 }
 
+//  Charge each clock check enough to split the ordinary controller
+//  mapping across service calls, even on an otherwise empty desktop.
+static constexpr std::uint64_t k_split_charge_ns = 14000u;
+
+static void evdev_cadence(TTestContext& ctx, const bool split)
+{
+    SEvdevRun run{ ctx };
+    run.pad.dualsense();
+    if (!run.start()) return;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t generation = state.action_generation;
+    const std::uint64_t start = run.fixture.clock.time;
+    const CInputConnection& connection = *SPlatformInputTestAccess::connection(*run.fixture.runtime, run.use.view->connection);
+    run.fixture.clock.charge = split ? k_split_charge_ns : 0u;
+    unsigned reports = 0u, records = 0u, splits = 0u, stranded = 0u;
+    //  Supply 250 reports/s. Honour immediate work between 120 Hz
+    //  opportunities, including completion of a suspended mapping.
+    for (unsigned tick = 1u; tick <= 120u; ++tick)
+    {
+        const std::uint64_t elapsed = (tick * UINT64_C(1000000000)) / 120u;
+        TEST_EXPECT(ctx, (run.fixture.clock.time <= (start + elapsed)));
+        run.fixture.clock.time = std::max(run.fixture.clock.time, (start + elapsed));
+        while (((reports + 1u) * 4000000u) <= elapsed)
+        {
+            ++reports;
+            run.pad.event(EV_ABS, ABS_X, ((reports & 1u) ? 255 : 0));
+            const unsigned stamp = 50000u + (reports * 4000u);
+            run.pad.report((10u + (stamp / 1000000u)), (stamp % 1000000u));
+        }
+        for (unsigned step = 0u; step < 16u; ++step)
+        {
+            const std::uint64_t now = 50000000u + (run.fixture.clock.time - start);
+            run.calls.now = { static_cast<time_t>(10u + (now / 1000000000u)), static_cast<long>(now % 1000000000u) };
+            const bool mapping = connection.mapper().pending();
+            run.fixture.step();
+            if (mapping && !connection.mapper().pending())
+            {
+                ++splits;
+                TEST_EXPECT(ctx, run.fixture.progress.work_pending);
+            }
+            if (!run.fixture.progress.work_pending) break;
+        }
+        TEST_EXPECT(ctx, !run.fixture.progress.work_pending);
+        for (unsigned count = 0u; count < 4u; ++count)
+        {
+            SInputEvent event;
+            const EInputRead result = run.use.reader.next(event);
+            if (result == EInputRead::empty) break;
+            if (result != EInputRead::record)
+            {
+                run.use.drain(run.fixture);
+                SBoundaryReady ready;
+                if (run.use.reader.boundary_ready(ready)) run.use.acknowledge(run.fixture);
+                break;
+            }
+            ++records;
+            SVectorAction value;
+            std::memcpy(&value, event.action.payload, sizeof(value));
+            TEST_EXPECT(ctx, ((run.use.reader.validate(event) == EInputValidation::current) &&
+                (event.action.subject == 114u) && (event.action.kind == EActionKind::vector) &&
+                (event.action.time_ns == (10050000000u + (records * 4000000u))) &&
+                (value.x == ((records & 1u) ? 1.0f : -1.0f)) && (value.y == 0.0f)));
+        }
+        if (records != reports) ++stranded;
+    }
+    run.fixture.clock.charge = 0u;
+    TEST_EXPECT(ctx, ((reports == 250u) && (records == reports) && !stranded && !state.ingress_loss &&
+        !state.action_loss && (state.action_generation == generation) && !run.fixture.progress.work_pending));
+    TEST_EXPECT(ctx, (split ? (splits == reports) : !splits));
+    run.empty();
+}
+
+static void evdev_cancel_continuation(TTestContext& ctx, const bool release)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    SFixture& fixture = run.fixture;
+    const CInputConnection& connection = *SPlatformInputTestAccess::connection(*fixture.runtime, run.use.view->connection);
+    run.pad.event(EV_KEY, BTN_A, 1);
+    run.pad.report();
+    run.pad.event(EV_KEY, BTN_A, 0);
+    run.pad.report();
+    //  Start with the controller first so a command on the following
+    //  turn will precede the next controller and mapper visits.
+    SPlatformInputTestAccess::late_dispatch(*fixture.runtime);
+    fixture.clock.charge = k_split_charge_ns;
+    fixture.step();
+    fixture.clock.charge = 0u;
+    TEST_EXPECT(ctx, (connection.mapper().pending() && fixture.progress.work_pending && run.pad.events_in.empty()));
+    const unsigned reads = run.pad.reads;
+    if (release)
+    {
+        const std::uint64_t request = fixture.submit(ECommand::assign_device,
+            SAssignDevice{ run.use.view->connection, k_unassigned_device, connection.snapshot().action_generation });
+        fixture.step();
+        TEST_EXPECT(ctx, ((fixture.terminal(request) == EServiceStatus::success) && !connection.snapshot().device));
+    }
+    else fixture.runtime->input_focus(false);
+    run.settle();
+    TEST_EXPECT(ctx, ((run.pad.reads == reads) && !fixture.progress.work_pending && !connection.mapper().pending() &&
+        !run.use.records && !run.use.reader.snapshot().ingress_loss));
+    run.empty();
+}
+
 static void evdev_pressure(TTestContext& ctx)
 {
     using platform::runtime::EInputAdmission;
@@ -5968,6 +6169,7 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     local_cancellation_survives_overflow(ctx);
 #if MV_PLATFORM_LINUX
     x11_keyboard(ctx);
+    x11_pointer_query(ctx);
     x11_pointer(ctx);
     x11_ordering(ctx);
 #endif
@@ -6014,6 +6216,10 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     evdev_pipe_transfer(ctx);
     evdev_read_slice(ctx);
     evdev_held_hotplug(ctx);
+    evdev_cadence(ctx, false);
+    evdev_cadence(ctx, true);
+    evdev_cancel_continuation(ctx, false);
+    evdev_cancel_continuation(ctx, true);
     evdev_pressure(ctx);
     evdev_stop_pending(ctx);
 #endif
