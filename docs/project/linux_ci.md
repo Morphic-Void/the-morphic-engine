@@ -36,6 +36,17 @@ per-process results under `rendering-workers/` in the build or CI artifact.
 The independence case needs the pinned DXC library. These tests require
 neither a display nor a Vulkan device.
 
+## Controlled Vulkan pipelines
+
+`MorphicVulkanPipelines` runs the [controlled shader, pipeline, compute
+and peer cases](../../tests/vulkan_audit/pipeline_runner.py) in separate
+processes. Use `ctest --test-dir <build> -R '^MorphicVulkanPipelines$' --output-on-failure`.
+Each case has a 90-second watchdog. Six cases deliberately keep parents
+alive after a failure and require exit 23 with their own passing summary.
+The rest require exit zero. CI retains the case logs and `results.json`
+under `logs/vulkan-pipelines`. See [hardware compute](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute)
+for the separate RADV procedure.
+
 ## X11 window checks
 
 The Linux build needs system XCB and XKB development files. On Ubuntu

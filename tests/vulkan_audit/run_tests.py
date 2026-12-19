@@ -481,15 +481,15 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
                 device_runner.qualify_overlap(record, ordered, args.workers)
     if configuration is not None:
         record["linux_validation"] = configuration
-    if args.suite in ("pipeline-native", "session-native"):
-        pipeline_runner.qualify(record, ordered, runtime, args)
+    if args.suite in ("pipeline-native", "session-native", "compute-native"):
+        pipeline_runner.qualify(record, ordered, runtime, args, read_json)
         if args.suite == "session-native":
             session_runner.qualify(record, ordered, runtime, args)
-    if args.suite == "compute-native":
-        compute_runner.qualify(record, ordered, runtime, args, read_json)
-    if args.device_uuid and args.suite in ("pipeline-native", "session-native", "compute-native"):
-        record["requested_uuid_verified"] = workload_uuid(ordered, args.device_uuid)
-        record["passed"] &= record["requested_uuid_verified"]
+        if args.suite == "compute-native":
+            compute_runner.qualify(record, ordered, runtime, args, read_json)
+        if args.device_uuid:
+            record["requested_uuid_verified"] = workload_uuid(ordered, args.device_uuid)
+            record["passed"] &= record["requested_uuid_verified"]
     if configuration is not None:
         linux_validation.qualify(record, ordered, runtime, args)
     return [record]
@@ -586,7 +586,8 @@ def export_budget(args, output, watchdog):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native", "audit-controlled", "audit-native", "audit-budget",
-                                           "device-controlled", "device-native", "pipeline-native", "session-native", "compute-native"), required=True)
+                                           "device-controlled", "device-native", "pipeline-controlled", "pipeline-native",
+                                           "session-native", "compute-native"), required=True)
     binary = parser.add_mutually_exclusive_group(required=True)
     binary.add_argument("--binary", type=Path)
     binary.add_argument("--host", type=Path)
@@ -620,6 +621,8 @@ def main():
             parser.error("--standalone-only requires audit-native without a shutdown scenario")
         args.audit_selector = "standalone"
         args.audit_modes = ("none",)
+    if args.suite in ("compute-native", "session-native") and not __debug__:
+        parser.error("Run workload qualification with Python assertions enabled")
     if args.suite == "session-native" and (args.profile != "presentation" or args.validation != "required" or not args.validation_layer):
         parser.error("session-native requires presentation, required validation and an exact --validation-layer manifest")
     if args.suite == "compute-native" and args.validation != "off" and not args.validation_layer:
@@ -666,11 +669,8 @@ def main():
             parser.error("Linux native qualification requires --allow-linux-native")
         if args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native", "device-native"):
             parser.error("Linux presentation qualification supports bootstrap, audit and device qualification only")
-        if args.suite in ("compute-native", "session-native") and args.validation != "off":
-            if not args.device_uuid:
-                parser.error("Validated Linux workloads require --device-selection uuid and --device-uuid")
-            if not __debug__:
-                parser.error("Run Linux workload qualification with Python assertions enabled")
+        if args.suite in ("compute-native", "session-native") and args.validation != "off" and not args.device_uuid:
+            parser.error("Validated Linux workloads require --device-selection uuid and --device-uuid")
     if real != bool(args.host) or (args.watchdog is not None and args.watchdog < 1):
         parser.error("native requires --host, controlled and lifetime require --binary, and watchdog must be positive")
     output = args.output_directory.resolve()
@@ -726,6 +726,9 @@ def main():
             cases = tuple(case for case in cases if not case.startswith("baseline-bounds-loaded-"))
         if args.suite == "device-controlled":
             cases = device_runner.CONTROLLED
+        pipeline = args.suite == "pipeline-controlled"
+        if pipeline:
+            cases = pipeline_runner.CONTROLLED
         if args.case:
             if args.case not in cases:
                 parser.error("unknown controlled case: " + args.case)
@@ -735,7 +738,7 @@ def main():
             log = output / (case + ".log")
             device = args.suite == "device-controlled"
             platform = device and case.startswith(("platform-", "input-"))
-            options = ["--" + case] if platform else ["--vulkan-audit" if (audit or device) else "--vulkan-bootstrap", case]
+            options = ["--" + case] if platform else ["--vulkan-audit" if (audit or device or pipeline) else "--vulkan-bootstrap", case]
             options.extend([f"--output-directory={output}", "--log-tag=vulkan-bootstrap"])
             if case == "pipeline-peer-no-compiler":
                 # Keep the normal working directory but omit the executable-adjacent DXC deployment.
@@ -750,6 +753,10 @@ def main():
                     record = run([args.binary.resolve(), *options], ROOT, log, environment, watchdog)
             else:
                 record = run([args.binary.resolve(), *options], ROOT, log, controlled_environment, watchdog)
+            if pipeline:
+                pipeline_runner.qualify_controlled(case, record, log)
+                records.append(record)
+                continue
             title = {"platform-window": "PlatformWindow", "platform-device-window": "PlatformDeviceWindow",
                      "platform-device-window-loss": "PlatformDeviceWindow", "platform-availability-input": "PlatformAvailabilityInput",
                      "input-availability-admission": "InputAvailabilityAdmission"}.get(case,

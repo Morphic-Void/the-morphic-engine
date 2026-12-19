@@ -578,3 +578,67 @@ The checker rejected 80 altered inputs. Review added continuity checks
 across both logs and limited Mesa's lookup exception to its exact
 informational message. Five sequence changes and ten loader message
 changes were rejected on replay.
+
+### Fixed pipelines and compute
+
+Use matching builds of MorphicTests, Host and the modules. The following
+workstation example uses the [private audio wrapper](rendering_vulkan.md#lp05-core-audit--18-december-2026).
+Start in the checkout. For Clang Release select `Morphic-clang-Release` and
+two workers. Preserve the separate directories for each run.
+
+```bash
+source ~/linux-administration/dev-env.sh
+b="$MORPHIC_DEV/build/Morphic-gcc-Debug"
+out=$(mktemp -d "$b/lp09.XXXXXXXX")
+"$b/bin/MorphicTests" --vulkan-audit pipeline-fixtures --log-tag=lp09 --output-directory="$out"
+uuid=00000000230000000000000000000000
+layer=/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json
+env -u DISPLAY PATH="$MORPHIC_DEV/tools/pulse/bin:$PATH" python3 -B tests/audio/run_headless.py \
+  python3 -B tests/vulkan_audit/run_tests.py --suite compute-native --profile core \
+  --allow-linux-native --host "$b/bin/MorphicEngine" --workers 1 --watchdog 120 \
+  --device-selection uuid --device-uuid "$uuid" --validation required --validation-layer "$layer" \
+  --pipeline-sources "$out"/stage1c1-compute.lp09.p*.bundle --output-directory "$out/compute"
+```
+
+The 19 December runs used the same pinned DXC release. Both generators
+produced identical compute and triangle source bundles. The
+[pipeline checker](../../tests/vulkan_audit/pipeline_runner.py) checks
+the source hash against the recipe, each compilation and assembly job,
+both reflections, the rich and runtime modules and the exact permitted
+metadata removals. It orders events on each worker independently where
+peer consumption can race publication logging. Native triangle evidence
+belongs to the presentation runs.
+
+| Build | Host PID | Effective workers | Workstation evidence under `logs/` |
+|---|---:|---:|---|
+| GCC Debug | 3333690 | 1 | `Morphic-gcc-Debug/lp09-s2/compute` reused after checking the same binaries, bundles and ordered events |
+| Clang Release | 3466874 | 2 | `Morphic-clang-Release/lp09-s3/compute`, runtime `native-81pg3jd7` |
+
+Both used family 0 on the verified RX 7600 without WSI or optional
+device extensions. The layer reported synchronisation enabled and no
+disables through both runs. Each process used resource 1 and grant 1 for
+operations 1 and 2. Each operation submitted once, completed once,
+verified all 256 words, returned the buffer and reported complete cleanup.
+All four 1,024-byte allocations used coherent host-visible memory type 2,
+heap 0, flags 6, alignment 16 and a 64-byte noncoherent atom size.
+The pipeline was destroyed once and its retirement consumed before grant
+return, device destruction and instance teardown.
+
+GCC Debug passed 7,238 reflection checks and 189,804 checks in 85
+[controlled processes](../project/linux_ci.md#controlled-vulkan-pipelines).
+These included 2,749 artifact checks, 220 native creation fault checks
+and 4,620 compute checks. Noncoherent memory, cancellation, mismatches
+and unresolved completions were controlled cases. The first harness
+attempt misclassified four expected retention exits. The corrected test
+checked six deliberate retention exits separately from clean drains.
+See `logs/Morphic-gcc-Debug/lp09-s3` for the controlled records, both
+rechecked hardware results and negative evidence checks.
+
+The two builds rejected 188 alterations to the binary reports, including
+truncation after the values and contradictions in the cleanup or memory
+fields. The [readback checker](../../tests/vulkan_audit/compute_runner.py)
+compares the matching build's report tail with the JSON and expected
+success flags. It leaves the leading native structures opaque. A further
+51 preparation and compute mutations and 12 incorrect retention results
+were rejected. The shared CLI requires Python assertions for compute and
+session qualification.

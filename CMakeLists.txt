@@ -210,6 +210,10 @@ set_tests_properties(MorphicRenderingWorkers PROPERTIES TIMEOUT 30)
 add_test(NAME MorphicVulkanBootstrap COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/vulkan_audit/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     --suite bootstrap-controlled --output-directory "${CMAKE_BINARY_DIR}/vulkan-bootstrap")
+add_test(NAME MorphicVulkanPipelines COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_SOURCE_DIR}/tests/vulkan_audit/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
+    --suite pipeline-controlled --watchdog 90 --output-directory "${CMAKE_BINARY_DIR}/logs/vulkan-pipelines")
+set_tests_properties(MorphicVulkanPipelines PROPERTIES TIMEOUT 600)
 add_test(NAME MorphicPolicyIncludes COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tools/tests/test_policy_includes.py" --binary "$<TARGET_FILE:MorphicPolicyValidator>")
 set_tests_properties(MorphicPolicyIncludes PROPERTIES TIMEOUT 60)
