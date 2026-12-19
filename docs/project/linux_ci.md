@@ -47,6 +47,14 @@ The rest require exit zero. CI retains the case logs and `results.json`
 under `logs/vulkan-pipelines`. See [hardware compute](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute)
 for the separate RADV procedure.
 
+The workflow also runs `--suite session-controlled` through the
+[Vulkan runner](../../tests/vulkan_audit/run_tests.py). Window cases
+use isolated Xvfb. The `session-native` case in that controlled list
+uses a test dispatch inside MorphicTests. The separate
+[physical baseline](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline)
+uses the `session-native` suite with MorphicEngine. See
+`logs/vulkan-sessions` in the CI diagnostics.
+
 ## X11 window checks
 
 The Linux build needs system XCB and XKB development files. On Ubuntu

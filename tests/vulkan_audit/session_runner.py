@@ -11,6 +11,15 @@ import shutil
 import ctypes
 
 
+# The binary's session-native case uses controlled dispatch. The window
+# schedules use a real, isolated X11 client with that controlled driver.
+CONTROLLED = (
+    "session-native", "session-terminal-peer", *(f"pipeline-window-{i}" for i in range(4)),
+    *(f"session-window-{i}" for i in (0, 1, 2, 3, 4, 10, 11, 15, 16, 40, 43, 44, 45, 54, 76, 77)),
+    "compute-session-window", "compute-session-window-inverse", "compute-session-window-close",
+)
+
+
 def configure(environment, runtime, args):
     manifest = args.validation_layer.resolve()
     layer = json.loads(manifest.read_text(encoding="utf-8"))["layer"]
@@ -96,7 +105,8 @@ def qualify(record, ordered, runtime, args):
     checks["retained_terminal_bytes"] = result.is_file()
     record["session_checks"] = checks
     record["session_counts"] = counts.groups() if counts else None
-    record["visual_evidence"] = "Requires separately retained and inspected PID/window-bound capture."
+    record["visual_evidence"] = ("Unwitnessed. Client metadata only." if "linux_validation" in record else
+                                 "Requires separately retained and inspected PID/window-bound capture.")
     record["passed"] &= all(checks.values())
 
 

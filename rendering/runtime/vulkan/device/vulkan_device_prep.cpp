@@ -44,6 +44,7 @@ EDeviceOutcome CDevicePrep::control(const EControl operation, const SDeviceReque
     m_setup = {};
     m_setup.request = request;
     m_setup.fixture = m_prep.m_qualification.device_fixture();
+    m_setup.session_fixture = m_prep.m_qualification.session_fixture();
     m_control.descriptor = &m_setup;
     m_control.descriptor_size = sizeof(m_setup);
     m_cancelled = m_cancel_sent = m_result_consumed = false;

@@ -34,6 +34,9 @@ CONTROLLED = (
 
 # These isolated processes intentionally retain unproved native children.
 RETENTION = {
+    "session-terminal-peer": ("VulkanPipelineTerminalRetention",
+        "Expected native-clean failure: actual Host join completed; controlled session native ledger retains "
+        "device, instance and backing independently of pipeline child scope"),
     "pipeline-terminal-peer": ("VulkanPipelineTerminalRetention",
         "Expected native-clean failure: actual Host join completed; "
         "pipeline, layout, render pass, device, instance and runtime backing retained"),

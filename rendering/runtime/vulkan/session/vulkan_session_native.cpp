@@ -219,6 +219,11 @@ bool CSessionNative::begin(const SSessionSetup& setup, SSessionResult& result) n
     }
     m_setup = setup;
     m_result = &result;
+    if (setup.fixture)
+    {
+        m_fixture = { result.acquired, result.submitted, result.accepted_presents,
+            result.graphics_completed, result.presentation_released };
+    }
     m_active = true; // Parent gate is raised before the first native creation.
     return true;
 }
@@ -327,6 +332,7 @@ bool CSessionNative::drain(const std::uint64_t now, bool& immediate) noexcept
         {
             m_acquire_signal = false;
             m_graphics_pending = m_cleanup_submitted = true;
+            if (m_setup.fixture) ++m_fixture.waits;
             ++m_result->submitted;
             m_cleanup_step = 0u;
             defer(now);
@@ -380,6 +386,7 @@ bool CSessionNative::drain(const std::uint64_t now, bool& immediate) noexcept
         if ((value == VK_SUCCESS) || (value == VK_ERROR_SURFACE_LOST_KHR))
         {
             if (value != VK_SUCCESS) (void)failure(value, ESessionCall::release_image, true);
+            else if (m_setup.fixture) ++m_fixture.unused;
             // Surface loss permits destruction after all device uses ended. This
             // is not counted as a successful maintenance release.
             m_acquired = false;
@@ -396,6 +403,19 @@ bool CSessionNative::drain(const std::uint64_t now, bool& immediate) noexcept
     }
     m_cursor = 0u;
     m_step = EStep::destroy_commands;
+    if (m_setup.fixture)
+    {
+        const SSessionResult& result = *m_result;
+        MV_LOG(info, "Vulkan session drain session {} generation {} acquired {} submitted {} accepted {} graphics {} released {}",
+            result.session, result.swapchain_generation, (result.acquired - m_fixture.acquired),
+            (result.submitted - m_fixture.submitted), (result.accepted_presents - m_fixture.accepted),
+            (result.graphics_completed - m_fixture.completed), (result.presentation_released - m_fixture.released));
+        MV_LOG(info, "Vulkan session work session {} generation {} deferred {} outdated {} draws {} waits {} enqueued {} unused {}",
+            result.session, result.swapchain_generation, m_fixture.deferred, m_fixture.outdated, m_fixture.draws,
+            m_fixture.waits, m_fixture.enqueued, m_fixture.unused);
+        MV_LOG(info, "Vulkan session pending session {} generation {} image {} signal {} fences {} ambiguous {} lost {}",
+            result.session, result.swapchain_generation, m_acquired, m_acquire_signal, completion_pending(), m_ambiguous, m_lost);
+    }
     immediate = true;
     return true;
 }
@@ -559,6 +579,20 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
             info.clipped = VK_TRUE;
             value = m_api.create_swapchain(device, &info, nullptr, &m_swapchain);
             if ((value == VK_SUCCESS) && !m_swapchain) value = VK_ERROR_UNKNOWN;
+            if (m_setup.fixture && (value == VK_SUCCESS))
+            {
+                const SSessionResult& result = *m_result;
+                MV_LOG(info, "Vulkan session created session {} generation {} provider {} window {} surface {} revision {} width {} height {}",
+                    result.session, result.swapchain_generation, result.binding.provider, result.binding.window,
+                    result.binding.surface, result.binding.revision, info.imageExtent.width, info.imageExtent.height);
+                MV_LOG(info, "Vulkan session configuration session {} generation {} minimum {} format {} colour {} mode {} transform {} alpha {}",
+                    result.session, result.swapchain_generation, info.minImageCount, static_cast<unsigned>(info.imageFormat),
+                    static_cast<unsigned>(info.imageColorSpace), static_cast<unsigned>(info.presentMode),
+                    static_cast<unsigned>(info.preTransform), static_cast<unsigned>(info.compositeAlpha));
+                MV_LOG(info, "Vulkan session queues session {} generation {} graphics {} present {} sharing {} families {} layers {} usage {}",
+                    result.session, result.swapchain_generation, families[0], families[1], static_cast<unsigned>(info.imageSharingMode),
+                    info.queueFamilyIndexCount, info.imageArrayLayers, info.imageUsage);
+            }
             call = ESessionCall::swapchain;
             m_step = EStep::image_count;
             break;
@@ -614,6 +648,11 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
                 {
                     m_images[i].image = m_image_handles[i];
                     if (!m_images[i].image) value = VK_ERROR_UNKNOWN;
+                }
+                if (m_setup.fixture && (value == VK_SUCCESS))
+                {
+                    MV_LOG(info, "Vulkan session images session {} generation {} count {}",
+                        m_result->session, m_result->swapchain_generation, m_count);
                 }
                 m_step = EStep::pool;
             }
@@ -716,11 +755,13 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
             call = ESessionCall::acquire;
             if ((value == VK_TIMEOUT) || (value == VK_NOT_READY))
             {
+                if (m_setup.fixture) ++m_fixture.deferred;
                 defer(now);
                 return true;
             }
             if (value == VK_ERROR_OUT_OF_DATE_KHR)
             {
+                if (m_setup.fixture) ++m_fixture.outdated;
                 m_rebuild = m_outdated = m_draining = true;
                 value = VK_SUCCESS;
             }
@@ -840,6 +881,7 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
                 m_acquire_signal = false;
                 m_graphics_pending = true;
                 m_draw_submitted = value == VK_SUCCESS;
+                if (m_setup.fixture && m_draw_submitted) ++m_fixture.draws;
                 if (value == VK_SUCCESS) ++m_result->submitted;
             }
             m_step = EStep::reset_present;
@@ -870,6 +912,7 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
                 (value == VK_ERROR_SURFACE_LOST_KHR) || (value == VK_ERROR_DEVICE_LOST))
             {
                 m_images[m_index].presentation_pending = true;
+                if (m_setup.fixture && (value != VK_ERROR_DEVICE_LOST)) ++m_fixture.enqueued;
                 m_acquired = false;
                 if ((value == VK_SUCCESS) || (value == VK_SUBOPTIMAL_KHR)) ++m_result->accepted_presents;
                 m_rebuild |= ((value == VK_SUBOPTIMAL_KHR) && m_setup.rebuild_suboptimal) || (value == VK_ERROR_OUT_OF_DATE_KHR);
@@ -944,7 +987,20 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
         }
         case EStep::destroy_swapchain:
         {
-            if (m_swapchain) m_api.destroy_swapchain(device, m_swapchain, nullptr);
+            if (m_swapchain)
+            {
+                m_api.destroy_swapchain(device, m_swapchain, nullptr);
+                if (m_setup.fixture)
+                {
+                    bool children = m_pool || m_commands || m_acquired_semaphore || m_graphics_fence;
+                    for (const SImage& image : m_images)
+                    {
+                        children |= image.framebuffer || image.view || image.finished || image.presented;
+                    }
+                    MV_LOG(info, "Vulkan session destroyed session {} generation {} children {}",
+                        m_result->session, m_result->swapchain_generation, children);
+                }
+            }
             m_swapchain = VK_NULL_HANDLE;
             m_step = EStep::done;
             break;

@@ -25,6 +25,7 @@ public:
     bool handle_external(const connections::SToken token, const threading::CErasedPodMsg& pod, bool& handled) noexcept;
     bool active() const noexcept { return m_test != ETest::idle; }
     bool device_fixture() const noexcept { return active() && m_device_test_purposes && !m_pipeline_test; }
+    bool session_fixture() const noexcept { return active() && m_session_test; }
     bool pending() const noexcept { return active() || m_reject_client.value; }
     bool external_pending(const connections::SToken token) const noexcept
     {

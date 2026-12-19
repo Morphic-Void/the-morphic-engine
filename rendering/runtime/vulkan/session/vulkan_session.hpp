@@ -119,6 +119,7 @@ struct SSessionSetup
     VkPipeline pipeline{};
     VkRenderPass render_pass{};
     bool rebuild_suboptimal{ true };
+    bool fixture{};
 };
 
 // No destructor performs native cleanup. An unresolved operation deliberately
@@ -160,6 +161,14 @@ private:
     };
 
     struct SStepTiming;
+
+    struct SFixture
+    {
+        std::uint64_t acquired{}, submitted{}, accepted{}, completed{}, released{};
+        std::uint64_t deferred{}, outdated{}, draws{}, waits{}, enqueued{}, unused{};
+    };
+
+    SFixture m_fixture;
     bool failure(const VkResult value, const ESessionCall call, const bool cleanup = false) noexcept;
     void defer(const std::uint64_t now) noexcept;
     void diagnose(const std::uint64_t now) noexcept;
@@ -226,6 +235,7 @@ private:
     std::uint64_t m_last_session{}, m_poll_deadline{ UINT64_MAX };
     std::uint32_t m_query_attempts{};
     std::uint64_t m_wait_revision{}, m_next_generation{};
+    std::uint64_t m_fixture_checkpoint{};
     bool m_pin{}, m_reserved{}, m_closed{}, m_lost{}, m_exposed{}, m_busy_exposed{},
         m_have_rebuilt{}, m_rebuilding{}, m_paused_outdated{}, m_refresh{};
 };

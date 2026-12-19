@@ -462,6 +462,13 @@ bool CWindowSession::transmit(const modules::CCommunication& communication, bool
         case EPost::quiesce:
         {
             m_quiescent = true;
+#if MV_PLATFORM_LINUX
+            if (m_session_fixture)
+            {
+                MV_LOG(info, "Vulkan window quiescent provider {} window {}", m_provider.value, m_window.value);
+                m_session_fixture = false;
+            }
+#endif
             break;
         }
         case EPost::close_route:

@@ -642,3 +642,73 @@ success flags. It leaves the leading native structures opaque. A further
 51 preparation and compute mutations and 12 incorrect retention results
 were rejected. The shared CLI requires Python assertions for compute and
 session qualification.
+
+### Strict presentation baseline
+
+The [Linux session runner](../../tests/vulkan_audit/linux_session.py) uses
+an independent connection for metadata. Check the authorised, unlocked
+X11 seat and the active physical output immediately before each run.
+On the workstation, check `loginctl show-session` for the active seat
+owner, `xrandr --current` and `xset q`. Defer if unavailable. With the
+matching [generated files and variables](#fixed-pipelines-and-compute)
+and the authorised display, use the following for GCC Debug. Use two
+workers for Clang Release.
+
+```bash
+DISPLAY=:0 PATH="$MORPHIC_DEV/tools/pulse/bin:$PATH" timeout 175s \
+  python3 -B tests/audio/run_headless.py python3 -B tests/vulkan_audit/run_tests.py \
+  --suite session-native --profile presentation --allow-linux-native --allow-linux-presentation \
+  --host "$b/bin/MorphicEngine" --workers 1 --watchdog 120 --device-selection uuid \
+  --device-uuid "$uuid" --validation required --validation-layer "$layer" \
+  --pipeline-sources "$out"/stage1b2-triangle.lp09.p*.bundle --output-directory "$out/session"
+```
+
+On 19 December, both processes used the RX 7600, RADV 25.2.8, EXT
+maintenance, FIFO, family 0 and exclusive sharing. Each created one
+1280 × 720 B8G8R8A8 sRGB swapchain, requested and enumerated four images
+and used the prepared vertex and fragment modules. Both had effective
+core and synchronisation checks and zero validation diagnostics. Each
+recorded exactly **600 acquisitions, draws, submissions, accepted presents,
+graphics completions and presentation releases**. Neither rebuilt, needed
+a wait-only submission or returned an unused acquired image.
+
+| Build | Host PID | Workers | Elapsed | Deferred acquires | Runtime below `lp09-s4/session/` |
+|---|---:|---:|---:|---:|---|
+| GCC Debug | 3678966 | 1 | 12.85 s | 7,623 | `native-bjic_92_` |
+| Clang Release | 3689126 | 2 | 10.73 s | 7,780 | `native-alyau6mb` |
+
+Both monitored clients were viewable on `:0` at XID 44040192. Their four
+identity words differed. Each run bracketed the geometry check with
+property reads on the live Host after the first accepted present.
+The baseline was unwitnessed. No pixels were collected.
+
+The [native ledger](../../rendering/runtime/vulkan/session/vulkan_session_native.cpp)
+records creation after success, image enumeration and separate per-generation
+counts for the fixture. The drain ended with no acquired image, outstanding
+signal, pending fence, ambiguous operation or loss. Children were gone at
+swapchain destruction. The session released its pin and reservation, the
+pipeline retired and the grant returned. Surface destruction preceded
+private client disconnect and quiescence. Both workers prepared, stopped,
+were destroyed with zero outstanding work, joined and retired.
+
+Both runs reported three [worker step overruns](../../rendering/runtime/vulkan/session/vulkan_session_native.cpp).
+For swapchain creation, begin pass and swapchain destruction respectively
+these were 3.900, 0.054 and 11.457 ms on GCC and 5.090, 0.737 and 11.237 ms
+on Clang. The first GCC check rejected the warnings. Review traced them
+to the worker deadline measurement and retained them with the exact
+source, severity, session and incident. The reviewed checker passed the
+original evidence. No frame-time guarantee follows.
+
+See `logs/Morphic-<compiler>-<configuration>/lp09-s4/checked.json` and
+the original `session/` directories. GCC Debug also retains commands,
+review scripts and the 25 controlled cases (88,738 checks), including
+the retained-parent exit. Both compilers confirmed the private
+`SDeviceControl` fixture flag fits in existing padding. The session
+terminal remains version 1 and 184 bytes. Both builds were regenerated
+after removing a duplicate assignment. The source bundles matched.
+
+Review checked every terminal field, including the two failure pairs
+and cleanup status. Each run rejected 51 evidence changes and 12
+inconsistent terminal words with recomputed log hashes. Two-generation
+simulations rejected compensating counter errors and reused observations.
+The corresponding live baseline used a single generation.

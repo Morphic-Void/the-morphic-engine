@@ -299,10 +299,18 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
     on_poll = device_runner.close_monitor(runtime, actions, bool(args.availability_order), availability_server, focus, inputs) if (
         args.suite == "device-native" and args.device_scenario.endswith("-close")) else None
     if args.suite == "session-native":
-        on_poll = session_runner.observe_window(runtime)
+        if sys.platform == "linux":
+            import linux_session
+            observations = {}
+            on_poll = linux_session.observe_window(runtime, environment["DISPLAY"], read_json, observations)
+        else:
+            on_poll = session_runner.observe_window(runtime)
     record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog, on_poll)
     if on_poll:
         record["window_actions"] = actions
+        if sys.platform == "linux" and args.suite == "session-native":
+            record["display"] = environment["DISPLAY"]
+            record["session_windows"] = observations
         if availability_server is not None:
             record["isolated_focus"] = focus
         if inputs is not None:
@@ -492,6 +500,15 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             record["passed"] &= record["requested_uuid_verified"]
     if configuration is not None:
         linux_validation.qualify(record, ordered, runtime, args)
+        if args.suite == "session-native":
+            try:
+                linux_session.verify_session(record, ordered, runtime, read_json)
+                record["session_checks"]["verified_session"] = True
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                record["session_checks"]["verified_session"] = False
+                record["session_error"] = str(error)
+                print(f"Linux session failed: {error}")
+                record["passed"] = False
     return [record]
 
 
@@ -587,7 +604,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("bootstrap-controlled", "bootstrap-lifetime", "bootstrap-native", "audit-controlled", "audit-native", "audit-budget",
                                            "device-controlled", "device-native", "pipeline-controlled", "pipeline-native",
-                                           "session-native", "compute-native"), required=True)
+                                           "session-controlled", "session-native", "compute-native"), required=True)
     binary = parser.add_mutually_exclusive_group(required=True)
     binary.add_argument("--binary", type=Path)
     binary.add_argument("--host", type=Path)
@@ -611,6 +628,7 @@ def main():
     parser.add_argument("--baseline-previous", type=Path, help="Exact valid 1,025-mode previous report for a bounds replay")
     parser.add_argument("--baseline-current", type=Path, help="Exact valid 1,025-mode current report for a bounds replay")
     parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native qualification")
+    parser.add_argument("--allow-linux-presentation", action="store_true", help="Allow session-native to present on DISPLAY")
     parser.add_argument("--watchdog", type=int)
     parser.add_argument("--input-report", type=Path, help="Immutable native audit test artifact for audit-budget")
     parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
@@ -664,11 +682,18 @@ def main():
         parser.error("--case does not apply to audit-budget")
     if real and args.case:
         parser.error("--case applies only to controlled suites")
+    if args.allow_linux_presentation and (sys.platform != "linux" or args.suite != "session-native"):
+        parser.error("--allow-linux-presentation applies only to Linux session-native")
     if real and os.name != "nt":
         if sys.platform != "linux" or not args.allow_linux_native:
             parser.error("Linux native qualification requires --allow-linux-native")
-        if args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native", "device-native"):
-            parser.error("Linux presentation qualification supports bootstrap, audit and device qualification only")
+        if args.suite == "session-native":
+            if not args.allow_linux_presentation or not os.environ.get("DISPLAY"):
+                parser.error("Linux session-native requires --allow-linux-presentation and DISPLAY")
+            if not all(shutil.which(tool) for tool in ("xprop", "xwininfo")):
+                parser.error("Linux session-native requires xprop and xwininfo to observe the client")
+        elif args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native", "device-native"):
+            parser.error("Linux presentation qualification supports bootstrap, audit, device and session qualification only")
         if args.suite in ("compute-native", "session-native") and args.validation != "off" and not args.device_uuid:
             parser.error("Validated Linux workloads require --device-selection uuid and --device-uuid")
     if real != bool(args.host) or (args.watchdog is not None and args.watchdog < 1):
@@ -729,6 +754,9 @@ def main():
         pipeline = args.suite == "pipeline-controlled"
         if pipeline:
             cases = pipeline_runner.CONTROLLED
+        session = args.suite == "session-controlled"
+        if session:
+            cases = session_runner.CONTROLLED
         if args.case:
             if args.case not in cases:
                 parser.error("unknown controlled case: " + args.case)
@@ -738,14 +766,15 @@ def main():
             log = output / (case + ".log")
             device = args.suite == "device-controlled"
             platform = device and case.startswith(("platform-", "input-"))
-            options = ["--" + case] if platform else ["--vulkan-audit" if (audit or device or pipeline) else "--vulkan-bootstrap", case]
+            options = ["--" + case] if platform else ["--vulkan-audit" if (audit or device or pipeline or session) else "--vulkan-bootstrap", case]
             options.extend([f"--output-directory={output}", "--log-tag=vulkan-bootstrap"])
             if case == "pipeline-peer-no-compiler":
                 # Keep the normal working directory but omit the executable-adjacent DXC deployment.
                 with tempfile.TemporaryDirectory(dir=output) as directory:
                     isolated = shutil.copy2(args.binary.resolve(), directory)
                     record = run([isolated, *options], ROOT, log, controlled_environment, watchdog)
-            elif sys.platform == "linux" and device and case.startswith(("platform-window", "platform-device-", "session-window-")):
+            elif sys.platform == "linux" and (device or session) and case.startswith(
+                    ("platform-window", "platform-device-", "session-window-", "pipeline-window-", "compute-session-window")):
                 from run_xcb import isolated
                 environment = os.environ.copy()
                 with isolated(args.controlled_server, environment, output):
@@ -753,7 +782,7 @@ def main():
                     record = run([args.binary.resolve(), *options], ROOT, log, environment, watchdog)
             else:
                 record = run([args.binary.resolve(), *options], ROOT, log, controlled_environment, watchdog)
-            if pipeline:
+            if pipeline or session:
                 pipeline_runner.qualify_controlled(case, record, log)
                 records.append(record)
                 continue

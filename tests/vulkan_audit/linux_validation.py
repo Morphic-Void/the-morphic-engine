@@ -172,7 +172,7 @@ def check_loader(console, config):
             "unexpected Vulkan loader or layer diagnostic")
 
 
-def check_engine(ordered, config, mode):
+def check_engine(ordered, config, mode, session=False):
     layer = f"Vulkan layer {LAYER} spec {version(config['api'])} implementation {config['implementation']}"
     require(ordered.count(f"Vulkan layer {LAYER} ") == 1 and layer + "\n" in ordered, "unexpected enumerated validation layer")
     created = re.findall(r"Vulkan created instance API \d+ validation (\S+) validate_sync (\d+) owner ([1-9]\d*)$", ordered, re.M)
@@ -189,12 +189,30 @@ def check_engine(ordered, config, mode):
             and ordered.count("Vulkan unloaded ") == 1 and all(event + "\n" in ordered for event in (destroyed, clean, unloaded))
             and ordered.index(destroyed) < ordered.index(clean) < ordered.index(unloaded),
             "missing or unclean Vulkan diagnostics through instance destruction")
+    # The controlled timing cases require SStepTiming to report calls
+    # crossing a worker deadline. Retain this exact diagnostic separately
+    # from layer warnings, and only inside the active session on its owner.
+    overruns = []
+    if session:
+        begin = re.search(r"Vulkan session admitted instance \d+ device \d+ session ([1-9]\d*) ", ordered)
+        require(begin, "missing session admission")
+        end = re.search(rf"Vulkan session finished session {begin[1]} ", ordered)
+        require(end, "missing session retirement")
+        timing = re.compile(r"^\[(\d+)\] \[rendering:rendering\] \[warning:event\] \[vulkan_session_native.cpp:\d+\] "
+                            rf"Vulkan session step exceeded supplied budget session {begin[1]} "
+                            r"step (\d+) overrun ns ([1-9]\d*)$", re.M)
+        for warning in timing.finditer(ordered):
+            incident, step, overrun = map(int, warning.groups())
+            require(begin.start() < warning.start() < end.start() and step <= 30, "unmatched session timing warning")
+            overruns.append(dict(incident=incident, session=int(begin[1]), step=step, overrun_ns=overrun))
+        ordered = timing.sub("", ordered)
     # Host also runs unrelated negative filesystem tests. Scope the check to
     # Rendering and Vulkan, including diagnostics emitted after worker teardown.
     require(not re.search(r"\ufffd|SYNC-HAZARD|VUID-|Validation (?:Error|Warning)|Current (?:Enables|Disables|Validation)|"
                           r"Settings File:|Validation Layer Active|"
                           r"^(?=.*(?:\[rendering:|Vulkan)).*\[(?:warn\w*|error|assert|critical|fatal):",
                           ordered, re.MULTILINE), "unexpected Rendering or validation diagnostic")
+    return overruns
 
 
 def check_device(ordered, config, compute):
@@ -279,7 +297,7 @@ def check_device(ordered, config, compute):
         one("session terminal", rf"{identity} session [1-9]\d* resource {recipe[0]} outcome 0 cleanup 1")
     return dict(instance=int(instance), instance_grant=int(instance_grant), device=int(device), grant=int(grant), token=int(token),
                 resource=int(recipe[0]), captures=captures, families=sorted(map(int, required)),
-                graphics=int(graphics), present=int(present), compute=int(family))
+                graphics=int(graphics), present=int(present), compute=int(family), maintenance=int(branch))
 
 
 def qualify(record, ordered, runtime, args):
@@ -316,7 +334,13 @@ def qualify(record, ordered, runtime, args):
         checks["loaded_layer_identity"] = True
         check_status(status.read_text(encoding="utf-8"), settings)
         checks["effective_validation_confirmed"] = True
-        check_engine(ordered, config, args.validation)
+        session = args.suite == "session-native"
+        overruns = check_engine(ordered, config, args.validation, session)
+        if session:
+            record["session_overruns"] = overruns
+            for warning in overruns:
+                print(f"Session {warning['session']} step {warning['step']} exceeded its worker budget by "
+                      f"{warning['overrun_ns']} ns at incident {warning['incident']}")
         checks["clean_through_destruction"] = True
         controls = record["fixture_controls"]
         require(record["requested_uuid_verified"] and config["uuid"] == args.device_uuid.lower()

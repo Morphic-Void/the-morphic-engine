@@ -854,6 +854,7 @@ bool CDeviceOwner::receive(const threading::CErasedPodMsg& pod, const bool peer_
         return false;
     }
     m_fixture = setup->fixture;
+    m_session_fixture = setup->session_fixture;
     m_view = setup->selection;
     return begin(message.control, *request);
 }

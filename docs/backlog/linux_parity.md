@@ -193,11 +193,12 @@ for progress.
 
 The [hardware readbacks](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute)
 passed with active core and synchronisation validation on both GCC Debug
-and Clang Release. Presentation still needs its own validation evidence.
+and Clang Release. The [strict presentation runs](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline)
+also passed on those builds. Interactive recovery and observation remain open.
 
 - [x] Qualify Linux equivalents of the [nine worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification) using shared C++ fixtures and the Windows case expectations.
 - [x] Qualify engine compute readback on the RX 7600 with [effective core and synchronisation checks](../modules/linux_x11_vulkan_rendering.md#proving-validation).
-- [ ] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion with effective core and synchronisation checks.
+- [x] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion with effective core and synchronisation checks.
 - [ ] Cover resize, minimisation, zero extent, swapchain recreation, surface loss, healthy device reuse and a separate explicit logical-device replacement on the same RX 7600 during rendering.
 - [ ] Qualify shaders, pipelines and visible triangle output with a [timed live witness record](../modules/linux_x11_vulkan_rendering.md#witness-record) and no retained desktop pixels.
 - [ ] Verify accepted presents, resource retirement and shutdown separately from visual evidence.
@@ -358,3 +359,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 18 Dec 2026 | LP09 | [Worker qualification](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification) passed on GCC Debug with one and two effective Host workers. A [headless probe](../modules/linux_x11_vulkan_rendering.md#installed-layer-probe) confirmed that Khronos 1.3.275 can report the effective settings. |
 | 19 Dec 2026 | LP09 | Worker parity at `8024990` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50412870059) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50412870090) jobs. [Validation and device identity](../modules/linux_x11_vulkan_rendering.md#validation-and-hardware-identity) passed for GCC Debug compute on the RX 7600 with the installed layer. |
 | 19 Dec 2026 | LP09 | `76223af` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50420064071) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50420064147) jobs. [Fixed compute](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute) passed two validated readbacks each on GCC Debug and Clang Release. GCC Debug passed 85 controlled pipeline and compute cases. |
+| 19 Dec 2026 | LP09 | `5033193` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50427246668) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50427246740) jobs. The [physical RADV baselines](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline) verified 600 accepted presents and releases each on GCC Debug and Clang Release. Both were unwitnessed. |

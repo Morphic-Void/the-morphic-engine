@@ -13,6 +13,7 @@
 #include "framework/threading/messages/message_helpers.hpp"
 #include "framework/communications/module_tests.hpp"
 #include "platform/threading/awake_clock.hpp"
+#include "platform/system/process_id.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -298,6 +299,45 @@ static bool write_audit_fixture(const char* const name, const CDocumentWriteResu
     return inspection.report.succeeded() && write_audit_fixture_bytes(name,
         { inspection.output.data(), inspection.report.logical_text_byte_size, 1u });
 }
+
+#if MV_PLATFORM_LINUX
+// Publish only after an accepted present. An independent X11 client can
+// then check the mapped window while the Host process is still alive.
+bool CWindowSession::write_session_fixture(const SSessionResult& result) noexcept
+{
+    if (!m_view || !m_xcb.connection || !m_surface)
+    {
+        return false;
+    }
+    m_session_fixture = true;
+    const auto number = [](const std::uint64_t value) { return static_cast<unsigned long long>(value); };
+    const std::uint64_t pid = platform::system::query_current_process_id().value();
+    const platform::windows::SX11Window& x = m_view->x11;
+    char path[80]{};
+    std::snprintf(path, sizeof(path), "session-window-%llu-%llu.json", number(result.session), number(result.swapchain_generation));
+    constexpr const char* temporary = "session-window.tmp";
+    FILE* const file = std::fopen(temporary, "wb");
+    if (!file) return false;
+    std::fprintf(file, "{\"pid\":%llu,\"session\":%llu,\"generation\":%llu,\"accepted\":%llu,"
+        "\"provider\":%llu,\"window\":%llu,\"surface\":%llu,\"revision\":%llu,\"width\":%u,\"height\":%u,"
+        "\"client\":%u,\"root\":%u,\"visual\":%u,\"identity\":[%u,%u,%u,%u],\"display_hex\":\"",
+        number(pid), number(result.session), number(result.swapchain_generation), number(result.accepted_presents),
+        number(m_provider.value), number(m_window.value), number(m_surface_generation), number(result.binding.revision),
+        result.extent.width, result.extent.height, m_xcb.client, m_xcb.root, m_xcb.visual,
+        m_xcb.identity[0], m_xcb.identity[1], m_xcb.identity[2], m_xcb.identity[3]);
+    for (std::uint32_t i = 0u; i < x.length; ++i)
+    {
+        std::fprintf(file, "%02x", static_cast<unsigned char>(x.display[i]));
+    }
+    std::fprintf(file, "\"}\n");
+    const bool written = std::ferror(file) == 0;
+    const bool closed = std::fclose(file) == 0;
+    MV_LOG(info, "Vulkan session client session {} generation {} pid {} xid {} identity {} {} {} {}",
+        result.session, result.swapchain_generation, pid, m_xcb.client,
+        m_xcb.identity[0], m_xcb.identity[1], m_xcb.identity[2], m_xcb.identity[3]);
+    return written && closed && (std::rename(temporary, path) == 0);
+}
+#endif
 
 // Owner-side evidence is copied from the final actual-surface recheck. Only
 // explicit device qualification emits it, before the borrowed view is released.
@@ -1292,10 +1332,27 @@ bool CPrepQualification::advance(bool& continuation) noexcept
                 result.instance, result.device, result.session, result.resource, static_cast<unsigned>(result.outcome), result.session_cleanup_complete);
             MV_LOG(info, "Vulkan session counts acquired {} submitted {} accepted presents {} graphics completed {} presentation released {} rebuilds {}",
                 result.acquired, result.submitted, result.accepted_presents, result.graphics_completed, result.presentation_released, result.rebuilds);
+            MV_LOG(info, "Vulkan session binding session {} generation {} provider {} window {} surface {} revision {}",
+                result.session, result.swapchain_generation, result.binding.provider, result.binding.window,
+                result.binding.surface, result.binding.revision);
+            MV_LOG(info, "Vulkan session profile session {} graphics {} present {} maintenance {} format {} colour {} width {} height {}",
+                result.session, result.graphics_family, result.present_family, static_cast<unsigned>(result.maintenance),
+                static_cast<unsigned>(result.format), static_cast<unsigned>(result.colour_space), result.extent.width, result.extent.height);
+            MV_LOG(info, "Vulkan session failures session {} first {} native {} cleanup {} native {}",
+                result.session, static_cast<unsigned>(result.first_failure.operation), static_cast<int>(result.first_failure.native),
+                static_cast<unsigned>(result.cleanup_failure.operation), static_cast<int>(result.cleanup_failure.native));
             m_test_ok &= (result.outcome == ESessionOutcome::success) && result.session_cleanup_complete &&
                 (result.accepted_presents == 600u) && (result.graphics_completed == result.submitted) &&
                 (result.presentation_released == result.accepted_presents);
-            m_test_ok &= write_audit_fixture_bytes("session-result.bin", { reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) });
+            const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) };
+            std::uint64_t hash = 14695981039346656037ull;
+            for (std::size_t i = 0u; i < bytes.size(); ++i)
+            {
+                hash = (hash ^ bytes.data()[i]) * 1099511628211ull;
+            }
+            m_test_ok &= write_audit_fixture_bytes("session-result.bin", bytes);
+            MV_LOG(info, "Vulkan session result session {} size {} version {} hash {}",
+                result.session, result.size, result.version, hash);
             m_test_ok &= m_prep.pipelines().withdraw(m_session_resource) == EPipelineOutcome::success;
             m_test = ETest::pipeline_return;
             continuation = true;

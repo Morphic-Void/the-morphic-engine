@@ -22,6 +22,8 @@ struct xcb_connection_t;
 namespace rendering::vulkan
 {
 
+struct SSessionResult;
+
 class CWindowSession final
 {
 public:
@@ -42,6 +44,7 @@ public:
     }
 #if MV_PLATFORM_LINUX
     bool verify_client(bool& continuation) noexcept;
+    bool write_session_fixture(const SSessionResult& result) noexcept;
 #endif
     bool refresh(bool& continuation) noexcept;
     bool open() const noexcept
@@ -88,6 +91,7 @@ private:
     };
 
     SXcbClient m_xcb;
+    bool m_session_fixture{};
     bool connected() noexcept;
     bool connect_client() noexcept;
     bool accept_reply(const void* const reply) noexcept;

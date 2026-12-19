@@ -103,6 +103,11 @@ void CSessionOwner::finish(const ESessionOutcome outcome) noexcept
         m_reserved = false;
     }
     m_result.session_cleanup_complete = 1u;
+    if (m_owner.m_session_fixture)
+    {
+        MV_LOG(info, "Vulkan session finished session {} resource {} native {} pinned {} reserved {}",
+            m_tuple.session, m_request.resource, m_native.pending(), m_pin, m_owner.m_workload_reserved);
+    }
     m_phase = EPhase::result;
     m_poll_deadline = UINT64_MAX;
 }
@@ -187,6 +192,14 @@ bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& r
         return true;
     }
     m_reserved = true;
+    if (m_owner.m_session_fixture)
+    {
+        MV_LOG(info, "Vulkan session admitted instance {} device {} session {} resource {} grant {} slot {} budget {}",
+            message.instance, message.device, message.session, request.resource, m_owner.m_grant, m_slot, request.frame_budget);
+        MV_LOG(info, "Vulkan session selection session {} owner {} capture {} local {} provider {} window {} surface {} revision {}",
+            message.session, request.owner, request.capture, request.local, request.binding.provider, request.binding.window,
+            request.binding.surface, request.binding.revision);
+    }
     m_phase = EPhase::observe;
     return true;
 }
@@ -215,6 +228,11 @@ bool CSessionOwner::receive(const threading::CErasedPodMsg& pod, const bool peer
         }
         m_last_tuple = m_tuple;
         m_returned_slot = m_slot;
+        if (m_owner.m_session_fixture)
+        {
+            MV_LOG(info, "Vulkan session returned instance {} device {} session {} slot {}",
+                message.instance, message.device, message.session, slot);
+        }
         m_exposed = false;
         m_slot = -1;
         m_phase = EPhase::idle;
@@ -418,6 +436,14 @@ bool CSessionOwner::query(bool& continuation) noexcept
         m_configuration = configuration;
         m_snapshot = current;
         SSessionSetup setup;
+        // Bound qualification output independently of the live session.
+        constexpr std::uint64_t fixture_limit = 64u;
+        setup.fixture = m_owner.m_session_fixture && (m_next_generation <= fixture_limit);
+        if (m_owner.m_session_fixture && (m_next_generation == (fixture_limit + 1u)))
+        {
+            MV_LOG(error, "Vulkan session fixture generation limit exceeded session {}", m_result.session);
+        }
+        m_fixture_checkpoint = setup.fixture ? (m_result.accepted_presents + 1u) : 0u;
         setup.access = m_owner.m_device.access();
         setup.surface = m_owner.m_window.surface();
         setup.queues = queues;
@@ -585,6 +611,18 @@ bool CSessionOwner::progress(bool& continuation) noexcept
         if (!m_native.progress(now, (admission && !m_closed), continuation, m_owner.m_owner.m_invocation_deadline))
         {
             return false;
+        }
+        if (m_fixture_checkpoint && (m_result.accepted_presents == m_fixture_checkpoint))
+        {
+            m_fixture_checkpoint = 0u;
+#if MV_PLATFORM_LINUX
+            if (!m_owner.m_window.write_session_fixture(m_result))
+            {
+                MV_LOG(error, "Vulkan session window checkpoint failed session {}", m_result.session);
+            }
+#endif
+            MV_LOG(info, "Vulkan session checkpoint session {} generation {} accepted {}",
+                m_result.session, m_result.swapchain_generation, m_result.accepted_presents);
         }
         native_failure();
         if (!m_native.pending())

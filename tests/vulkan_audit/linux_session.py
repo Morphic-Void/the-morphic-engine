@@ -1,0 +1,221 @@
+# Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+# License: MIT (see LICENSE file in repository root)
+"""Independent X11 client metadata and actual swapchain lifetime evidence."""
+
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import time
+
+from linux_validation import require
+from pipeline_runner import artifact_hash
+
+
+def observe_client(process, display, checkpoint):
+    """Bracket geometry queries with the exact four-word property on a live Host."""
+    xid = checkpoint["client"]
+    require(process.poll() is None and process.pid == checkpoint["pid"] and type(xid) is int and 0 < xid <= 0xffffffff
+            and checkpoint["display_hex"] == os.fsencode(display).hex(), "wrong Host, display or client")
+
+    def query(tool, *options):
+        return subprocess.check_output([tool, "-display", display, *options], env=dict(os.environ, LC_ALL="C"),
+                                       timeout=2, stderr=subprocess.PIPE).decode("ascii", errors="replace")
+
+    def identity():
+        value = query("xprop", "-id", hex(xid), "_MORPHIC_WINDOW_ID")
+        found = re.fullmatch(r"_MORPHIC_WINDOW_ID\(CARDINAL\) = (\d+), (\d+), (\d+), (\d+)\n", value)
+        words = list(map(int, found.groups())) if found else []
+        require(any(words) and words == checkpoint["identity"], "X11 client identity mismatch")
+        return words
+
+    def geometry():
+        stats = query("xwininfo", "-id", hex(xid), "-stats")
+        fields = dict(re.findall(r"^  ([\w -]+): +(\S+)$", stats, re.M))
+        return dict(client=int(re.search(r"Window id: (0x[0-9a-f]+)", stats)[1], 16),
+                    visual=int(fields["Visual"], 16), mapped=fields["Map State"],
+                    x=int(fields["Absolute upper-left X"]), y=int(fields["Absolute upper-left Y"]),
+                    width=int(fields["Width"]), height=int(fields["Height"]))
+
+    start = time.monotonic_ns()
+    before = identity()
+    first = geometry()
+    root = query("xwininfo", "-root", "-stats")
+    second = geometry()
+    after = identity()
+    require(process.poll() is None, "Host exited during observation")
+    result = dict(start_ns=start, end_ns=time.monotonic_ns(), display=display, pid=process.pid,
+                  root=int(re.search(r"Window id: (0x[0-9a-f]+)", root)[1], 16),
+                  identity_before=before, identity_after=after, before=first, after=second)
+    check_observation(result, process.pid, display, checkpoint)
+    return result
+
+
+def check_observation(observation, pid, display, checkpoint):
+    first = observation["before"]
+    require(observation["pid"] == checkpoint["pid"] == pid and observation["display"] == display
+            and checkpoint["display_hex"] == os.fsencode(display).hex() and observation["root"] == checkpoint["root"]
+            and observation["identity_before"] == observation["identity_after"] == checkpoint["identity"]
+            and first == observation["after"] and first["mapped"] == "IsViewable"
+            and all(first[key] == checkpoint[key] for key in ("client", "width", "height", "visual"))
+            and observation["start_ns"] < observation["end_ns"], "unverified live client, mapping or geometry")
+
+
+def observe_window(runtime, display, read_json, observations):
+    def poll(process):
+        for path in sorted(runtime.glob("session-window-*.json")):
+            if path.name in observations:
+                continue
+            checkpoint = read_json(path)
+            require(len(observations) < 64 and 1 <= checkpoint["generation"] <= 64
+                    and path.name == f"session-window-{checkpoint['session']}-{checkpoint['generation']}.json",
+                    "invalid or excessive session window publication")
+            observations[path.name] = observe_client(process, display, checkpoint)
+            (runtime / "native-windows.json").write_text(json.dumps(observations, indent=2) + "\n", encoding="utf-8")
+    return poll
+
+
+def verify_session(record, ordered, runtime, read_json):
+    require(not record.get("monitor_error") and not record["timed_out"] and record["exit_code"] == 0,
+            "incomplete monitored process")
+    require("workload_device" in record, "unverified validation or device evidence")
+    device = record["workload_device"]
+    required = record["pipeline_binding"]
+    require(all(device[key] == value for key, value in required.items()), "session pipeline and grant mismatch")
+    instance, gpu, resource = device["instance"], device["device"], device["resource"]
+    identity = f"instance {instance} device {gpu}"
+    events = set()
+
+    def one(prefix, pattern):
+        matches = list(re.finditer(rf"Vulkan {prefix} {pattern}$", ordered, re.M))
+        require(len(matches) == 1 and ordered.count(f"Vulkan {prefix} ") == 1, f"missing or conflicting {prefix}")
+        if prefix.startswith("session "):
+            events.add(matches[0].start())
+        return matches[0]
+
+    def sequence(*matches):
+        for a, b in zip(matches, matches[1:]):
+            require(a.start() < b.start(), f"out of order {a[0]} and {b[0]}")
+
+    surface = one("created surface", rf"instance {instance} surface ([1-9]\d*) provider ([1-9]\d*) window ([1-9]\d*) "
+                  r"native ([1-9]\d*) observation ([1-9]\d*)")
+    number, provider, window, xid, initial = map(int, surface.groups())
+    binding = f"provider {provider} window {window} surface {number}"
+    surfaces = re.findall(r"Vulkan device fixture surface provider (\d+) window (\d+) surface (\d+) observation (\d+)$", ordered, re.M)
+    require(len(surfaces) == ordered.count("Vulkan device fixture surface ") == 2
+            and all(tuple(map(int, row[:3])) == (provider, window, number) for row in surfaces)
+            and initial <= int(surfaces[0][3]) <= int(surfaces[1][3]), "contradictory device binding")
+    recipe = one("pipeline recipe", rf"resource {resource} version 1 format (\d+) presentation 1 source \d+ "
+                 r"owner (\d+) capture (\d+) local (\d+)")
+    configurations = re.findall(r"Vulkan device fixture configuration format (\d+) colour 0 mode 2 width (\d+) height (\d+) pending 0$",
+                                ordered, re.M)
+    require(len(configurations) == ordered.count("Vulkan device fixture configuration ") == 2
+            and configurations[0][0] == recipe[1] and configurations[1] == ("0", "0", "0"), "wrong device configuration")
+    ready = one("pipeline artifact stage 1", r".+")
+    admitted = one("session admitted", rf"{identity} session ([1-9]\d*) resource {resource} grant {device['grant']} slot (\d+) budget 600")
+    session, slot = map(int, admitted.groups())
+    who = f"session {session}"
+    selection = one("session selection", rf"{who} owner {recipe[2]} capture {recipe[3]} local {recipe[4]} {binding} revision (\d+)")
+    revision = int(selection[1])
+    require(int(surfaces[0][3]) <= revision, "stale session surface")
+    sequence(surface, recipe, ready, admitted, selection)
+    terminal = one("session terminal", f"{identity} {who} resource {resource} outcome 0 cleanup 1")
+    counts = one("session counts", r"acquired 600 submitted 600 accepted presents 600 graphics completed 600 "
+                 r"presentation released 600 rebuilds (\d+)")
+    generations = int(counts[1]) + 1
+    require(generations <= 64, "generation reporting overflow")
+
+    graphics, present = device["graphics"], device["present"]
+    sharing = int(graphics != present)
+    totals = [0] * 5
+    rows = record["session_generations"] = []
+    observed = record["session_windows"]
+    require(observed == read_json(runtime / "native-windows.json"), "modified live observation")
+    checkpoints = set()
+    client_identity = None
+    observed_until = 0
+    previous = selection
+    for generation in range(1, generations + 1):
+        key = f"{who} generation {generation}"
+
+        def event(name, fields):
+            return one(f"session {name} {key}", fields)
+
+        created = event("created", rf"{binding} revision (\d+) width ([1-9]\d*) height ([1-9]\d*)")
+        current, width, height = map(int, created.groups())
+        require(revision <= current <= int(surfaces[1][3]), "stale swapchain revision")
+        if current == int(surfaces[0][3]):
+            require(configurations[0][1:] == (str(width), str(height)), "inconsistent device extent")
+        revision = current
+        config = event("configuration", rf"minimum (\d+) format {recipe[1]} colour (\d+) mode 2 transform (\d+) alpha (\d+)")
+        minimum, colour, transform, alpha = map(int, config.groups())
+        queues = event("queues", f"graphics {graphics} present {present} sharing {sharing} families {2 * sharing} layers 1 usage 16")
+        images = event("images", r"count (\d+)")
+        require(1 <= minimum <= int(images[1]) <= 16 and colour == 0 and transform in {1 << i for i in range(9)}
+                and alpha in (1, 2, 4, 8), "invalid swapchain configuration or image count")
+        drain = event("drain", r"acquired (\d+) submitted (\d+) accepted (\d+) graphics (\d+) released (\d+)")
+        work = event("work", r"deferred (\d+) outdated (\d+) draws (\d+) waits (\d+) enqueued (\d+) unused (\d+)")
+        pending = event("pending", "image false signal false fences false ambiguous false lost false")
+        destroyed = event("destroyed", "children false")
+        sequence(previous, created, config, queues, images, drain, work, pending, destroyed)
+        previous = destroyed
+        acquired, submitted, accepted, completed, released = delta = list(map(int, drain.groups()))
+        deferred, outdated, draws, waits, enqueued, unused = map(int, work.groups())
+        require(acquired == enqueued + unused and submitted == draws + waits == completed
+                and accepted <= enqueued <= draws <= acquired and released == enqueued
+                and waits <= unused and outdated <= int(generation < generations), f"unbalanced session generation {generation}")
+        if accepted:
+            accepted_at = totals[2] + 1
+            client = event("client", rf"pid {record['pid']} xid {xid} identity (\d+) (\d+) (\d+) (\d+)")
+            checkpoint = event("checkpoint", f"accepted {accepted_at}")
+            sequence(images, client, checkpoint, drain)
+            words = list(map(int, client.groups()))
+            require(any(words) and all(word <= 0xffffffff for word in words) and client_identity in (None, words),
+                    "unexpected client identity change")
+            client_identity = words
+            name = f"session-window-{session}-{generation}.json"
+            checkpoints.add(name)
+            published = read_json(runtime / name)
+            expected = dict(session=session, generation=generation, accepted=accepted_at, provider=provider, window=window,
+                            surface=number, revision=revision, client=xid, width=width, height=height, identity=words)
+            require(all(published[k] == v for k, v in expected.items()), "unmatched session window checkpoint")
+            check_observation(observed[name], record["pid"], record["display"], published)
+            require(observed_until < observed[name]["start_ns"], "reused or out-of-order live observation")
+            observed_until = observed[name]["end_ns"]
+        totals = [a + b for a, b in zip(totals, delta)]
+        rows.append(dict(generation=generation, revision=revision, width=width, height=height, minimum=minimum,
+                         images=int(images[1]), format=int(recipe[1]), colour=colour, transform=transform, alpha=alpha,
+                         acquired=acquired, submitted=submitted, accepted=accepted, completed=completed, released=released,
+                         deferred=deferred, outdated=outdated, draws=draws, waits=waits, enqueued=enqueued, unused=unused))
+    require(totals == [600] * 5, "generation counts differ from the strict terminal")
+    require(checkpoints == set(observed) == {path.name for path in runtime.glob("session-window-*.json")}
+            and not (runtime / "session-window.tmp").exists(), "incomplete or extra window evidence")
+    finished = one("session finished", f"{who} resource {resource} native false pinned false reserved false")
+    returned = one("session returned", f"{identity} {who} slot {slot}")
+    last = one("session binding", f"{who} generation {generations} {binding} revision {revision}")
+    profile = one("session profile", f"{who} graphics {graphics} present {present} maintenance {device['maintenance']} "
+                  f"format {recipe[1]} colour {colour} width {width} height {height}")
+    failure = one("session failures", f"{who} first 0 native 0 cleanup 0 native 0")
+    path = runtime / "session-result.bin"
+    raw = path.read_bytes()
+    record["session_result"] = dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest())
+    # Local matching-build SSessionResult. Success requires a zero outcome
+    # and two clear operation/result pairs before the queue and surface fields.
+    require(len(raw) == 184 and struct.unpack_from("=II8Q", raw) == (
+                184, 1, instance, gpu, session, resource, provider, window, number, revision)
+            and struct.unpack_from("=12I", raw, 72) == (
+                0, 0, 0, 0, 0, graphics, present, device["maintenance"], int(recipe[1]), colour, width, height)
+            and struct.unpack_from("=2I7Q", raw, -64) == (1, 0, *totals, generations - 1, generations),
+            "invalid matching-build session result")
+    result = one("session result", f"{who} size 184 version 1 hash {artifact_hash(raw)}")
+    require(ordered.count("Vulkan session ") == len(events) + len(record["session_overruns"]), "unexpected extra session events")
+    # The return can be consumed before Prep takes its local copy.
+    sequence(previous, finished, terminal, counts, last, profile, failure, result,
+             one("pipeline published resource kind 3", f"{identity} resource {resource}"))
+    sequence(finished, returned, one("pipeline destroyed", f"resource {resource} {identity}"))
+    surface_end = one("destroyed surface", f"instance {instance} surface {number} provider {provider} window {window}")
+    sequence(previous, surface_end, one("disconnected XCB client", str(xid)),
+             one("window quiescent", f"provider {provider} window {window}"))
+    sequence(surface_end, one("destroyed instance", r"owner [1-9]\d*"))

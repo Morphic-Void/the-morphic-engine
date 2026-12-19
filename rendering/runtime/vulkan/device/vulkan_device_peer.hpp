@@ -26,7 +26,7 @@ struct SDeviceControl
 {
     SDeviceRequest request;
     SSelectionView selection;
-    bool fixture{};
+    bool fixture{}, session_fixture{};
 };
 static_assert(std::is_trivially_copyable_v<SDeviceControl>);
 
@@ -97,7 +97,7 @@ private:
     EControl m_operation{};
     std::uint64_t m_generation{}, m_next_generation{}, m_next_grant{}, m_grant{}, m_previous{};
     EPipelineKind m_workload_kind{};
-    bool m_workload_reserved{}, m_fixture{};
+    bool m_workload_reserved{}, m_fixture{}, m_session_fixture{};
     std::int32_t m_control_slot{ -1 }, m_last_control_slot{ -1 }, m_late_cancel_slot{ -1 },
         m_grant_slot{ -1 }, m_last_grant_slot{ -1 };
     SDeviceMessage m_grant_reply;
