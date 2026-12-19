@@ -490,7 +490,7 @@ struct SFixture
     threading::CErasedPodMsg deferred_offer;
     modules::SExecutionProgress progress;
     std::uint64_t invocation_budget{ 2000000u };
-    bool callback_failed{ false }, expect_failure{ false };
+    bool callback_failed{ false }, expect_failure{ false }, stop_sent{};
     void invoke(const modules::SInvocation& invocation, modules::SExecutionProgress& result) noexcept
     {
         const modules::EExecutionStatus status = runtime->handle(invocation, result);
@@ -817,6 +817,19 @@ struct SFixture
         router.release_borrow(recipient, { source, borrow.borrow });
         router.quiesce_borrow(recipient, { source, borrow.borrow });
     }
+    void stop_now() noexcept
+    {
+        if (stop_sent) return;
+        stop_sent = true;
+        TEST_EXPECT(tests, restrictions.begin_invocation(provider.instance, true));
+        router.close_provider_admission(provider);
+        modules::SInvocation stop;
+        stop.event = modules::EExecutionEvent::stop;
+        stop.time_budget_ns = 0u;
+        modules::SExecutionProgress stopped;
+        invoke(stop, stopped);
+        TEST_EXPECT(tests, restrictions.end_invocation());
+    }
     ~SFixture() noexcept
     {
         invocation_budget = 2000000u;
@@ -833,13 +846,7 @@ struct SFixture
                     (received.reply.route.value == other_window_route.value)));
             }
         }
-        TEST_EXPECT(tests, restrictions.begin_invocation(provider.instance, true));
-        router.close_provider_admission(provider);
-        modules::SInvocation stop;
-        stop.event = modules::EExecutionEvent::stop;
-        modules::SExecutionProgress stopped;
-        invoke(stop, stopped);
-        TEST_EXPECT(tests, restrictions.end_invocation());
+        stop_now();
         for (unsigned iteration = 0u; iteration < 10000u; ++iteration)
         {
             step();
@@ -3379,17 +3386,21 @@ struct SEvdevRun
     SUse use;
     tests::SEvdevNode& pad{ calls.nodes[0] };
     std::uint64_t sequence{};
+    SInstallationToken installation;
 
-    bool start()
+    bool prepare(const std::string& schema)
     {
         const CAssetId source = fixture.schema_source();
-        fixture.source = tests::controller_schema();
+        fixture.source = schema;
         const std::uint64_t install = fixture.submit(ECommand::install_configuration, SInstallConfiguration{ source });
         for (unsigned step = 0u; !installation_token(fixture, install).value && (step < 20000u); ++step) fixture.step();
-        const SInstallationToken installation = installation_token(fixture, install);
+        installation = installation_token(fixture, install);
         TEST_EXPECT(ctx, installation.value);
         TEST_EXPECT(ctx, catalogue.acquire(fixture));
-        if (!catalogue.view) return false;
+        return catalogue.view && installation.value;
+    }
+    bool connect()
+    {
         const SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
         TEST_EXPECT(ctx, ((snapshot.count == calls.count) && !snapshot.error));
         if (!use.acquire(fixture, EConnection::controller, false, installation, 8u, 4u))
@@ -3402,6 +3413,57 @@ struct SEvdevRun
         TEST_EXPECT(ctx, (use.reader.snapshot().device && !use.reader.snapshot().ingress_pending &&
             !use.reader.snapshot().pending && !use.records && (pad.samples >= 2u)));
         return use.reader.snapshot().device != 0u;
+    }
+    bool start()
+    {
+        return prepare(tests::controller_schema()) && connect();
+    }
+    void settle()
+    {
+        controller_settle(fixture, use);
+        use.drain(fixture);
+    }
+    void focus_cycle()
+    {
+        fixture.runtime->input_focus(false);
+        fixture.runtime->input_focus(true);
+        settle();
+    }
+    void pause_sample()
+    {
+        //  Leave the first key sample unfinished. A command can run
+        //  before or after the next native turn, so cap that turn too.
+        const unsigned samples = pad.samples;
+        pad.range_error = 0;
+        calls.advance_on_query = &fixture.clock.time;
+        fixture.step();
+        TEST_EXPECT(ctx, ((pad.samples == (samples + 1u)) && fixture.progress.work_pending));
+    }
+    void expect_new_sample()
+    {
+        fixture.step();
+        calls.advance_on_query = nullptr;
+        //  Resuming an axis query from the previous owner would retire
+        //  this device. A fresh attempt starts with the keys.
+        pad.range_error = EACCES;
+        pad.before_keys = [](tests::SEvdevNode& node)
+        {
+            node.before_keys = nullptr;
+            node.range_error = EAGAIN;
+        };
+    }
+    void stop()
+    {
+        fixture.stop_now();
+        const platform::native::SControllers& source = SPlatformInputTestAccess::controllers(*fixture.runtime);
+        TEST_EXPECT(ctx, (!source.state && !source.work_pending && !calls.directory));
+        for (unsigned i = 0u; i < calls.count; ++i)
+        {
+            TEST_EXPECT(ctx, (!calls.nodes[i].active && (calls.nodes[i].opens == calls.nodes[i].closes)));
+        }
+        SCatalogueSnapshot snapshot;
+        TEST_EXPECT(ctx, ((catalogue.view->state->read(snapshot) == EStateRead::success) && !snapshot.count &&
+            (snapshot.backend == EControllerBackend::closing)));
     }
     void pump(const unsigned turns = 12u)
     {
@@ -3641,9 +3703,9 @@ static void evdev_ordinal(TTestContext& ctx)
     device.reports.events[0].input_event_sec = 10;
     device.reports.count = 1u;
     SControllerReading reading;
-    bool pending = false;
-    TEST_EXPECT(ctx, (read_evdev(api, clock, device, false, reading, pending) == EControllerRead::empty));
-    TEST_EXPECT(ctx, (pending && device.reports.reset && (device.reports.ordinal == UINT64_MAX) && !reading.ordinal));
+    platform::native::SControllers source;
+    TEST_EXPECT(ctx, (read_evdev(api, clock, device, false, reading, source) == EControllerRead::empty));
+    TEST_EXPECT(ctx, (source.work_pending && device.reports.reset && (device.reports.ordinal == UINT64_MAX) && !reading.ordinal));
 }
 
 static void evdev_overrun(TTestContext& ctx)
@@ -3704,6 +3766,959 @@ static void evdev_pending_replacement(TTestContext& ctx)
     const SInputEvent event = run.digital(1u, true);
     TEST_EXPECT(ctx, ((event.device == replacement) && !run.use.records));
     run.empty();
+}
+
+//==============================================================================
+//  Evdev cutover, identity and recovery
+//==============================================================================
+
+static void evdev_first_press(TTestContext& ctx, const bool held_before_open)
+{
+    SEvdevRun run{ ctx };
+    //  The physical histories differ, but the driver supplies identical
+    //  neutral snapshots and the same first report in both cases.
+    bool physical = held_before_open;
+    if (!run.start()) return;
+    if (!physical) physical = true;
+    run.pad.event(EV_KEY, BTN_A, physical);
+    run.pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+    run.pad.event(EV_KEY, BTN_A, 0);
+    run.pad.report();
+    run.pump();
+    run.digital(0u, false);
+    run.calls.now = { 7200, 0 };
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!run.use.reader.snapshot().ingress_loss && !run.fixture.progress.work_pending));
+    run.pad.event(EV_KEY, BTN_A, 1);
+    run.pad.report(7200);
+    run.pump();
+    run.digital(0u, true, 7200000000000u);
+    run.empty();
+}
+
+static void evdev_known_holds(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    tests::SEvdevNode& pad = run.pad;
+    pad.held.set(BTN_A, true);
+    pad.absolute[ABS_X].value = 32767;
+    pad.absolute[ABS_Z].value = 1023;
+    run.calls.range_interrupts = 100000u;
+    if (!run.prepare(tests::controller_schema())) return;
+    TEST_EXPECT(ctx, (run.calls.directory && pad.active && !pad.samples));
+    run.fixture.runtime->input_focus(false);
+    run.fixture.runtime->input_focus(true);
+    run.calls.range_interrupts = 0u;
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    pad.event(EV_KEY, BTN_B, 0);
+    pad.report();
+    if (!run.connect()) return;
+    TEST_EXPECT(ctx, (pad.events_in.empty() && !run.use.records));
+    pad.event(EV_ABS, ABS_X, 16000);
+    pad.event(EV_ABS, ABS_Z, 640);
+    pad.report();
+    run.pump();
+    run.empty();
+
+    //  Re-arm one control while the other two remain held.
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+    pad.event(EV_ABS, ABS_Z, 0);
+    pad.report();
+    pad.event(EV_ABS, ABS_Z, 1023);
+    pad.report();
+    run.pump();
+    run.analog(16u, 1.0f);
+    run.empty();
+
+    //  A loss and return entirely between dispatch turns still needs a
+    //  fresh baseline. Movement of the held stick cannot reactivate A.
+    const unsigned samples = pad.samples;
+    run.focus_cycle();
+    TEST_EXPECT(ctx, ((pad.samples > samples) && !run.use.records));
+    pad.event(EV_ABS, ABS_X, 0);
+    pad.report();
+    pad.event(EV_ABS, ABS_X, -32768);
+    pad.report();
+    run.pump();
+    run.analog(14u, -1.0f);
+    run.empty();
+    run.fixture.runtime->input_focus(false);
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    pad.event(EV_KEY, BTN_B, 0);
+    pad.report();
+    const unsigned reads = pad.reads;
+    run.pump();
+    TEST_EXPECT(ctx, ((pad.reads == reads) && !run.fixture.progress.work_pending));
+    run.fixture.runtime->input_focus(true);
+    run.settle();
+    TEST_EXPECT(ctx, (!run.use.records && pad.events_in.empty()));
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    run.pump();
+    run.digital(1u, true);
+    run.empty();
+}
+
+static void evdev_query_races(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    tests::SEvdevNode& pad = run.pad;
+    pad.flush_keys = true;
+    pad.before_keys = [](tests::SEvdevNode& node)
+    {
+        node.before_keys = nullptr;
+        node.event(EV_KEY, BTN_A, 1);
+        node.report();
+    };
+    pad.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if (axis != ABS_X) return;
+        node.after_axis = nullptr;
+        node.event(EV_ABS, ABS_X, 32767);
+        node.report();
+    };
+    run.focus_cycle();
+    TEST_EXPECT(ctx, ((pad.flushed == 1u) && !run.use.records && pad.events_in.empty() &&
+        !run.use.reader.snapshot().ingress_pending));
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.event(EV_ABS, ABS_X, 16000);
+    pad.report();
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+
+    //  A complete packet arrives after the final axis query. Its held B
+    //  is part of the baseline. The first fresh X remains an ordinary edge.
+    pad.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if ((axis == ABS_HAT0Y) && (node.samples & 1u))
+        {
+            node.after_axis = nullptr;
+            node.event(EV_KEY, BTN_B, 1);
+            node.report();
+        }
+    };
+    run.focus_cycle();
+    TEST_EXPECT(ctx, (!pad.after_axis && !run.use.records && pad.events_in.empty()));
+    pad.event(EV_KEY, BTN_X, 1);
+    pad.report();
+    run.pump();
+    run.digital(2u, true);
+    run.empty();
+
+    //  A key arrives between the two queries. The second query flushes
+    //  that edge, so there is no event to reconcile the disagreement.
+    const unsigned samples = pad.samples;
+    pad.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if (axis != ABS_HAT0Y) return;
+        node.after_axis = nullptr;
+        node.event(EV_KEY, BTN_Y, 1);
+        node.report();
+    };
+    run.focus_cycle();
+    TEST_EXPECT(ctx, ((pad.flushed == 2u) && (pad.samples == (samples + 4u)) && !run.use.records &&
+        pad.events_in.empty() && !run.use.reader.snapshot().ingress_pending));
+    pad.event(EV_KEY, BTN_Y, 0);
+    pad.report();
+    pad.event(EV_KEY, BTN_Y, 1);
+    pad.report();
+    run.pump();
+    run.digital(3u, true);
+    run.empty();
+}
+
+static void evdev_release_pulse(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    std::string schema = tests::controller_schema();
+    const std::string digital = R"("id":100,"kind":"digital_state")";
+    const std::string binding = R"("action":100,"source":100,"parameters":0,"activation":"regular")";
+    schema.replace(schema.find(digital), digital.size(), R"("id":100,"kind":"pulse")");
+    for (std::size_t pos = schema.find(binding); pos != std::string::npos; pos = schema.find(binding))
+    {
+        schema.replace(pos, binding.size(), R"("action":100,"source":100,"parameters":0,"activation":"release_press")");
+    }
+    if (!run.prepare(schema) || !run.connect())
+    {
+        return;
+    }
+    tests::SEvdevNode& pad = run.pad;
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.empty();
+    pad.event(EV_SYN, SYN_DROPPED, 0);
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    run.settle();
+    TEST_EXPECT(ctx, (!run.use.records && (run.use.reader.snapshot().ingress_loss == 1u)));
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.empty();
+    run.focus_cycle();
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    run.pump();
+    run.empty();
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    run.pump();
+    (void)run.take(100u, EActionKind::pulse, 10000000000u);
+    run.empty();
+}
+
+static void evdev_age(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t token = state.device;
+    run.calls.now = { 10, 100000000 };
+    run.pad.event(EV_KEY, BTN_A, 1);
+    run.pad.report();
+    run.pad.event(EV_KEY, BTN_A, 0);
+    run.pad.report();
+    run.pump(1u);
+    run.digital(0u, true);
+    TEST_EXPECT(ctx, (!state.ingress_loss && (run.pad.event_reads == 1u)));
+    ++run.calls.now.tv_nsec; //  The second unread report is now 100 ms + 1 ns old.
+    run.settle();
+    TEST_EXPECT(ctx, ((state.ingress_loss == 1u) && (state.device == token) && !run.use.records && !state.ingress_pending));
+    run.pad.event(EV_KEY, BTN_A, 1);
+    run.pad.report(10, 100000);
+    run.pump();
+    run.digital(0u, true, 10100000000u);
+    run.empty();
+}
+
+static void evdev_stalled(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t token = state.device;
+    tests::SEvdevNode& pad = run.pad;
+    //  A broken sample does not release A, even if later queries disagree
+    //  about A with no corresponding report.
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    pad.key_bytes = 1;
+    pad.event(EV_SYN, SYN_DROPPED, 0);
+    pad.report();
+    run.pump();
+    const unsigned reads = pad.reads;
+    run.calls.now.tv_nsec += 200000000;
+    run.pump();
+    TEST_EXPECT(ctx, ((pad.reads == reads) && !run.fixture.progress.work_pending));
+    run.settle();
+    TEST_EXPECT(ctx, (state.ingress_pending && !state.pending && (state.ingress_loss == 1u) && !run.fixture.progress.work_pending));
+    const std::uint64_t generation = state.action_generation;
+    pad.key_bytes = KEY_CNT >> 3u;
+    pad.range_error = EIO;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (state.ingress_pending && (state.ingress_loss == 1u) && (state.device == token)));
+    pad.range_error = 0;
+    pad.absolute[ABS_X].value = INT32_MAX;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (state.ingress_pending && (state.ingress_loss == 1u) && !run.fixture.progress.work_pending));
+    pad.absolute[ABS_X].value = 0;
+    //  Both queries return valid values, but the concurrent report
+    //  contains an out-of-range trigger that would clamp to neutral.
+    pad.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if (axis != ABS_HAT0Y) return;
+        node.event(EV_ABS, ABS_Z, -1);
+        node.report(10, 250000);
+        node.absolute[ABS_Z].value = 0;
+    };
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (state.ingress_pending && (state.ingress_loss == 1u) && !run.fixture.progress.work_pending));
+    pad.after_axis = nullptr;
+    pad.before_keys = [](tests::SEvdevNode& node) { node.held.set(BTN_A, !node.held.has(BTN_A)); };
+    run.calls.now.tv_nsec += 100000001;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (state.ingress_pending && !state.pending && (state.ingress_loss == 2u) &&
+        (state.action_generation == generation) && (state.device == token) && !run.fixture.progress.work_pending));
+    run.calls.now.tv_nsec += 200000000;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, ((state.ingress_loss == 2u) && !run.fixture.progress.work_pending && !pad.closes));
+    pad.before_keys = nullptr;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!state.ingress_pending && (state.device == token) && !run.use.records && !pad.closes));
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report(10, 550000);
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report(10, 550000);
+    run.pump();
+    run.digital(0u, true, 10550000000u);
+    run.empty();
+
+    //  Losing permission on the verified file does retire the claim.
+    pad.range_error = EACCES;
+    pad.open_error = EACCES;
+    run.focus_cycle();
+    run.settle();
+    TEST_EXPECT(ctx, (!state.device && (pad.closes == 1u) && !pad.active && !run.use.records));
+}
+
+static void evdev_motion(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    tests::SEvdevNode& pad = run.pad;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t token = state.device;
+    //  Motion during each sample, and another report on each Host turn.
+    //  Both copies converge once the concurrent packets are folded.
+    pad.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if (axis != ABS_X) return;
+        node.event(EV_ABS, ABS_X, ((node.samples & 1u) ? 18000 : 25000));
+        node.report();
+    };
+    run.fixture.runtime->input_focus(false);
+    run.fixture.runtime->input_focus(true);
+    run.pump();
+    run.use.drain(run.fixture);
+    run.use.acknowledge(run.fixture);
+    for (int i = 0; i < 16; ++i)
+    {
+        pad.event(EV_ABS, ABS_X, (20000 + i));
+        pad.report();
+        run.fixture.step();
+    }
+    run.empty();
+    TEST_EXPECT(ctx, (!state.ingress_pending && !state.ingress_loss && !run.use.records));
+    pad.after_axis = nullptr;
+    //  An adversarial source can fill every read without ever draining.
+    //  Bound each attempt, expose the stall and stop requesting extra turns.
+    pad.before_read = [](tests::SEvdevNode& node)
+    {
+        node.event(EV_ABS, ABS_X, ((node.reads & 1u) ? 10000 : 20000));
+        node.report();
+    };
+    run.focus_cycle();
+    TEST_EXPECT(ctx, (state.ingress_pending && !state.pending && !state.ingress_loss && !run.fixture.progress.work_pending));
+    run.calls.now.tv_nsec += 100000001;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, ((state.ingress_loss == 1u) && state.ingress_pending && (state.device == token) &&
+        !run.fixture.progress.work_pending && !pad.closes));
+    const unsigned reads = pad.reads;
+    run.pump(8u);
+    run.empty();
+    TEST_EXPECT(ctx, (((pad.reads - reads) <= 16u) && (state.ingress_loss == 1u) && !run.fixture.progress.work_pending));
+    pad.before_read = nullptr;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!state.ingress_pending && (state.device == token) && !run.use.records));
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report(10, 150000);
+    run.pump();
+    run.digital(0u, true, 10150000000u);
+    run.empty();
+}
+
+static void evdev_second_drop(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t token = state.device;
+    tests::SEvdevNode& pad = run.pad;
+    pad.event(EV_SYN, SYN_DROPPED, 0);
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    pad.range_error = EAGAIN;
+    run.settle();
+    TEST_EXPECT(ctx, ((state.ingress_loss == 1u) && state.ingress_pending && !state.pending));
+    const std::uint64_t generation = state.action_generation;
+    run.pause_sample();
+    run.calls.advance_on_query = nullptr;
+    pad.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if (axis != ABS_HAT0Y) return;
+        node.event(EV_KEY, BTN_B, 1);
+        node.event(EV_SYN, SYN_DROPPED, 0);
+        node.event(EV_KEY, BTN_B, 0);
+        node.report();
+    };
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, ((state.ingress_loss == 2u) && state.ingress_pending && !state.pending &&
+        (state.action_generation == generation) && !run.fixture.progress.work_pending));
+    pad.after_axis = nullptr;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, ((state.ingress_loss == 2u) && !state.ingress_pending && (state.device == token)));
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    run.pump();
+    run.digital(1u, true);
+    run.empty();
+}
+
+static void evdev_supersession(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t token = state.device;
+    tests::SEvdevNode& pad = run.pad;
+    pad.range_error = EAGAIN;
+    run.focus_cycle();
+    TEST_EXPECT(ctx, (state.ingress_pending && !state.pending));
+    const auto verify = [&]()
+    {
+        run.expect_new_sample();
+        run.settle();
+        //  More than 100 ms since the earlier attempt, but less than
+        //  100 ms since this one. The superseded timer must not fire.
+        run.calls.now.tv_nsec += 60000000;
+        run.pump();
+        run.empty();
+        TEST_EXPECT(ctx, (state.ingress_pending && !state.pending && !state.ingress_loss &&
+            (state.device == token) && !pad.before_keys && !run.fixture.progress.work_pending));
+    };
+    run.calls.now.tv_nsec += 60000000;
+    run.pause_sample();
+    const std::uint64_t context = run.fixture.submit(ECommand::select_context, SSelectContext{ run.use.view->connection, 5u });
+    verify();
+    TEST_EXPECT(ctx, ((run.fixture.terminal(context) == EServiceStatus::success) && (state.context == 5u)));
+    run.pause_sample();
+    const std::uint64_t request = run.fixture.submit(ECommand::assign_device,
+        SAssignDevice{ run.use.view->connection, token, state.action_generation });
+    verify();
+    TEST_EXPECT(ctx, (run.fixture.terminal(request) == EServiceStatus::success));
+    run.pause_sample();
+    run.fixture.runtime->input_focus(false);
+    run.fixture.runtime->input_focus(true);
+    verify();
+    run.pause_sample();
+    TEST_EXPECT(ctx, run.fixture.restrictions.begin_invocation(run.fixture.provider.instance, true));
+    run.fixture.runtime->enter_modal(false);
+    run.fixture.runtime->enter_modal(true);
+    run.fixture.runtime->leave_modal(false);
+    run.fixture.runtime->leave_modal(true);
+    TEST_EXPECT(ctx, run.fixture.restrictions.end_invocation());
+    verify();
+    const std::uint64_t epoch = state.clock_epoch;
+    run.pause_sample();
+    run.calls.now = { 9, 0 };
+    verify();
+    TEST_EXPECT(ctx, (state.clock_epoch == (epoch + 1u)));
+
+    pad.range_error = 0;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!state.ingress_pending && (state.device == token) && !pad.closes));
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report(9, 60000);
+    run.pump();
+    run.digital(0u, true, 9060000000u);
+    run.empty();
+}
+
+static void evdev_split_packets(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    tests::SEvdevNode& pad = run.pad;
+    pad.read_limit = 1u;
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    const unsigned reads = pad.reads;
+    run.fixture.step();
+    run.empty();
+    TEST_EXPECT(ctx, (((pad.reads - reads) == 2u) && pad.events_in.empty() && run.fixture.progress.work_pending));
+    run.fixture.step();
+    run.digital(0u, true);
+    run.empty();
+    run.fixture.step();
+    TEST_EXPECT(ctx, !run.fixture.progress.work_pending);
+
+    //  With no tail there is nothing to schedule. Resume the working
+    //  packet on the next real input, retaining the first change.
+    pad.event(EV_KEY, BTN_A, 0);
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, !run.fixture.progress.work_pending);
+    pad.report();
+    run.pump();
+    run.digital(0u, false);
+    run.empty();
+
+    //  Invalidate both a staged press and a prefetched report. A second
+    //  partial in the kernel must reach a boundary before any new sample.
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.fixture.step();
+    run.empty();
+    TEST_EXPECT(ctx, (pad.events_in.empty() && run.fixture.progress.work_pending));
+    pad.event(EV_KEY, BTN_A, 0);
+    const unsigned samples = pad.samples;
+    run.focus_cycle();
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    TEST_EXPECT(ctx, (state.ingress_pending && !state.pending && !run.use.records &&
+        (pad.samples == samples) && !run.fixture.progress.work_pending));
+    pad.report();
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!state.ingress_pending && (pad.samples > samples)));
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    run.pump();
+    run.digital(1u, true);
+    run.empty();
+
+    //  An unconsumed tail from before a context change cannot be
+    //  interpreted as ordinary input in the new context.
+    pad.event(EV_KEY, BTN_A, 1);
+    run.fixture.step();
+    run.empty();
+    const std::uint64_t request = run.fixture.submit(ECommand::select_context, SSelectContext{ run.use.view->connection, 5u });
+    run.settle();
+    TEST_EXPECT(ctx, ((run.fixture.terminal(request) == EServiceStatus::success) && state.ingress_pending &&
+        (state.context == 5u) && !run.use.records && !run.fixture.progress.work_pending));
+    pad.report();
+    run.pump();
+    run.empty();
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+}
+
+static void evdev_pipe_transfer(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.prepare(tests::controller_schema())) return;
+    (void)evdev_scan(run.fixture, run.catalogue, false);
+    run.pad.range_error = EAGAIN;
+    if (!run.use.acquire(run.fixture, EConnection::controller, false, run.installation, 8u, 4u))
+    {
+        return;
+    }
+    run.use.activate(run.fixture);
+    run.settle();
+    const SInputSnapshot previous = run.use.reader.snapshot();
+    TEST_EXPECT(ctx, (previous.ingress_pending && !previous.pending && !previous.ingress_loss && previous.device));
+    run.calls.now.tv_nsec += 60000000;
+    run.pause_sample();
+    const std::uint64_t release = run.fixture.submit(ECommand::assign_device,
+        SAssignDevice{ run.use.view->connection, k_unassigned_device, previous.action_generation });
+    run.expect_new_sample();
+    run.settle();
+    TEST_EXPECT(ctx, ((run.fixture.terminal(release) == EServiceStatus::success) && !run.use.reader.snapshot().device));
+    SUse other;
+    if (!other.acquire(run.fixture, EConnection::controller, true, run.installation, 8u, 4u, previous.device))
+    {
+        return;
+    }
+    other.activate(run.fixture);
+    controller_settle(run.fixture, other);
+    run.calls.now.tv_nsec += 60000000;
+    run.pump();
+    other.drain(run.fixture);
+    const SInputSnapshot& state = other.reader.snapshot();
+    TEST_EXPECT(ctx, ((state.action_generation == previous.action_generation) &&
+        (other.view->connection.value != run.use.view->connection.value) && state.ingress_pending && !state.ingress_loss &&
+        !run.pad.before_keys));
+    run.pad.range_error = 0;
+    run.pump();
+    other.drain(run.fixture);
+    TEST_EXPECT(ctx, (!state.ingress_pending && (state.device == previous.device) && !other.records && !run.pad.closes));
+    run.pad.event(EV_KEY, BTN_A, 1);
+    run.pad.report(10, 170000);
+    run.pump();
+    other.drain(run.fixture);
+    TEST_EXPECT(ctx, ((other.records == 1u) && !run.use.records));
+}
+
+static void evdev_read_slice(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    SFixture& fixture = run.fixture;
+    tests::SEvdevNode& pad = run.pad;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const auto one_call = [&]()
+    {
+        const std::uint64_t before = fixture.clock.time;
+        fixture.step();
+        TEST_EXPECT(ctx, ((fixture.clock.time - before) == 500000u));
+    };
+
+    //  The first read consumes the full slice. Leave the tail in the
+    //  kernel and retain the staged change through the ordinary yield.
+    pad.read_limit = 1u;
+    run.calls.advance_on_read = &fixture.clock.time;
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    one_call();
+    run.empty();
+    TEST_EXPECT(ctx, ((pad.events_in.size() == 1u) && fixture.progress.work_pending));
+    one_call();
+    run.digital(0u, true);
+    run.empty();
+    one_call();
+    TEST_EXPECT(ctx, !fixture.progress.work_pending);
+    run.calls.advance_on_read = nullptr;
+    pad.read_limit = 32u;
+
+    //  Start recovery behind an acknowledged marker. Spend exactly one
+    //  grant per read or ioctl, even for EAGAIN and the final drain.
+    pad.range_error = EAGAIN;
+    run.focus_cycle();
+    pad.range_error = 0;
+    const unsigned samples = pad.samples;
+    const unsigned ranges = pad.ranges;
+    const unsigned reads = pad.reads;
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    run.calls.advance_on_read = run.calls.advance_on_query = &fixture.clock.time;
+    one_call();
+    TEST_EXPECT(ctx, ((pad.reads == (reads + 1u)) && (pad.samples == samples) && pad.events_in.empty()));
+    one_call();
+    TEST_EXPECT(ctx, ((pad.reads == (reads + 2u)) && (pad.samples == samples) && fixture.progress.work_pending));
+    for (unsigned i = 0u; i < 18u; ++i)
+    {
+        //  A complete packet arrives between two separately budgeted
+        //  snapshots. It must be incorporated without replay.
+        if (i == 9u)
+        {
+            pad.event(EV_KEY, BTN_B, 1);
+            pad.report();
+        }
+        one_call();
+        run.empty();
+        TEST_EXPECT(ctx, (state.ingress_pending && !state.ingress_loss && fixture.progress.work_pending));
+    }
+    TEST_EXPECT(ctx, ((pad.samples == (samples + 2u)) && (pad.ranges == (ranges + 16u)) && (pad.reads == (reads + 2u))));
+    one_call();
+    run.empty();
+    TEST_EXPECT(ctx, (pad.events_in.empty() && state.ingress_pending && fixture.progress.work_pending));
+    one_call();
+    run.calls.advance_on_read = run.calls.advance_on_query = nullptr;
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!state.ingress_pending && !state.ingress_loss && !fixture.progress.work_pending));
+    pad.event(EV_KEY, BTN_B, 0);
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+
+    //  Interrupt a candidate in the middle of its first sample. No
+    //  remaining query or buffered change can survive the focus fence.
+    pad.range_error = EAGAIN;
+    run.focus_cycle();
+    pad.range_error = 0;
+    run.calls.advance_on_query = &fixture.clock.time;
+    one_call();
+    run.calls.advance_on_query = nullptr;
+    const unsigned interrupted = pad.samples;
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    run.focus_cycle();
+    TEST_EXPECT(ctx, ((pad.samples == (interrupted + 2u)) && !state.ingress_pending && !state.ingress_loss && !run.use.records));
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+}
+
+static void evdev_held_hotplug(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    run.calls.count = 2u;
+    if (!run.start()) return;
+    SFixture& fixture = run.fixture;
+    SUse other;
+    if (!other.acquire(fixture, EConnection::controller, false, run.installation, 8u, 4u))
+    {
+        return;
+    }
+    other.activate(fixture);
+    controller_settle(fixture, other);
+    other.drain(fixture);
+    const SInputSnapshot& survivor = run.use.reader.snapshot();
+    const SInputSnapshot& peer = other.reader.snapshot();
+    const std::uint64_t device = survivor.device;
+    const std::uint64_t generation = survivor.action_generation;
+    const std::uint64_t removed = peer.device;
+    TEST_EXPECT(ctx, (removed && (device != removed) && !peer.ingress_pending && !other.records));
+
+    tests::SEvdevNode& pad = run.pad;
+    tests::SEvdevNode& replace = run.calls.nodes[1];
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.event(EV_ABS, ABS_Z, 1023);
+    pad.report();
+    replace.event(EV_KEY, BTN_X, 1);
+    replace.report();
+    run.pump();
+    run.digital(0u, true);
+    run.digital(1u, true);
+    run.analog(16u, 1.0f);
+    run.empty();
+    const auto press = [&](const std::uint64_t token)
+    {
+        SInputEvent event;
+        TEST_EXPECT(ctx, (other.reader.next(event) == EInputRead::record));
+        SDigitalAction payload;
+        std::memcpy(&payload, event.action.payload, sizeof(payload));
+        TEST_EXPECT(ctx, ((other.reader.validate(event) == EInputValidation::current) && (event.device == token) &&
+            (event.generation == peer.action_generation) && (event.action.kind == EActionKind::digital) &&
+            (event.action.subject == 102u) && (payload.active == 1u)));
+        return event;
+    };
+    const SInputEvent held = press(removed);
+    other.cancellations = 0u;
+
+    //  Lose an active device with another press queued. The survivor
+    //  changes only its stick while holding both buttons and the trigger.
+    replace.event(EV_KEY, BTN_Y, 1);
+    replace.report();
+    replace.events = POLLHUP | POLLIN;
+    replace.absent = true;
+    pad.event(EV_ABS, ABS_X, 32767);
+    pad.report();
+    SCatalogueSnapshot snapshot = evdev_scan(fixture, run.catalogue, false);
+    controller_settle(fixture, other);
+    other.drain(fixture);
+    run.analog(14u, 1.0f);
+    run.empty();
+    TEST_EXPECT(ctx, ((snapshot.count == 1u) && (replace.closes == 1u) && !peer.device &&
+        (peer.controller_state == EControllerState::disconnected) && (other.cancellations == k_actions) &&
+        (other.reader.validate(held) == EInputValidation::stale) && !other.records && !peer.pending));
+    const std::uint64_t disconnected = peer.action_generation;
+    TEST_EXPECT(ctx, ((survivor.device == device) && (survivor.action_generation == generation)));
+
+    //  Complete the rescan with another pad at the old path. Neither
+    //  arrival nor its held controls can claim the disconnected pipe.
+    ++replace.incarnation;
+    replace.absent = false;
+    replace.absolute[ABS_X].value = 32767;
+    pad.event(EV_ABS, ABS_X, -32768);
+    pad.report();
+    snapshot = evdev_scan(fixture, run.catalogue);
+    const std::uint64_t replacement = SPlatformInputTestAccess::device(*fixture.runtime, 3u);
+    run.analog(14u, -1.0f);
+    run.empty();
+    SInputEvent event;
+    TEST_EXPECT(ctx, (other.reader.next(event) == EInputRead::empty));
+    TEST_EXPECT(ctx, ((snapshot.count == 2u) && !snapshot.error && replacement && (replacement != removed) &&
+        (replacement != device) && !peer.device && (peer.action_generation == disconnected) && (replace.opens == 2u)));
+
+    replace.after_axis = [](tests::SEvdevNode& node, const unsigned axis)
+    {
+        if (axis != ABS_X) return;
+        node.event(EV_ABS, ABS_X, ((node.samples & 1u) ? 16000 : 24000));
+        node.report();
+    };
+    const unsigned samples = replace.samples;
+    const std::uint64_t assign = fixture.submit(ECommand::assign_device,
+        SAssignDevice{ other.view->connection, replacement, disconnected });
+    controller_settle(fixture, other);
+    other.drain(fixture);
+    replace.after_axis = nullptr;
+    TEST_EXPECT(ctx, ((fixture.terminal(assign) == EServiceStatus::success) && (peer.device == replacement) &&
+        !peer.ingress_pending && !peer.pending && !peer.ingress_loss && !other.records && (replace.samples > samples)));
+    replace.event(EV_KEY, BTN_X, 0);
+    replace.event(EV_ABS, ABS_X, 18000);
+    replace.report();
+    replace.event(EV_KEY, BTN_X, 1);
+    replace.report();
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.event(EV_KEY, BTN_B, 0);
+    pad.event(EV_ABS, ABS_X, 0);
+    pad.event(EV_ABS, ABS_Z, 0);
+    pad.report();
+    run.pump();
+    (void)press(replacement);
+    TEST_EXPECT(ctx, (other.reader.next(event) == EInputRead::empty));
+    run.digital(0u, false);
+    run.digital(1u, false);
+    run.analog(14u, 0.0f);
+    run.analog(16u, 0.0f);
+    run.empty();
+    TEST_EXPECT(ctx, ((survivor.device == device) && (survivor.action_generation == generation) &&
+        !survivor.ingress_loss && !survivor.action_loss && !pad.closes && !fixture.progress.work_pending));
+}
+
+static void evdev_pressure(TTestContext& ctx)
+{
+    using platform::runtime::EInputAdmission;
+    using platform::runtime::EObservationKind;
+    using platform::runtime::SInputObservation;
+
+    SEvdevRun run{ ctx };
+    run.calls.count = 4u;
+    if (!run.prepare(tests::input_schema()) || !run.connect())
+    {
+        return;
+    }
+    SFixture& fixture = run.fixture;
+    SUse peers[3], desktop;
+    for (SUse& peer : peers)
+    {
+        if (!peer.acquire(fixture, EConnection::controller, false, run.installation, 8u, 4u))
+        {
+            return;
+        }
+        peer.activate(fixture);
+        controller_settle(fixture, peer);
+        peer.drain(fixture);
+        TEST_EXPECT(ctx, (peer.reader.snapshot().device && !peer.reader.snapshot().ingress_pending));
+    }
+    if (!desktop.acquire(fixture, EConnection::desktop, false, run.installation, 3u, 4u))
+    {
+        return;
+    }
+    desktop.activate(fixture);
+    SInputObservation key;
+    key.device = 11u;
+    key.ordinal = 1u;
+    key.time_ns = 100u;
+    key.baseline = true;
+    key.kind = EObservationKind::snapshot;
+    key.count = 1u;
+    key.controls[0].control = 1u;
+    TEST_EXPECT(ctx, (fixture.runtime->input_observation(desktop.view->connection, key) == EInputAdmission::accepted));
+    run.pump();
+    key.baseline = false;
+
+    //  Charge the full controller slice on each native read. Exactly
+    //  one file gets a turn each time, resuming at the following file.
+    for (unsigned index = 0u; index < 4u; ++index) run.calls.nodes[index].report();
+    run.calls.advance_on_read = &fixture.clock.time;
+    for (unsigned turn = 0u; turn < 4u; ++turn)
+    {
+        const std::uint64_t before = fixture.clock.time;
+        fixture.step();
+        TEST_EXPECT(ctx, (((fixture.clock.time - before) == 500000u) && fixture.progress.work_pending));
+    }
+    run.calls.advance_on_read = nullptr;
+    for (unsigned index = 0u; index < 4u; ++index)
+    {
+        TEST_EXPECT(ctx, run.calls.nodes[index].events_in.empty());
+    }
+    run.pump();
+    TEST_EXPECT(ctx, !fixture.progress.work_pending);
+
+    //  Three continuous sources beside a quiet controller and desktop.
+    //  Leave only the first pipe undrained until its real action ring fills.
+    constexpr unsigned k_turns = k_action_capacity + 16u;
+    const auto move = [&](const unsigned index, const bool active)
+    {
+        tests::SEvdevNode& pad = run.calls.nodes[index];
+        pad.event(EV_ABS, ABS_X, (active ? 32767 : 0));
+        pad.report();
+    };
+    const SInputSnapshot& blocked = SPlatformInputTestAccess::connection(*fixture.runtime, run.use.view->connection)->snapshot();
+    const std::uint64_t device = blocked.device;
+    unsigned quiet = 0u;
+    for (unsigned turn = 0u; turn < k_turns; ++turn)
+    {
+        const bool active = !(turn & 1u);
+        ++key.ordinal;
+        ++key.time_ns;
+        key.controls[0].x = active ? 1.0f : 0.0f;
+        TEST_EXPECT(ctx, (fixture.runtime->input_observation(desktop.view->connection, key) == EInputAdmission::accepted));
+        for (unsigned index = 0u; index < 3u; ++index) move(index, active);
+        if (!(turn & 15u))
+        {
+            move(3u, !(quiet & 1u));
+            ++quiet;
+        }
+        unsigned reads = 0u;
+        for (unsigned index = 0u; index < 4u; ++index) reads += run.calls.nodes[index].reads;
+        fixture.step();
+        unsigned total = 0u;
+        for (unsigned index = 0u; index < 4u; ++index) total += run.calls.nodes[index].reads;
+        TEST_EXPECT(ctx, ((total - reads) <= 8u));
+        for (SUse& peer : peers) peer.drain(fixture);
+        desktop.drain(fixture);
+        TEST_EXPECT(ctx, ((desktop.records == (turn + 1u)) && (peers[0].records == (turn + 1u)) &&
+            (peers[1].records == (turn + 1u)) && (peers[2].records == quiet)));
+    }
+    const unsigned reads = run.pad.reads;
+    run.pump();
+    TEST_EXPECT(ctx, ((blocked.device == device) && (blocked.action_loss == 1u) && (blocked.pending & k_actions) &&
+        (run.pad.reads == reads) && !run.pad.events_in.empty() && !fixture.progress.work_pending));
+
+    //  Add a fifth device while the full pipe cannot post its marker.
+    //  Pause with a live candidate and unfinished scan, then stop without
+    //  waiting for the reader, for another discovery step or for a report.
+    run.calls.count = 5u;
+    run.calls.range_interrupts = 100000u;
+    fixture.clock.time += 500000000u;
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.progress.work_pending && run.calls.directory && run.calls.nodes[4].active &&
+        ((100000u - run.calls.range_interrupts) <= 64u) && (run.pad.reads == reads)));
+    run.stop();
+    TEST_EXPECT(ctx, (blocked.phase == EPhase::closing));
+}
+
+static void evdev_stop_pending(TTestContext& ctx)
+{
+    {
+        SEvdevRun run{ ctx };
+        run.calls.range_interrupts = 100000u;
+        if (!run.prepare(tests::controller_schema()))
+        {
+            return;
+        }
+        TEST_EXPECT(ctx, (run.calls.directory && run.pad.active && !run.pad.samples));
+        run.stop();
+    }
+    {
+        SEvdevRun run{ ctx };
+        if (!run.start()) return;
+        run.pad.event(EV_SYN, SYN_DROPPED, 0);
+        run.pad.event(EV_KEY, BTN_A, 1);
+        run.settle();
+        const SInputSnapshot& state = run.use.reader.snapshot();
+        TEST_EXPECT(ctx, (state.ingress_pending && (state.ingress_loss == 1u) &&
+            !state.pending && !run.use.records && !run.fixture.progress.work_pending));
+        const unsigned reads = run.pad.reads;
+        run.stop();
+        TEST_EXPECT(ctx, ((reads == run.pad.reads) && (run.pad.closes == 1u)));
+    }
 }
 #endif
 
@@ -4985,6 +6000,22 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     evdev_ordinal(ctx);
     evdev_overrun(ctx);
     evdev_pending_replacement(ctx);
+    evdev_first_press(ctx, false);
+    evdev_first_press(ctx, true);
+    evdev_known_holds(ctx);
+    evdev_query_races(ctx);
+    evdev_release_pulse(ctx);
+    evdev_age(ctx);
+    evdev_stalled(ctx);
+    evdev_motion(ctx);
+    evdev_second_drop(ctx);
+    evdev_supersession(ctx);
+    evdev_split_packets(ctx);
+    evdev_pipe_transfer(ctx);
+    evdev_read_slice(ctx);
+    evdev_held_hotplug(ctx);
+    evdev_pressure(ctx);
+    evdev_stop_pending(ctx);
 #endif
 }
 

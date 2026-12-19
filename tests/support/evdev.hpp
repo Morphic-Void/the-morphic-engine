@@ -15,6 +15,7 @@
 #if MV_PLATFORM_LINUX
 #include "platform/native/evdev/evdev.hpp"
 #include "tests/support/test_context.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -73,6 +74,12 @@ struct SEvdevNode
     input_absinfo absolute[ABS_HAT0Y + 1]{};
     platform::native::TEvdevBits<KEY_CNT> held;
     std::vector<input_event> events_in;
+    void (*before_read)(SEvdevNode&){};
+    void (*before_keys)(SEvdevNode&){};
+    void (*after_axis)(SEvdevNode&, const unsigned){};
+    unsigned reads{}, flushed{};
+    int key_bytes{ KEY_CNT >> 3u };
+    bool flush_keys{};
     unsigned read_limit{ 32u }, event_reads{}, samples{}, read_interrupts{};
     int metadata_error{}, open_error{}, clock_error{}, range_error{};
     unsigned incarnation{};
@@ -113,6 +120,8 @@ struct SEvdevCalls
     int directory_error{}, next_error{};
     unsigned interrupted{}, poll_interrupts{}, range_interrupts{};
     std::uint64_t* advance_on_keys{};
+    std::uint64_t* advance_on_read{};
+    std::uint64_t* advance_on_query{};
     timespec now{ 10, 50000000 };
     bool directory{}, disconnect_at_end{};
 
@@ -261,6 +270,9 @@ struct SEvdevCalls
         {
             SEvdevNode& node = current->nodes[fd];
             TEST_EXPECT(current->ctx, node.active);
+            ++node.reads;
+            if (current->advance_on_read) *current->advance_on_read += 500000u;
+            if (node.before_read) node.before_read(node);
             if (node.read_interrupts)
             {
                 --node.read_interrupts;
@@ -332,9 +344,19 @@ struct SEvdevCalls
         }
         else if (request == EVIOCGKEY(KEY_CNT >> 3u))
         {
+            if (current->advance_on_query) *current->advance_on_query += 500000u;
             ++node.samples;
+            if (node.before_keys) node.before_keys(node);
+            if (node.flush_keys)
+            {
+                std::vector<input_event>& events = node.events_in;
+                const auto first = std::remove_if(events.begin(), events.end(),
+                    [](const input_event& event) { return event.type == EV_KEY; });
+                node.flushed += static_cast<unsigned>(events.end() - first);
+                events.erase(first, events.end());
+            }
             *static_cast<platform::native::TEvdevBits<KEY_CNT>*>(target) = node.held;
-            return KEY_CNT >> 3u;
+            return node.key_bytes;
         }
         else if (request == EVIOCGBIT(EV_ABS, (ABS_CNT >> 3u)))
         {
@@ -354,8 +376,10 @@ struct SEvdevCalls
             }
             const unsigned axis = request - EVIOCGABS(0);
             TEST_EXPECT(current->ctx, (node.axes & (1ul << axis)));
+            if (current->advance_on_query) *current->advance_on_query += 500000u;
             ++node.ranges;
             *static_cast<input_absinfo*>(target) = node.absolute[axis];
+            if (node.after_axis) node.after_axis(node, axis);
         }
         else
         {

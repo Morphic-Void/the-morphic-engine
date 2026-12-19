@@ -465,9 +465,56 @@ passed 60,705 checks.
   Tests include the last representable whole microsecond, conversion
   overflow and a direct decoder test at ordinal exhaustion.
 
-The initial implementation waits for a drained queue when sampling a
-baseline. Section 3 covers superseding requests, continued movement and
-the recovery boundary.
+### Section 3 · Recovery and scheduling
+
+The [shared reader loop](../../platform/runtime/controller_input.cpp)
+passes the connection token, action generation, ingress loss count, barrier
+state and remaining service constraints through the [private adapter](../../platform/native/controllers.hpp).
+An assignment, context change or recovery can supersede an unfinished
+baseline while the request bit stays set. Linux discards the previous
+candidate when the identity changes. The eligibility hook also invalidates
+it on focus and modal changes between pumps. Only packet framing survives
+invalidation so the decoder can discard an incomplete tail.
+
+The decoder drains old input, samples the required controls twice, folds
+one batch of concurrent reports into both copies and checks for an empty
+queue at a packet boundary. The copies must agree and values must be
+in range. A key flush that leaves disagreeing samples forces another
+attempt. The baseline publishes no actions. A subsequent eligible press
+can publish immediately. A budget stop can suspend the query sequence,
+including the final drain check. Ordinary reads preserve unfinished
+packets without asking for more work once the file would block.
+
+Review corrected two cases. Prolonged sampling difficulty on a verified
+file now preserves its claim. A repeated drop or failure to converge for
+more than 100 ms during recovery increments ingress loss once behind the
+barrier. The adapter retries on Host opportunities, limiting immediate
+continuation for an inexhaustible queue. Actual removal or loss of access
+retires the device. The read path also checks elapsed time before starting
+each additional read or query in the same controller slice.
+
+GCC Debug passed 100,754 focused PlatformInput checks after review.
+
+- Tests suspended a sample and changed context, assignment, pipe owner,
+  eligibility, clock epoch or loss state. A second pipe with the same
+  action generation could not reuse its predecessor's work. Renewed loss
+  invalidated the candidate without generating a release pulse.
+- Controlled reports covered known holds and independent rearming,
+  both indistinguishable first-press histories, long idle, concurrent key
+  flushing and stick motion. Unread history at 100 ms was delivered.
+  At 100 ms plus one nanosecond the next report caused loss. A source
+  that never drained reported its stall and later recovered on the same
+  token without replay.
+- Charging a full grant per call split two samples across 18 queries,
+  with separate reads for the drain, concurrent packet and verification.
+  Rotation also gave each of four ready files a turn. Three continuous
+  controllers, a quieter fourth and desktop input progressed over 272
+  turns while the first reader stopped draining.
+- During completed hotplug the survivor held two buttons and a trigger
+  while its stick moved. Its generation and claim survived the other
+  pad's cancellation and explicit replacement. Separate zero-budget
+  stops closed files during discovery, unfinished recovery and a full
+  pipe with another candidate open.
 
 ### Physical qualification
 

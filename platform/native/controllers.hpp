@@ -26,11 +26,22 @@ namespace platform::native
 struct SEvdev;
 #endif
 
+//  Request identity remains meaningful while successive baselines are pending.
+//  Connection tokens span pipe reuse, generations span reassignment and context
+//  changes, and loss can advance even behind an existing ingress barrier.
+struct SControllerRequest
+{
+    std::uint64_t connection{}, generation{}, loss{};
+    bool blocked{};
+};
+
 struct SControllers
 {
     runtime::CPlatformRuntime* runtime{};
     platform::threading::SAwakeClock clock;
     void* state{}; //  Non-owning adapter context; synthetic adapters may borrow it.
+    SControllerRequest request;
+    std::uint64_t slice_start{}, slice_budget{};
 #if MV_PLATFORM_WINDOWS
     TInstance<SGameInput> gameinput;
 #elif MV_PLATFORM_LINUX

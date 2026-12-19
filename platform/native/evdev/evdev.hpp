@@ -73,13 +73,25 @@ struct SEvdevValues
     int axes[ABS_HAT0Y + 1]{};
 };
 
+struct SEvdevBaseline
+{
+    enum class EStage { drain, first, second, fold, verify };
+
+    EStage stage{ EStage::drain };
+    SEvdevValues first, second;
+    unsigned query{};
+    std::uint64_t time{};
+};
+
 struct SEvdevReports
 {
     SEvdevValues current, packet;
+    SEvdevBaseline baseline;
+    SControllerRequest request;
     input_event events[32]{};
     unsigned next{}, count{};
-    std::uint64_t ordinal{}, last_report{};
-    bool partial{}, reset{};
+    std::uint64_t ordinal{}, last_report{}, recovery_start{};
+    bool partial{}, reset{}, recovering{}, stalled{};
 };
 
 struct SEvdevClock
@@ -114,9 +126,10 @@ struct SEvdevDevice
 [[nodiscard]] bool evdev_axis(const SEvdevLayout& layout, const unsigned code) noexcept;
 void map_evdev(const SEvdevDevice& device, SControllerReading& reading) noexcept;
 void sample_evdev_clock(const SEvdevApi& api, SEvdevClock& clock) noexcept;
-[[nodiscard]] int sample_evdev(const SEvdevApi& api, SEvdevDevice& device, const bool opening) noexcept;
+void invalidate_evdev(SEvdevReports& reports) noexcept;
+[[nodiscard]] int sample_evdev_open(const SEvdevApi& api, SEvdevDevice& device) noexcept;
 [[nodiscard]] EControllerRead read_evdev(const SEvdevApi& api, SEvdevClock& clock, SEvdevDevice& device,
-    const bool baseline, SControllerReading& reading, bool& pending) noexcept;
+    const bool baseline, SControllerReading& reading, SControllers& source) noexcept;
 
 }   //  namespace platform::native
 #endif

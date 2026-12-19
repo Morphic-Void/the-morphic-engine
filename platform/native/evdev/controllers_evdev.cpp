@@ -49,7 +49,7 @@ struct SEvdev
     std::uint64_t next_instance{ 1u }, last_scan{};
     unsigned cursor{};
     int diagnostic{};
-    bool ready{}, rescan{}, checked{};
+    bool ready{}, rescan{}, checked{}, eligible{ true };
 };
 
 SControllers::SControllers() noexcept = default;
@@ -148,11 +148,9 @@ static int check_clock(SControllers& source) noexcept
             return EOVERFLOW;
         }
         ++device.info.clock_epoch;
-        //  Keep unread bytes only for the new baseline to discard through
-        //  the packet boundary. No partial state or ordinal crosses epochs.
+        invalidate_evdev(device.reports);
         device.reports.reset = false;
         device.reports.ordinal = device.reports.last_report = 0u;
-        device.reports.current = device.reports.packet = {};
         source.runtime->controller_arrived(device.info);
     }
     state.clock.reset = false;
@@ -257,7 +255,7 @@ static int admit(SControllers& source) noexcept
     pending.info.eligible = select_evdev_layout(pending);
     if (pending.info.eligible)
     {
-        const int sampled = sample_evdev(state.api, pending, true);
+        const int sampled = sample_evdev_open(state.api, pending);
         if (sampled) return sampled;
     }
     struct stat current{};
@@ -474,10 +472,24 @@ static void dispatch(SControllers& source, const std::uint64_t budget_ns) noexce
     }
 }
 
+static void eligibility(SControllers& source, const bool eligible) noexcept
+{
+    if (!source.evdev || (source.evdev->eligible == eligible))
+    {
+        return;
+    }
+    SEvdev& state = *source.evdev;
+    state.eligible = eligible;
+    for (SEvdevDevice& device : state.devices)
+    {
+        if (device.fd >= 0) invalidate_evdev(device.reports);
+    }
+}
+
 static EControllerRead read_controller(SControllers& source, const std::uint64_t instance, const bool baseline,
     SControllerReading& reading) noexcept
 {
-    if (!source.evdev || !source.evdev->checked)
+    if (!source.evdev || !source.evdev->checked || !source.evdev->eligible || source.request.blocked)
     {
         return EControllerRead::empty;
     }
@@ -485,7 +497,19 @@ static EControllerRead read_controller(SControllers& source, const std::uint64_t
     for (SEvdevDevice& device : state.devices)
     {
         if (device.info.device != instance) continue;
-        const EControllerRead result = read_evdev(state.api, state.clock, device, baseline, reading, source.work_pending);
+        SEvdevReports& reports = device.reports;
+        const bool same_owner = (reports.request.connection == source.request.connection) &&
+            (reports.request.generation == source.request.generation);
+        if (!same_owner || (reports.request.loss != source.request.loss))
+        {
+            //  A stall notification advances the loss counter behind an
+            //  existing barrier. Preserve only its duplicate suppression.
+            const bool notified = same_owner && reports.stalled;
+            invalidate_evdev(reports);
+            reports.request = source.request;
+            reports.stalled = notified;
+        }
+        const EControllerRead result = read_evdev(state.api, state.clock, device, baseline, reading, source);
         //  The shared read path publishes departure for this result.
         if (result == EControllerRead::disconnected) retire(state, device);
         return result;
@@ -495,7 +519,7 @@ static EControllerRead read_controller(SControllers& source, const std::uint64_t
 
 const SControllerAdapter& controller_adapter() noexcept
 {
-    static const SControllerAdapter adapter{ &initialise, &dispatch, &read_controller, &destroy };
+    static const SControllerAdapter adapter{ &initialise, &dispatch, &read_controller, &destroy, &eligibility };
     return adapter;
 }
 

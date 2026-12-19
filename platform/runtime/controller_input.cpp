@@ -221,6 +221,8 @@ void CPlatformRuntime::progress_controllers(const std::uint64_t budget_ns) noexc
         controller_backend(EControllerBackend::failed, UINT32_MAX);
         return;
     }
+    m_controllers.slice_start = start;
+    m_controllers.slice_budget = budget_ns;
     m_controller_adapter.dispatch(m_controllers, (budget_ns >> 1u));
     if (m_catalogue.backend != EControllerBackend::ready)
     {
@@ -284,6 +286,9 @@ void CPlatformRuntime::progress_controllers(const std::uint64_t budget_ns) noexc
         }
         if (!selected) continue;
         native::SControllerReading reading;
+        const SInputSnapshot& snapshot = connection.snapshot();
+        m_controllers.request = { connection.view.connection.value, snapshot.action_generation, snapshot.ingress_loss,
+            ((snapshot.phase != EPhase::active) || (snapshot.pending & k_actions)) };
         const native::EControllerRead result = m_controller_adapter.read(m_controllers, selected->info.device,
             connection.source_baseline_pending, reading);
         if (result == native::EControllerRead::empty)

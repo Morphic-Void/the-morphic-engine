@@ -168,7 +168,7 @@ added requirements for baseline invalidation, recovery tests and discovery error
 - [x] Evaluate [evdev, udev-assisted discovery and controller libraries](../modules/linux_controller_input.md#acquisition-options) independently of X11.
 - [x] Agree the design and [four review sections](../modules/linux_controller_input.md#review-and-validation) with Ritchie.
 - [x] Cover [discovery, identity, hotplug, replacement, multiple devices, no devices and permission failures](../modules/linux_controller_input.md#section-1--native-boundary-and-discovery) with controlled calls.
-- [ ] Map buttons, axes, triggers, sticks and directional controls with timestamps and initial state recovery.
+- [x] Map [buttons, axes, triggers, sticks and directional controls](../modules/linux_controller_input.md#section-2--reports-and-mapping) with timestamps and [initial state recovery](../modules/linux_controller_input.md#section-3--recovery-and-scheduling).
 - [ ] Qualify [physical controllers](../modules/linux_controller_input.md#physical-qualification) through the existing input pipeline.
 
 ### LP08
@@ -379,3 +379,5 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP07 | [Discovery review](../modules/linux_controller_input.md#section-1--native-boundary-and-discovery) distinguished denied opens from failed verification after open. GCC Debug passed 47,476 focused checks. Production devices remain ineligible at this checkpoint. |
 | 19 Dec 2026 | LP07 | `5f704e2` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50479887471) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50479887402) jobs. |
 | 19 Dec 2026 | LP07 | [Reports and mapping](../modules/linux_controller_input.md#section-2--reports-and-mapping) enabled the USB layouts and removed the fixture claim override. GCC Debug passed 60,705 focused checks, including equal-time edges and epoch changes. |
+| 19 Dec 2026 | LP07 | `fbd7c94` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50485094093) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50485094180) jobs. |
+| 19 Dec 2026 | LP07 | [Recovery and scheduling](../modules/linux_controller_input.md#section-3--recovery-and-scheduling) passed 100,754 focused GCC Debug checks. Review preserved claims through sampling stalls and bounded successive reads and queries. Controlled hotplug, pressure and zero-budget stops passed. |
