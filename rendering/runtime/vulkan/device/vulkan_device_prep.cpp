@@ -297,6 +297,7 @@ bool CDevicePrep::receive(const threading::CErasedPodMsg& pod) noexcept
         if ((result->failure.outcome == EDeviceOutcome::success) && m_setup.selection.capture)
         {
             m_selected = result->selected;
+            m_prep.m_qualification.observe_selection(slot, m_setup.selection, *result);
         }
         release_snapshot();
         m_result = *result;

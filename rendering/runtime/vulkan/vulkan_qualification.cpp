@@ -242,6 +242,29 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
 //  Native observations and evidence files
 //==============================================================================
 
+// Read the selected row while the exact discovery or audit capture is still pinned.
+void CPrepQualification::observe_selection(const std::int32_t slot, const SSelectionView& view,
+    const SDeviceResult& result) const noexcept
+{
+    if (!active() || !m_pipeline_test || !m_device_test_explicit_uuid)
+    {
+        return;
+    }
+    const SDeviceResult::SIdentity& selected = result.selected;
+    if (!view.facts || (view.instance != result.instance) || (view.owner != selected.owner) ||
+        (view.capture != selected.capture) || !selected.local || (selected.local > view.facts->devices.size()))
+    {
+        return;
+    }
+    const SAuditDevice& row = view.facts->devices[selected.local - 1u];
+    const bool matched = (row.id == selected.local) && row.identity_queried && row.driver_queried &&
+        (std::memcmp(row.identity.deviceUUID, selected.uuid, VK_UUID_SIZE) == 0) &&
+        (std::memcmp(selected.uuid, m_device_test_uuid, VK_UUID_SIZE) == 0);
+    MV_LOG(info, "Vulkan workload selection slot {} device {} local {} vendor {} product {} driver {} version {} requested UUID {}",
+        slot, result.generation, selected.local, row.properties.vendorID, row.properties.deviceID,
+        static_cast<unsigned>(row.driver.driverID), row.properties.driverVersion, matched);
+}
+
 static bool query_access(void*, const SAccess& access) noexcept
 {
     // One count-only native call exercises access lifetime. No device handles,

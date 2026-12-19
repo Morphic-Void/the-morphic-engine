@@ -66,6 +66,14 @@ def native_profile(profile, validation, advertised, enabled):
     return enabled == expected and expected <= advertised
 
 
+def workload_uuid(ordered, uuid):
+    # Both the initial selection and final retirement are recorded. The latter
+    # has no selected device. Compare the first to the actual request.
+    words = re.findall(r"Vulkan device fixture UUID words (\d+) (\d+) (\d+) (\d+)$", ordered, re.MULTILINE)
+    expected = tuple(str(int(uuid[i:i+8], 16)) for i in range(0, 32, 8))
+    return ordered.count("Vulkan device fixture UUID words ") == 2 and words == [expected, ("0",) * 4]
+
+
 def audit_sample(path, args, enabled):
     report = read_json(path)
     header = report["instances"]["RenderingAuditHeader"]["rendering_audit"]["declaration"]
@@ -250,8 +258,6 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
         if args.device_uuid:
             environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
         environment["MORPHIC_VULKAN_PIPELINE_TEST"] = "triangle-present" if args.suite == "session-native" else "triangle"
-        if args.suite == "session-native":
-            session_runner.configure(environment, runtime, args)
         shutil.copyfile(args.pipeline_sources, runtime / "stage1b2-triangle.bundle")
     if args.suite == "compute-native":
         environment["MORPHIC_VULKAN_DEVICE_TEST"] = "compute"
@@ -259,9 +265,22 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
         environment["MORPHIC_VULKAN_DEVICE_SELECTION"] = args.device_selection or "automatic"
         if args.device_uuid:
             environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
-        if args.validation != "off":
-            session_runner.configure(environment, runtime, args)
         shutil.copyfile(args.pipeline_sources, runtime / "stage1c1-compute.bundle")
+    configuration = None
+    if args.suite in ("session-native", "compute-native") and args.validation != "off":
+        if sys.platform == "linux":
+            import linux_validation
+            try:
+                configuration = linux_validation.configure(environment, runtime, args, read_json)
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+                message = f"Linux validation or device preflight failed: {error}"
+                console = runtime / "preflight.log"
+                console.write_text(message + "\n", encoding="utf-8")
+                print(message)
+                return [dict(passed=False, exit_code=None, timed_out=isinstance(error, subprocess.TimeoutExpired),
+                             console=str(console), preflight_error=message, cwd=str(runtime))]
+        else:
+            session_runner.configure(environment, runtime, args)
     if args.suite == "audit-native":
         environment["MORPHIC_VULKAN_AUDIT_TEST"] = getattr(args, "audit_selector", None) or ("stop-cancel" if args.shutdown == "cancelled-refresh" else
             ("capture" if args.shutdown == "none" else "stop-" + args.shutdown))
@@ -297,7 +316,16 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             match = re.match(r"^\[(\d+)\]", line)
             if match:
                 events.append((int(match[1]), line))
-    ordered = "\n".join(line for _, line in sorted(events))
+            elif configuration is not None:
+                record["malformed_log"] = str(log)
+    events.sort()
+    if configuration is not None:
+        # Normal and direct logs share one incident sequence starting at 1.
+        for expected, (actual, _) in enumerate(events, 1):
+            if actual != expected:
+                record["incident_error"] = f"expected Host incident {expected}, found {actual}"
+                break
+    ordered = "\n".join(line for _, line in events)
     ordered_path = runtime / ((label + "-ordered.log") if label else "ordered.log")
     ordered_path.write_text(ordered + "\n", encoding="utf-8")
     record["ordered_log"] = str(ordered_path)
@@ -451,12 +479,19 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             device_runner.qualify_availability(record, ordered, args.availability_order, args.retire_order)
             if args.refresh_overlap:
                 device_runner.qualify_overlap(record, ordered, args.workers)
+    if configuration is not None:
+        record["linux_validation"] = configuration
     if args.suite in ("pipeline-native", "session-native"):
         pipeline_runner.qualify(record, ordered, runtime, args)
         if args.suite == "session-native":
             session_runner.qualify(record, ordered, runtime, args)
     if args.suite == "compute-native":
-        compute_runner.qualify(record, ordered, runtime, args)
+        compute_runner.qualify(record, ordered, runtime, args, read_json)
+    if args.device_uuid and args.suite in ("pipeline-native", "session-native", "compute-native"):
+        record["requested_uuid_verified"] = workload_uuid(ordered, args.device_uuid)
+        record["passed"] &= record["requested_uuid_verified"]
+    if configuration is not None:
+        linux_validation.qualify(record, ordered, runtime, args)
     return [record]
 
 
@@ -563,7 +598,7 @@ def main():
     parser.add_argument("--controlled-server", choices=("Xephyr", "Xvfb"), default="Xvfb")
     parser.add_argument("--case", help="Run one named controlled case")
     parser.add_argument("--device-scenario", choices=device_runner.SCENARIOS)
-    parser.add_argument("--validation-layer", type=Path, help="Exact installed validation-layer manifest for session qualification")
+    parser.add_argument("--validation-layer", type=Path, help="Exact installed validation-layer manifest for session or compute qualification")
     parser.add_argument("--pipeline-sources", type=Path, help="Current regenerated fixed pipeline source bundle")
     parser.add_argument("--device-selection", choices=("automatic", "current", "uuid"),
                         help="After automatic setup, optionally verify explicit current/UUID reuse of the discovered GPU")
@@ -631,6 +666,11 @@ def main():
             parser.error("Linux native qualification requires --allow-linux-native")
         if args.profile == "presentation" and args.suite not in ("bootstrap-native", "audit-native", "device-native"):
             parser.error("Linux presentation qualification supports bootstrap, audit and device qualification only")
+        if args.suite in ("compute-native", "session-native") and args.validation != "off":
+            if not args.device_uuid:
+                parser.error("Validated Linux workloads require --device-selection uuid and --device-uuid")
+            if not __debug__:
+                parser.error("Run Linux workload qualification with Python assertions enabled")
     if real != bool(args.host) or (args.watchdog is not None and args.watchdog < 1):
         parser.error("native requires --host, controlled and lifetime require --binary, and watchdog must be positive")
     output = args.output_directory.resolve()

@@ -35,6 +35,7 @@ public:
 
     // Shutdown scenarios can outlive the test reply. Close always releases the holds.
     void observe_source() noexcept;
+    void observe_selection(const std::int32_t slot, const SSelectionView& view, const SDeviceResult& result) const noexcept;
     bool holds_audit() const noexcept { return m_hold_audit; }
     bool holds_baseline() const noexcept { return m_hold_baseline; }
     bool delay_save(const threading::CErasedPodMsg& message) const noexcept;

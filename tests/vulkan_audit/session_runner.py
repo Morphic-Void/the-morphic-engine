@@ -90,7 +90,8 @@ def qualify(record, ordered, runtime, args):
     if terminal:
         returned = re.search(rf"Vulkan pipeline consumed resource kind 4 instance {terminal[1]} device {terminal[2]} resource {terminal[4]}", ordered)
         checks["pipeline_pinned_until_terminal"] = bool(returned and terminal.start() < returned.start())
-    checks.update(qualify_validation(record, runtime))
+    if "linux_validation" not in record:
+        checks.update(qualify_validation(record, runtime))
     result = runtime / "session-result.bin"
     checks["retained_terminal_bytes"] = result.is_file()
     record["session_checks"] = checks

@@ -534,3 +534,47 @@ and token. The corrected checker rejected 39 corrupted records and
 accepted two simulated partial activations. The workstation retained the
 logs and replay checks under `logs/Morphic-gcc-Debug/lp09-s1` and the
 individual runs under `build/Morphic-gcc-Debug/rendering-workers`.
+
+### Validation and hardware identity
+
+The [Linux checker](../../tests/vulkan_audit/linux_validation.py) targets
+this qualification machine. It recognises the installed Khronos 1.3.275
+status, glibc loader trace and RX 7600 on RADV. Other versions or status
+formats need review. Windows retains its [own checks](../../tests/vulkan_audit/session_runner.py).
+Keep the explicit `--allow-linux-native` opt-in and supply the UUID
+independently of the engine. The checker runs `vulkaninfo --summary`
+without a display, excluding inherited driver, loader and layer overrides.
+It matches the physical device, driver and version to the
+[pinned selection](../../rendering/runtime/vulkan/vulkan_qualification.cpp)
+before Prep releases the capture. The evidence follows the selection
+through device creation, queue families, grant and pipeline resource.
+
+On 19 December, GCC Debug Core compute PID 3333690 used one effective
+Host worker, family 0, instance and device generation 1, grant 1 and
+resource 1. Both selections matched the [probe UUID](#installed-layer-probe).
+The loader identified the manifest, library and both layer insertions.
+The PID-specific dynamic linker trace verified initialisation and
+finalisation of the installed validation library and the build's DXC.
+The informational lookup for `vkGetDeviceProcAddr` on Mesa's implicit
+instance layer and [optional provider lookups](../../host/module/bound_module.cpp)
+in the trace were independent of Khronos validation.
+
+The layer reported the exact settings file, synchronisation enabled
+and no disables. The manifest defaults enabled all six checks listed
+in [decision A's evidence](#proving-validation), including queue submit.
+The engine logged `validate_sync 0` because the isolated file supplied
+the request. There were no layer errors, hazards or engine diagnostics
+through instance destruction. A separate `synchronisation` attempt
+(PID 3335055) correctly failed preflight on missing `VK_EXT_layer_settings`.
+The installed layer suffices for `required` with the isolated settings.
+
+The workstation record under `logs/Morphic-gcc-Debug/lp09-s2` contains
+`compute.log`, `compute/results.json`, runtime `compute/native-dc4omy37`,
+the separate preflight failure and the saved evidence checks. Review
+verified 1,321 ordered incidents and 19 hashes. Controlled bootstrap,
+device and selection passed 533, 884 and 30 checks respectively. The
+presentation identity check used synthetic records at this stage.
+The checker rejected 80 altered inputs. Review added continuity checks
+across both logs and limited Mesa's lookup exception to its exact
+informational message. Five sequence changes and ten loader message
+changes were rejected on replay.
