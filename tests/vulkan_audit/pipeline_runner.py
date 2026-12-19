@@ -71,9 +71,9 @@ def artifact_hash(data):
     return value
 
 
-def check_stage(runtime, stage, entry, read_json, files):
+def check_stage(runtime, stage, entry, read_json, files, prefix=""):
     original, derived, reflection, runtime_reflection = (
-        runtime / f"pipeline-{stage}-{suffix}" for suffix in
+        runtime / f"{prefix}pipeline-{stage}-{suffix}" for suffix in
         ("original.spv", "runtime.spv", "reflection.json", "runtime-reflection.json"))
     for path in (original, derived, reflection, runtime_reflection):
         data = path.read_bytes()
@@ -119,6 +119,17 @@ def check_stage(runtime, stage, entry, read_json, files):
             f"words {len(words)} {len(retained)} removed {annotations} {extensions}")
 
 
+def matching_event(ordered, prefix, pattern, index, count):
+    start = f"Vulkan {prefix} "
+    matches = list(re.finditer(re.escape(start) + r".+$", ordered, re.M))
+    if not (0 <= index < count == len(matches) == ordered.count(start)):
+        raise ValueError(f"missing or repeated {prefix}")
+    match = re.compile(re.escape(start) + pattern + "$", re.M).match(ordered, matches[index].start())
+    if not match:
+        raise ValueError(f"inconsistent {prefix}")
+    return match
+
+
 def fixed_pipeline(record, ordered, runtime, args, read_json):
     compute = args.suite == "compute-native"
     stages = (("compute", "compute_u32"),) if compute else (("vertex", "triangle_vs"), ("fragment", "triangle_ps"))
@@ -131,63 +142,100 @@ def fixed_pipeline(record, ordered, runtime, args, read_json):
     if not data or data != args.pipeline_sources.read_bytes():
         raise ValueError("fixed shader bundle differs from producer")
 
+    recovery = record.get("session_recovery")
+    preparations = 2 if recovery else 1
+    devices = 2 if recovery == "transition" else 1
     pipeline_events = set()
 
-    def one(prefix, pattern):
-        matches = list(re.finditer(rf"Vulkan {prefix} {pattern}$", ordered, re.M))
-        if len(matches) != 1 or ordered.count(f"Vulkan {prefix} ") != 1:
-            raise ValueError(f"missing or inconsistent {prefix}")
+    def one(prefix, pattern, index=0, count=1):
+        match = matching_event(ordered, prefix, pattern, index, count)
         if prefix.startswith("pipeline "):
-            pipeline_events.add(matches[0].start())
-        return matches[0]
+            pipeline_events.add(match.start())
+        return match
 
-    opened = one("device consumed grant", r"token ([1-9]\d*) instance ([1-9]\d*) device ([1-9]\d*) grant ([1-9]\d*)")
-    token, instance, device, grant = opened.groups()
-    identity = f"instance {instance} device {device}"
-    returned = one("device published return", f"token {token} {identity} grant {grant}")
-    consumed = one("device consumed return", f"token {token} {identity} grant {grant}")
-    destroyed = one("destroyed device", identity)
+    withdrawals = ordered.count("Vulkan pipeline published resource kind 3 ")
+    if withdrawals != preparations and not (devices == 2 and withdrawals == 1):
+        raise ValueError("unexpected pipeline withdrawals")
     released = one("destroyed instance", r"owner [1-9]\d*")
-    recipe = one("pipeline recipe", rf"resource ([1-9]\d*) version {int(not compute)} format (\d+) "
-                 rf"presentation {int(not compute and args.profile == 'presentation')} source {artifact_hash(data)} "
-                 r"owner [1-9]\d* capture [1-9]\d* local [1-9]\d*")
-    resource = recipe[1]
-    if recipe[2] not in (("0",) if compute else ("50", "43", "44", "37")):
-        raise ValueError("unexpected pipeline colour format")
-    record["pipeline_binding"] = dict(instance=int(instance), device=int(device), grant=int(grant), resource=int(resource))
-
-    # Prep logs each submission before collecting its completion. Rendering's
-    # reply log can race the consumer after a successful FIFO write.
-    prep = [opened, one("pipeline fixture input", r"loaded (?:true|1) preparation 0"), recipe]
     batches = record["pipeline_batches"] = []
-    for index in range(len(stages) + 1):
-        phase = 6 if index < len(stages) else 7
-        job = f"resource {resource} phase {phase} stage {index}"
-        submitted = one(f"pipeline batch {job}", r"submission ([01])")
-        batches.append((resource, str(phase), str(index), submitted[1]))
-        prep.extend((submitted, one(f"pipeline completion {job}", "outcome 0")))
-    item = f"{identity} resource {resource}"
-    modules = one("pipeline modules released", f"resource {resource} native 1 calls {calls}")
-    terminal = one("pipeline terminal", rf"correlation 1 resource {resource} outcome 0 created (?:true|1) "
-                   rf"accepted (?:true|1) native 1 calls {calls}")
-    prep.extend((modules, one("pipeline published resource kind 0", item),
-                 one("pipeline consumed resource kind 1", item), terminal))
+    bindings = record["pipeline_bindings"] = []
     files = record[key + "_artifacts"] = []
-    for index, (stage, entry) in enumerate(stages):
-        derivation = check_stage(runtime, stage, entry, read_json, files)
-        prep.append(one(f"pipeline artifact stage {index}", derivation))
-    ready = prep[-1]
-    withdraw = one("pipeline published resource kind 3", item)
-    retired = one("pipeline consumed resource kind 4", item)
-    prep.extend((withdraw, retired, one("pipeline fixture settled", identity), returned))
-    destruction = one("pipeline destroyed", f"resource {resource} {identity}")
-    owner = (modules, one("pipeline replied resource kind 1", item), destruction,
-             one("pipeline replied resource kind 4", item), consumed, destroyed, released)
-    for sequence in (prep, owner):
-        if any(before.start() >= after.start() for before, after in zip(sequence, sequence[1:])):
-            raise ValueError("pipeline preparation or retirement out of order")
-    if not ready.start() < destruction.start() < retired.start() < consumed.start():
-        raise ValueError("pipeline destruction outside accepted lifetime")
+    previous = None
+    for i in range(preparations):
+        def stage_event(prefix, pattern):
+            return one("pipeline " + prefix, pattern, i, preparations)
+
+        def device_event(prefix, pattern):
+            return one(prefix, pattern, i if devices == 2 else 0, devices)
+
+        opened = device_event("device consumed grant", r"token ([1-9]\d*) instance ([1-9]\d*) device ([1-9]\d*) grant ([1-9]\d*)")
+        token, instance, device, grant = opened.groups()
+        identity = f"instance {instance} device {device}"
+        returned = device_event("device published return", f"token {token} {identity} grant {grant}")
+        consumed = device_event("device consumed return", f"token {token} {identity} grant {grant}")
+        destroyed = device_event("destroyed device", identity)
+        recipe = stage_event("recipe", rf"resource ([1-9]\d*) version {int(not compute)} format (\d+) "
+                             rf"presentation {int(not compute and args.profile == 'presentation')} source {artifact_hash(data)} "
+                             r"owner [1-9]\d* capture [1-9]\d* local [1-9]\d*")
+        resource = recipe[1]
+        if recipe[2] not in (("0",) if compute else ("50", "43", "44", "37")):
+            raise ValueError("unexpected pipeline colour format")
+        if bindings and bindings[-1]["resource"] >= int(resource):
+            raise ValueError("stale pipeline resource")
+        bindings.append(dict(instance=int(instance), device=int(device), grant=int(grant), resource=int(resource)))
+
+        # Prep logs each submission before collecting its completion. Rendering's
+        # reply log can race the consumer after a successful FIFO write.
+        loaded = stage_event("fixture input", r"loaded (?:true|1) preparation 0")
+        if previous and previous.start() >= loaded.start():
+            raise ValueError("overlapping replacement preparations")
+        prep = [opened]
+        if "linux_validation" in record:
+            checks = 3 if recovery == "reopen" else devices
+            prep.append(one("device protected dispatch", f"{identity} resolved true purposes {1 if compute else 6}",
+                            checks - 1 if i else 0, checks))
+        prep.extend((loaded, recipe))
+        for index in range(len(stages) + 1):
+            phase = 6 if index < len(stages) else 7
+            job = f"resource {resource} phase {phase} stage {index}"
+            submitted = one(f"pipeline batch {job}", r"submission ([01])")
+            batches.append((resource, str(phase), str(index), submitted[1]))
+            prep.extend((submitted, one(f"pipeline completion {job}", "outcome 0")))
+        item = f"{identity} resource {resource}"
+        modules = stage_event("modules released", f"resource {resource} native 1 calls {calls}")
+        terminal = stage_event("terminal", rf"correlation {i + 1} resource {resource} outcome 0 created (?:true|1) "
+                               rf"accepted (?:true|1) native 1 calls {calls}")
+        prep.extend((modules, stage_event("published resource kind 0", item),
+                     stage_event("consumed resource kind 1", item), terminal))
+        for index, (stage, entry) in enumerate(stages):
+            derivation = check_stage(runtime, stage, entry, read_json, files, "next-" if i else "")
+            prep.append(stage_event(f"artifact stage {index}", derivation))
+        ready = prep[-1]
+        # A committed transition can retire the first pipeline on Rendering
+        # before Prep sends a withdrawal. Accept only that optional withdrawal.
+        if withdrawals == preparations or i:
+            withdraw = one("pipeline published resource kind 3", item, min(i, withdrawals - 1), withdrawals)
+            prep.append(withdraw)
+        retired = stage_event("consumed resource kind 4", item)
+        previous = stage_event("fixture settled", identity)
+        prep.append(retired)
+        if devices == 2 and not i:
+            # Grant return may precede the application consuming its copy.
+            prep.append(returned)
+        else:
+            prep.extend((previous, returned))
+        destruction = stage_event("destroyed", f"resource {resource} {identity}")
+        owner = (modules, stage_event("replied resource kind 1", item), destruction,
+                 stage_event("replied resource kind 4", item), consumed, destroyed, released)
+        for sequence in (prep, owner):
+            if any(before.start() >= after.start() for before, after in zip(sequence, sequence[1:])):
+                raise ValueError("pipeline preparation or retirement out of order")
+        if not ready.start() < destruction.start() < retired.start() < consumed.start():
+            raise ValueError("pipeline destruction outside accepted lifetime")
+        if previous.start() <= retired.start() or (i and recipe[2] != first_format):
+            raise ValueError("early pipeline settlement or incompatible replacement")
+        first_format = recipe[2]
+    record["pipeline_binding"] = bindings[0]
     if ordered.count("Vulkan pipeline ") != len(pipeline_events):
         raise ValueError("unexpected extra pipeline events")
     if compute:
@@ -211,13 +259,15 @@ def qualify(record, ordered, runtime, args, read_json):
     requests = re.findall(r"Vulkan device creation request instance (\d+) device (\d+) core features zero maintenance (\d+) extensions (\d+)", ordered)
     enabled = re.findall(r"Vulkan device enabled extension (\S+)", ordered)
     record["pipeline_device"] = dict(created=created, destroyed=destroyed, requests=requests, enabled_extensions=enabled)
-    checks["one_device_lifetime"] = (len(created) == len(destroyed) == len(requests) == 1
-        and created[0][:2] == destroyed[0] == requests[0][:2])
+    devices = 2 if record.get("session_recovery") == "transition" else 1
+    checks["one_device_lifetime" if devices == 1 else "replaced_device"] = (
+        len(created) == len(destroyed) == len(requests) == devices
+        and all(c[:2] == d == r[:2] for c, d, r in zip(created, destroyed, requests)))
     if args.profile == "core" or args.suite == "compute-native":
         checks["minimal_device"] = (len(requests) == 1 and requests[0][2:] == ("0", "0") and not enabled)
     else:
-        checks["presentation_device"] = (len(requests) == 1 and requests[0][2:] == ("1", "2") and len(enabled) == 2
-            and "VK_KHR_swapchain" in enabled
+        checks["presentation_device"] = (len(requests) == devices and all(r[2:] == ("1", "2") for r in requests)
+            and len(enabled) == 2 * devices and enabled.count("VK_KHR_swapchain") == devices
             and bool({"VK_KHR_swapchain_maintenance1", "VK_EXT_swapchain_maintenance1"} & set(enabled)))
     if args.profile == "core":
         checks["headless_no_wsi"] = not re.search(r"Vulkan (?:device )?enabled extension .*surface|Vulkan window created", ordered)

@@ -83,6 +83,7 @@ private:
     bool m_pipeline_test{};
     bool m_session_test{};
     bool m_session_changes{}, m_session_stopped{};
+    bool m_session_reopen{}, m_session_transition{}, m_transition_requested{}, m_resuming{};
     std::uint64_t m_session_deadline{}, m_session_poll{};
     bool m_compute_test{};
     std::uint64_t m_session_resource{};

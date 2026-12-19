@@ -101,6 +101,7 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
     m_pipeline_test = false;
     m_session_test = false;
     m_session_changes = m_session_stopped = false;
+    m_session_reopen = m_session_transition = m_transition_requested = m_resuming = false;
     m_session_deadline = m_session_poll = 0u;
     m_compute_test = false;
     m_compute_runs = 0u;
@@ -115,7 +116,9 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
     if (pipeline_selection[0])
     {
 #if MV_PLATFORM_LINUX
-        m_session_changes = std::strcmp(pipeline_selection, "triangle-changes") == 0;
+        m_session_reopen = std::strcmp(pipeline_selection, "triangle-reopen") == 0;
+        m_session_transition = std::strcmp(pipeline_selection, "triangle-transition") == 0;
+        m_session_changes = m_session_reopen || m_session_transition || (std::strcmp(pipeline_selection, "triangle-changes") == 0);
 #endif
         m_session_test = m_session_changes || (std::strcmp(pipeline_selection, "triangle-present") == 0);
         m_pipeline_test = m_session_test || (std::strcmp(pipeline_selection, "triangle") == 0);
@@ -193,6 +196,10 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
                 (m_compute_test ? (m_device_test_purposes == k_purpose_compute) :
                     ((m_device_test_purposes == k_purpose_graphics) ||
                         (m_device_test_purposes == device_purposes(k_purpose_presentation))));
+        }
+        if (m_session_reopen || m_session_transition)
+        {
+            valid &= m_device_test_explicit_uuid && (m_device_test_purposes == device_purposes(k_purpose_presentation));
         }
         m_test_ok = valid && m_device_test_purposes && (m_prep.control(EControl::ensure, 0u, config) == EOutcome::success);
         m_test = m_test_ok ? ETest::ensuring : ETest::replying;
@@ -502,7 +509,7 @@ static bool pipeline_fixture_sources(CBakedDocumentBlock& sources, const bool co
     return read && closed && sources.adopt_buffer(std::move(bytes));
 }
 
-static bool pipeline_fixture_artifacts(const SPipelineResult& result) noexcept
+static bool pipeline_fixture_artifacts(const SPipelineResult& result, const bool resumed) noexcept
 {
     static constexpr const char* original_names[]{ "pipeline-vertex-original.spv", "pipeline-fragment-original.spv" };
     static constexpr const char* runtime_names[]{ "pipeline-vertex-runtime.spv", "pipeline-fragment-runtime.spv" };
@@ -513,10 +520,12 @@ static bool pipeline_fixture_artifacts(const SPipelineResult& result) noexcept
     for (std::uint32_t i = 0u; i < (compute ? 1u : 2u); ++i)
     {
         const SPipelineDerivation& stage = result.derivation[i];
-        const char* const original_name = compute ? "pipeline-compute-original.spv" : original_names[i];
-        const char* const runtime_name = compute ? "pipeline-compute-runtime.spv" : runtime_names[i];
-        const char* const reflection_name = compute ? "pipeline-compute-reflection.json" : reflection_names[i];
-        const char* const derived_name = compute ? "pipeline-compute-runtime-reflection.json" : derived_names[i];
+        const char* const prefix = resumed ? "next-" : "";
+        char original_name[80]{}, runtime_name[80]{}, reflection_name[80]{}, derived_name[80]{};
+        std::snprintf(original_name, sizeof(original_name), "%s%s", prefix, (compute ? "pipeline-compute-original.spv" : original_names[i]));
+        std::snprintf(runtime_name, sizeof(runtime_name), "%s%s", prefix, (compute ? "pipeline-compute-runtime.spv" : runtime_names[i]));
+        std::snprintf(reflection_name, sizeof(reflection_name), "%s%s", prefix, (compute ? "pipeline-compute-reflection.json" : reflection_names[i]));
+        std::snprintf(derived_name, sizeof(derived_name), "%s%s", prefix, (compute ? "pipeline-compute-runtime-reflection.json" : derived_names[i]));
         MV_LOG(info, "Vulkan pipeline artifact stage {} original {} runtime {} words {} {} removed {} {}", i,
             stage.original_hash, stage.runtime_hash, stage.original_words, stage.runtime_words,
             stage.removed_annotations, stage.removed_extensions);
@@ -741,7 +750,7 @@ void CPrepQualification::device_result(bool& continuation) noexcept
         continuation = true;
         return;
     }
-    if (m_device_test_closing)
+    if (m_device_test_closing || m_session_reopen)
     {
         m_device_test_binding = { device.provider, device.window, device.surface, device.observation };
     }
@@ -787,7 +796,12 @@ void CPrepQualification::device_access(bool& continuation) noexcept
         {
             return;
         }
-        m_test_ok &= devices.query(&device_fixture_query, nullptr);
+        if (!m_resuming || !m_session_reopen) m_test_ok &= devices.query(&device_fixture_query, nullptr);
+        if (m_session_reopen && !m_resuming)
+        {
+            m_device_test_grant = devices.m_grant;
+            m_test_ok &= devices.query(&device_fixture_copy, &m_device_test_original);
+        }
         if (m_test_ok && m_pipeline_test)
         {
             CBakedDocumentBlock sources;
@@ -801,7 +815,7 @@ void CPrepQualification::device_access(bool& continuation) noexcept
                 std::memcpy(request.uuid, m_device_test_reselect.uuid, VK_UUID_SIZE);
             }
             const bool loaded = pipeline_fixture_sources(sources, m_compute_test);
-            const EPipelineOutcome prepared = loaded ? m_prep.pipelines().prepare(1u, request, std::move(sources),
+            const EPipelineOutcome prepared = loaded ? m_prep.pipelines().prepare((m_resuming ? 2u : 1u), request, std::move(sources),
                 m_compute_test ? EPipelineKind::compute_u32 : EPipelineKind::graphics_triangle) :
                 EPipelineOutcome::invalid_request;
             MV_LOG(info, "Vulkan pipeline fixture input loaded {} preparation {}", loaded, static_cast<unsigned>(prepared));
@@ -881,6 +895,15 @@ void CPrepQualification::device_access(bool& continuation) noexcept
     }
 }
 
+#if MV_PLATFORM_LINUX
+static bool session_marker(const char* const path) noexcept
+{
+    FILE* const file = std::fopen(path, "rb");
+    if (!file) return false;
+    return std::fclose(file) == 0;
+}
+#endif
+
 void CPrepQualification::pipeline_result(bool& continuation) noexcept
 {
     SPipelineResult result;
@@ -898,7 +921,7 @@ void CPrepQualification::pipeline_result(bool& continuation) noexcept
     m_test_ok &= (result.outcome == EPipelineOutcome::success) && result.created && result.accepted &&
         (result.native.outcome == EPipelineNative::success) &&
         (result.native.calls == (m_compute_test ? 4u : 5u));
-    if (m_test_ok) m_test_ok &= pipeline_fixture_artifacts(result);
+    if (m_test_ok) m_test_ok &= pipeline_fixture_artifacts(result, m_resuming);
     if (m_test_ok && m_compute_test)
     {
         m_compute_resource = result.resource;
@@ -906,6 +929,13 @@ void CPrepQualification::pipeline_result(bool& continuation) noexcept
         continuation = true;
         return;
     }
+#if MV_PLATFORM_LINUX
+    if (m_session_changes && !m_resuming && (session_marker("session-stop") || session_marker("session-transition") ||
+        session_marker("session-reopen") || session_marker("vulkan-device-close.retired")))
+    {
+        m_test_ok = false;
+    }
+#endif
     if (m_test_ok && m_session_test)
     {
         m_session_resource = result.resource;
@@ -918,7 +948,7 @@ void CPrepQualification::pipeline_result(bool& continuation) noexcept
         if (m_test_ok)
         {
             m_test = ETest::session_run;
-            if (m_session_changes)
+            if (m_session_changes && !m_resuming)
             {
                 std::uint64_t now{};
                 if (platform::threading::query_awake_nanoseconds(now).code == platform::threading::EWaitError::none)
@@ -940,7 +970,8 @@ void CPrepQualification::pipeline_result(bool& continuation) noexcept
 
 std::uint64_t CPrepQualification::next_wake() const noexcept
 {
-    if (!m_session_changes || m_session_stopped || (m_test != ETest::session_run))
+    const bool awaiting_reopen = m_session_reopen && (m_test == ETest::device_replace);
+    if (!m_session_changes || m_session_stopped || ((m_test != ETest::session_run) && !awaiting_reopen))
     {
         return UINT64_MAX;
     }
@@ -965,12 +996,19 @@ void CPrepQualification::poll_session_stop() noexcept
         return;
     }
     m_session_poll = now + 100000000u;
-    FILE* const file = std::fopen("session-stop", "rb");
-    if (!file && !expired)
+    if (!expired && !session_marker("session-stop"))
     {
-        return;
+        if (!m_session_transition || m_transition_requested || !session_marker("session-transition"))
+        {
+            return;
+        }
+        m_device_test_previous = m_device_test_generation;
+        m_transition_requested = m_prep.devices().control(EControl::transition, m_device_test_reselect) == EDeviceOutcome::success;
+        MV_LOG(info, "Vulkan transition requested {} instance {} device {} resource {} grant {} awake {}",
+            m_transition_requested, m_device_instance, m_device_test_previous, m_session_resource, m_prep.devices().m_grant, now);
+        if (m_transition_requested) return;
+        m_test_ok = false;
     }
-    if (file) std::fclose(file);
     m_session_stopped = true;
     const bool stopped = m_prep.session().stop();
     m_test_ok &= stopped && !expired;
@@ -1250,6 +1288,26 @@ void CPrepQualification::baseline_result(bool& continuation) noexcept
 bool CPrepQualification::advance(bool& continuation) noexcept
 {
     SMessage result;
+    if (m_transition_requested && !m_resuming && ((m_test == ETest::session_run) || (m_test == ETest::pipeline_return)))
+    {
+        // Rejected preflight leaves the healthy grant open. No commitment
+        // will close this reader or cause automatic pipeline withdrawal.
+        CDevicePrep& devices = m_prep.devices();
+        SDeviceResult refused;
+        if ((devices.m_result.failure.outcome != EDeviceOutcome::success) && !devices.m_result.old_retired &&
+            devices.take_result(refused))
+        {
+            device_fixture_result(refused);
+            m_test_ok = m_transition_requested = false;
+            if (m_test == ETest::session_run)
+            {
+                if (!m_session_stopped) (void)m_prep.session().stop();
+                m_session_stopped = true;
+            }
+            else (void)m_prep.pipelines().withdraw(m_session_resource);
+            continuation = true;
+        }
+    }
     switch (m_test)
     {
         case ETest::idle:
@@ -1365,12 +1423,20 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             m_test_ok = m_test_ok && same && binding && devices.query(&device_fixture_query, nullptr);
             MV_LOG(info, "Vulkan held vkGetDeviceQueue verified {} replaced {} instance {} device {} grant {} window {} surface {}",
                 m_test_ok, replaced, device.instance, device.generation, devices.m_grant, device.window, device.surface);
+#if MV_PLATFORM_LINUX
+            if (m_session_reopen && !replaced && session_marker("session-reopen")) m_test_ok = false;
+#endif
             if (m_test_ok && !replaced)
             {
                 static constexpr std::uint8_t ready[]{ 'r', 'e', 'a', 'd', 'y', '\n' };
                 m_test_ok &= write_audit_fixture_bytes("vulkan-device-close.retired", { ready, sizeof(ready) });
             }
             if (m_test_ok && !replaced && !m_device_test_observer) m_test = ETest::device_replace;
+            else if (m_test_ok && replaced && m_session_reopen)
+            {
+                m_device_test_original = {};
+                m_test = ETest::device_access;
+            }
             else
             {
                 m_device_test_original = {};
@@ -1383,6 +1449,33 @@ bool CPrepQualification::advance(bool& continuation) noexcept
         case ETest::device_replace:
         {
             CDevicePrep& devices = m_prep.devices();
+#if MV_PLATFORM_LINUX
+            std::uint64_t now{};
+            if (m_session_reopen)
+            {
+                // The independent monitor confirms the old native client has
+                // gone after the controller borrow and route have retired.
+                const bool expired = (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none) ||
+                    (now >= m_session_deadline);
+                if (!expired && (now < m_session_poll))
+                {
+                    break;
+                }
+                m_session_poll = now + 100000000u;
+                if (expired || m_prep.m_closed || session_marker("session-stop"))
+                {
+                    m_test_ok = false;
+                    devices.return_access();
+                    m_test = ETest::device_return;
+                    continuation = true;
+                    break;
+                }
+                if (!session_marker("session-reopen"))
+                {
+                    break;
+                }
+            }
+#endif
             if (devices.m_control_phase != CDevicePrep::EControlPhase::idle)
             {
                 break;
@@ -1396,6 +1489,13 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             MV_LOG(info, "Vulkan device fixture explicit replacement instance {} device {} grant {}",
                 request.instance, request.device, devices.m_grant);
             m_test_ok &= devices.control(EControl::ensure, request) == EDeviceOutcome::success;
+#if MV_PLATFORM_LINUX
+            if (m_test_ok && m_session_reopen)
+            {
+                MV_LOG(info, "Vulkan fresh setup admitted instance {} device {} grant {} awake {}",
+                    m_device_instance, m_device_test_generation, devices.m_grant, now);
+            }
+#endif
             m_test = m_test_ok ? ETest::device_replaced : ETest::device_return;
             if (!m_test_ok) devices.return_access();
             continuation = true;
@@ -1410,6 +1510,26 @@ bool CPrepQualification::advance(bool& continuation) noexcept
         {
             if (m_prep.pipelines().pending()) break;
             MV_LOG(info, "Vulkan pipeline fixture settled instance {} device {}", m_device_instance, m_device_test_generation);
+            if (!m_resuming && (m_transition_requested || (m_test_ok && m_session_reopen)))
+            {
+                m_resuming = true;
+                if (m_transition_requested)
+                {
+                    m_test = ETest::device_transition;
+                    continuation = true;
+                    break;
+                }
+                SDeviceRequest status;
+                status.instance = m_device_instance;
+                status.device = m_device_test_generation;
+                m_test_ok &= m_prep.devices().control(EControl::status, status) == EDeviceOutcome::success;
+                if (m_test_ok)
+                {
+                    m_test = ETest::device_close;
+                    continuation = true;
+                    break;
+                }
+            }
             m_prep.devices().return_access();
             m_test = ETest::device_return;
             continuation = true;
@@ -1442,11 +1562,12 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             MV_LOG(info, "Vulkan session failures session {} first {} native {} cleanup {} native {}",
                 result.session, static_cast<unsigned>(result.first_failure.operation), static_cast<int>(result.first_failure.native),
                 static_cast<unsigned>(result.cleanup_failure.operation), static_cast<int>(result.cleanup_failure.native));
-            m_test_ok &= (result.outcome == ESessionOutcome::success) && result.session_cleanup_complete &&
-                (result.graphics_completed == result.submitted);
+            const bool interrupted = !m_resuming && (m_session_reopen || m_transition_requested);
+            m_test_ok &= (result.outcome == (interrupted ? ESessionOutcome::closing : ESessionOutcome::success)) &&
+                result.session_cleanup_complete && (result.graphics_completed == result.submitted);
             if (m_session_changes)
             {
-                m_test_ok &= m_session_stopped && result.accepted_presents &&
+                m_test_ok &= (m_session_stopped != interrupted) && result.accepted_presents &&
                     (result.presentation_released >= result.accepted_presents);
             }
             else
@@ -1456,10 +1577,15 @@ bool CPrepQualification::advance(bool& continuation) noexcept
             }
             const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) };
             const std::uint64_t hash = session_fixture_hash(bytes);
-            m_test_ok &= write_audit_fixture_bytes("session-result.bin", bytes);
+            m_test_ok &= write_audit_fixture_bytes((m_resuming ? "next-session-result.bin" : "session-result.bin"), bytes);
             MV_LOG(info, "Vulkan session result session {} size {} version {} hash {}",
                 result.session, result.size, result.version, hash);
-            m_test_ok &= m_prep.pipelines().withdraw(m_session_resource) == EPipelineOutcome::success;
+            // Committed replacement closes the old grant and withdraws its
+            // readers independently of the application taking this result.
+            if (!m_transition_requested || m_resuming)
+            {
+                m_test_ok &= m_prep.pipelines().withdraw(m_session_resource) == EPipelineOutcome::success;
+            }
             m_test = ETest::pipeline_return;
             continuation = true;
             break;

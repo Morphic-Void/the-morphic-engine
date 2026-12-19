@@ -1121,8 +1121,9 @@ int run_vulkan_audit(const char* const scenario)
     if (std::strncmp(scenario, "session-window-", 15u) == 0)
     {
         const unsigned number = static_cast<unsigned>(std::atoi(scenario + 15u));
-        TEST_EXPECT(test, number < 85u);
-        if (number < 85u) run_platform_pipeline_cases(test, (number + 4u));
+        TEST_EXPECT(test, (number < 88u));
+        // Internal 89–91 are the mixed compute/session schedules below.
+        if (number < 88u) run_platform_pipeline_cases(test, (number + ((number < 85u) ? 4u : 7u)));
     }
     else if (std::strcmp(scenario, "compute-session-window") == 0)
         run_platform_pipeline_cases(test, 89u);

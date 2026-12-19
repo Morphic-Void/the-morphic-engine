@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import socket
 import struct
+import time
 
 CONTROLLED = ("device", "pipeline-peer-no-compiler", "device-peer-control", "device-peer-reuse", "device-peer-failure", "device-peer-selection-loss",
               "device-peer-busy-cancel", "device-peer-busy-late-cancel",
@@ -110,7 +111,23 @@ def act_xcb(process, target, focus_server=None, send_input=False, session_action
             if (focus_server or send_input or target["pid"] != process.pid
                     or target["display_hex"] != os.fsencode(os.environ["DISPLAY"]).hex()):
                 raise RuntimeError("wrong session action target")
-            if session_action == "resize":
+            if session_action == "reopen":
+                # Subscribe on this independent connection only. Require the
+                # server's DestroyNotify before authorising a fresh setup.
+                watch = xcb.xcb_change_window_attributes_checked
+                watch.argtypes = [pointer, word, word, pointer]
+                watch.restype = word
+                error = xcb.xcb_request_check(connection, watch(connection, window, 1 << 11, ctypes.byref(word(1 << 17))))
+                if error:
+                    free(error)
+                    raise RuntimeError("cannot observe target destruction")
+                verify(protocols, 4, [delete])
+                verify(identifier, 6, identity)
+                if process.poll() is not None:
+                    raise RuntimeError("owned process ended before close")
+                event = struct.pack("=BBH7I", 33, 32, 0, window, protocols, delete, 0, 0, 0, 0)
+                cookie = xcb.xcb_send_event_checked(connection, 0, window, 0, event)
+            elif session_action == "resize":
                 configure = xcb.xcb_configure_window_checked
                 configure.argtypes = [pointer, word, ctypes.c_uint16, pointer]
                 configure.restype = word
@@ -136,7 +153,25 @@ def act_xcb(process, target, focus_server=None, send_input=False, session_action
                 raise RuntimeError(f"XCB rejected {session_action}")
             if not cookie or xcb.xcb_connection_has_error(connection):
                 raise RuntimeError("XCB session action delivery failed")
-            return dict(action=session_action, xid=window, identity=identity, pid=process.pid)
+            result = dict(action=session_action, xid=window, identity=identity, pid=process.pid)
+            if session_action == "reopen":
+                xcb.xcb_poll_for_event.argtypes = [pointer]
+                xcb.xcb_poll_for_event.restype = pointer
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and process.poll() is None and not xcb.xcb_connection_has_error(connection):
+                    reply = xcb.xcb_poll_for_event(connection)
+                    if not reply:
+                        time.sleep(0.01)
+                        continue
+                    try:
+                        kind, _, _, event, client = struct.unpack("=BBHII", ctypes.string_at(reply, 12))
+                        if kind == 17 and event == client == window:
+                            result.update(protocol="WM_DELETE_WINDOW", destroyed_ns=time.monotonic_ns())
+                            return result
+                    finally:
+                        free(reply)
+                raise RuntimeError("missing server confirmation of client destruction")
+            return result
         if focus_server is not None:
             xcb.xcb_get_file_descriptor.argtypes = [pointer]
             with socket.fromfd(xcb.xcb_get_file_descriptor(connection), socket.AF_UNIX, socket.SOCK_STREAM) as peer:

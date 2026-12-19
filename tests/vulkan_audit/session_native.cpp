@@ -109,7 +109,7 @@ struct SDriver
     VkResult allocate_result{ VK_SUCCESS }, count_result{ VK_SUCCESS }, fill_result{ VK_SUCCESS },
         reset_pool_result{ VK_SUCCESS }, begin_result{ VK_SUCCESS }, end_result{ VK_SUCCESS },
         reset_result{ VK_SUCCESS }, cleanup_result{ VK_SUCCESS }, status_result{ VK_SUCCESS };
-    bool hold_graphics{}, hold_present{}, graphics_done{}, cleanup{}, separate{}, out_of_range{}, cycle_images{};
+    bool hold_graphics{}, hold_present{}, hold_loss{}, graphics_done{}, cleanup{}, separate{}, out_of_range{}, cycle_images{};
     std::uintptr_t graphics_fence{}, present_fences[16]{}, acquire_semaphore{}, finished_semaphore{};
     std::uintptr_t fence_semaphores[128]{}, held_present_fence{};
     const char* missing{};
@@ -396,6 +396,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL present(const VkQueue queue, const VkPrese
     const auto* const release = static_cast<const VkSwapchainPresentFenceInfoKHR*>(info->pNext);
     TEST_EXPECT(*driver->test, (release && (release->swapchainCount == 1u)));
     const VkResult result = driver->present_result;
+    if (driver->hold_loss && (result == VK_ERROR_SURFACE_LOST_KHR)) driver->hold_present = true;
     if ((result == VK_SUCCESS) || (result == VK_SUBOPTIMAL_KHR) || (result == VK_ERROR_OUT_OF_DATE_KHR) ||
         (result == VK_ERROR_SURFACE_LOST_KHR) || (result == VK_ERROR_DEVICE_LOST))
     {
@@ -552,6 +553,12 @@ void control(const unsigned action) noexcept
         case 16u:
         {
             driver->present_result = VK_SUBOPTIMAL_KHR;
+            break;
+        }
+        case 17u:
+        {
+            driver->present_result = VK_ERROR_SURFACE_LOST_KHR;
+            driver->hold_loss = true;
             break;
         }
     }

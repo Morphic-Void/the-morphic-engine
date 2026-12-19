@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from linux_validation import require
-from pipeline_runner import artifact_hash
+from pipeline_runner import artifact_hash, matching_event
 
 
 def observe_client(process, display, checkpoint, minimised=None):
@@ -102,69 +102,144 @@ def verify_session(record, ordered, runtime, read_json):
     require(not record.get("monitor_error") and not record["timed_out"] and record["exit_code"] == 0,
             "incomplete monitored process")
     require("workload_device" in record, "unverified validation or device evidence")
+    recovery = record.get("session_recovery")
     changes = record.get("session_changes")
-    selector = "triangle-changes" if changes else "triangle-present"
+    require(not recovery or (changes and recovery in ("reopen", "transition")), "invalid session recovery mode")
+    selector = "triangle-" + (recovery or ("changes" if changes else "present"))
     require(record["fixture_controls"]["MORPHIC_VULKAN_PIPELINE_TEST"] == selector, "wrong session scenario")
-    device = record["workload_device"]
-    required = record["pipeline_binding"]
+    for name, expected in (("session-stop", bool(changes)), ("session-transition", recovery == "transition"),
+                           ("session-reopen", recovery == "reopen"), ("vulkan-device-close.retired", recovery == "reopen")):
+        path = runtime / name
+        content = b"ready\n" if name == "vulkan-device-close.retired" else b""
+        require((path.is_file() and path.read_bytes() == content) if expected else not path.exists(),
+                f"missing or stale marker {name}")
+    for prefix, expected in (("transition", 2 if recovery == "transition" else 0),
+                             ("held vkGetDeviceQueue", 2 if recovery == "reopen" else 0),
+                             ("fresh setup admitted", int(recovery == "reopen")),
+                             ("device fixture explicit replacement", int(recovery == "reopen")),
+                             ("window accepted close", int(recovery == "reopen"))):
+        require(ordered.count(f"Vulkan {prefix} ") == expected, f"unexpected {prefix} evidence")
+    events = set()
+    segments = record["sessions"] = []
+    record["observation_intervals"] = []
+    windows = record["session_windows"]
+    require(windows == read_json(runtime / "native-windows.json"), "modified live observation")
+    count = 2 if recovery else 1
+    if recovery:
+        require(len(record["workload_devices"]) == len(record["pipeline_bindings"]) == 2
+                and record["workload_devices"][0] == record["workload_device"]
+                and record["pipeline_bindings"][0] == record["pipeline_binding"],
+                "missing recovery device or pipeline")
+    for index in range(count):
+        part = verify_lifetime(record, ordered, runtime, read_json, index, events)
+        segments.append(part)
+    require(ordered.count("Vulkan session ") == len(events) + len(record["session_overruns"]), "unexpected extra session events")
+    checkpoints = {name for part in segments for name in part["checkpoints"]}
+    require(checkpoints == set(windows) == {path.name for path in runtime.glob("session-window-*.json")}
+            and not (runtime / "session-window.tmp").exists(), "incomplete or extra window evidence")
+    if changes:
+        require(sum(part["samples"] for part in segments) == len(list(runtime.glob("session-*-sample-*.json"))),
+                "extra sample files")
+    if recovery:
+        a, b = segments
+        require(a["session"] < b["session"] and a["slot"] != b["slot"] and a["provider"] == b["provider"]
+                and a["resource"] < b["resource"] and a["end_ns"] < b["begin_ns"], "stale session or preparation")
+        if recovery == "reopen":
+            require(a["window"] != b["window"] and a["surface"] < b["surface"] and a["identity"] != b["identity"]
+                    and (a["device"], a["grant"]) == (b["device"], b["grant"]), "stale client or lost healthy grant")
+        else:
+            require(all(a[k] == b[k] for k in ("window", "surface", "xid", "identity"))
+                    and a["device"] < b["device"] and a["grant"] < b["grant"], "wrong transition target")
+        require(b["stop_ns"] - a["begin_ns"] < 45_000_000_000, "recovery outside fixture deadline")
+    else:
+        record["session_generations"] = segments[0]["generations"]
+        record["session_result"] = segments[0]["result"]
+
+
+def verify_lifetime(record, ordered, runtime, read_json, index, events):
+    recovery = record.get("session_recovery")
+    changes = record.get("session_changes")
+    interrupted = recovery and index == 0
+    device = record["workload_devices"][index] if recovery else record["workload_device"]
+    required = record["pipeline_bindings"][index] if recovery else record["pipeline_binding"]
     require(all(device[key] == value for key, value in required.items()), "session pipeline and grant mismatch")
     instance, gpu, resource = device["instance"], device["device"], device["resource"]
     identity = f"instance {instance} device {gpu}"
-    events = set()
+    lifetimes = 2 if recovery else 1
 
-    def one(prefix, pattern):
-        matches = list(re.finditer(rf"Vulkan {prefix} {pattern}$", ordered, re.M))
-        require(len(matches) == 1 and ordered.count(f"Vulkan {prefix} ") == 1, f"missing or conflicting {prefix}")
+    def one(prefix, pattern, ordinal=0, count=1):
+        match = matching_event(ordered, prefix, pattern, ordinal, count)
         if prefix.startswith("session "):
-            events.add(matches[0].start())
-        return matches[0]
+            events.add(match.start())
+        return match
+
+    def repeated(prefix, pattern):
+        return one(prefix, pattern, index, lifetimes)
+
+    def window_event(prefix, pattern):
+        return repeated(prefix, pattern) if recovery == "reopen" else one(prefix, pattern)
 
     def sequence(*matches):
         for a, b in zip(matches, matches[1:]):
             require(a.start() < b.start(), f"out of order {a[0]} and {b[0]}")
 
-    surface = one("created surface", rf"instance {instance} surface ([1-9]\d*) provider ([1-9]\d*) window ([1-9]\d*) "
+    surface = window_event("created surface", rf"instance {instance} surface ([1-9]\d*) provider ([1-9]\d*) window ([1-9]\d*) "
                   r"native ([1-9]\d*) observation ([1-9]\d*)")
     number, provider, window, xid, initial = map(int, surface.groups())
     binding = f"provider {provider} window {window} surface {number}"
     surfaces = re.findall(r"Vulkan device fixture surface provider (\d+) window (\d+) surface (\d+) observation (\d+)$", ordered, re.M)
-    require(len(surfaces) == ordered.count("Vulkan device fixture surface ") == 2
-            and all(tuple(map(int, row[:3])) == (provider, window, number) for row in surfaces)
-            and initial <= int(surfaces[0][3]) <= int(surfaces[1][3]), "contradictory device binding")
-    recipe = one("pipeline recipe", rf"resource {resource} version 1 format (\d+) presentation 1 source \d+ "
-                 r"owner (\d+) capture (\d+) local (\d+)")
+    require(len(surfaces) == ordered.count("Vulkan device fixture surface ") == lifetimes + 1
+            and tuple(map(int, surfaces[index][:3])) == (provider, window, number)
+            and initial <= int(surfaces[index][3]), "contradictory device binding")
+    retired_revision = int(surfaces[index + 1][3])
+    if not (interrupted and recovery == "reopen"):
+        require(tuple(map(int, surfaces[index + 1][:3])) == (provider, window, number)
+                and int(surfaces[index][3]) <= retired_revision, "wrong surface at retirement")
+    else:
+        retired_revision = int(surfaces[index][3])
+    recipe = repeated("pipeline recipe", rf"resource {resource} version 1 format (\d+) presentation 1 source \d+ "
+                      r"owner (\d+) capture (\d+) local (\d+)")
     configurations = re.findall(r"Vulkan device fixture configuration format (\d+) colour 0 mode 2 width (\d+) height (\d+) pending 0$",
                                 ordered, re.M)
-    require(len(configurations) == ordered.count("Vulkan device fixture configuration ") == 2
-            and configurations[0][0] == recipe[1] and configurations[1] == ("0", "0", "0"), "wrong device configuration")
-    ready = one("pipeline artifact stage 1", r".+")
+    require(len(configurations) == ordered.count("Vulkan device fixture configuration ") == lifetimes + 1
+            and configurations[index][0] == recipe[1] and configurations[-1] == ("0", "0", "0"), "wrong device configuration")
+    ready = repeated("pipeline artifact stage 1", r".+")
     budget = 0 if changes else 600
-    admitted = one("session admitted", rf"{identity} session ([1-9]\d*) resource {resource} grant {device['grant']} slot (\d+) budget {budget}")
+    admitted = repeated("session admitted", rf"{identity} session ([1-9]\d*) resource {resource} grant {device['grant']} slot (\d+) budget {budget}")
     session, slot = map(int, admitted.groups())
     who = f"session {session}"
-    selection = one("session selection", rf"{who} owner {recipe[2]} capture {recipe[3]} local {recipe[4]} {binding} revision (\d+)")
+    selection = repeated("session selection", rf"{who} owner {recipe[2]} capture {recipe[3]} local {recipe[4]} {binding} revision (\d+)")
     revision = int(selection[1])
-    require(int(surfaces[0][3]) <= revision, "stale session surface")
+    require(int(surfaces[index][3]) <= revision, "stale session surface")
     sequence(surface, recipe, ready, admitted, selection)
-    terminal = one("session terminal", f"{identity} {who} resource {resource} outcome 0 cleanup 1")
-    counts = one("session counts", r"acquired (\d+) submitted (\d+) accepted presents (\d+) graphics completed (\d+) "
+    if recovery:
+        # Correlate discovery with its own surface and subsequent recipe on
+        # Prep. The device terminal on Rendering may race its consumer.
+        capture = rf"token {device['token']} slot \d+ instance {instance} owner {recipe[2]} capture {recipe[3]}"
+        checks = 3 if recovery == "reopen" else 2
+        dispatch = one("device protected dispatch", f"{identity} resolved true purposes 6", checks - 1 if index else 0, checks)
+        sequence(surface, one("selection used", capture, 2 * index, 4), dispatch,
+                 repeated("pipeline fixture input", r".+"), one("selection used", capture, 2 * index + 1, 4), recipe)
+    outcome = 3 if interrupted else 0
+    terminal = repeated("session terminal", f"{identity} {who} resource {resource} outcome {outcome} cleanup 1")
+    counts = repeated("session counts", r"acquired (\d+) submitted (\d+) accepted presents (\d+) graphics completed (\d+) "
                  r"presentation released (\d+) rebuilds (\d+)")
     expected_counts = list(map(int, counts.groups()[:5]))
     require(changes or expected_counts == [600] * 5, "incomplete 600-present terminal")
-    generations = int(counts[6]) + 1
+    first = record["sessions"][0]["generations"][-1]["generation"] + 1 if index else 1
+    generations = first + int(counts[6])
     require(generations <= 64, "generation reporting overflow")
 
     graphics, present = device["graphics"], device["present"]
     sharing = int(graphics != present)
     totals = [0] * 5
-    rows = record["session_generations"] = []
+    rows = []
     observed = record["session_windows"]
-    require(observed == read_json(runtime / "native-windows.json"), "modified live observation")
     checkpoints = set()
     client_identity = None
     observed_until = 0
     previous = selection
-    for generation in range(1, generations + 1):
+    for generation in range(first, generations + 1):
         key = f"{who} generation {generation}"
 
         def event(name, fields):
@@ -172,9 +247,9 @@ def verify_session(record, ordered, runtime, read_json):
 
         created = event("created", rf"{binding} revision (\d+) width ([1-9]\d*) height ([1-9]\d*)")
         current, width, height = map(int, created.groups())
-        require(revision <= current <= int(surfaces[1][3]), "stale swapchain revision")
-        if current == int(surfaces[0][3]):
-            require(configurations[0][1:] == (str(width), str(height)), "inconsistent device extent")
+        require(revision <= current <= retired_revision, "stale swapchain revision")
+        if current == int(surfaces[index][3]):
+            require(configurations[index][1:] == (str(width), str(height)), "inconsistent device extent")
         revision = current
         config = event("configuration", rf"minimum (\d+) format {recipe[1]} colour (\d+) mode 2 transform (\d+) alpha (\d+)")
         minimum, colour, transform, alpha = map(int, config.groups())
@@ -227,40 +302,88 @@ def verify_session(record, ordered, runtime, read_json):
                          acquired=acquired, submitted=submitted, accepted=accepted, completed=completed, released=released,
                          deferred=deferred, outdated=outdated, draws=draws, waits=waits, enqueued=enqueued, unused=unused,
                          **details))
-    require(totals == expected_counts, "generation counts differ from terminal")
-    require(checkpoints == set(observed) == {path.name for path in runtime.glob("session-window-*.json")}
-            and not (runtime / "session-window.tmp").exists(), "incomplete or extra window evidence")
-    finished = one("session finished", f"{who} resource {resource} native false pinned false reserved false")
-    returned = one("session returned", f"{identity} {who} slot {slot}")
-    last = one("session binding", f"{who} generation {generations} {binding} revision {revision}")
-    profile = one("session profile", f"{who} graphics {graphics} present {present} maintenance {device['maintenance']} "
+    require(totals == expected_counts and totals[2] > 0, "missing progress or generation counts differ from terminal")
+    finished = repeated("session finished", f"{who} resource {resource} native false pinned false reserved false")
+    returned = repeated("session returned", f"{identity} {who} slot {slot}")
+    last = repeated("session binding", f"{who} generation {generations} {binding} revision {revision}")
+    profile = repeated("session profile", f"{who} graphics {graphics} present {present} maintenance {device['maintenance']} "
                   f"format {recipe[1]} colour {colour} width {width} height {height}")
-    failure = one("session failures", f"{who} first 0 native 0 cleanup 0 native 0")
-    path = runtime / "session-result.bin"
+    failure = repeated("session failures", f"{who} first 0 native 0 cleanup 0 native 0")
+    path = runtime / ("next-session-result.bin" if index else "session-result.bin")
     raw = path.read_bytes()
-    record["session_result"] = dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest())
-    # Local matching-build SSessionResult. Success requires a zero outcome
-    # and two clear operation/result pairs before the queue and surface fields.
+    binary = dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest())
+    # Matching-build SSessionResult. Only an expected interruption may
+    # report closing. Both operation/result pairs must still be clear.
     require(len(raw) == 184 and struct.unpack_from("=II8Q", raw) == (
                 184, 1, instance, gpu, session, resource, provider, window, number, revision)
             and struct.unpack_from("=12I", raw, 72) == (
-                0, 0, 0, 0, 0, graphics, present, device["maintenance"], int(recipe[1]), colour, width, height)
-            and struct.unpack_from("=2I7Q", raw, -64) == (1, 0, *totals, generations - 1, generations),
+                outcome, 0, 0, 0, 0, graphics, present, device["maintenance"], int(recipe[1]), colour, width, height)
+            and struct.unpack_from("=2I7Q", raw, -64) == (1, 0, *totals, generations - first, generations),
             "invalid matching-build session result")
-    result = one("session result", f"{who} size 184 version 1 hash {artifact_hash(raw)}")
+    result = repeated("session result", f"{who} size 184 version 1 hash {artifact_hash(raw)}")
+    sequence(previous, finished, terminal, counts, last, profile, failure, result)
+    destruction = repeated("pipeline destroyed", f"resource {resource} {identity}")
+    sequence(finished, destruction)
+    sequence(finished, returned)
+    if not (interrupted and recovery == "transition"):
+        withdrawals = ordered.count("Vulkan pipeline published resource kind 3 ")
+        withdraw = one("pipeline published resource kind 3", f"{identity} resource {resource}",
+                       index if withdrawals == 2 else 0, withdrawals)
+        sequence(result, withdraw)
+        sequence(returned, destruction)
+    surface_end = window_event("destroyed surface", f"instance {instance} surface {number} provider {provider} window {window}")
+    quiescent = window_event("window quiescent", f"provider {provider} window {window}")
+    sequence(finished, surface_end, window_event("disconnected XCB client", str(xid)), quiescent,
+             one("destroyed instance", r"owner [1-9]\d*"))
+    part = dict(session=session, slot=slot, device=gpu, grant=device["grant"], resource=resource, provider=provider,
+                window=window, surface=number, xid=xid, identity=client_identity, generations=rows,
+                checkpoints=sorted(checkpoints), result=binary, counts=totals)
     if changes:
         import linux_interactive
-        stop = one("session stop", rf"resource {resource} requested true expired false awake (\d+)")
-        stopping = one("session stopping", rf"{who} slot {slot} cancelled false accepted {totals[2]}")
-        sequence(selection, stop, stopping, finished)
-        linux_interactive.verify(record, runtime, read_json, session, one, sequence, selection, stopping,
-                                 int(stop[1]), int(surfaces[1][3]))
-    require(ordered.count("Vulkan session ") == len(events) + len(record["session_overruns"]), "unexpected extra session events")
-    # The return can be consumed before Prep takes its local copy.
-    sequence(previous, finished, terminal, counts, last, profile, failure, result,
-             one("pipeline published resource kind 3", f"{identity} resource {resource}"))
-    sequence(finished, returned, one("pipeline destroyed", f"resource {resource} {identity}"))
-    surface_end = one("destroyed surface", f"instance {instance} surface {number} provider {provider} window {window}")
-    sequence(previous, surface_end, one("disconnected XCB client", str(xid)),
-             one("window quiescent", f"provider {provider} window {window}"))
-    sequence(surface_end, one("destroyed instance", r"owner [1-9]\d*"))
+        if interrupted:
+            schedule = record["window_actions"]
+            require(len(schedule) == 2 and all("failed" not in entry for entry in schedule), "incomplete recovery")
+            next_admission = one("session admitted", r".+", 1, 2)
+            sequence(result, next_admission)
+            sequence(returned, next_admission)
+            sequence(destruction, next_admission)
+            grant = device["grant"]
+            if recovery == "reopen":
+                stopping = one("window accepted close", rf"provider {provider} window {window} sequence [1-9]\d* surface {number}")
+                access = f"{identity} grant {grant}"
+                held = one("held vkGetDeviceQueue verified true replaced false", f"{access} window {window} surface 0")
+                setup = one("fresh setup admitted", rf"{access} awake (\d+)")
+                explicit = one("device fixture explicit replacement", access)
+                second = one("created surface", r".+", 1, 2)
+                protected = f"{identity} resolved true purposes 6"
+                checked = one("device protected dispatch", protected, 1, 3)
+                renewed = one("device protected dispatch", protected, 2, 3)
+                second_window, second_surface = map(int, surfaces[1][1:3])
+                fresh = one("held vkGetDeviceQueue verified true replaced true", rf"{access} window {second_window} surface {second_surface}")
+                sequence(destruction, one("pipeline fixture settled", identity, 0, 2), checked)
+                sequence(quiescent, checked, held, explicit, setup, second, renewed, fresh,
+                         one("pipeline fixture input", r".+", 1, 2), next_admission)
+                stop_ns = int(setup[1])
+            else:
+                request = one("transition requested", rf"true {identity} resource {resource} grant {grant} awake (\d+)")
+                committed = one("transition committed", rf"{identity} slot (\d+) grant {grant} resource {resource} active true")
+                target = record["workload_devices"][1]
+                selected = one("selection used", rf"token {device['token']} slot {committed[1]} instance {instance} owner \d+ capture \d+", 2, 4)
+                observed = one(f"session sample {who} generation {schedule[0]['generation']} number {schedule[0]['last']}",
+                               r"hash \d+")
+                sequence(selection, observed, request, committed, drain)
+                if ordered.count("Vulkan pipeline published resource kind 3 ") == 2:
+                    sequence(committed, one("pipeline published resource kind 3", f"{identity} resource {resource}", 0, 2))
+                sequence(destruction, one("destroyed device", identity, 0, 2), selected, next_admission)
+                require(target["instance"] == instance, "wrong transition")
+                stopping = committed
+                stop_ns = int(request[1])
+            sequence(selection, stopping, drain)
+        else:
+            stop = one("session stop", rf"resource {resource} requested true expired false awake (\d+)")
+            stopping = one("session stopping", rf"{who} slot {slot} cancelled false accepted {totals[2]}")
+            sequence(selection, stop, stopping, finished)
+            stop_ns = int(stop[1])
+        linux_interactive.verify(record, runtime, read_json, part, one, sequence, selection, stopping,
+                                 stop_ns, retired_revision)
+    return part

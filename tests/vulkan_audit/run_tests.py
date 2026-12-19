@@ -66,12 +66,13 @@ def native_profile(profile, validation, advertised, enabled):
     return enabled == expected and expected <= advertised
 
 
-def workload_uuid(ordered, uuid):
+def workload_uuid(ordered, uuid, recovery=None):
     # Both the initial selection and final retirement are recorded. The latter
     # has no selected device. Compare the first to the actual request.
     words = re.findall(r"Vulkan device fixture UUID words (\d+) (\d+) (\d+) (\d+)$", ordered, re.MULTILINE)
     expected = tuple(str(int(uuid[i:i+8], 16)) for i in range(0, 32, 8))
-    return ordered.count("Vulkan device fixture UUID words ") == 2 and words == [expected, ("0",) * 4]
+    live = 2 if recovery else 1
+    return ordered.count("Vulkan device fixture UUID words ") == live + 1 and words == [expected] * live + [("0",) * 4]
 
 
 def audit_sample(path, args, enabled):
@@ -222,6 +223,7 @@ def run(command, directory, log, environment, watchdog, on_poll=None):
 
 def native(args, output, watchdog, runtime=None, label=None, availability_server=None):
     changes = getattr(args, "session_changes", None)
+    recovery = getattr(args, "session_recovery", None)
     runtime = runtime or Path(tempfile.mkdtemp(prefix="native-", dir=output))
     runtime.mkdir(parents=True, exist_ok=True)
     development = runtime / "development"
@@ -260,7 +262,7 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             environment["MORPHIC_VULKAN_DEVICE_UUID"] = args.device_uuid
         environment["MORPHIC_VULKAN_PIPELINE_TEST"] = "triangle-present" if args.suite == "session-native" else "triangle"
         if changes:
-            environment["MORPHIC_VULKAN_PIPELINE_TEST"] = "triangle-changes"
+            environment["MORPHIC_VULKAN_PIPELINE_TEST"] = "triangle-" + (recovery or "changes")
         shutil.copyfile(args.pipeline_sources, runtime / "stage1b2-triangle.bundle")
     if args.suite == "compute-native":
         environment["MORPHIC_VULKAN_DEVICE_TEST"] = "compute"
@@ -309,7 +311,7 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             if changes:
                 import linux_interactive
                 on_poll = linux_interactive.monitor(runtime, environment["DISPLAY"], read_json, observations,
-                                                    actions, changes, on_poll)
+                                                    actions, changes, on_poll, recovery)
         else:
             on_poll = session_runner.observe_window(runtime)
     record = run([args.host.resolve(), config], runtime, runtime / ((label + "-console.log") if label else "console.log"), environment, watchdog, on_poll)
@@ -320,6 +322,8 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
             record["session_windows"] = observations
             if changes:
                 record["session_changes"] = changes
+                if recovery:
+                    record["session_recovery"] = recovery
         if availability_server is not None:
             record["isolated_focus"] = focus
         if inputs is not None:
@@ -505,7 +509,7 @@ def native(args, output, watchdog, runtime=None, label=None, availability_server
         if args.suite == "compute-native":
             compute_runner.qualify(record, ordered, runtime, args, read_json)
         if args.device_uuid:
-            record["requested_uuid_verified"] = workload_uuid(ordered, args.device_uuid)
+            record["requested_uuid_verified"] = workload_uuid(ordered, args.device_uuid, recovery)
             record["passed"] &= record["requested_uuid_verified"]
     if configuration is not None:
         linux_validation.qualify(record, ordered, runtime, args)
@@ -639,7 +643,9 @@ def main():
     parser.add_argument("--allow-linux-native", action="store_true", help="Explicitly opt in to Linux native qualification")
     parser.add_argument("--allow-linux-presentation", action="store_true", help="Allow session-native to present on DISPLAY")
     parser.add_argument("--session-changes", choices=("rehearsal", "timed"),
-                        help="Explicit Linux resize, minimise, restore and stop sequence with short or seven-second viewing intervals")
+                        help="Linux interactive presentation with short or seven-second viewing intervals")
+    parser.add_argument("--session-recovery", choices=("reopen", "transition"),
+                        help="Use WM close and fresh setup or explicit device transition during interactive drawing")
     parser.add_argument("--watchdog", type=int)
     parser.add_argument("--input-report", type=Path, help="Immutable native audit test artifact for audit-budget")
     parser.add_argument("--reference-json", type=Path, help="Corresponding normal production inspection for audit-budget")
@@ -693,6 +699,8 @@ def main():
         parser.error("--case does not apply to audit-budget")
     if real and args.case:
         parser.error("--case applies only to controlled suites")
+    if args.session_recovery and not args.session_changes:
+        parser.error("--session-recovery requires --session-changes")
     if args.session_changes and (not args.allow_linux_presentation or not args.watchdog or args.watchdog < 60):
         parser.error("--session-changes requires --allow-linux-presentation and a watchdog of at least 60 seconds")
     if args.allow_linux_presentation and (sys.platform != "linux" or args.suite != "session-native"):

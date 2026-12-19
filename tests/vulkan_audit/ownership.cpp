@@ -377,6 +377,16 @@ struct SBaselineTestAccess
         prep.m_qualification.m_test_slot = 17;
         prep.m_qualification.m_test_ok = true;
     }
+    static void transition_fixture(CPrepPeer& prep, const std::uint64_t resource) noexcept
+    {
+        session_fixture(prep, resource);
+        prep.m_qualification.m_transition_requested = true;
+    }
+    static bool transition_refused(const CPrepPeer& prep) noexcept
+    {
+        const CPrepQualification& fixture = prep.m_qualification;
+        return !fixture.m_test_ok && !fixture.m_transition_requested && fixture.m_session_stopped;
+    }
     static void compute_fixture(CPrepPeer& prep, const std::uint64_t resource) noexcept
     {
         prep.m_qualification.m_test = CPrepQualification::ETest::compute_run;
@@ -3319,6 +3329,131 @@ static void session_review_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         for (unsigned step = 0u; !condition() && (step < 6000u); ++step) turn();
         TEST_EXPECT(test, condition());
     };
+    if (scenario == 94u)
+    {
+        // Refusal does not implicitly close the session. Check the fixture
+        // requests stop itself while the original grant still protects it.
+        session_tests::control(1u);
+        TEST_EXPECT(test, (session.start(resource, request, 0u) == ESessionOutcome::success));
+        until([&]() { return session_tests::presents() == 1u; });
+        const std::uint64_t grant = SDevicePeerTestAccess::grant(owner);
+        SDeviceRequest refused = request;
+        refused.device = SSessionTestAccess::start(session).device;
+        refused.limits.calls = 1u;
+        TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, refused) == EDeviceOutcome::success));
+        SBaselineTestAccess::transition_fixture(probe.prep, resource);
+        until([&]() { return SBaselineTestAccess::transition_refused(probe.prep); });
+        TEST_EXPECT(test, (session.status().closing && native.native_pending() && !SDevicePeerTestAccess::draining(owner) &&
+            (SDevicePeerTestAccess::grant(owner) == grant) && !device_tests::destroyed_devices()));
+        SBaselineTestAccess::discard_session_fixture(probe.prep);
+        session_tests::control(13u);
+        until([&]() { return session.status().result_ready; });
+        SSessionResult stopped;
+        TEST_EXPECT(test, (session.take_result(stopped) && (stopped.outcome == ESessionOutcome::success) &&
+            stopped.session_cleanup_complete && (stopped.graphics_completed == 1u) && (stopped.presentation_released == 1u)));
+        TEST_EXPECT(test, (probe.prep.pipelines().withdraw(resource) == EPipelineOutcome::success));
+        until([&]() { return !probe.prep.pipelines().pending() && !session.pending() && !native.pending(); });
+        probe.prep.devices().return_access();
+        until([&]() { return !SDevicePeerTestAccess::grant(owner); });
+        TEST_EXPECT(test, (SDevicePeerTestAccess::live(owner) && !session_tests::live()));
+        return;
+    }
+    if ((scenario == 92u) || (scenario == 93u))
+    {
+        const bool lost_device = scenario == 93u;
+        CDevicePrep& devices = probe.prep.devices();
+        const CWindowSession& window = SDevicePeerTestAccess::window(owner);
+        const SSurfaceBinding old = window.binding();
+        const std::uint64_t grant = SDevicePeerTestAccess::grant(owner);
+        SDeviceAccess original;
+        TEST_EXPECT(test, (grant && window.surface() && devices.query(&copy_device_access, &original)));
+        session_tests::control(1u);
+        TEST_EXPECT(test, (session.start(resource, request, 0u) == ESessionOutcome::success));
+        until([&]() { return session_tests::presents() == 1u; });
+        session_tests::control(lost_device ? 9u : 17u);
+        session_tests::control(13u);
+        SSessionResult result;
+        if (lost_device)
+        {
+            until([&]() { return session.status().result_ready; });
+            TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::device_lost) &&
+                (result.first_failure.operation == ESessionCall::submit) && (result.first_failure.native == VK_ERROR_DEVICE_LOST) &&
+                (result.accepted_presents == 1u) && result.session_cleanup_complete));
+            until([&]() { return !SDevicePeerTestAccess::live(owner) && !session.pending() && !native.pending(); });
+            TEST_EXPECT(test, (!devices.query(&copy_device_access, &original) && !owner.pipelines().acquire(resource) &&
+                (device_tests::destroyed_devices() == 1u) && !session_tests::live()));
+            TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::needs_prepare));
+            return;
+        }
+
+        // A successful present first releases image zero for reuse. The next
+        // present enqueues its wait but loses the surface. Hold that proof.
+        until([&]() { return window.closing() && (SSessionTestAccess::result(native).graphics_completed == 2u); });
+        for (unsigned step = 0u; step < 160u; ++step) turn();
+        const SSessionResult& held = SSessionTestAccess::result(native);
+        TEST_EXPECT(test, ((held.outcome == ESessionOutcome::surface_lost) && (held.accepted_presents == 1u) &&
+            (held.presentation_released == 1u) && (held.submitted == 2u) && (held.acquired == 2u) &&
+            (session_tests::presents() == 2u) && (session_tests::draws() == 2u) && session_tests::live()));
+        TEST_EXPECT(test, (native.native_pending() && native.uses(resource) && window.surface() && window.native_pending() &&
+            (window.surface_generation() == old.surface) && !window.open() && !session.status().result_ready &&
+            (SDevicePeerTestAccess::grant(owner) == grant) && SDevicePeerTestAccess::live(owner) &&
+            !device_tests::destroyed_devices() && pipeline_tests::live_native_children()));
+        bridge.change(bridge.context, 15u);
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::busy));
+        session_tests::control(14u);
+        until([&]() { return session.status().result_ready && !window.pending(); });
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::surface_lost) &&
+            (result.first_failure.operation == ESessionCall::present) && (result.first_failure.native == VK_ERROR_SURFACE_LOST_KHR) &&
+            (result.cleanup_failure.operation == ESessionCall::none) && result.session_cleanup_complete &&
+            (result.graphics_completed == 2u) && (result.presentation_released == 2u) && (result.accepted_presents == 1u) &&
+            !window.surface() && !session_tests::live()));
+        until([&]() { return !session.pending() && !native.pending(); });
+        for (unsigned step = 0u; step < 80u; ++step) turn();
+        SDeviceAccess current;
+        TEST_EXPECT(test, (!window.pending() && devices.query(&copy_device_access, &current) &&
+            !std::memcmp(&original, &current, sizeof(current)) && (SDevicePeerTestAccess::grant(owner) == grant)));
+        bridge.change(bridge.context, 7u);
+        session_tests::control(7u);
+        const unsigned support = device_tests::support_calls();
+        SDeviceRequest setup = request;
+        setup.device = original.generation;
+        SDeviceResult restored;
+        TEST_EXPECT(test, ((devices.control(EControl::ensure, setup) == EDeviceOutcome::success) && finish_device(probe, restored)));
+        TEST_EXPECT(test, ((restored.failure.outcome == EDeviceOutcome::success) && restored.cleanup_complete &&
+            !restored.old_retired && (restored.generation == original.generation) && (restored.provider == old.provider) &&
+            restored.window && (restored.window != old.window) && (restored.surface > old.surface) && restored.observation &&
+            (device_tests::support_calls() > support) && window.open() && (device_tests::created_devices() == 1u)));
+
+        // The old descriptor is still locally prepared. Its stale surface
+        // binding must fail on Rendering even if the native XID was reused.
+        const unsigned calls = session_tests::calls();
+        TEST_EXPECT(test, (session.start(resource, request, 1u) == ESessionOutcome::success));
+        until([&]() { return session.status().result_ready; });
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::closing) &&
+            !result.swapchain_generation && !result.acquired && (session_tests::calls() == calls)));
+        until([&]() { return !session.pending() && !native.pending(); });
+        TEST_EXPECT(test, (probe.prep.pipelines().withdraw(resource) == EPipelineOutcome::success));
+        until([&]() { return !probe.prep.pipelines().pending(); });
+        CBakedDocumentBlock sources;
+        bundle::CBundleView view;
+        shader::CCompileRequest compile;
+        TEST_EXPECT(test, pipeline_tests::inputs(sources, view, compile));
+        TEST_EXPECT(test, (probe.prep.pipelines().prepare(2u, setup, std::move(sources)) == EPipelineOutcome::success));
+        SPipelineResult fresh;
+        bool copied{};
+        until([&]() { copied |= probe.prep.pipelines().take_result(fresh); return copied; });
+        TEST_EXPECT(test, (fresh.created && fresh.accepted && (fresh.resource != resource) &&
+            (fresh.outcome == EPipelineOutcome::success) && (SDevicePeerTestAccess::grant(owner) == grant)));
+        TEST_EXPECT(test, (session.start(fresh.resource, setup, 1u) == ESessionOutcome::success));
+        until([&]() { return session.status().result_ready; });
+        TEST_EXPECT(test, (session.take_result(result) && (result.outcome == ESessionOutcome::success) &&
+            (result.binding.window == restored.window) && (result.binding.surface == restored.surface) &&
+            (result.resource == fresh.resource) && (session_tests::draws() == 3u) && (result.submitted == 1u) &&
+            (result.accepted_presents == 1u) && (result.graphics_completed == 1u) && (result.presentation_released == 1u) &&
+            result.session_cleanup_complete && !device_tests::destroyed_devices()));
+        until([&]() { return !session.pending() && !native.pending(); });
+        return;
+    }
     if ((scenario >= 86u) && (scenario <= 88u))
     {
         session_tests::control(1u);
@@ -4226,11 +4361,26 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
         {
             SDeviceRequest transition = request;
             transition.device = SSessionTestAccess::start(session).device;
+            const std::uint64_t grant = SDevicePeerTestAccess::grant(owner);
+            SDeviceRequest refused = transition;
+            refused.limits.calls = 1u;
+            SDeviceResult failed;
+            TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, refused) == EDeviceOutcome::success));
+            TEST_EXPECT(test, (finish_device(probe, failed) && (failed.failure.outcome == EDeviceOutcome::limit) &&
+                !failed.old_retired && !SDevicePeerTestAccess::draining(owner) && (SDevicePeerTestAccess::grant(owner) == grant)));
+            session_tests::control(3u);
+            until([&]() { return session_tests::presents() >= 2u; });
+            session_tests::control(2u);
+            const unsigned presents = session_tests::presents();
+            for (unsigned step = 0u; step < 12u; ++step) turn();
             TEST_EXPECT(test, (probe.prep.devices().control(EControl::transition, transition) == EDeviceOutcome::success));
             until([&]() { return SDevicePeerTestAccess::draining(owner); });
             for (unsigned step = 0u; step < 80u; ++step) turn();
-            TEST_EXPECT(test, (native.native_pending() && !device_tests::destroyed_devices()));
-            session_tests::control(3u);
+            const SSessionResult& held = SSessionTestAccess::result(native);
+            TEST_EXPECT(test, (native.native_pending() && !device_tests::destroyed_devices() &&
+                (held.graphics_completed == held.submitted) && (held.presentation_released < held.accepted_presents) &&
+                (held.accepted_presents == presents) && !session.status().result_ready));
+            session_tests::control(14u);
             expected = ESessionOutcome::closing;
         }
         else

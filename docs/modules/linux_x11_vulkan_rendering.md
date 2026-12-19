@@ -1,6 +1,11 @@
 # Linux X11 Vulkan rendering
 
-**[LP09](../backlog/linux_parity.md#lp09) · Implementation in progress**
+**[LP09](../backlog/linux_parity.md#lp09) · Linux RX 7600 qualification, 19 December 2026**
+
+The Linux hardware checks passed with effective core and synchronisation
+validation. Ritchie witnessed the triangle during [three timed runs](#timed-physical-runs).
+See [scope and limits](#scope-and-limits) for controlled fault coverage
+and the distinction between visible output and completion.
 
 Investigation at `bc46870`, after [LP08](linux_x11_vulkan_surfaces.md).
 The first target is native Linux x86-64 on X11, AMD Radeon RX 7600 with
@@ -107,8 +112,10 @@ shutdown cannot establish refusal to retire early.
 | [Production Host runner](../../tests/vulkan_audit/run_tests.py) | Normal peer closure markers, pair preparation before stop, zero outstanding at destruction and actual joins for both endpoints. [Device checks](../../tests/vulkan_audit/device_runner.py) add protected access, ordinary close and replacement. | Reuse these checks for real workloads. The [worker process cases](#worker-process-cases) still need to force failure, held results, late creation and independence on Linux. |
 | [Controlled Vulkan dispatch](../../tests/vulkan_audit/session_native.cpp), [compute](../../tests/vulkan_audit/compute_controlled.cpp) and [peer schedules](../../tests/vulkan_audit/ownership.cpp) | Test exact native failures, delayed completions, cleanup and retained parents, cancellation, resource replacement and exclusion between workloads. | `MorphicTests --vulkan-audit session-native` drives a controlled dispatch. `run_tests.py --suite session-native --host …` drives the real engine. Label these separately. |
 
-The [case dispatcher](../../tests/vulkan_audit/audit_cases.cpp) adds four to
-the `session-window-N` suffix for the internal pipeline scenario.
+At the baseline, the [case dispatcher](../../tests/vulkan_audit/audit_cases.cpp)
+added four to the `session-window-N` suffix for the internal pipeline
+scenario. The later [cases 85–87](#controlled-recovery-and-shutdown)
+add seven to skip the three mixed compute and presentation schedules.
 [Linux CI](../../.github/workflows/linux-ci.yml) selects 33–37, 39 and 41
 using isolated X11 with controlled Vulkan. [Windows CI](../../.github/workflows/windows-ci.yml)
 selects 33, 34, 39 and 41. These cover DPI-only change, zero surface extent,
@@ -782,3 +789,199 @@ bundles matched. The rehearsal and both strict baselines passed offline
 checks. Fifty altered records and five invalid CLI combinations failed
 as intended. A simulated timed sequence and expiry checked the controller.
 Only a separate [witness record](#witness-record) can establish visibility.
+
+### Recovery during presentation
+
+Run the [window changes procedure](#window-changes-during-presentation)
+twice on the physical desktop with a separate output directory and
+preflight each time. Add `--session-recovery reopen` with one worker,
+then `--session-recovery transition` with two. In each case the first
+session must already be presenting when interrupted. The second session
+requires a fresh pipeline, binding checks and a successful present
+before the monitor requests a resize to 1024 × 576. This size change
+identifies the second viewing interval even when the window stays open.
+Each process ends with an explicit stop.
+
+- **Ordinary close.** The [independent client](../../tests/vulkan_audit/device_runner.py)
+  verifies the identity and protocol and sends `WM_DELETE_WINDOW`. It
+  waits for the server's DestroyNotify on that client. Rendering drains
+  and retires the old surface and private connection. Prep checks the held
+  grant with `vkGetDeviceQueue` after retirement. Only then can the monitor
+  authorise explicit setup again. The new window needs a different identity
+  even if its numeric XID matches. Verify the same grant again after setup.
+- **Explicit transition.** Request the same RX 7600 by UUID during active
+  presentation. Verify commitment against the old grant and pipeline
+  while native work remains active. The old device must drain and its
+  grant must return before destruction. Require a new device generation
+  and grant on the same instance and surface. The [session checker](../../tests/vulkan_audit/linux_session.py)
+  matches both terminals, pipeline resources, swapchain generations and
+  timed observations to their respective sessions.
+
+**Unwitnessed rehearsals, 19 December.** Both GCC Debug runs used
+`:0` on the unlocked physical X11 seat with HDMI active at 3840 × 2160,
+RADV 25.2.8 and effective core and synchronisation validation. Each
+recorded zero validation diagnostics and seven engine step overruns.
+The application and monitor collected no desktop pixels.
+
+| Host PID | Interruption | Session 1 accepted and released | Session 2 accepted and released before and after resize | Device and grant |
+|---|---|---:|---:|---|
+| 4138588 | Ordinary close | 83 | 11 + 91 | 1 and 1 throughout |
+| 4139940 | Explicit transition | 94 | 9 + 93 | 1 and 1, then 2 and 2 |
+
+The close run changed XID 44040192 to 41943040 and window and surface 1
+to 2. The transition retained XID 44040192, window 1 and surface 1. Its
+first generation completed 95 submissions, including one wait-only
+submission, and released one unused image. All other generations had
+equal acquisition, submission, acceptance, completion and release counts.
+See `logs/Morphic-gcc-Debug/lp09-s6/reopen-rehearsal.j0YExiEW/` and
+`transition-rehearsal.zDxuOZOl/` for the original commands, preflights,
+results, per-phase artifacts and validation logs.
+
+The largest overrun was 10.969 ms at transition incident 629, session 1,
+step 29. See `summary.log` for all 14. After these rehearsals, review
+covered failed transition preflight in the fixture. The original binaries
+are in `as-run/`. The rebuilt Host and MorphicTests regenerated identical
+shader bundles. The two rehearsals and five earlier hardware records
+passed the final checks offline. The [controller](../../tests/vulkan_audit/linux_interactive.py)
+also passed simulated timed runs and rejected stale replacement clients
+before acting.
+
+The evidence checks rejected 115 alterations, including early retirement,
+missing joins and incorrect grant and timing details. An initial negative
+test removed the optional Mesa insertion instead of the required Khronos
+one. The corrected test accepts the former omission and rejects each
+missing Khronos insertion. See `adverse-2.log`, `review.py` and
+`review.log` under `lp09-s6/`. A synthetic replay allowed numeric XID
+reuse with a fresh identity and rejected reuse of the old identity.
+
+### Controlled recovery and shutdown
+
+GCC Debug passed 48,312 checks in 16 isolated `session-window` cases
+under Xvfb (17–20, 35, 37, 69, 71, 72, 78–81 and 85–87). See the
+[ownership schedules](../../tests/vulkan_audit/ownership.cpp) and
+`active-*`, `session-*` and `rejected-87/` under `lp09-s6/`.
+
+- Case 85 returned `VK_ERROR_SURFACE_LOST_KHR` on the second present
+  after one acceptance. Both graphics operations completed. With the
+  second presentation release held, further drawing stopped. The
+  swapchain, surface, private XCB connection, pipeline and grant stayed
+  live. A geometry reply confirmed the private connection worked. Only
+  the second release allowed cleanup. Platform then reported no window.
+  Explicit setup checked support again on the healthy grant. Rendering
+  refused the stale descriptor before any native session call. After
+  re-preparation the new binding completed and released another draw.
+- Case 86 lost the device at submit after one accepted present. Protected
+  access and the old resource became unavailable. Case 37 refused a
+  limited transition before commitment, then presented on the same
+  healthy grant. A subsequent commitment with graphics complete still
+  waited for presentation release. Case 87 checked that the qualification
+  fixture explicitly requests stop on rejected preflight.
+- Close and preparation schedules held graphics and presentation separately.
+  An independent Input borrow delayed native window destruction beyond
+  surface retirement. Preparation covered both worker orders, unconsumed
+  results, blocked publication and withheld completion. The earlier
+  [pipeline and compute](#fixed-pipelines-and-compute) and
+  [session](#strict-presentation-baseline) retention cases deliberately
+  kept parents alive where proof was missing. An expected retained-parent
+  exit establishes refusal to destroy the parents.
+
+The [Linux qualification checks](../../tests/vulkan_audit/linux_validation.py)
+reuse the [worker checks](../../tests/rendering_workers/process_checks.py).
+Across the compute and presentation logs each endpoint published and
+consumed RequestsClosed and prepared locally with zero outstanding work.
+The coordinator acknowledged both preparations before stop. Both workers
+were destroyed with zero work, joined and retired before module unload.
+The Vulkan connection retired with no exposed grant. These checks are
+independent of readback values, visible output and presentation counts.
+
+### Timed physical runs
+
+On 19 December 2026 Ritchie confirmed readiness at the server OLED.
+Each launch rechecked the authorised, unlocked local X11 session on
+`:0`, the active 3840 × 2160 HDMI output and monitor state. The three
+GCC Debug processes used the current build, regenerated shader bundles
+and required validation on the RX 7600. The observations below use UTC.
+Each visible interval falls between two samples, with accepted presents
+advancing at every intervening checkpoint. The manager reported Iconic
+and hidden during the pause. The visual account is separate from the
+client metadata and counters. No desktop pixels were captured.
+
+**Live witness.** Ritchie Brannan reported the following immediately
+after the three runs, in response to a request covering the initial,
+resized and restored window and both sides of each replacement.
+
+> The same triangle (point down, wider than tall) appeared at all times,
+> scaled to the window (as far as I could tell). The gradient to pink at
+> the bottom was smooth. The background was black.
+
+This account covers the seven visible intervals below. It makes no
+visibility claim for the minimised interval or between windows.
+The [shader](../../tests/vulkan_audit/fixtures/triangle.hlsl) places the
+apex at positive Y in the positive-height viewport and increases red
+towards it as green decreases, with blue fixed at 0.25. The observed
+shape and gradient are consistent with the fixture. Exact channel
+values and pixel dimensions of the triangle were not measured.
+
+| Run and client | PID | XID | Four identity words in order | Effective workers |
+|---|---:|---:|---|---:|
+| 1. Window changes | 961088 | 44040192 | 1337183232 2303383409 2901762944 3096788221 | 2 |
+| 2. Before close | 962979 | 44040192 | 2335359478 786490060 610473757 1115188133 | 1 |
+| 2. Fresh window | 962979 | 41943040 | 1139138088 2659910459 869485621 1172374784 | 1 |
+| 3. Both devices | 964237 | 44040192 | 3033648684 1242447594 3809235700 1792457753 | 2 |
+
+| Run and phase | Interval | Client size | Session | Revision | Swapchain | Accepted presents |
+|---|---|---|---:|---:|---:|---:|
+| 1. Initial | 09:30:43.975–09:30:50.975 | 1280 × 720 | 1 | 1 | 1 | 1 → 439 |
+| 1. Resized | 09:30:51.444–09:30:58.444 | 1024 × 576 | 1 | 2 | 2 | 457 → 893 |
+| 1. Minimised | 09:30:59.465–09:31:01.465 | 1024 × 576 | 1 | 3 | 2 | 898 → 898 |
+| 1. Restored | 09:31:02.451–09:31:09.451 | 1024 × 576 | 1 | 4 | 2 | 943 → 1,378 |
+| 2. Before close | 09:31:15.049–09:31:22.049 | 1280 × 720 | 1 | 1 | 1 | 1 → 439 |
+| 2. Fresh window | 09:31:22.985–09:31:29.985 | 1024 × 576 | 2 | 5 | 3 | 20 → 456 |
+| 3. First device | 09:31:35.565–09:31:42.565 | 1280 × 720 | 1 | 1 | 1 | 1 → 439 |
+| 3. Second device | 09:31:43.472–09:31:50.472 | 1024 × 576 | 2 | 2 | 3 | 21 → 456 |
+
+**Independent completion evidence.** All 3,204 accepted presents were
+released. All 3,206 submissions completed. The first run retired 445 and
+937 presents across the two swapchains. The second drained 443 before
+close, then 10 and 452 on the fresh binding. The two protected queue
+checks passed at incidents 631 and 878 with device and grant 1. Window,
+surface and pipeline resource advanced from 1 to 2.
+
+The third run committed at incident 657 during active drawing. The old
+pipeline was destroyed at 670, grant return consumed at 678 and device
+destroyed at 682. Prep consumed grant 2 at 702. The old generation
+submitted 456 draws, presented 455 and returned one unused image.
+The first swapchain on device 2 presented nine draws and had one wait-only
+submission for another unused image. The resized swapchain presented 453.
+All sessions drained with no outstanding image, signal or fence. Both
+workers joined and retired in all three processes.
+
+All three passed effective core and synchronisation checks with zero
+validation diagnostics through destruction. The engine recorded 10, 9
+and 9 worker step overruns respectively at swapchain creation, ready,
+begin pass, submit or swapchain destruction. The largest was 14.729 ms
+over budget during swapchain destruction at incident 960 in run 2.
+See `session_overruns` and `observation_intervals` in each `results.json`
+and the corresponding `ordered.log` below `logs/Morphic-gcc-Debug/`.
+
+| Run | Directory | Runtime |
+|---|---|---|
+| 1 | `lp09-s5/timed.v3fz3XqH` | `native-j4q984td` |
+| 2 | `lp09-s6/reopen-timed.qVJOEjqY` | `native-2xmsczfl` |
+| 3 | `lp09-s6/transition-timed.33qOgkWV` | `native-7yn2ee3e` |
+
+### Scope and limits
+
+The physical results apply to this RX 7600, RADV and X11 desktop. The
+steady GCC Debug and Clang Release runs and the live GCC Debug runs
+provide complementary evidence. A witness can establish visible output
+during an interval. Neither a sighting nor a release fence establishes
+scanout of every frame. The engine timing warnings remain in the records.
+
+Zero Vulkan extent, changed queue assignment, precise loss points and
+withheld completions used controlled dispatch. No physical device was
+reset. The hosted Linux jobs exercise isolated X11 and headless tests.
+Hosted MSVC jobs preserve x64 and Win32 coverage. Native Windows desktop
+qualification for this revision remains separate. No public application
+workflow or stored data format changed. The hardware checks used matching
+version-1 structures and regenerated inputs.

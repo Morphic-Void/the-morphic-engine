@@ -1,9 +1,10 @@
 # Linux parity working list
 
-Reviewed **18 December 2026** through LP08. The original baseline was
+Reviewed **19 December 2026** through LP09. The original baseline was
 `bff2e67`. Host waiting, X11 windows, desktop input, RandR display capture
-and Vulkan XCB surface setup now work together. Controller acquisition,
-physical input qualification and visible rendering remain open.
+and Vulkan XCB surface setup now work together. Visible rendering and
+compute passed on the RX 7600. Controller acquisition and physical input
+qualification remain open.
 See [current scope](current_scope_backlog.md) before starting work.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -21,8 +22,7 @@ owns general engine failure and lifetime coverage.
 
 | Order | Area | Completion evidence |
 |---|---|---|
-| 1 | [LP09 Rendering integration](#lp09) | Verify visible output, presentation completion, resize, recovery and resource retirement on hardware. |
-| 2 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
+| 1 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
 
 ## Tracking progress
 
@@ -42,7 +42,7 @@ Earlier entries describe their own checkpoints.
 | [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
 | [LP07 Controllers](#lp07) | Implementation | Native backend and physical qualification. |
 | [LP08 Vulkan surfaces](#lp08) | Linux complete | Native Windows desktop verification remains separate. |
-| [LP09 Rendering](#lp09) | Integration and qualification | Exercise shared rendering on Linux hardware. |
+| [LP09 Rendering](#lp09) | Linux complete | RX 7600 with RADV on X11. Native Windows desktop verification remains separate. |
 | [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
 | [LP11 Module lifecycle](#lp11) | Coverage review | Identify uncovered ELF lifecycle cases. |
 | [LP12 Filesystem and assets](#lp12) | Semantic review | Compare native filesystem guarantees and evidence. |
@@ -189,21 +189,22 @@ with the [audit runner](../../tests/vulkan_audit/run_tests.py) and shared implem
 The [six review sections](../modules/linux_x11_vulkan_rendering.md#review-and-validation-sections)
 and [validation split](../modules/linux_x11_vulkan_rendering.md#evidence-and-regression)
 are agreed. See [implementation and qualification](../modules/linux_x11_vulkan_rendering.md#implementation-and-qualification)
-for progress.
+for evidence and limits.
 
 The [hardware readbacks](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute)
 passed with active core and synchronisation validation on both GCC Debug
 and Clang Release. The [strict presentation runs](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline)
 also passed on those builds. GCC Debug exercised [resize, minimisation
 and restore](../modules/linux_x11_vulkan_rendering.md#window-changes-during-presentation).
-Recovery, final shutdown qualification and the live witness remain open.
+GCC Debug also passed the separate [close and transition cases](../modules/linux_x11_vulkan_rendering.md#recovery-during-presentation).
+Surface loss and deliberate device faults used controlled dispatch.
 
 - [x] Qualify Linux equivalents of the [nine worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification) using shared C++ fixtures and the Windows case expectations.
 - [x] Qualify engine compute readback on the RX 7600 with [effective core and synchronisation checks](../modules/linux_x11_vulkan_rendering.md#proving-validation).
 - [x] Exercise swapchain creation, acquisition, submission, synchronisation and presentation completion with effective core and synchronisation checks.
-- [ ] Cover resize, minimisation, zero extent, swapchain recreation, surface loss, healthy device reuse and a separate explicit logical-device replacement on the same RX 7600 during rendering.
-- [ ] Qualify shaders, pipelines and visible triangle output with a [timed live witness record](../modules/linux_x11_vulkan_rendering.md#witness-record) and no retained desktop pixels.
-- [ ] Verify accepted presents, resource retirement and shutdown separately from visual evidence.
+- [x] Cover resize, minimisation, zero extent, swapchain recreation, surface loss, healthy device reuse and a separate explicit logical-device replacement on the same RX 7600 during rendering.
+- [x] Qualify shaders, pipelines and visible triangle output with a [timed live witness record](../modules/linux_x11_vulkan_rendering.md#timed-physical-runs) and no retained desktop pixels.
+- [x] Verify accepted presents, resource retirement and [shutdown](../modules/linux_x11_vulkan_rendering.md#controlled-recovery-and-shutdown) separately from visual evidence.
 
 ### LP10
 
@@ -363,3 +364,5 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP09 | `76223af` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50420064071) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50420064147) jobs. [Fixed compute](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute) passed two validated readbacks each on GCC Debug and Clang Release. GCC Debug passed 85 controlled pipeline and compute cases. |
 | 19 Dec 2026 | LP09 | `5033193` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50427246668) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50427246740) jobs. The [physical RADV baselines](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline) verified 600 accepted presents and releases each on GCC Debug and Clang Release. Both were unwitnessed. |
 | 19 Dec 2026 | LP09 | `d694e4f` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50434207755) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50434207695) jobs. The [GCC Debug rehearsal](../modules/linux_x11_vulkan_rendering.md#window-changes-during-presentation) verified suspension, recreation and resumed presentation on RADV. Fifteen controlled cases passed. Live observation remains open. |
+| 19 Dec 2026 | LP09 | `be16c13` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50440996198) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50440996047) jobs. Both [RADV recovery rehearsals](../modules/linux_x11_vulkan_rendering.md#recovery-during-presentation) passed. [Sixteen controlled cases](../modules/linux_x11_vulkan_rendering.md#controlled-recovery-and-shutdown) covered shutdown, active surface loss and device transitions. |
+| 19 Dec 2026 | LP09 | Ritchie witnessed the triangle during [three timed physical runs](../modules/linux_x11_vulkan_rendering.md#timed-physical-runs) covering resize, restore, a fresh window and same-GPU device replacement. All 3,206 submissions completed and all 3,204 accepted presents were released. Engine timing warnings are recorded separately. No desktop pixels were collected. |

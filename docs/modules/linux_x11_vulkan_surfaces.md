@@ -652,6 +652,6 @@ logs reported one effective worker for both requests. The workstation
 runs above exercised the dedicated conditioning worker separately.
 
 Hosted Windows coverage leaves native Windows desktop creation, close
-and reuse unverified for this revision. Synchronisation validation is
-also outstanding on the workstation. [LP09](../backlog/linux_parity.md#lp09)
-retains live swapchain, rendering and visible output qualification.
+and reuse unverified for this revision. Synchronisation validation was
+outstanding at the LP08 checkpoint. See [LP09](linux_x11_vulkan_rendering.md#implementation-and-qualification)
+for subsequent workstation validation, rendering and live swapchain work.

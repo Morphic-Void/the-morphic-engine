@@ -610,6 +610,11 @@ bool CDeviceOwner::progress(bool& continuation) noexcept
             else
             {
                 m_committed = true;
+                if (m_session_fixture && (m_operation == EControl::transition))
+                {
+                    MV_LOG(info, "Vulkan transition committed instance {} device {} slot {} grant {} resource {} active {}",
+                        m_request.instance, m_generation, m_control_slot, m_grant, m_pipelines.current(), m_session.native_pending());
+                }
                 m_phase = EPhase::drain;
             }
             continuation = true;
@@ -888,7 +893,7 @@ bool CDeviceOwner::service(const modules::CCommunication& communication, const c
     }
     // Only the explicit close fixture holds a status reply until its local
     // creator session is fully retired. Keep servicing grant and Host traffic.
-    const bool awaiting_close = m_fixture && (m_operation == EControl::status) &&
+    const bool awaiting_close = (m_fixture || m_session_fixture) && (m_operation == EControl::status) &&
         (m_result.failure.outcome == EDeviceOutcome::success) && m_window.pending() && !m_closed && !m_cancel_seen;
     if ((m_phase == EPhase::result) && !m_result_exposed && (m_control_slot >= 0) && !awaiting_close)
     {

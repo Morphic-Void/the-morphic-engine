@@ -514,11 +514,22 @@ or baseline operation. Closing the peer releases those holds and delivers
 any delayed save reply before baseline progress resumes.
 
 The explicit RunTests selections include `MORPHIC_VULKAN_PIPELINE_TEST=triangle`
-and `MORPHIC_VULKAN_COMPUTE_TEST=compute-u32`; these are fixture controls, not a
-public application workflow. The native compute runner checks two fresh
+and `MORPHIC_VULKAN_COMPUTE_TEST=compute-u32`. Both are fixture controls.
+The native compute runner checks two fresh
 operations on a retained pipeline, every owned value, cleanup and actual joins.
 The session runner separately checks accepted presents, both completion duties
-and cleanup. A screenshot proves observed output only, not every present or scanout.
+and cleanup. A live sighting establishes visibility during the observed
+interval. Presentation accounting requires separate completion evidence.
+
+### LP09 Linux hardware qualification
+
+See the [RX 7600 qualification record](linux_x11_vulkan_rendering.md#implementation-and-qualification)
+for Linux worker processes, validation settings, both hardware workloads
+and recovery. The Linux [presentation runner](../../tests/vulkan_audit/run_tests.py)
+requires native and desktop opt-ins. It selects `triangle-present` for
+the strict 600-present baseline, `triangle-changes` for window changes
+and `triangle-reopen` or `triangle-transition` for the two recovery runs.
+These fixture selections leave ordinary startup unchanged.
 
 ### LP08 XCB surface qualification
 
@@ -527,7 +538,7 @@ record the supported families, exact format and configuration, maintenance
 path and actual grant use across retirement. The RX 7600 passed explicit
 recreation with required validation. The [integrated Host runs](linux_x11_vulkan_surfaces.md#integrated-qualification)
 covered ordered input and window replacement during a native report refresh
-on Xephyr. Live swapchain work remains with LP09.
+on Xephyr. See [LP09](#lp09-linux-hardware-qualification) for live swapchain work.
 
 ### LP05 Core audit · 18 December 2026
 

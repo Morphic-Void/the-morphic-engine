@@ -932,6 +932,21 @@ struct SRenderingSessionProbe
             probe.input.release();
             return;
         }
+        if (action == 15u)
+        {
+            TEST_EXPECT(fixture.tests, (probe.surfaces && !probe.destroyed_surfaces && !fixture.native.destroyed));
+#if MV_PLATFORM_LINUX
+            TEST_EXPECT(fixture.tests, (probe.private_connection && !xcb_connection_has_error(probe.private_connection)));
+            if (probe.private_connection)
+            {
+                const xcb_get_geometry_cookie_t request = xcb_get_geometry(probe.private_connection, fixture.native.client);
+                xcb_get_geometry_reply_t* const reply = xcb_get_geometry_reply(probe.private_connection, request, nullptr);
+                TEST_EXPECT(fixture.tests, (reply && reply->width && reply->height));
+                std::free(reply);
+            }
+#endif
+            return;
+        }
         if (action == 7u)
         {
             SWindowAvailabilitySnapshot snapshot;
@@ -1160,7 +1175,8 @@ void rendering_device_window_sessions(TTestContext& ctx, const unsigned first, c
         else audit_tests::device_window_cases(ctx, bridge, scenario);
         fixture.step();
         const bool third_window = (probe.scenario == 31u) || (probe.scenario == 40u);
-        const unsigned expected_windows = third_window ? 3u : (((scenario >= 6u) && (scenario < 9u)) ? 2u : 1u);
+        const bool recovery = pipeline && (scenario == 112u);
+        const unsigned expected_windows = third_window ? 3u : ((recovery || ((scenario >= 6u) && (scenario < 9u))) ? 2u : 1u);
         TEST_EXPECT(ctx, ((fixture.native.created == expected_windows) && (fixture.native.destroyed == expected_windows) &&
             (probe.surfaces == probe.destroyed_surfaces)));
         SWindowAvailabilitySnapshot snapshot;

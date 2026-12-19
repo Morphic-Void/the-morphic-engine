@@ -152,27 +152,27 @@ def loaded_library(dynamic, pid, library):
             f"dynamic loader diagnostic for {library}")
 
 
-def check_loader(console, config):
+def check_loader(console, config, creations=1):
     library = config["library_path"]
     loads = re.findall(r"\b(Loading|Unloading) layer library (.*khronos_validation.*)$", console, re.MULTILINE)
     require(loads == [("Loading", library), ("Unloading", library)], "unexpected layer load or unload")
     inserted = re.findall(rf'Insert(?:ed)? (instance|device) layer "{LAYER}" \((.+)\)$', console, re.MULTILINE)
-    require(inserted == [("instance", library), ("device", library)], "unexpected validation layer insertion")
+    require(inserted == [("instance", library)] + [("device", library)] * creations, "unexpected validation layer insertion")
     bindings = re.findall(rf"^LAYER: +{LAYER}\nLAYER: +Type: Explicit\nLAYER: +Manifest: +(.+)\nLAYER: +Library: +(.+)$",
                           console, re.MULTILINE)
-    require(bindings == [(config["manifest"], library)] * 2 and console.count(LAYER) == 4,
+    require(bindings == [(config["manifest"], library)] * (1 + creations) and console.count(LAYER) == 2 * (1 + creations),
             "wrong layer manifest or library in loader stack")
     devices = re.findall(r'Using "(.+)" with driver: "(.+)"$', console, re.MULTILINE)
-    require(devices == [(config["gpu"]["deviceName"], "libvulkan_radeon.so")], "wrong device or driver at vkCreateDevice")
+    require(devices == [(config["gpu"]["deviceName"], "libvulkan_radeon.so")] * creations, "wrong device or driver at vkCreateDevice")
     # Mesa's implicit device-selection layer is an instance-only layer.
     console = re.sub(r'^INFO \| LAYER:      Failed to find vkGetDeviceProcAddr in layer "libVkLayer_MESA_device_select\.so"$',
-                     "", console, count=1, flags=re.MULTILINE)
+                     "", console, count=creations, flags=re.MULTILINE)
     require(not re.search(r"\b(?:error|warn(?:ing)?|failed)\b|SYNC-HAZARD|VUID-|Current (?:Enables|Disables|Validation)|"
                           r"Settings File:|Validation Layer Active", console, re.I),
             "unexpected Vulkan loader or layer diagnostic")
 
 
-def check_engine(ordered, config, mode, session=False):
+def check_engine(ordered, config, mode, session=False, session_count=1):
     layer = f"Vulkan layer {LAYER} spec {version(config['api'])} implementation {config['implementation']}"
     require(ordered.count(f"Vulkan layer {LAYER} ") == 1 and layer + "\n" in ordered, "unexpected enumerated validation layer")
     created = re.findall(r"Vulkan created instance API \d+ validation (\S+) validate_sync (\d+) owner ([1-9]\d*)$", ordered, re.M)
@@ -194,17 +194,17 @@ def check_engine(ordered, config, mode, session=False):
     # from layer warnings, and only inside the active session on its owner.
     overruns = []
     if session:
-        begin = re.search(r"Vulkan session admitted instance \d+ device \d+ session ([1-9]\d*) ", ordered)
-        require(begin, "missing session admission")
-        end = re.search(rf"Vulkan session finished session {begin[1]} ", ordered)
-        require(end, "missing session retirement")
+        admitted = list(re.finditer(r"Vulkan session admitted instance \d+ device \d+ session ([1-9]\d*) ", ordered))
+        require(len(admitted) == session_count, "unexpected session admissions")
         timing = re.compile(r"^\[(\d+)\] \[rendering:rendering\] \[warning:event\] \[vulkan_session_native.cpp:\d+\] "
-                            rf"Vulkan session step exceeded supplied budget session {begin[1]} "
+                            r"Vulkan session step exceeded supplied budget session ([1-9]\d*) "
                             r"step (\d+) overrun ns ([1-9]\d*)$", re.M)
         for warning in timing.finditer(ordered):
-            incident, step, overrun = map(int, warning.groups())
-            require(begin.start() < warning.start() < end.start() and step <= 30, "unmatched session timing warning")
-            overruns.append(dict(incident=incident, session=int(begin[1]), step=step, overrun_ns=overrun))
+            incident, number, step, overrun = map(int, warning.groups())
+            end = re.search(rf"Vulkan session finished session {number} ", ordered)
+            require(end and step <= 30 and any(int(begin[1]) == number and begin.start() < warning.start() < end.start()
+                                               for begin in admitted), "unmatched session timing warning")
+            overruns.append(dict(incident=incident, session=number, step=step, overrun_ns=overrun))
         ordered = timing.sub("", ordered)
     # Host also runs unrelated negative filesystem tests. Scope the check to
     # Rendering and Vulkan, including diagnostics emitted after worker teardown.
@@ -215,89 +215,150 @@ def check_engine(ordered, config, mode, session=False):
     return overruns
 
 
-def check_device(ordered, config, compute):
-    """Correlate the fixed workload's actual selection, protected device and pipeline."""
+def check_workers(ordered, token):
+    """Check the two real worker lanes, independent of successful Vulkan results."""
+    from rendering_workers import process_checks as workers
+    pair = workers.one(ordered, workers.COORDINATOR, rf"Rendering workers connected instance ([1-9]\d*) "
+                       rf"coordinator [1-9]\d* RenderPrep (\d+) Rendering (\d+) token {token}")
+    prep = workers.Worker(ordered, workers.PREP, pair[1])
+    renderer = workers.Worker(ordered, workers.RENDER, pair[1])
+    require((prep.endpoint, renderer.endpoint) == pair.groups()[1:] and prep.endpoint != renderer.endpoint
+            and prep.native != renderer.native, "wrong worker pair")
+    for label in ("Rendering worker started instance ", "Rendering worker participation ", "Rendering worker stop endpoint ",
+                  "Rendering worker destroyed instance ", "Host: Module rendering service thread joined,",
+                  "Host: Module rendering endpoint retired,", "Rendering worker locally prepared endpoint ",
+                  "Rendering worker prepared endpoint ", "Rendering worker published RequestsClosed ",
+                  "Rendering worker consumed RequestsClosed ", " POD admission 1"):
+        workers.count(ordered, label, 2)
+    workers.count(ordered, "Rendering workers connected instance ", 1)
+    workers.count(ordered, "Vulkan connection retired ", 1)
+    retired = workers.one(ordered, workers.RENDER, f"Vulkan connection retired token {token} owner {renderer.endpoint} "
+                          f"peer {prep.endpoint} generation 0 exposed grant 0")
+    unloaded = list(re.finditer(r"Module unloaded on Host worker, mount rendering$", ordered, re.M))
+    require(len(unloaded) == 1, "missing or repeated Rendering unload")
+    for worker, peer in ((prep, renderer), (renderer, prep)):
+        worker.check_link(ordered, peer, str(token), True)
+        worker.drain(ordered, "workload")
+        workers.ordered(worker.active, pair, worker.local, worker.prepared, peer.stop)
+        workers.ordered(worker.retired, unloaded[0])
+    workers.ordered(renderer.stop, retired, renderer.destroyed)
+    require(prep.prepared[1] == renderer.prepared[1] and
+            ordered.index("Vulkan unloaded libvulkan.so.1 owner ") < renderer.local.start(), "wrong worker preparation")
+    return dict(instance=pair[1], token=token, prep=prep.endpoint, rendering=renderer.endpoint, preparation=prep.prepared[1])
+
+
+def check_device(ordered, config, compute, recovery=None):
+    """Correlate each setup and preparation with a live protected device."""
     def rows(prefix, pattern, count=1):
-        matches = re.findall(rf"Vulkan {prefix} {pattern}$", ordered, re.MULTILINE)
+        matches = re.findall(rf"Vulkan {prefix} {pattern}$", ordered, re.M)
         require(len(matches) == count == ordered.count(f"Vulkan {prefix} "), f"unexpected {prefix} records")
         return matches
 
-    def one(prefix, pattern):
-        return rows(prefix, pattern)[0]
+    def position(event):
+        return ordered.index("Vulkan " + event + "\n")
 
+    setups = 2 if recovery else 1
+    devices = 2 if recovery == "transition" else 1
     purposes = "1" if compute else "6"
-    created = one("created device", r"instance ([1-9]\d*) device ([1-9]\d*) owner ([1-9]\d*) capture ([1-9]\d*) "
-                  r"local ([1-9]\d*) purposes (\d+) maintenance (\d+) queues (\d+)")
-    instance, device, owner, capture, local, actual, branch, count = created
-    require(actual == purposes and (branch == "0" if compute else branch in ("1", "2")), "wrong device purposes or maintenance")
-    identity = f"instance {instance} device {device}"
-    one("destroyed device", identity)
-    one("device protected dispatch", rf"{identity} resolved (?:true|1) purposes {purposes}")
-    token, grant = one("device consumed grant", rf"token ([1-9]\d*) {identity} grant ([1-9]\d*)")
-    for action in ("published grant", "published return", "consumed return"):
-        one(f"device {action}", f"token {token} {identity} grant {grant}")
-    instance_grant = one("published grant", rf"token {token} generation {instance} grant ([1-9]\d*)")
+    created = rows("created device", r"instance ([1-9]\d*) device ([1-9]\d*) owner ([1-9]\d*) capture ([1-9]\d*) "
+                   r"local ([1-9]\d*) purposes (\d+) maintenance (\d+) queues (\d+)", devices)
+    instance = created[0][0]
+    grants = rows("device consumed grant", rf"token ([1-9]\d*) instance {instance} device (\d+) grant ([1-9]\d*)", devices)
+    token = grants[0][0]
+    instance_grant = rows("published grant", rf"token {token} generation {instance} grant ([1-9]\d*)")[0]
+    parent = f"token {token} generation {instance} grant {instance_grant}"
     for action in ("published return", "consumed return"):
-        one(action, f"token {token} generation {instance} grant {instance_grant}")
+        rows(action, parent)
+    lifetime = position("published grant " + parent)
+    require(position("consumed return " + parent) < ordered.index("Vulkan destroyed instance owner "), "early instance destruction")
+    for action in ("published grant", "published return", "consumed return"):
+        require(rows(f"device {action}", rf"token (\d+) instance {instance} device (\d+) grant (\d+)", devices) == grants,
+                "unmatched device grant")
+    require(rows("destroyed device", rf"instance {instance} device (\d+)", devices) == [c[1] for c in created],
+            "unmatched device destruction")
+    dispatch = rows("device protected dispatch", rf"instance {instance} device (\d+) resolved (?:true|1) purposes {purposes}",
+                    3 if recovery == "reopen" else devices)
+    require(dispatch == ([created[0][1]] * 3 if recovery == "reopen" else [c[1] for c in created]), "wrong protected dispatch")
+    extensions = []
+    previous = grant = "0"
+    for (actual_instance, device, _, _, _, actual, branch, _), (link, generation, new_grant) in zip(created, grants):
+        require(actual_instance == instance and (link, generation) == (token, device)
+                and int(device) > int(previous) and int(new_grant) > int(grant), "stale device or grant")
+        require(actual == purposes and (branch == "0" if compute else branch in ("1", "2")), "wrong device profile")
+        identity = f"instance {instance} device {device}"
+        request = f"device creation request {identity} core features zero maintenance {int(not compute)} extensions {0 if compute else 2}"
+        access = f"token {token} {identity} grant {new_grant}"
+        birth = ordered.index(f"Vulkan created device {identity} ")
+        require(lifetime < position(request) < birth < position("device published grant " + access)
+                < position("device consumed return " + access) < position("destroyed device " + identity)
+                < position("consumed return " + parent), "device outside its parent lifetime")
+        require(birth < position("device consumed grant " + access) < position("device published return " + access)
+                < position("published return " + parent), "wrong protected grant lifetime")
+        if not compute:
+            extensions += ["VK_KHR_swapchain", "VK_" + ("KHR" if branch == "1" else "EXT") + "_swapchain_maintenance1"]
+        previous, grant, lifetime = device, new_grant, position("destroyed device " + identity)
+    require(ordered.count("Vulkan device creation request ") == devices
+            and rows("device enabled extension", r"(\S+)", len(extensions)) == extensions, "wrong maintenance branch or features")
+    require(not compute or "Vulkan window created" not in ordered, "unexpected WSI for Core compute")
 
     # The final fixture result describes retirement and has no live selection.
     outcomes = rows("device fixture outcome", rf"0 instance {instance} device (\d+) previous (\d+) old retired (\d+) "
-                    r"cleanup 1 purposes (\d+) candidates (\d+)", 2)
-    require(outcomes[0][:4] == (device, "0", "0", purposes) and int(outcomes[0][4]) > 0
-            and outcomes[1] == ("0", device, "1", "0", "0"), "mismatched device setup or retirement")
-    selected = rows("device fixture selection", r"owner (\d+) capture (\d+) local (\d+) api (\d+) maintenance (\d+)", 2)
-    require(selected[0][:3] == (owner, capture, local) and selected[0][-1] == branch and selected[1] == ("0",) * 5,
-            "wrong selected capture")
+                    r"cleanup 1 purposes (\d+) candidates (\d+)", setups + 1)
+    selected = rows("device fixture selection", r"owner (\d+) capture (\d+) local (\d+) api (\d+) maintenance (\d+)", setups + 1)
+    queues = rows("device fixture queues", r"count (\d+) graphics (\d+) present (\d+) compute (\d+)", setups + 1)
+    enabled = rows("device fixture enabled", r"maintenance feature (\d+) queue families (\d+) (\d+) (\d+)", setups + 1)
     missing = str(0xffffffff)
-    queues, retired = rows("device fixture queues", r"count (\d+) graphics (\d+) present (\d+) compute (\d+)", 2)
-    enabled, disabled = rows("device fixture enabled", r"maintenance feature (\d+) queue families (\d+) (\d+) (\d+)", 2)
-    graphics, present, family = queues[1:]
-    required = {family} if compute else {graphics, present}
-    require(all(int(index) < 0xffffffff for index in required) and len(required) == int(count) and queues[0] == count
-            and (graphics == present == missing if compute else family == missing)
-            and enabled[0] == str(int(not compute)) and set(enabled[1:1 + int(count)]) == required
-            and enabled[1 + int(count):] == (missing,) * (3 - int(count))
-            and retired == disabled == ("0", missing, missing, missing), "inconsistent enabled queue families")
-    if compute:
-        one("device creation request", f"{identity} core features zero maintenance 0 extensions 0")
-        require("Vulkan device enabled extension " not in ordered and "Vulkan window created" not in ordered,
-                "unexpected optional device capabilities or WSI for Core compute")
-    else:
-        suffix = "KHR" if branch == "1" else "EXT"
-        one("device creation request", f"{identity} core features zero maintenance 1 extensions 2")
-        require(rows("device enabled extension", r"(\S+)", 2) ==
-                ["VK_KHR_swapchain", f"VK_{suffix}_swapchain_maintenance1"], "wrong maintenance branch")
+    require(outcomes[-1] == ("0", previous, "1", "0", "0") and selected[-1] == ("0",) * 5
+            and queues[-1] == enabled[-1] == ("0", missing, missing, missing), "mismatched retirement")
 
-    # Every successful selection is observed before its pinned facts are released.
-    # The pipeline may reuse an existing capture. Never derive the GPU from local ID.
     gpu = config["gpu"]
     vendor, product = int(gpu["vendorID"], 16), int(gpu["deviceID"], 16)
     driver = version(gpu["driverVersion"])
-    used = rows("selection used", rf"token {token} slot (\d+) instance {instance} owner (\d+) capture (\d+)", 2)
-    require(used[0][0] != used[1][0], "duplicate selection slot")
+    used = rows("selection used", rf"token {token} slot (\d+) instance {instance} owner (\d+) capture (\d+)", 2 * setups)
     terminals = rows("device terminal", rf"token {token} slot (\d+) outcome 0 instance {instance} device (\d+) "
-                     r"previous (\d+) old retired (\d+) cleanup 1", 3)
-    require(terminals[:2] == [(used[0][0], device, "0", "0"), (used[1][0], device, device, "0")]
-            and terminals[2][1:] == ("0", device, "1"), "contradictory device terminal")
-    # VK_DRIVER_ID_MESA_RADV is 3. Check the live version against vulkaninfo.
-    live = rows("workload selection", rf"slot (\d+) device {device} local ([1-9]\d*) vendor {vendor} product {product} "
-                rf"driver 3 version {driver} requested UUID true", 2)
-    captures = []
-    for (slot, source, number), (actual_slot, ordinal) in zip(used, live):
-        require(slot == actual_slot and source == owner and int(number) > 0, "mismatched live selection")
-        require(number != capture or ordinal == local, "different local IDs for one GPU in a single capture")
-        captures.append((source, number, ordinal))
-    recipe = one("pipeline recipe", r"resource ([1-9]\d*) version \d+ format \d+ presentation (\d+) source \d+ "
-                 r"owner (\d+) capture (\d+) local (\d+)")
-    require(captures[0] == (owner, capture, local) and recipe[2:] == captures[1]
-            and recipe[1] == str(int(not compute)), "wrong pipeline selection or profile")
-    one("pipeline consumed resource kind 1", f"{identity} resource {recipe[0]}")
-    one("pipeline consumed resource kind 4", f"{identity} resource {recipe[0]}")
-    if not compute:
-        one("session terminal", rf"{identity} session [1-9]\d* resource {recipe[0]} outcome 0 cleanup 1")
-    return dict(instance=int(instance), instance_grant=int(instance_grant), device=int(device), grant=int(grant), token=int(token),
-                resource=int(recipe[0]), captures=captures, families=sorted(map(int, required)),
-                graphics=int(graphics), present=int(present), compute=int(family), maintenance=int(branch))
+                     r"previous (\d+) old retired (\d+) cleanup 1", 2 * setups + 1 + int(recovery == "reopen"))
+    require(len({t[0] for t in terminals}) == len(terminals) and terminals[-1][1:] == ("0", previous, "1"),
+            "duplicate slot or wrong device terminal")
+    if recovery == "reopen":
+        require(terminals.pop(2)[1:] == (previous, previous, "0"), "wrong post-close status")
+    live = rows("workload selection", rf"slot (\d+) device (\d+) local ([1-9]\d*) vendor {vendor} product {product} "
+                rf"driver 3 version {driver} requested UUID true", 2 * setups)
+    recipes = rows("pipeline recipe", r"resource ([1-9]\d*) version \d+ format \d+ presentation (\d+) source \d+ "
+                   r"owner (\d+) capture (\d+) local (\d+)", setups)
+    results = []
+    for i in range(setups):
+        index = i if devices == 2 else 0
+        _, device, owner, capture, local, _, branch, count = created[index]
+        old = "0" if not i else created[0][1]
+        require(outcomes[i][:4] == (device, old, str(index), purposes) and int(outcomes[i][4]) > 0
+                and selected[i][-1] == branch, "mismatched setup")
+        graphics, present, family = queues[i][1:]
+        required = {family} if compute else {graphics, present}
+        require(all(int(q) < 0xffffffff for q in required) and len(required) == int(count) and queues[i][0] == count
+                and (graphics == present == missing if compute else family == missing)
+                and enabled[i][0] == str(int(not compute)) and set(enabled[i][1:1 + int(count)]) == required
+                and enabled[i][1 + int(count):] == (missing,) * (3 - int(count)), "inconsistent enabled queues")
+        captures = []
+        for j in (2 * i, 2 * i + 1):
+            slot, source, number = used[j]
+            actual_slot, generation, ordinal = live[j]
+            require((slot, device) == (actual_slot, generation) and source == owner and int(number) > 0
+                    and (number != capture or ordinal == local), "mismatched live selection")
+            expected = (device, old, str(index)) if j == 2 * i else (device, device, "0")
+            require(terminals[j] == (slot, *expected), "contradictory device terminal")
+            captures.append((source, number, ordinal))
+        recipe = recipes[i]
+        require(captures[0] == selected[i][:3] and ((i == 1 and recovery == "reopen") or captures[0] == (owner, capture, local))
+                and recipe[2:] == captures[1] and recipe[1] == str(int(not compute)), "wrong pipeline selection or profile")
+        if recovery:
+            # Each explicit UUID setup rediscovers the device. The immediately
+            # following compatible preparation uses that current selection.
+            require(captures[0] == captures[1] and (not i or int(captures[0][1]) > int(selected[i - 1][1])),
+                    "stale replacement discovery or preparation")
+        results.append(dict(instance=int(instance), instance_grant=int(instance_grant), device=int(device), grant=int(grants[index][2]),
+                            token=int(token), resource=int(recipe[0]), captures=captures, families=sorted(map(int, required)),
+                            graphics=int(graphics), present=int(present), compute=int(family), maintenance=int(branch)))
+    return results
 
 
 def qualify(record, ordered, runtime, args):
@@ -330,12 +391,13 @@ def qualify(record, ordered, runtime, args):
         dynamic = trace.read_text(encoding="utf-8")
         loaded_library(dynamic, record["pid"], Path(config["library"]))
         loaded_library(dynamic, record["pid"], args.host.resolve().with_name("libdxcompiler.so"))
-        check_loader(Path(record["console"]).read_text(encoding="utf-8"), config)
+        recovery = record.get("session_recovery")
+        check_loader(Path(record["console"]).read_text(encoding="utf-8"), config, 2 if recovery == "transition" else 1)
         checks["loaded_layer_identity"] = True
         check_status(status.read_text(encoding="utf-8"), settings)
         checks["effective_validation_confirmed"] = True
         session = args.suite == "session-native"
-        overruns = check_engine(ordered, config, args.validation, session)
+        overruns = check_engine(ordered, config, args.validation, session, 2 if recovery else 1)
         if session:
             record["session_overruns"] = overruns
             for warning in overruns:
@@ -348,7 +410,11 @@ def qualify(record, ordered, runtime, args):
                 and controls["MORPHIC_VULKAN_DEVICE_UUID"] == args.device_uuid,
                 "live selection differs from the requested UUID")
         compute = args.suite == "compute-native"
-        device = record["workload_device"] = check_device(ordered, config, compute)
+        devices = check_device(ordered, config, compute, recovery)
+        device = record["workload_device"] = devices[0]
+        record["workload_devices"] = devices
+        record["workers"] = check_workers(ordered, device["token"])
+        checks["worker_shutdown"] = True
         if compute:
             require(len(record["compute_reports"]) == 2, "missing compute reports")
             for report in record["compute_reports"]:
