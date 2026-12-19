@@ -413,6 +413,12 @@ bool CSessionNative::drain(const std::uint64_t now, bool& immediate) noexcept
         MV_LOG(info, "Vulkan session work session {} generation {} deferred {} outdated {} draws {} waits {} enqueued {} unused {}",
             result.session, result.swapchain_generation, m_fixture.deferred, m_fixture.outdated, m_fixture.draws,
             m_fixture.waits, m_fixture.enqueued, m_fixture.unused);
+        if (m_setup.changes)
+        {
+            MV_LOG(info, "Vulkan session changes session {} generation {} commands {} acquire suboptimal {} present suboptimal {} outdated {}",
+                result.session, result.swapchain_generation, m_fixture.commands, m_fixture.suboptimal_acquire,
+                m_fixture.suboptimal_present, m_fixture.outdated_present);
+        }
         MV_LOG(info, "Vulkan session pending session {} generation {} image {} signal {} fences {} ambiguous {} lost {}",
             result.session, result.swapchain_generation, m_acquired, m_acquire_signal, completion_pending(), m_ambiguous, m_lost);
     }
@@ -767,6 +773,7 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
             }
             else if ((value == VK_SUCCESS) || (value == VK_SUBOPTIMAL_KHR))
             {
+                if (m_setup.changes && (value == VK_SUBOPTIMAL_KHR)) ++m_fixture.suboptimal_acquire;
                 m_rebuild |= (value == VK_SUBOPTIMAL_KHR) && m_setup.rebuild_suboptimal;
                 value = VK_SUCCESS;
                 m_acquired = m_acquire_signal = true;
@@ -836,6 +843,7 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
             m_api.scissor(m_commands, 0u, 1u, &scissor);
             m_api.bind(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_setup.pipeline);
             m_api.draw(m_commands, 3u, 1u, 0u, 0u);
+            if (m_setup.changes) ++m_fixture.commands;
             m_api.end_pass(m_commands);
             VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -912,7 +920,12 @@ bool CSessionNative::progress(const std::uint64_t now, const bool admission, boo
                 (value == VK_ERROR_SURFACE_LOST_KHR) || (value == VK_ERROR_DEVICE_LOST))
             {
                 m_images[m_index].presentation_pending = true;
-                if (m_setup.fixture && (value != VK_ERROR_DEVICE_LOST)) ++m_fixture.enqueued;
+                if (m_setup.fixture && (value != VK_ERROR_DEVICE_LOST))
+                {
+                    ++m_fixture.enqueued;
+                    if (value == VK_SUBOPTIMAL_KHR) ++m_fixture.suboptimal_present;
+                    if (value == VK_ERROR_OUT_OF_DATE_KHR) ++m_fixture.outdated_present;
+                }
                 m_acquired = false;
                 if ((value == VK_SUCCESS) || (value == VK_SUBOPTIMAL_KHR)) ++m_result->accepted_presents;
                 m_rebuild |= ((value == VK_SUBOPTIMAL_KHR) && m_setup.rebuild_suboptimal) || (value == VK_ERROR_OUT_OF_DATE_KHR);

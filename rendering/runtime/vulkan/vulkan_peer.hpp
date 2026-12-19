@@ -94,6 +94,7 @@ public:
     using SPodPeerLifetime::bind;
     CPrepPeer(const CPrepPeer&) = delete;
     CPrepPeer& operator=(const CPrepPeer&) = delete;
+    std::uint64_t next_wake() const noexcept { return m_qualification.next_wake(); }
     void invocation_budget(const std::uint64_t duration) noexcept;
     void activate(const SWorkerLink& link) noexcept { m_link = link; }
     void close() noexcept;

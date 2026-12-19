@@ -712,3 +712,73 @@ and cleanup status. Each run rejected 51 evidence changes and 12
 inconsistent terminal words with recomputed log hashes. Two-generation
 simulations rejected compensating counter errors and reused observations.
 The corresponding live baseline used a single generation.
+
+### Window changes during presentation
+
+Use the [physical baseline command](#strict-presentation-baseline) on GCC
+Debug with two workers, a fresh output directory and the same immediate
+seat and output checks. Add `--session-changes rehearsal` for a short
+automated check or `--session-changes timed` for the live witness. The
+timed sequence gives seven seconds each at the initial size, resized
+and restored, with two seconds minimised. Use `--watchdog 75` and a
+120-second outer timeout. The strict baseline remains a separate case.
+
+The [monitor](../../tests/vulkan_audit/linux_interactive.py) rechecks
+the process, mapping, identity, manager state and client extent before
+acting. A mapped, manager-hidden client needs the manager's activation
+request to restore. The monitor asks Prep for orderly stop at the end or
+on error. It has a 38-second limit and shorter deadlines per phase.
+[Prep](../../rendering/runtime/vulkan/vulkan_qualification.cpp) checks
+for stop every 100 ms with its own 45-second deadline. Rendering publishes
+at most four samples per second, capped at 192. Each sample carries its
+own session and generation and has a matching hash in the ordered log.
+Verification requires continuous progress during each visible interval,
+suspension during minimisation and a new support check before resumed
+drawing.
+
+**Unwitnessed rehearsal, 19 December.** GCC Debug Host 3898441 used two
+workers and the validated RX 7600. On `:0`, XID 44040192 retained identity
+`792243581 3073231941 3680360731 1443106901` throughout. Times are UTC.
+
+| Phase | Interval | Revision | Generation | Client | Accepted presents |
+|---|---|---:|---:|---|---:|
+| Initial | 03:04:07.906–08.906 | 1 | 1 | 1280 × 720 | 1 → 79 |
+| Resized | 03:04:09.383–10.383 | 2 | 2 | 1024 × 576 | 96 → 171 |
+| Minimised | 03:04:11.403–12.403 | 3 | 2 | 1024 × 576 | 176 → 176 |
+| Restored | 03:04:13.409–14.409 | 4 | 2 | 1024 × 576 | 219 → 294 |
+
+The manager reported Iconic and hidden. Acquisitions, deferred attempts,
+submissions and draw commands stayed fixed through the pause. The pipeline,
+grant and surface remained held. Revision 4 refreshed support at 176
+accepted presents and reused the resized swapchain. Both generations had
+four images. Generation 1 ended at 81 for all five counts. Generation 2
+acquired, submitted and completed 222, accepted and released 221, with one
+wait-only submission and one unused image release. Cleanup passed with
+zero validation diagnostics. Worker step overruns at incidents 500, 544,
+548 and 606 were 7.311, 12.915, 5.038 and 11.493 ms respectively.
+
+The first attempt rejected the minimised client because it remained
+mapped. The second confirmed minimisation, but mapping that client again
+did not restore it. Observation expired and the engine reported five
+seconds without progress. Both attempts stopped in order with 177
+completed and released presents each. The third used the manager request
+on the verified client. See `logs/Morphic-gcc-Debug/lp09-s5/` for all three
+attempts, including `rehearsal-3/native-e6y62i46/`, `checked.json` and
+`review.log`. No desktop pixels were collected.
+
+**Controlled checks.** GCC Debug passed 56,133 checks in the 15 focused
+`session-window` cases 5–9, 33, 34, 39, 41, 42, 58 and 65–68 under Xvfb.
+These include held completions, zero extent, changes in support and
+queues, and suboptimal and out-of-date returns at acquire and present.
+Two out-of-date presents required five releases for three acceptances.
+The original controlled recovery requested the current extent. Changing
+it to 1600 × 900 produced the needed new revision. Zero Vulkan extent and
+a changed queue family are controlled evidence only.
+
+After the rehearsal, review corrected a possible immediate wake during
+a pending observation retry. Rebuilt case 34 verified a positive delay
+until retry and immediate sampling once clear. The regenerated source
+bundles matched. The rehearsal and both strict baselines passed offline
+checks. Fifty altered records and five invalid CLI combinations failed
+as intended. A simulated timed sequence and expiry checked the controller.
+Only a separate [witness record](#witness-record) can establish visibility.

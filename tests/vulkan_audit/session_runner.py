@@ -16,6 +16,8 @@ import ctypes
 CONTROLLED = (
     "session-native", "session-terminal-peer", *(f"pipeline-window-{i}" for i in range(4)),
     *(f"session-window-{i}" for i in (0, 1, 2, 3, 4, 10, 11, 15, 16, 40, 43, 44, 45, 54, 76, 77)),
+    # Linux CI already runs 33–37, 39 and 41 with device-controlled.
+    *(f"session-window-{i}" for i in (5, 6, 7, 8, 9, 42, 58, 65, 66, 67, 68)),
     "compute-session-window", "compute-session-window-inverse", "compute-session-window-close",
 )
 
@@ -93,9 +95,12 @@ def qualify(record, ordered, runtime, args):
     terminal = re.search(r"Vulkan session terminal instance (\d+) device (\d+) session (\d+) resource (\d+) outcome (\d+) cleanup (\d+)", ordered)
     counts = re.search(r"Vulkan session counts acquired (\d+) submitted (\d+) accepted presents (\d+) graphics completed (\d+) presentation released (\d+) rebuilds (\d+)", ordered)
     checks = dict(terminal=bool(terminal and terminal.groups()[4:] == ("0", "1")),
-                  finite_budget=bool(counts and counts.groups()[:5] == ("600",) * 5),
                   no_native_failure="Vulkan session native failure" not in ordered,
                   pipeline_pinned_until_terminal=False)
+    if record.get("session_changes"):
+        checks["explicit_stop"] = bool(counts and int(counts[3]) > 0 and "Vulkan session stopping " in ordered)
+    else:
+        checks["finite_budget"] = bool(counts and counts.groups()[:5] == ("600",) * 5)
     if terminal:
         returned = re.search(rf"Vulkan pipeline consumed resource kind 4 instance {terminal[1]} device {terminal[2]} resource {terminal[4]}", ordered)
         checks["pipeline_pinned_until_terminal"] = bool(returned and terminal.start() < returned.start())

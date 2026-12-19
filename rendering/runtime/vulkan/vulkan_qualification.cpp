@@ -100,6 +100,8 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
     m_device_test_explicit_uuid = false;
     m_pipeline_test = false;
     m_session_test = false;
+    m_session_changes = m_session_stopped = false;
+    m_session_deadline = m_session_poll = 0u;
     m_compute_test = false;
     m_compute_runs = 0u;
     std::memset(m_device_test_uuid, 0, sizeof(m_device_test_uuid));
@@ -112,7 +114,10 @@ bool CPrepQualification::handle_external(const connections::SToken token, const 
     if (!pipeline_selection) return false;
     if (pipeline_selection[0])
     {
-        m_session_test = std::strcmp(pipeline_selection, "triangle-present") == 0;
+#if MV_PLATFORM_LINUX
+        m_session_changes = std::strcmp(pipeline_selection, "triangle-changes") == 0;
+#endif
+        m_session_test = m_session_changes || (std::strcmp(pipeline_selection, "triangle-present") == 0);
         m_pipeline_test = m_session_test || (std::strcmp(pipeline_selection, "triangle") == 0);
         valid &= m_pipeline_test && device_test;
     }
@@ -300,7 +305,53 @@ static bool write_audit_fixture(const char* const name, const CDocumentWriteResu
         { inspection.output.data(), inspection.report.logical_text_byte_size, 1u });
 }
 
+static std::uint64_t session_fixture_hash(const CByteConstView bytes) noexcept
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    for (std::size_t i = 0u; i < bytes.size(); ++i)
+    {
+        hash = (hash ^ bytes.data()[i]) * 1099511628211ull;
+    }
+    return hash;
+}
+
 #if MV_PLATFORM_LINUX
+// At most four samples per second on the owning lane, including periods
+// without a drawable window. The independent Prep deadline is 45 seconds.
+bool CSessionOwner::sample_fixture(const platform::windows::SWindowSnapshot& snapshot, const std::uint64_t now) noexcept
+{
+    if (++m_sample_number > 192u) return false;
+    const auto n = [](const std::uint64_t value) { return static_cast<unsigned long long>(value); };
+    const SSessionResult& result = m_result;
+    const bool held = m_pin && m_bundle && m_reserved && m_owner.m_workload_reserved &&
+        (m_owner.pipelines().current() == result.resource) && m_owner.m_window.surface();
+    char text[1024]{};
+    const int length = std::snprintf(text, sizeof(text),
+        "{\"number\":%u,\"awake_ns\":%llu,\"session\":%llu,\"generation\":%llu,\"resource\":%llu,"
+        "\"grant\":%llu,\"held\":%d,\"native\":%d,\"revision\":%llu,\"checked\":%llu,\"checked_at\":%llu,"
+        "\"visibility\":%u,\"drawable\":%d,\"width\":%u,\"height\":%u,\"acquired\":%llu,\"submitted\":%llu,"
+        "\"accepted\":%llu,\"completed\":%llu,\"released\":%llu,\"deferred\":%llu,\"commands\":%llu}\n",
+        m_sample_number, n(now), n(result.session), n(result.swapchain_generation), n(result.resource), n(m_owner.m_grant),
+        held, m_native.pending(), n(snapshot.presentation_revision), n(m_checked_revision), n(m_checked_at),
+        static_cast<unsigned>(snapshot.visibility), snapshot.drawable(), snapshot.pixel_width, snapshot.pixel_height,
+        n(result.acquired), n(result.submitted), n(result.accepted_presents), n(result.graphics_completed),
+        n(result.presentation_released), n(m_native.fixture_deferred()), n(m_native.fixture_draws()));
+    if ((length <= 0) || (static_cast<std::size_t>(length) >= sizeof(text)))
+    {
+        return false;
+    }
+    char path[80]{};
+    std::snprintf(path, sizeof(path), "session-%llu-sample-%03u.json", n(result.session), m_sample_number);
+    const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(text), static_cast<std::size_t>(length) };
+    if (!write_audit_fixture_bytes("session-sample.tmp", bytes) || std::rename("session-sample.tmp", path))
+    {
+        return false;
+    }
+    MV_LOG(info, "Vulkan session sample session {} generation {} number {} hash {}",
+        result.session, result.swapchain_generation, m_sample_number, session_fixture_hash(bytes));
+    return true;
+}
+
 // Publish only after an accepted present. An independent X11 client can
 // then check the mapped window while the Host process is still alive.
 bool CWindowSession::write_session_fixture(const SSessionResult& result) noexcept
@@ -862,11 +913,19 @@ void CPrepQualification::pipeline_result(bool& continuation) noexcept
         request.instance = m_device_instance;
         request.device = m_device_test_generation;
         request.purposes = k_purpose_graphics | k_purpose_presentation;
-        const ESessionOutcome outcome = m_prep.session().start(result.resource, request, 600u);
+        const ESessionOutcome outcome = m_prep.session().start(result.resource, request, (m_session_changes ? 0u : 600u));
         m_test_ok &= outcome == ESessionOutcome::success;
         if (m_test_ok)
         {
             m_test = ETest::session_run;
+            if (m_session_changes)
+            {
+                std::uint64_t now{};
+                if (platform::threading::query_awake_nanoseconds(now).code == platform::threading::EWaitError::none)
+                {
+                    m_session_deadline = now + 45000000000ull;
+                }
+            }
             continuation = true;
             return;
         }
@@ -877,6 +936,47 @@ void CPrepQualification::pipeline_result(bool& continuation) noexcept
     }
     m_test = ETest::pipeline_return;
     continuation = true;
+}
+
+std::uint64_t CPrepQualification::next_wake() const noexcept
+{
+    if (!m_session_changes || m_session_stopped || (m_test != ETest::session_run))
+    {
+        return UINT64_MAX;
+    }
+    std::uint64_t now{};
+    if (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none)
+    {
+        return 0u;
+    }
+    return (m_session_poll > now) ? (m_session_poll - now) : 0u;
+}
+
+// The monitor can request an orderly stop even when its observation failed.
+// Keep polling on the Prep lane independent of Rendering and window events.
+void CPrepQualification::poll_session_stop() noexcept
+{
+#if MV_PLATFORM_LINUX
+    std::uint64_t now{};
+    const bool expired = (platform::threading::query_awake_nanoseconds(now).code != platform::threading::EWaitError::none) ||
+        (now >= m_session_deadline);
+    if (!expired && (now < m_session_poll))
+    {
+        return;
+    }
+    m_session_poll = now + 100000000u;
+    FILE* const file = std::fopen("session-stop", "rb");
+    if (!file && !expired)
+    {
+        return;
+    }
+    if (file) std::fclose(file);
+    m_session_stopped = true;
+    const bool stopped = m_prep.session().stop();
+    m_test_ok &= stopped && !expired;
+    MV_LOG(info, "Vulkan session stop resource {} requested {} expired {} awake {}",
+        m_session_resource, stopped, expired, now);
+#endif
 }
 
 void CPrepQualification::compute_result(bool& continuation) noexcept
@@ -1326,6 +1426,7 @@ bool CPrepQualification::advance(bool& continuation) noexcept
                 continuation = true;
                 break;
             }
+            if (m_session_changes && !m_session_stopped) poll_session_stop();
             SSessionResult result;
             if (!m_prep.session().take_result(result)) break;
             MV_LOG(info, "Vulkan session terminal instance {} device {} session {} resource {} outcome {} cleanup {}",
@@ -1342,14 +1443,19 @@ bool CPrepQualification::advance(bool& continuation) noexcept
                 result.session, static_cast<unsigned>(result.first_failure.operation), static_cast<int>(result.first_failure.native),
                 static_cast<unsigned>(result.cleanup_failure.operation), static_cast<int>(result.cleanup_failure.native));
             m_test_ok &= (result.outcome == ESessionOutcome::success) && result.session_cleanup_complete &&
-                (result.accepted_presents == 600u) && (result.graphics_completed == result.submitted) &&
-                (result.presentation_released == result.accepted_presents);
-            const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) };
-            std::uint64_t hash = 14695981039346656037ull;
-            for (std::size_t i = 0u; i < bytes.size(); ++i)
+                (result.graphics_completed == result.submitted);
+            if (m_session_changes)
             {
-                hash = (hash ^ bytes.data()[i]) * 1099511628211ull;
+                m_test_ok &= m_session_stopped && result.accepted_presents &&
+                    (result.presentation_released >= result.accepted_presents);
             }
+            else
+            {
+                m_test_ok &= (result.accepted_presents == 600u) &&
+                    (result.presentation_released == result.accepted_presents);
+            }
+            const CByteConstView bytes{ reinterpret_cast<const std::uint8_t*>(&result), sizeof(result) };
+            const std::uint64_t hash = session_fixture_hash(bytes);
             m_test_ok &= write_audit_fixture_bytes("session-result.bin", bytes);
             MV_LOG(info, "Vulkan session result session {} size {} version {} hash {}",
                 result.session, result.size, result.version, hash);

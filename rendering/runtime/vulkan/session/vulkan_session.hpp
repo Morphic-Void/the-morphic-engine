@@ -119,7 +119,7 @@ struct SSessionSetup
     VkPipeline pipeline{};
     VkRenderPass render_pass{};
     bool rebuild_suboptimal{ true };
-    bool fixture{};
+    bool fixture{}, changes{};
 };
 
 // No destructor performs native cleanup. An unresolved operation deliberately
@@ -137,6 +137,8 @@ public:
     bool retained() const noexcept { return m_ambiguous; }
     bool rebuild_requested() const noexcept { return m_rebuild; }
     bool outdated() const noexcept { return m_outdated; }
+    std::uint64_t fixture_deferred() const noexcept { return m_fixture.deferred; }
+    std::uint64_t fixture_draws() const noexcept { return m_fixture.commands; }
     std::uint64_t next_wake(const std::uint64_t now) const noexcept;
 private:
     friend struct SSessionTestAccess;
@@ -165,7 +167,8 @@ private:
     struct SFixture
     {
         std::uint64_t acquired{}, submitted{}, accepted{}, completed{}, released{};
-        std::uint64_t deferred{}, outdated{}, draws{}, waits{}, enqueued{}, unused{};
+        std::uint64_t deferred{}, outdated{}, draws{}, waits{}, enqueued{}, unused{}, commands{};
+        std::uint64_t suboptimal_acquire{}, suboptimal_present{}, outdated_present{};
     };
 
     SFixture m_fixture;
@@ -236,6 +239,11 @@ private:
     std::uint32_t m_query_attempts{};
     std::uint64_t m_wait_revision{}, m_next_generation{};
     std::uint64_t m_fixture_checkpoint{};
+#if MV_PLATFORM_LINUX
+    bool sample_fixture(const platform::windows::SWindowSnapshot& snapshot, const std::uint64_t now) noexcept;
+    std::uint64_t m_sample_due{ UINT64_MAX }, m_checked_revision{}, m_checked_at{};
+    std::uint32_t m_sample_number{};
+#endif
     bool m_pin{}, m_reserved{}, m_closed{}, m_lost{}, m_exposed{}, m_busy_exposed{},
         m_have_rebuilt{}, m_rebuilding{}, m_paused_outdated{}, m_refresh{};
 };

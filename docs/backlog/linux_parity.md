@@ -194,7 +194,9 @@ for progress.
 The [hardware readbacks](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute)
 passed with active core and synchronisation validation on both GCC Debug
 and Clang Release. The [strict presentation runs](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline)
-also passed on those builds. Interactive recovery and observation remain open.
+also passed on those builds. GCC Debug exercised [resize, minimisation
+and restore](../modules/linux_x11_vulkan_rendering.md#window-changes-during-presentation).
+Recovery, final shutdown qualification and the live witness remain open.
 
 - [x] Qualify Linux equivalents of the [nine worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification) using shared C++ fixtures and the Windows case expectations.
 - [x] Qualify engine compute readback on the RX 7600 with [effective core and synchronisation checks](../modules/linux_x11_vulkan_rendering.md#proving-validation).
@@ -360,3 +362,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP09 | Worker parity at `8024990` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50412870059) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50412870090) jobs. [Validation and device identity](../modules/linux_x11_vulkan_rendering.md#validation-and-hardware-identity) passed for GCC Debug compute on the RX 7600 with the installed layer. |
 | 19 Dec 2026 | LP09 | `76223af` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50420064071) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50420064147) jobs. [Fixed compute](../modules/linux_x11_vulkan_rendering.md#fixed-pipelines-and-compute) passed two validated readbacks each on GCC Debug and Clang Release. GCC Debug passed 85 controlled pipeline and compute cases. |
 | 19 Dec 2026 | LP09 | `5033193` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50427246668) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50427246740) jobs. The [physical RADV baselines](../modules/linux_x11_vulkan_rendering.md#strict-presentation-baseline) verified 600 accepted presents and releases each on GCC Debug and Clang Release. Both were unwitnessed. |
+| 19 Dec 2026 | LP09 | `d694e4f` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50434207755) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50434207695) jobs. The [GCC Debug rehearsal](../modules/linux_x11_vulkan_rendering.md#window-changes-during-presentation) verified suspension, recreation and resumed presentation on RADV. Fifteen controlled cases passed. Live observation remains open. |

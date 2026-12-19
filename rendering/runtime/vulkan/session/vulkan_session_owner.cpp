@@ -103,6 +103,9 @@ void CSessionOwner::finish(const ESessionOutcome outcome) noexcept
         m_reserved = false;
     }
     m_result.session_cleanup_complete = 1u;
+#if MV_PLATFORM_LINUX
+    m_sample_due = UINT64_MAX;
+#endif
     if (m_owner.m_session_fixture)
     {
         MV_LOG(info, "Vulkan session finished session {} resource {} native {} pinned {} reserved {}",
@@ -192,6 +195,10 @@ bool CSessionOwner::admit(const SSessionMessage& message, const SSessionStart& r
         return true;
     }
     m_reserved = true;
+#if MV_PLATFORM_LINUX
+    m_checked_revision = m_checked_at = 0u;
+    m_sample_number = 0u;
+#endif
     if (m_owner.m_session_fixture)
     {
         MV_LOG(info, "Vulkan session admitted instance {} device {} session {} resource {} grant {} slot {} budget {}",
@@ -242,6 +249,11 @@ bool CSessionOwner::receive(const threading::CErasedPodMsg& pod, const bool peer
     {
         if ((slot == m_slot) && same_session(message, m_tuple))
         {
+            if (m_owner.m_session_fixture && !m_request.frame_budget)
+            {
+                MV_LOG(info, "Vulkan session stopping session {} slot {} cancelled {} accepted {}", message.session, slot,
+                    (message.kind == ESessionMessage::cancel), m_result.accepted_presents);
+            }
             close((message.kind == ESessionMessage::cancel) ? ESessionOutcome::cancelled : ESessionOutcome::success);
             return true;
         }
@@ -416,6 +428,13 @@ bool CSessionOwner::query(bool& continuation) noexcept
             m_rebuilding = true;
             m_native.close();
         }
+#if MV_PLATFORM_LINUX
+        else if (m_owner.m_session_fixture && !m_request.frame_budget)
+        {
+            m_checked_revision = binding.revision;
+            m_checked_at = m_result.accepted_presents;
+        }
+#endif
     }
     else if (m_paused_outdated && m_have_rebuilt && (queues.graphics == m_result.graphics_family) &&
         (queues.present == m_result.present_family) && same_configuration(configuration, m_last_rebuilt))
@@ -439,6 +458,14 @@ bool CSessionOwner::query(bool& continuation) noexcept
         // Bound qualification output independently of the live session.
         constexpr std::uint64_t fixture_limit = 64u;
         setup.fixture = m_owner.m_session_fixture && (m_next_generation <= fixture_limit);
+        setup.changes = setup.fixture && !m_request.frame_budget;
+#if MV_PLATFORM_LINUX
+        if (setup.changes)
+        {
+            m_checked_revision = binding.revision;
+            m_checked_at = m_result.accepted_presents;
+        }
+#endif
         if (m_owner.m_session_fixture && (m_next_generation == (fixture_limit + 1u)))
         {
             MV_LOG(error, "Vulkan session fixture generation limit exceeded session {}", m_result.session);
@@ -485,8 +512,17 @@ std::uint64_t CSessionOwner::next_wake() const noexcept
     {
         return 0u;
     }
-    const std::uint64_t local = (m_poll_deadline == UINT64_MAX) ? UINT64_MAX :
-        ((m_poll_deadline > now) ? (m_poll_deadline - now) : 0u);
+    std::uint64_t deadline = m_poll_deadline;
+#if MV_PLATFORM_LINUX
+    // Sampling requires a readable observation. A due sample must not
+    // override a pending read retry or interrupt a surface query.
+    if (!m_closed && (m_phase != EPhase::query) && (deadline == UINT64_MAX))
+    {
+        deadline = m_sample_due;
+    }
+#endif
+    const std::uint64_t local = (deadline == UINT64_MAX) ? UINT64_MAX :
+        ((deadline > now) ? (deadline - now) : 0u);
     return std::min(local, m_native.next_wake(now));
 }
 
@@ -560,6 +596,20 @@ bool CSessionOwner::progress(bool& continuation) noexcept
         else
         {
             admission = snapshot.drawable();
+#if MV_PLATFORM_LINUX
+            if (now >= m_sample_due)
+            {
+                m_sample_due = now + 250000000u;
+                if (!sample_fixture(snapshot, now))
+                {
+                    MV_LOG(error, "Vulkan session sample failed session {}", m_result.session);
+                    m_sample_due = UINT64_MAX;
+                    close(ESessionOutcome::cancelled);
+                    continuation = true;
+                    return true;
+                }
+            }
+#endif
             if ((m_phase == EPhase::native) && admission &&
                 ((snapshot.pixel_width != m_snapshot.pixel_width) || (snapshot.pixel_height != m_snapshot.pixel_height)))
             {
@@ -620,6 +670,7 @@ bool CSessionOwner::progress(bool& continuation) noexcept
             {
                 MV_LOG(error, "Vulkan session window checkpoint failed session {}", m_result.session);
             }
+            if (!m_request.frame_budget && !m_sample_number) m_sample_due = now;
 #endif
             MV_LOG(info, "Vulkan session checkpoint session {} generation {} accepted {}",
                 m_result.session, m_result.swapchain_generation, m_result.accepted_presents);

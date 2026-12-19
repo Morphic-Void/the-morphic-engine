@@ -33,6 +33,7 @@ public:
     }
     bool service_rejection() noexcept;
     bool advance(bool& continuation) noexcept;
+    std::uint64_t next_wake() const noexcept;
 
     // Shutdown scenarios can outlive the test reply. Close always releases the holds.
     void observe_source() noexcept;
@@ -48,6 +49,7 @@ private:
     void device_result(bool& continuation) noexcept;
     void device_access(bool& continuation) noexcept;
     void pipeline_result(bool& continuation) noexcept;
+    void poll_session_stop() noexcept;
     void compute_result(bool& continuation) noexcept;
     void audit_shutdown(bool& continuation) noexcept;
     void audit_result(bool& continuation) noexcept;
@@ -80,6 +82,8 @@ private:
     bool m_device_test_explicit_uuid{};
     bool m_pipeline_test{};
     bool m_session_test{};
+    bool m_session_changes{}, m_session_stopped{};
+    std::uint64_t m_session_deadline{}, m_session_poll{};
     bool m_compute_test{};
     std::uint64_t m_session_resource{};
     std::uint64_t m_compute_resource{};

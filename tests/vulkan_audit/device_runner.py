@@ -38,8 +38,10 @@ def unavailable(record, text):
     record["passed"] &= all(checks.values())
 
 
-def act_xcb(process, target, focus_server=None, send_input=False):
-    """Use only the owned fixture's verified XID. Never enumerate or focus desktop windows."""
+def act_xcb(process, target, focus_server=None, send_input=False, session_action=None):
+    """Act only on the verified client. Its manager handles restoration.
+    Direct focus and input are restricted to an authenticated disposable server.
+    """
     xcb = ctypes.CDLL("libxcb.so.1")
     free = ctypes.CDLL(None).free
     free.argtypes = [ctypes.c_void_p]
@@ -104,6 +106,37 @@ def act_xcb(process, target, focus_server=None, send_input=False):
         verify(identifier, 6, identity)
         if process.poll() is not None:
             raise RuntimeError("owned process ended before window action")
+        if session_action is not None:
+            if (focus_server or send_input or target["pid"] != process.pid
+                    or target["display_hex"] != os.fsencode(os.environ["DISPLAY"]).hex()):
+                raise RuntimeError("wrong session action target")
+            if session_action == "resize":
+                configure = xcb.xcb_configure_window_checked
+                configure.argtypes = [pointer, word, ctypes.c_uint16, pointer]
+                configure.restype = word
+                cookie = configure(connection, window, 4 | 8, (word * 2)(1024, 576))
+            elif session_action == "minimise":
+                # ICCCM IconicState. The manager alone changes WM_STATE.
+                event = struct.pack("=BBH7I", 33, 32, 0, window, atom(b"WM_CHANGE_STATE"), 3, 0, 0, 0, 0)
+                cookie = xcb.xcb_send_event_checked(connection, 0, target["root"], (1 << 19) | (1 << 20), event)
+            elif session_action == "restore" and target["mapped"] == "IsViewable":
+                # The compositor has left the iconic client mapped. Ask its
+                # manager to restore it, as in the desktop Host probe.
+                event = struct.pack("=BBH7I", 33, 32, 0, window, atom(b"_NET_ACTIVE_WINDOW"), 2, 0, 0, 0, 0)
+                cookie = xcb.xcb_send_event_checked(connection, 0, target["root"], (1 << 19) | (1 << 20), event)
+            elif session_action == "restore":
+                xcb.xcb_map_window_checked.argtypes = [pointer, word]
+                xcb.xcb_map_window_checked.restype = word
+                cookie = xcb.xcb_map_window_checked(connection, window)
+            else:
+                raise ValueError("unknown session action")
+            error = xcb.xcb_request_check(connection, cookie)
+            if error:
+                free(error)
+                raise RuntimeError(f"XCB rejected {session_action}")
+            if not cookie or xcb.xcb_connection_has_error(connection):
+                raise RuntimeError("XCB session action delivery failed")
+            return dict(action=session_action, xid=window, identity=identity, pid=process.pid)
         if focus_server is not None:
             xcb.xcb_get_file_descriptor.argtypes = [pointer]
             with socket.fromfd(xcb.xcb_get_file_descriptor(connection), socket.AF_UNIX, socket.SOCK_STREAM) as peer:

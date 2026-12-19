@@ -549,6 +549,11 @@ void control(const unsigned action) noexcept
             driver->delay_status = 1u;
             break;
         }
+        case 16u:
+        {
+            driver->present_result = VK_SUBOPTIMAL_KHR;
+            break;
+        }
     }
 }
 unsigned live() noexcept { return driver->live; }

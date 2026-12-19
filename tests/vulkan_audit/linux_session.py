@@ -14,7 +14,7 @@ from linux_validation import require
 from pipeline_runner import artifact_hash
 
 
-def observe_client(process, display, checkpoint):
+def observe_client(process, display, checkpoint, minimised=None):
     """Bracket geometry queries with the exact four-word property on a live Host."""
     xid = checkpoint["client"]
     require(process.poll() is None and process.pid == checkpoint["pid"] and type(xid) is int and 0 < xid <= 0xffffffff
@@ -40,25 +40,46 @@ def observe_client(process, display, checkpoint):
                     width=int(fields["Width"]), height=int(fields["Height"]))
 
     start = time.monotonic_ns()
+    utc = time.time_ns()
     before = identity()
     first = geometry()
     root = query("xwininfo", "-root", "-stats")
+    manager = {}
+    if minimised is not None:
+        props = query("xprop", "-id", hex(xid), "WM_STATE", "_NET_WM_STATE")
+        state = re.search(r"^\s*window state: (\w+)$", props, re.M)
+        manager = dict(state=state[1] if state else "", hidden="_NET_WM_STATE_HIDDEN" in props)
     second = geometry()
     after = identity()
     require(process.poll() is None, "Host exited during observation")
     result = dict(start_ns=start, end_ns=time.monotonic_ns(), display=display, pid=process.pid,
                   root=int(re.search(r"Window id: (0x[0-9a-f]+)", root)[1], 16),
                   identity_before=before, identity_after=after, before=first, after=second)
-    check_observation(result, process.pid, display, checkpoint)
+    if minimised is not None:
+        result.update(manager=manager, utc_ns=utc)
+    check_observation(result, process.pid, display, checkpoint, minimised)
     return result
 
 
-def check_observation(observation, pid, display, checkpoint):
+def check_observation(observation, pid, display, checkpoint, minimised=None):
     first = observation["before"]
+    if minimised is not None:
+        state = observation["manager"]
+        iconic = state["state"] == "Iconic" or state["hidden"]
+        require(iconic == minimised and (iconic or state["state"] == "Normal"), "wrong manager state")
+    mapped = first["mapped"]
+    if minimised:
+        # A compositing manager may keep the X11 client mapped while hiding
+        # it. In that case require both ICCCM and EWMH confirmation.
+        require(mapped in ("IsUnMapped", "IsUnviewable")
+                or (mapped == "IsViewable" and state == dict(state="Iconic", hidden=True)),
+                f"unconfirmed minimisation: {mapped}, {state}")
+    else:
+        require(mapped == "IsViewable", f"wrong X11 mapping: {mapped}")
     require(observation["pid"] == checkpoint["pid"] == pid and observation["display"] == display
             and checkpoint["display_hex"] == os.fsencode(display).hex() and observation["root"] == checkpoint["root"]
             and observation["identity_before"] == observation["identity_after"] == checkpoint["identity"]
-            and first == observation["after"] and first["mapped"] == "IsViewable"
+            and first == observation["after"]
             and all(first[key] == checkpoint[key] for key in ("client", "width", "height", "visual"))
             and observation["start_ns"] < observation["end_ns"], "unverified live client, mapping or geometry")
 
@@ -81,6 +102,9 @@ def verify_session(record, ordered, runtime, read_json):
     require(not record.get("monitor_error") and not record["timed_out"] and record["exit_code"] == 0,
             "incomplete monitored process")
     require("workload_device" in record, "unverified validation or device evidence")
+    changes = record.get("session_changes")
+    selector = "triangle-changes" if changes else "triangle-present"
+    require(record["fixture_controls"]["MORPHIC_VULKAN_PIPELINE_TEST"] == selector, "wrong session scenario")
     device = record["workload_device"]
     required = record["pipeline_binding"]
     require(all(device[key] == value for key, value in required.items()), "session pipeline and grant mismatch")
@@ -114,7 +138,8 @@ def verify_session(record, ordered, runtime, read_json):
     require(len(configurations) == ordered.count("Vulkan device fixture configuration ") == 2
             and configurations[0][0] == recipe[1] and configurations[1] == ("0", "0", "0"), "wrong device configuration")
     ready = one("pipeline artifact stage 1", r".+")
-    admitted = one("session admitted", rf"{identity} session ([1-9]\d*) resource {resource} grant {device['grant']} slot (\d+) budget 600")
+    budget = 0 if changes else 600
+    admitted = one("session admitted", rf"{identity} session ([1-9]\d*) resource {resource} grant {device['grant']} slot (\d+) budget {budget}")
     session, slot = map(int, admitted.groups())
     who = f"session {session}"
     selection = one("session selection", rf"{who} owner {recipe[2]} capture {recipe[3]} local {recipe[4]} {binding} revision (\d+)")
@@ -122,9 +147,11 @@ def verify_session(record, ordered, runtime, read_json):
     require(int(surfaces[0][3]) <= revision, "stale session surface")
     sequence(surface, recipe, ready, admitted, selection)
     terminal = one("session terminal", f"{identity} {who} resource {resource} outcome 0 cleanup 1")
-    counts = one("session counts", r"acquired 600 submitted 600 accepted presents 600 graphics completed 600 "
-                 r"presentation released 600 rebuilds (\d+)")
-    generations = int(counts[1]) + 1
+    counts = one("session counts", r"acquired (\d+) submitted (\d+) accepted presents (\d+) graphics completed (\d+) "
+                 r"presentation released (\d+) rebuilds (\d+)")
+    expected_counts = list(map(int, counts.groups()[:5]))
+    require(changes or expected_counts == [600] * 5, "incomplete 600-present terminal")
+    generations = int(counts[6]) + 1
     require(generations <= 64, "generation reporting overflow")
 
     graphics, present = device["graphics"], device["present"]
@@ -166,6 +193,16 @@ def verify_session(record, ordered, runtime, read_json):
         require(acquired == enqueued + unused and submitted == draws + waits == completed
                 and accepted <= enqueued <= draws <= acquired and released == enqueued
                 and waits <= unused and outdated <= int(generation < generations), f"unbalanced session generation {generation}")
+        details = {}
+        if changes:
+            outcomes = event("changes", r"commands (\d+) acquire suboptimal (\d+) present suboptimal (\d+) outdated (\d+)")
+            sequence(work, outcomes, pending)
+            commands, acquired_suboptimal, present_suboptimal, rejected = map(int, outcomes.groups())
+            require(draws <= commands <= acquired and acquired_suboptimal <= acquired and present_suboptimal <= accepted
+                    and enqueued == accepted + rejected and outdated + rejected <= 1 and acquired == submitted,
+                    "inconsistent draw, acquire or present outcomes")
+            details = dict(commands=commands, acquired_suboptimal=acquired_suboptimal, present_suboptimal=present_suboptimal,
+                           rejected=rejected)
         if accepted:
             accepted_at = totals[2] + 1
             client = event("client", rf"pid {record['pid']} xid {xid} identity (\d+) (\d+) (\d+) (\d+)")
@@ -188,8 +225,9 @@ def verify_session(record, ordered, runtime, read_json):
         rows.append(dict(generation=generation, revision=revision, width=width, height=height, minimum=minimum,
                          images=int(images[1]), format=int(recipe[1]), colour=colour, transform=transform, alpha=alpha,
                          acquired=acquired, submitted=submitted, accepted=accepted, completed=completed, released=released,
-                         deferred=deferred, outdated=outdated, draws=draws, waits=waits, enqueued=enqueued, unused=unused))
-    require(totals == [600] * 5, "generation counts differ from the strict terminal")
+                         deferred=deferred, outdated=outdated, draws=draws, waits=waits, enqueued=enqueued, unused=unused,
+                         **details))
+    require(totals == expected_counts, "generation counts differ from terminal")
     require(checkpoints == set(observed) == {path.name for path in runtime.glob("session-window-*.json")}
             and not (runtime / "session-window.tmp").exists(), "incomplete or extra window evidence")
     finished = one("session finished", f"{who} resource {resource} native false pinned false reserved false")
@@ -210,6 +248,13 @@ def verify_session(record, ordered, runtime, read_json):
             and struct.unpack_from("=2I7Q", raw, -64) == (1, 0, *totals, generations - 1, generations),
             "invalid matching-build session result")
     result = one("session result", f"{who} size 184 version 1 hash {artifact_hash(raw)}")
+    if changes:
+        import linux_interactive
+        stop = one("session stop", rf"resource {resource} requested true expired false awake (\d+)")
+        stopping = one("session stopping", rf"{who} slot {slot} cancelled false accepted {totals[2]}")
+        sequence(selection, stop, stopping, finished)
+        linux_interactive.verify(record, runtime, read_json, session, one, sequence, selection, stopping,
+                                 int(stop[1]), int(surfaces[1][3]))
     require(ordered.count("Vulkan session ") == len(events) + len(record["session_overruns"]), "unexpected extra session events")
     # The return can be consumed before Prep takes its local copy.
     sequence(previous, finished, terminal, counts, last, profile, failure, result,

@@ -186,6 +186,24 @@ struct SSessionTestAccess
     {
         session.m_poll_deadline = deadline;
     }
+#if MV_PLATFORM_LINUX
+    static void sample_wake(tests::TTestContext& test, CSessionOwner& session)
+    {
+        std::uint64_t now{};
+        TEST_EXPECT(test, (platform::threading::query_awake_nanoseconds(now).code == platform::threading::EWaitError::none));
+        TEST_EXPECT(test, ((session.m_sample_due == UINT64_MAX) && (session.m_poll_deadline == UINT64_MAX)));
+        session.m_sample_due = now;
+        TEST_EXPECT(test, (session.next_wake() == 0u));
+        session.m_poll_deadline = now + 1000000000u;
+        bool continuation{};
+        TEST_EXPECT(test, (session.progress(continuation) && !continuation && (session.m_sample_due == now)));
+        const std::uint64_t delay = session.next_wake();
+        TEST_EXPECT(test, (delay && (delay <= 1000000000u)));
+        session.m_poll_deadline = UINT64_MAX;
+        TEST_EXPECT(test, (session.next_wake() == 0u));
+        session.m_sample_due = UINT64_MAX;
+    }
+#endif
     static const SSessionResult& result(const CSessionOwner& session) noexcept { return session.m_result; }
     static void exhaust_swapchains(CSessionOwner& session) noexcept { session.m_next_generation = UINT64_MAX; }
     static void limits(tests::TTestContext& test, CSessionPrep& session, const SDeviceRequest& request, const std::uint64_t resource)
@@ -3859,6 +3877,9 @@ static void session_window_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         const unsigned before = session_tests::calls();
         for (unsigned step = 0u; step < 160u; ++step) turn();
         TEST_EXPECT(test, ((session_tests::calls() == before) && !session_tests::live()));
+        const SSessionResult& paused = SSessionTestAccess::result(SDevicePeerTestAccess::session(owner));
+        TEST_EXPECT(test, ((paused.rebuilds == 1u) && !paused.acquired && !paused.submitted &&
+            !paused.accepted_presents && !paused.presentation_released));
         session_tests::control(7u);
         bridge.change(bridge.context, 0u);
     }
@@ -3939,6 +3960,37 @@ static void session_window_schedule(SProbe& probe, COwnerPeer& owner, const SDev
         if (scenario == 12u) TEST_EXPECT(test, (result.rebuilds == 1u));
         if (scenario == 9u) TEST_EXPECT(test, (result.rebuilds == 1u));
         until([&]() { return !session.pending(); });
+    }
+    if ((scenario == 12u) || (scenario == 13u))
+    {
+        // Repeat at present instead of acquisition. Out-of-date still
+        // enqueues a presentation wait and needs its own release proof.
+        CSessionOwner& native = SDevicePeerTestAccess::session(owner);
+        until([&]() { return !native.pending(); });
+        const bool outdated = scenario == 13u;
+        session_tests::control(7u);
+        session_tests::control(outdated ? 6u : 16u);
+        TEST_EXPECT(test, (session.start(resource, request, 3u) == ESessionOutcome::success));
+        if (outdated)
+        {
+            until([&]() { return SSessionTestAccess::outdated_paused(native); });
+            const unsigned calls = session_tests::calls();
+            for (unsigned step = 0u; step < 80u; ++step) turn();
+            const SSessionResult& paused = SSessionTestAccess::result(native);
+            TEST_EXPECT(test, ((session_tests::calls() == calls) && !session_tests::live() &&
+                (paused.acquired == 2u) && (paused.submitted == 2u) && !paused.accepted_presents &&
+                (paused.graphics_completed == 2u) && (paused.presentation_released == 2u)));
+            session_tests::control(7u);
+            bridge.change(bridge.context, 12u);
+        }
+        until([&]() { return session.status().result_ready; });
+        SSessionResult fresh;
+        const unsigned work = outdated ? 5u : 3u;
+        TEST_EXPECT(test, (session.take_result(fresh) && (fresh.outcome == ESessionOutcome::success) &&
+            fresh.session_cleanup_complete && (fresh.rebuilds == (outdated ? 2u : 1u)) &&
+            (fresh.acquired == work) && (fresh.submitted == work) && (fresh.accepted_presents == 3u) &&
+            (fresh.graphics_completed == work) && (fresh.presentation_released == work)));
+        until([&]() { return !session.pending() && !native.pending(); });
     }
     if (scenario == 14u)
     {
@@ -4159,7 +4211,12 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
         bridge.change(bridge.context, 12u);
         for (unsigned step = 0u; step < 80u; ++step) turn();
         TEST_EXPECT(test, (native.native_pending() && (session_tests::presents() == 1u)));
-        session_tests::control(3u);
+        session_tests::control(13u);
+        until([&]() { return SSessionTestAccess::result(native).graphics_completed == 1u; });
+        for (unsigned step = 0u; step < 80u; ++step) turn();
+        TEST_EXPECT(test, (native.native_pending() && !SSessionTestAccess::result(native).presentation_released &&
+            (session_tests::presents() == 1u) && (session_tests::draws() == 1u) && session_tests::live()));
+        session_tests::control(14u);
         until([&]() { return session_tests::presents() >= 3u; });
         TEST_EXPECT(test, session.stop());
     }
@@ -4200,6 +4257,13 @@ static void session_boundary_schedule(SProbe& probe, COwnerPeer& owner, const SD
                 (session_tests::submits() == submits) && (session_tests::presents() == before) &&
                 (SSessionTestAccess::result(native).graphics_completed == before) &&
                 (SSessionTestAccess::result(native).presentation_released == before)));
+            const unsigned calls = session_tests::calls();
+            for (unsigned step = 0u; step < 80u; ++step) turn();
+            TEST_EXPECT(test, ((session_tests::calls() == calls) && (native.next_wake() == UINT64_MAX) &&
+                native.uses(resource) && SDevicePeerTestAccess::workload(owner, EPipelineKind::graphics_triangle)));
+#if MV_PLATFORM_LINUX
+            SSessionTestAccess::sample_wake(test, native);
+#endif
             device_tests::zero_surface_extent(false);
             bridge.change(bridge.context, 11u);
         }
