@@ -68,7 +68,7 @@ ordering are unchanged by this source-layout reconfiguration.
   acceptance evidence.
 - [Linux parity working list](backlog/linux_parity.md) tracks native coverage and
   outstanding work. The [Linux Host wait and X11 window design](modules/linux_host_wait_and_x11_window.md)
-  records the LP03 implementation and the agreed LP04 window design.
+  records LP03 waiting and [LP04 native window qualification](modules/linux_host_wait_and_x11_window.md#native-qualification--17-december-2026).
 - [Host-owned Platform report](modules/platform_report.md) covers current reads, whole-report updates, historical acquisition lifetime and native qualification.
 - [Linux X11 display reporting](modules/linux_x11_display_reporting.md) records
   RandR capture, verified hardware identity and Vulkan correlation. The
@@ -91,7 +91,8 @@ ordering are unchanged by this source-layout reconfiguration.
   [witnessed USB results and limits](modules/linux_controller_input.md#witnessed-usb-observations).
 - [Audio implementation and validation](modules/audio_module_validation.md), with
   the completed [tone-service design](modules/audio_module_design.md): on-demand
-  tone acceptance and callback/shutdown ownership.
+  tone acceptance, callback/shutdown ownership and the
+  [native Linux HDMI listening result](modules/audio_module_validation.md#native-linux-hdmi-listening-test).
 - [Rendering/Vulkan implementation](modules/rendering_vulkan.md): current workers,
   audit/baseline, devices and surfaces, fixed pipelines, triangle presentation,
   compute/readback, source map and qualification limits.

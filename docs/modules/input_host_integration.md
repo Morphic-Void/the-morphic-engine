@@ -22,8 +22,10 @@ software-path baseline; they do not measure physical actuation or display latenc
 The [LP06 X11 path](linux_x11_desktop_input.md#real-host-acceptance)
 uses the production Platform module and the desktop reader alone. See
 [Linux test commands](../project/building_and_testing.md#linux-x11-input-acceptance)
-for isolated and desktop modes. The Windows and synthetic cases below
-continue to exercise controller integration.
+for isolated and desktop modes. The separate [LP07 Host cases](../../tests/input_host/README.md#linux-usb-controllers)
+cover controlled evdev delivery and windowless discovery. The
+[USB observations](linux_controller_input.md#witnessed-usb-observations)
+combine production controller and desktop input.
 
 ## Execution and ownership
 
@@ -75,6 +77,10 @@ claim after killing the process.
    adapter and bounded trace observer. Host still invokes the loaded module through
    the real pump ABI. Inject at the source/ingress boundary, never by writing action
    rings directly. Use production capacities, work budgets and conditioning.
+4. **Linux controllers.** The controlled evdev cases supply native call
+   results to the adapter. The windowless `evdev-smoke` and interactive
+   `evdev-observe` modes load ordinary Platform. Only the latter assigns
+   physical controllers and tracks actions alongside X11 desktop input.
 
 The synthetic source is explicitly enabled only in the fixture build; it is not a
 fallback for unavailable native input. Its bounded feed retains source identity,

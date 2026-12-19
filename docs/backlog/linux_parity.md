@@ -1,10 +1,10 @@
 # Linux parity working list
 
-Reviewed **19 December 2026** during LP07. The original baseline was
+Reviewed **19 December 2026** through `bad292e`. The original baseline was
 `bff2e67`. Host waiting, X11 windows, desktop input, RandR display capture
 and Vulkan XCB surface setup now work together. Visible rendering and
 compute passed on the RX 7600. The Linux Host delivered Xbox Series
-and DualSense input over USB. Xbox One and three-pad checks are deferred.
+and DualSense input over USB. Ritchie confirmed native HDMI tone playback.
 See [current scope](current_scope_backlog.md) before starting work.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -16,13 +16,22 @@ builds are outside this initial scope.
 
 ## Active programme
 
-The order below is proposed. Controller work can proceed independently of
-graphics. The [runtime testing audit](../project/runtime_test_instrumentation_audit.md)
-owns general engine failure and lifetime coverage.
+Proposed review order after LP07. Start with evidence that can be collected
+without additional hardware. The [runtime testing audit](../project/runtime_test_instrumentation_audit.md#suggested-next-reviews)
+owns shared Host guarantees. Use one comparison for overlapping cases.
 
 | Order | Area | Completion evidence |
 |---|---|---|
-| 1 | [LP07 Controllers](#lp07) | Finish USB qualification when the Xbox One can connect to the Linux workstation. |
+| 1 | [LP11 Module lifecycle](#lp11) | Map the remaining Windows cases to Linux. Distinguish Host retirement, ELF unload and fresh state. Identify a test for refusal to destroy a provider with a live borrow. |
+| 2 | [LP12 Filesystem and assets](#lp12) | Compare native filesystem guarantees, fault handling and restart persistence with the existing runners. Identify missing Linux checks. |
+| 3 | [LP13 Threading and timing](#lp13) | Agree priority and suspend behaviour. Investigate the recorded rendering overruns under measured load. |
+| 4 | [LP14 Diagnostics](#lp14) | Compare fatal exits, debugger detection and symbol visibility across configurations. |
+
+Keep [LP01](#lp01) build differences with the relevant review. Physical
+keyboard and pointer checks under [LP06](#lp06) can run independently.
+Resume [LP05](#lp05) multi-display checks and [LP07](#lp07) Xbox One and
+three-pad checks when suitable hardware is available. Further [LP10](#lp10)
+work awaits the Audio changes. [LP17](#lp17) stays with packaging.
 
 ## Tracking progress
 
@@ -61,7 +70,8 @@ Earlier entries describe their own checkpoints.
 with [CMake](../../CMakeLists.txt) and the [Linux build definitions](../project/linux_ci.md).
 
 - [x] Establish guarded native sources in Visual Studio projects and filters, CMake source extraction and fixture manifest checks through LP04 and LP06.
-- [ ] Compare remaining project dependencies, compiler definitions, optimisation and diagnostics. Route lifecycle and rendering fixture differences to [LP11](#lp11) and [LP09](#lp09).
+- [x] Build the shared Rendering worker fixtures and run all nine process cases through [LP09](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification).
+- [ ] Compare remaining project dependencies, compiler definitions, optimisation and diagnostics. Review outstanding lifecycle fixture roles with [LP11](#lp11).
 - [x] Link system `libxcb` privately in [the adapter and test consumers](../modules/linux_host_wait_and_x11_window.md#xcb-and-build-boundaries). Check fixture manifests, header policy and external builds with both compilers. Add isolated X11 acceptance to Linux CI.
 - [x] Verify the reflection fatal harness from an external tree without a local CMake override (`bff2e67`).
 
@@ -227,13 +237,16 @@ Defer further qualification pending the planned Audio module changes.
 
 ### LP11
 
-**Module lifecycle and dynamic loading.** The [Host pump runner](../../tests/host_pump/run_tests.py)
-already covers activation failure, ordered unload, shutdown, replacement and
-borrow and notification retirement. LP04 and LP06 exercise production Platform
-unloading. A successful close alone cannot establish fresh module-local state.
+**Module lifecycle and dynamic loading.** Start with the
+[Windows case list](../../tests/module_lifecycle/run_tests.ps1) and the
+[Linux targets](../../CMakeLists.txt). For each remaining case record the
+trigger, outstanding ownership, observable outcome and equivalent test or gap.
 
-- [ ] Map [Windows lifecycle cases](../../tests/module_lifecycle/run_tests.ps1) to Linux evidence. Identify gaps in dependency failure, service interruption, replacement, outstanding borrows and worker termination before adding fixtures.
-- [ ] Verify actual ELF image removal, fresh state and symbol isolation over repeated cycles with GCC and Clang. Keep general [Host failure and shutdown](../project/runtime_test_instrumentation_audit.md#host-failure-and-shutdown) checks in the runtime audit.
+- [x] Establish activation failure, ordered unload, shutdown, replacement and borrow and notification retirement in the [Host pump runner](../../tests/host_pump/run_tests.py). [LP07](../modules/linux_controller_input.md#closing-with-input-active) adds production shutdown with a held control.
+- [x] Exercise the nine `render-workers-*` cases on Linux, including reactivation, late creation, startup and link failure, pressure, drain and actual worker joins. Reuse the [shared fixture comparison](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification).
+- [ ] Compare missing identity or execution, dependency and replacement failure, service interruption, routing, acquisition abandonment and disposal with existing Linux evidence. Route bundle persistence to LP12 and deferred audio cases to LP10.
+- [ ] Verify image removal, fresh module-local state and symbol isolation on repeated unload and reload with GCC and Clang. Distinguish ordinary `RTLD_LOCAL` loads from deliberately [resident lookups](../../foundation/platform/module/binding.cpp) using `RTLD_NODELETE`. A Host retirement event alone cannot prove unmapping.
+- [ ] Share the [provider-borrow destruction check](../project/runtime_test_instrumentation_audit.md#host-failure-and-shutdown) with the runtime audit. Separate common Host behaviour from Linux loader guarantees.
 
 ### LP12
 
@@ -243,7 +256,8 @@ and [fault coverage](../../tests/host_file) against the development filesystem c
 - [ ] Review case sensitivity, Unicode paths, symbolic links, root containment and permissions.
 - [ ] Compare replacement, rename, open-file deletion, sharing and locking semantics.
 - [ ] Reconcile the [sparse-file and permission cases](../../tests/host_file/native_cases.hpp) and [controlled faults](../../tests/host_file/run_faults.py) with native Linux evidence. Check short reads and interruptions separately. Preserve the [ReFS and WSL evidence limits](../assets/asynchronous_asset_services.md).
-- [ ] Compare [existing bundle save and reload acceptance](../modules/texture_codec.md) with concurrent access and persistence across process restarts.
+- [x] Verify 12 queued refresh, concurrent access and cache operations plus bundle bake, reference, save, close and reload in a single process. The [Host runner](../../tests/texture/run_tests.py) checked these in the two-worker GCC Debug [tone run](../modules/audio_module_validation.md#native-linux-hdmi-listening-test).
+- [ ] Identify which [bundle guarantees](../modules/texture_codec.md) require a fresh process or competing writers. Compare the standalone [native and Host file cases](../../tests/host_file/run_tests.py) with ordinary suite coverage. The top-level CTest list does not invoke that runner directly.
 
 ### LP13
 
@@ -254,7 +268,7 @@ unproved interleavings.
 
 - [ ] Decide which [process priorities](../../foundation/platform/system/process_priority.cpp) and [thread priorities](../../foundation/platform/threading/thread_priority.cpp) Linux should honour. Process priority currently returns failure. Normal and realtime thread mappings exist. Review restricted privileges and processor-count assumptions.
 - [ ] Resolve suspend handling where both [input timing clocks](../modules/input_host_integration.md) exclude suspend.
-- [ ] Assess contention and wakeup cost under sustained load. Functional fairness and short idle samples leave general performance unmeasured.
+- [ ] Assess contention and wakeup cost under sustained load. Use the 28 worker step overruns in [LP09's timed runs](../modules/linux_x11_vulkan_rendering.md#timed-physical-runs) as a starting point. Separate native call cost from scheduling delay. [LP07's mapping correction](../modules/linux_controller_input.md#continuation-after-time-sliced-mapping) already addresses the reproduced 250 Hz delivery gap.
 
 ### LP14
 
@@ -282,10 +296,10 @@ The four Linux configurations run headless CTest plus isolated Xvfb window
 and production input scenarios. Record effective worker counts, especially
 when CI caps a two-worker request at one.
 
-Keep automated, physical and manual results distinct. Record outstanding
-desktop checks under [LP04](#lp04) and [LP06](#lp06), display changes under
-[LP05](#lp05), controllers under [LP07](#lp07), visible RADV output under
-[LP09](#lp09) and audio playback under [LP10](#lp10).
+Keep automated and physical results distinct. At `dabceba` each Linux job
+passed 53 CTests, including the six [controlled evdev cases](../project/linux_ci.md#linux-controllers).
+The [RADV observations](#lp09) and [HDMI listening result](#lp10) are local
+hardware evidence. Native Windows desktop checks remain separate.
 
 ### LP17
 
@@ -395,3 +409,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP07 | [Held startup and focus](../modules/linux_controller_input.md#held-controls-and-focus), [assignment](../modules/linux_controller_input.md#context-and-assignment), [two-pad overlap and isolation](../modules/linux_controller_input.md#two-pad-overlap-and-hotplug), late attachment, reconnection and active shutdown were observed. Ritchie [deferred the Xbox One and three-pad sessions](../modules/linux_controller_input.md#deferred-hardware) after a suspected cable problem. |
 | 19 Dec 2026 | LP07 | Series A was held during unplug. The reader saw south up about 17 ms before disconnect. Ritchie accepted the [native release limitation](../modules/linux_controller_input.md#release-before-detected-removal). GCC Debug passed 120,702 PlatformInput checks, including both event orders and cancellation without a release pulse. |
 | 19 Dec 2026 | LP10 | GCC Debug Host acceptance passed with two workers. Ritchie heard a clean, clear [middle-C tone over HDMI](../modules/audio_module_validation.md#native-linux-hdmi-listening-test) using the PulseAudio backend at 48 kHz. Further audio work deferred. |
+| 19 Dec 2026 | LP07, LP16 | `dabceba` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50510745787) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50510745831) jobs. The earlier [Clang Release failure](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50490581398/job/155792108371) in isolated X11 loss remains unexplained. All twelve subsequent Linux jobs passed that case. |

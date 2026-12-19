@@ -3,8 +3,8 @@ License: MIT (see LICENSE file in repository root)
 
 # Runtime testing audit: completed work and remaining coverage
 
-Reviewed 17 December 2026 through `a237ba2`. This review adds Linux Host,
-window and input evidence to the 3 December SchemaProcess checkpoint.
+Reviewed 19 December 2026 through `bad292e`. This review incorporates
+Linux parity evidence through LP09 and the LP10 desktop listening check.
 Checked items record specific outcomes. Unchecked items identify a missing
 guarantee or a comparison still needed. Keep the [coverage reference](runtime_test_coverage.md)
 and the [136-family inventory](runtime_test_instrumentation_inventory.md)
@@ -78,6 +78,32 @@ runtime guarantees that remain to be established.
   exercises injected publication, preparation finish and cancellation,
   requester departure and shutdown. The [validation record](../modules/platform_report_validation.md)
   distinguishes portable and injected evidence from native display capture.
+- [x] **LP05 report lifetime (`6200e24`).** [Integrated qualification](../modules/platform_report_validation.md#lp05-integrated-qualification--18-december-2026)
+  covers failed refresh with the prior revision retained, recovery and
+  historical reads across unload and reload. Worker closure stops ordinary
+  submissions while allowing settlement of admitted refresh work.
+- [x] **LP07 controller lifetime (`dabceba`).** [Controlled Host cases](../../tests/input_host/README.md#linux-usb-controllers)
+  cover empty and denied discovery and four-pipe delivery. The
+  [witnessed shutdown](../modules/linux_controller_input.md#closing-with-input-active)
+  retained a held input until close and verified borrow quiescence, endpoint
+  retirement and both unloads. [Observed disconnect ordering](../modules/linux_controller_input.md#release-before-detected-removal)
+  distinguishes an earlier native release from cancellation itself.
+- [x] **LP08 surface and grant lifetime (`bc46870`).** [Native close checks](../modules/linux_x11_vulkan_surfaces.md#native-device-and-close-fixtures)
+  verify that surface retirement and disconnect permit continued use of a
+  healthy device grant. Explicit setup revalidates the new window and surface.
+- [x] **LP09 worker lifecycle (`badf30e`).** All nine [worker process cases](../modules/linux_x11_vulkan_rendering.md#worker-process-qualification)
+  exercise the real Host on Linux. They cover reactivation, late creation,
+  startup and link failure, held results, two-way pressure and drain,
+  independent progress and Platform reuse. Both platform checkers verify
+  destruction, join and retirement. The [controlled recovery cases](../modules/linux_x11_vulkan_rendering.md#controlled-recovery-and-shutdown)
+  separately force withheld completions and retained parents.
+- [x] **LP10 ordinary playback (recorded in `bad292e`).** The [Linux HDMI run](../modules/audio_module_validation.md#native-linux-hdmi-listening-test)
+  established audible playback, cleanup and Audio exit. Further audio
+  qualification is deferred. No device fault was forced.
+- [x] **Host acquisition and disposal.** The same [acceptance run](../../tests/texture/run_tests.py)
+  checked shared borrows, deferred disposal, stale release and client exit.
+  Compare these with the remaining acquisition cases before porting fixtures.
+  They leave the independent provider destruction gate open.
 
 ## Reading the remaining work
 
@@ -116,10 +142,11 @@ Successful retirement alone cannot show that premature retirement was refused.
   maintenance, deferred retirement and retained-capture pressure remain to review.
 - [ ] Host retained ingress/output, fallback continuation, admission turns, replacement
   results, operation-owned results and reports need end-to-end lifetime checks.
-- [ ] Compare remaining coordinator child creation/failure and Audio, Rendering
-  and Executive startup/protocol interactions with the existing ordered unload
-  and shutdown cases. Share the [LP11 fixture comparison](../backlog/linux_parity.md#lp11)
-  for ELF coverage. Keep any Windows DLL-specific guarantees explicit.
+- [ ] Compare remaining coordinator child creation and failure, service startup,
+  Executive replacement and routing with the [LP11 fixture comparison](../backlog/linux_parity.md#lp11).
+  Reuse the nine Rendering worker cases above. Distinguish the fixture's
+  refused startup from native thread creation failure. Keep Windows DLL
+  guarantees and Linux ELF residency separate. Defer Audio-specific cases with LP10.
 - [ ] Subscription coverage still needs Host fan-out and quiet/resume behaviour
   through the complete Host driver.
 
@@ -172,7 +199,8 @@ and [window case](runtime_test_instrumentation_inventory.md#platformwindow)
 at `845af6b` forced the following conditions. The integration evidence above
 establishes the broader outcomes. Retain these narrower questions wherever
 the current contract still applies. [LP05](../backlog/linux_parity.md#lp05)
-owns native capture and replay separately.
+established native capture and replay. Its recovery checks leave the
+allocation and full-ring conditions below to be compared explicitly.
 
 - [ ] **Report handoff, phases 0–1.** Verify rejection with an allocation
   failure receipt at each of the two allocation points, then provider idle
@@ -210,13 +238,23 @@ owns native capture and replay separately.
 
 ## Suggested next reviews
 
-1. The most valuable remaining Schema assembly/admission/budget boundaries,
-   including duplicate-source and mixed owned/retained input cases.
-2. The independent Host provider-borrow destruction gate and global failure with
-   acknowledged outstanding obligations. Keep normal ordering and emergency policy
-   separate, and establish fault sensitivity before claiming restoration.
-3. Full Host worker termination, final publication and output-drain sequencing;
-   component tests that call settlement after joining do not establish this contract.
+1. **Provider lifetime with [LP11](../backlog/linux_parity.md#lp11).** Compare
+   the [borrow scenarios](../../tests/host_pump/borrow_execution.hpp) and
+   [runner assertions](../../tests/host_pump/run_tests.py) with the destruction
+   predicate. Reach sealing with work complete and a live provider borrow.
+   Show refusal while held and progress after quiescence. Check that removing
+   the predicate would fail the test. Review global failure separately.
+2. **Worker termination and final publication.** Compare LP09's held result
+   with the full Host failure path. Force a final publication at termination
+   and verify join, output drain and settlement in order. The existing
+   Schema worker fixtures supply part of that ordering themselves.
+3. **Schema assembly and admission.** Prioritise duplicate-source aliasing,
+   mixed owned and retained inputs, and rejection at budget boundaries.
+   This review can proceed independently of Linux hardware.
+
+These are shared runtime priorities. The [Linux programme](../backlog/linux_parity.md#active-programme)
+tracks filesystem, timing and diagnostic comparisons separately. No historical
+family count has been revised on the strength of a broader integration pass.
 
 Native backend failures and exact interleavings need an explicit support/design
 decision. Preserve the single built library; completed plans do not authorize

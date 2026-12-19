@@ -1,5 +1,14 @@
 # Current scope
 
+## Linux parity · 19 December 2026
+
+The [working list](linux_parity.md#tracking-progress) records Linux x86-64
+delivery through LP09, including X11 desktop integration, USB controller
+input and RX 7600 Vulkan compute and presentation. Xbox One and three-pad
+checks remain open. Ritchie confirmed [HDMI playback](../modules/audio_module_validation.md#native-linux-hdmi-listening-test)
+and deferred further Audio work. The [proposed reviews](linux_parity.md#active-programme)
+start with Linux module lifetime and share the [Host coverage audit](../project/runtime_test_instrumentation_audit.md#suggested-next-reviews).
+
 ## Host communication refactor: complete
 
 Status reconciled 7 December 2026. The 21 November communication increment
@@ -17,7 +26,8 @@ prerequisites are [accepted and committed](../project/completed_milestones.md#re
 The [Host and endpoint backlog](host_endpoint_follow_on.md) distinguishes remaining
 Input/HID migration, broader endpoint topology, orphan asset-result cleanup and
 optional capacity/transport work from delivered module lifecycle/observation.
-Input work keeps its existing pause; the Platform report is complete.
+The Platform report is complete. See the Linux update above for subsequent
+desktop and controller work.
 
 ## Earlier scope checkpoints
 
