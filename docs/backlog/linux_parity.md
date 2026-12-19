@@ -1,10 +1,10 @@
 # Linux parity working list
 
-Reviewed **19 December 2026** through LP09. The original baseline was
+Reviewed **19 December 2026** during LP07. The original baseline was
 `bff2e67`. Host waiting, X11 windows, desktop input, RandR display capture
 and Vulkan XCB surface setup now work together. Visible rendering and
-compute passed on the RX 7600. Controller acquisition and physical input
-qualification remain open.
+compute passed on the RX 7600. Linux controller acquisition has passed
+controlled Host checks. Physical USB qualification remains open.
 See [current scope](current_scope_backlog.md) before starting work.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -40,7 +40,7 @@ Earlier entries describe their own checkpoints.
 | [LP04 X11 window](#lp04) | Linux complete | Windows interactive checks remain separate. |
 | [LP05 Display reporting](#lp05) | Implemented | Physical multi-display and hotplug observations remain separate. |
 | [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
-| [LP07 Controllers](#lp07) | In progress | Native backend and physical qualification. |
+| [LP07 Controllers](#lp07) | In progress | Native backend implemented. Witnessed USB checks remain open. |
 | [LP08 Vulkan surfaces](#lp08) | Linux complete | Native Windows desktop verification remains separate. |
 | [LP09 Rendering](#lp09) | Linux complete | RX 7600 with RADV on X11. Native Windows desktop verification remains separate. |
 | [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
@@ -157,9 +157,9 @@ either server capability is unavailable.
 
 ### LP07
 
-**Controller input.** The [LP07 investigation](../modules/linux_controller_input.md)
-compares the [controller contract](../modules/controller_input.md) with the
-[fallback adapter](../../platform/native/unsupported/controllers_unsupported.cpp).
+**Controller input.** Linux now implements the
+[controller contract](../modules/controller_input.md) with a
+[native adapter](../../platform/native/evdev/controllers_evdev.cpp).
 Ritchie selected [direct evdev and separate mapping](../modules/linux_controller_input.md#discussion-and-decisions)
 and accepted the Linux [first-press tradeoff](../modules/linux_controller_input.md#preserving-the-first-press).
 The [independent review](../modules/linux_controller_input.md#independent-review)
@@ -169,6 +169,7 @@ added requirements for baseline invalidation, recovery tests and discovery error
 - [x] Agree the design and [four review sections](../modules/linux_controller_input.md#review-and-validation) with Ritchie.
 - [x] Cover [discovery, identity, hotplug, replacement, multiple devices, no devices and permission failures](../modules/linux_controller_input.md#section-1--native-boundary-and-discovery) with controlled calls.
 - [x] Map [buttons, axes, triggers, sticks and directional controls](../modules/linux_controller_input.md#section-2--reports-and-mapping) with timestamps and [initial state recovery](../modules/linux_controller_input.md#section-3--recovery-and-scheduling).
+- [x] Check [windowless startup, four-pipe delivery, replacement and unload](../modules/linux_controller_input.md#section-4--host-integration) through the Host.
 - [ ] Qualify [physical controllers](../modules/linux_controller_input.md#physical-qualification) through the existing input pipeline.
 
 ### LP08
@@ -381,3 +382,5 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP07 | [Reports and mapping](../modules/linux_controller_input.md#section-2--reports-and-mapping) enabled the USB layouts and removed the fixture claim override. GCC Debug passed 60,705 focused checks, including equal-time edges and epoch changes. |
 | 19 Dec 2026 | LP07 | `fbd7c94` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50485094093) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50485094180) jobs. |
 | 19 Dec 2026 | LP07 | [Recovery and scheduling](../modules/linux_controller_input.md#section-3--recovery-and-scheduling) passed 100,754 focused GCC Debug checks. Review preserved claims through sampling stalls and bounded successive reads and queries. Controlled hotplug, pressure and zero-budget stops passed. |
+| 19 Dec 2026 | LP07 | `1a19674` passed all four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50490581297) jobs and three of four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50490581398) jobs. [Clang Release](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50490581398/job/155792108371) passed 47 CTests, then isolated `x11-loss` failed its worker record check. The console and Host logs were empty and the harness had not saved the exit code. Cause unresolved. |
+| 19 Dec 2026 | LP07 | [Host integration](../modules/linux_controller_input.md#section-4--host-integration) passed six controlled GCC Debug cases with one and two effective workers. Review verified Escape during recovery and cleanup after panel failure. Ordinary windowless discovery saw two devices. Witnessed input remains open. |

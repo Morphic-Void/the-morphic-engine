@@ -19,6 +19,9 @@
 #include "containers/TInstance.hpp"
 #include "debug/macros.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
+#if MV_PLATFORM_LINUX
+#include "tests/support/evdev.hpp"
+#endif
 
 
 namespace platform::acceptance
@@ -57,6 +60,10 @@ struct SState
     platform::system::CPerfCountConversion conversion;
     SDevice devices[4];
     float keys[256]{};
+#if MV_PLATFORM_LINUX
+    tests::TTestContext checks;
+    TInstance<tests::SEvdevCalls> evdev;
+#endif
 };
 static TInstance<SState>& state_owner() noexcept
 {
@@ -253,6 +260,20 @@ bool initialise(const modules::SExecutionContext& context) noexcept
     state.report_case = report_preparation_case() || state.report_hold || state.report_departure || option("MORPHIC_PUMP_CASE", "platform-report-injected");
     state.overlap = option("MORPHIC_INPUT_CASE", "availability-overlap");
     state.native = state.overlap || option("MORPHIC_INPUT_SOURCE", "native");
+#if MV_PLATFORM_LINUX
+    const bool denied = option("MORPHIC_INPUT_SOURCE", "evdev-denied");
+    const bool delivery = option("MORPHIC_INPUT_SOURCE", "evdev-delivery");
+    if (denied || delivery || option("MORPHIC_INPUT_SOURCE", "evdev-empty"))
+    {
+        if (!state.evdev.emplace(state.checks))
+        {
+            state_owner().reset();
+            return false;
+        }
+        state.evdev->count = delivery ? 4u : (denied ? 1u : 0u);
+        if (denied) state.evdev->nodes[0].open_error = EACCES;
+    }
+#endif
     state.shared.tracing = !option("MORPHIC_INPUT_TRACE", "off");
     if (!state.conversion.init())
     {
@@ -271,7 +292,19 @@ bool initialise(const modules::SExecutionContext& context) noexcept
     state.view.shared = &state.shared;
     return true;
 }
-void destroy() noexcept { state_owner().reset(); }
+void destroy() noexcept
+{
+#if MV_PLATFORM_LINUX
+    if (state_owner() && state_owner()->evdev)
+    {
+        SState& state = *state_owner();
+        state.evdev.reset();
+        if (state.checks.failed) MV_LOG(error, "Input fixture: evdev ownership checks failed {}", state.checks.failed);
+        else MV_LOG(info, "Input fixture: evdev calls retired and files closed");
+    }
+#endif
+    state_owner().reset();
+}
 bool retired() noexcept
 {
     if (!state_owner()) return true;
@@ -611,6 +644,36 @@ static void drain(runtime::CPlatformRuntime& runtime, const std::uint64_t budget
                     state.shared.failed.store(true);
                     break;
                 }
+#if MV_PLATFORM_LINUX
+                if (state.evdev)
+                {
+                    tests::SEvdevNode& node = state.evdev->nodes[frame.device];
+                    if (frame.value <= 1u)
+                    {
+                        node.event(EV_KEY, BTN_SOUTH, (frame.value ? 1 : 0));
+                        node.event(EV_ABS, ABS_X, (frame.value ? 32767 : 0));
+                    }
+                    else
+                    {
+                        const int sign = (frame.value == 2u) ? -1 : ((frame.value == 3u) ? 1 : 0);
+                        for (const unsigned key : { BTN_A, BTN_B, BTN_X, BTN_Y, BTN_TL, BTN_TR,
+                            BTN_THUMBL, BTN_THUMBR, BTN_START, BTN_SELECT })
+                        {
+                            node.event(EV_KEY, key, (sign ? 1 : 0));
+                        }
+                        node.event(EV_ABS, ABS_HAT0X, sign);
+                        node.event(EV_ABS, ABS_HAT0Y, sign);
+                        for (const unsigned axis : { ABS_X, ABS_Y, ABS_RX, ABS_RY })
+                        {
+                            node.event(EV_ABS, axis, ((sign < 0) ? -32768 : (sign * 32767)));
+                        }
+                        node.event(EV_ABS, ABS_Z, (sign ? 1023 : 0));
+                        node.event(EV_ABS, ABS_RZ, (sign ? 1023 : 0));
+                    }
+                    node.report();
+                    break;
+                }
+#endif
                 SDevice& device = state.devices[frame.device];
                 if (!device.instance || (frame.instance != device.instance))
                 {
@@ -668,12 +731,28 @@ static void drain(runtime::CPlatformRuntime& runtime, const std::uint64_t budget
             }
             case EFeed::arrival:
             {
+#if MV_PLATFORM_LINUX
+                if (state.evdev && (frame.device < 4u))
+                {
+                    tests::SEvdevNode& node = state.evdev->nodes[frame.device];
+                    node.events = POLLHUP;
+                    ++node.incarnation;
+                    break;
+                }
+#endif
                 if (frame.device < 4u) arrival(runtime, frame.device, frame.value != 0u);
                 else state.shared.failed.store(true);
                 break;
             }
             case EFeed::history_loss:
             {
+#if MV_PLATFORM_LINUX
+                if (state.evdev && (frame.device < 4u))
+                {
+                    state.evdev->nodes[frame.device].event(EV_SYN, SYN_DROPPED, 0);
+                    break;
+                }
+#endif
                 if (frame.device < 4u) state.devices[frame.device].lost = true;
                 else state.shared.failed.store(true);
                 break;
@@ -957,6 +1036,12 @@ static bool destroy_controllers(native::SControllers& source) noexcept
 }
 const native::SControllerAdapter& controller_adapter() noexcept
 {
+#if MV_PLATFORM_LINUX
+    if (state_owner()->evdev)
+    {
+        return state_owner()->evdev->adapter;
+    }
+#endif
     static const native::SControllerAdapter adapter{ &initialise_controllers, &dispatch_controllers, &read_controller, &destroy_controllers };
     return state_owner()->native ? native::controller_adapter() : adapter;
 }

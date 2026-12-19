@@ -293,6 +293,12 @@ foreach(workers IN ITEMS 1 2)
             "--output-directory=${CMAKE_BINARY_DIR}/input-host" --host-workers ${workers} --case ${input_case} --rate 120)
         set_tests_properties(MorphicInputHost-${input_case}-${workers}Worker PROPERTIES TIMEOUT 150)
     endforeach()
+    foreach(source IN ITEMS evdev-empty evdev-denied evdev-delivery)
+        add_test(NAME MorphicInputHost-${source}-${workers}Worker COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_SOURCE_DIR}/tests/input_host/run_tests.py" --engine "$<TARGET_FILE:MorphicHost>"
+            "--output-directory=${CMAKE_BINARY_DIR}/input-host" --host-workers ${workers} --source ${source})
+        set_tests_properties(MorphicInputHost-${source}-${workers}Worker PROPERTIES TIMEOUT 150)
+    endforeach()
     add_test(NAME MorphicHostPump${workers}Worker COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_SOURCE_DIR}/tests/host_pump/run_tests.py" --engine "$<TARGET_FILE:MorphicHost>"
         "--output-directory=${CMAKE_BINARY_DIR}/host-pump" --host-workers ${workers})

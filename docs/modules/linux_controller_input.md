@@ -516,28 +516,54 @@ GCC Debug passed 100,754 focused PlatformInput checks after review.
   stops closed files during discovery, unfinished recovery and a full
   pipe with another candidate open.
 
+### Section 4 · Host integration
+
+The [Host fixture](../../tests/input_host/execution_evdev.cpp) acquires
+the catalogue and four distinct controller connections before creating
+a window. It checks backend status independently of acquiring the service.
+The [runner](../../tests/input_host/run_tests.py) records requested and
+effective workers and verifies borrow quiescence, endpoint retirement
+and actual module unload in order. Existing synthetic, X11 desktop and
+Windows observation cases retain their separate source selections.
+
+GCC Debug passed six controlled cases with one and two effective workers.
+These load a test Platform with controlled calls beneath the evdev adapter.
+
+- Empty and denied discovery both left a usable catalogue. The denied
+  case reported `EACCES`. Both closed four unassigned pipes without a
+  window.
+- Delivery progressed through 64 desktop actions and 128 actions on
+  each controller. The test replaced the window and one controller,
+  rejected stale requests and explicitly assigned the replacement.
+  The other controllers kept their connections and device tokens.
+- Public readers exercised all 14 buttons, opposite diagonals, both
+  sticks and simultaneous triggers. The test selected pipe two, switched
+  context, unassigned and reassigned it, then used Escape while the
+  first pipe was recovering from history loss. Each run retained 284
+  button edges and 272 axis transitions.
+
+A separate two-worker `evdev-smoke` run loaded ordinary Platform on
+the workstation with no display. The ready catalogue reported two
+devices, zero error and zero overflow. All four pipes stayed unassigned.
+This establishes discovery and shutdown only.
+
+Review tightened the exit check to require the Escape action during
+pending recovery. A timeout fails controlled delivery. If drawing the
+observer panel fails, the runner waits for the Host within the original
+watchdog and reports the panel failure separately. Simulations covered
+panel creation, drawing and watchdog failures.
+
 ### Physical qualification
 
-The current `--platform-controller-native` and interactive
-[component harness](../../tests/test_suites/PlatformInput_test_cases.cpp)
-return 2 off Windows. The [Host runner](../../tests/input_host/run_tests.py)
-restricts native and ordinary observation to Windows. Its
-[X11 setup](../../tests/input_host/execution.cpp) skips controller installation,
-catalogue and pipes. The [Windows observation](../../tests/input_host/execution_scenarios.cpp)
-displays just the first controller. Preserve the separate
-[unassigned controller before window creation](../../tests/input_host/execution_availability.cpp)
-case. It establishes lifetime independence, without physical input.
-
-Propose one opt-in Linux observation mode in the existing Host fixture.
-Load ordinary Platform and reuse the [all-control schema](../../tests/support/input_schema.hpp),
-desktop commands, catalogue, public reader and bounded observation period.
-Check backend readiness separately from subscription success. The existing
-fixture's `active()` waits for ingress on every pipe. For observation, show
-an outstanding baseline per pipe and let the operator use the others or exit.
-Show tokens, contexts, button masks, sticks, triggers, record counts, losses
-and clock diagnostics. Retain a short summary of overlap and cancellation
-so the operator can inspect it after releasing the pads. No direct device
-reader in the consumer or second interactive fixture is needed.
+Use [`evdev-observe`](../../tests/input_host/README.md#linux-usb-controllers)
+with the operator's agreement. It loads ordinary Platform and uses the
+[all-control schema](../../tests/support/input_schema.hpp), desktop
+commands and public readers. Each pipe can show a pending baseline
+independently while others remain usable. Compare the panel with
+ordered button edges, axis transitions and per-assignment summaries.
+The overlap check requires drained readers and repeated observations
+at least 10 ms apart. It measures overlapping visible state, without
+establishing simultaneous hardware report times.
 
 1. Start with the attached Xbox pad. Record kernel, driver, USB IDs,
    permissions and actual observations. Include held startup. Try late

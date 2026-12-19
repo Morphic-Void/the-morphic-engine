@@ -55,6 +55,15 @@ uses a test dispatch inside MorphicTests. The separate
 uses the `session-native` suite with MorphicEngine. See
 `logs/vulkan-sessions` in the CI diagnostics.
 
+## Linux controllers
+
+CTest runs [six controlled Host cases](../../tests/input_host/README.md#linux-usb-controllers)
+with one and two requested workers. Use
+`ctest --test-dir <build> -R '^MorphicInputHost-evdev-' --output-on-failure`
+to select them. The cases supply empty discovery, a denied open or four
+devices through controlled calls. They require no input permissions or
+display. Native discovery and witnessed USB input are separate local checks.
+
 ## X11 window checks
 
 The Linux build needs system XCB and XKB development files. On Ubuntu

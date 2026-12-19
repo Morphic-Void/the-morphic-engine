@@ -10,6 +10,7 @@
     <ClCompile Include="..\tests\input_host\execution.cpp"><Filter>acceptance\consumer</Filter></ClCompile>
     <ClCompile Include="..\tests\input_host\execution_scenarios.cpp"><Filter>acceptance\consumer</Filter></ClCompile>
     <ClCompile Include="..\tests\input_host\execution_availability.cpp"><Filter>acceptance\consumer</Filter></ClCompile>
+    <ClCompile Include="..\tests\input_host\execution_evdev.cpp"><Filter>acceptance\consumer</Filter></ClCompile>
     <ClCompile Include="..\tests\input_host\execution_measurement.cpp"><Filter>acceptance\consumer</Filter></ClCompile>
     <ClCompile Include="..\tests\module_lifecycle\local_type_ids.cpp"><Filter>acceptance\registry</Filter></ClCompile>
   </ItemGroup>

@@ -98,6 +98,7 @@
     <ClCompile Include="..\tests\input_host\execution.cpp" />
     <ClCompile Include="..\tests\input_host\execution_scenarios.cpp" />
     <ClCompile Include="..\tests\input_host\execution_availability.cpp" />
+    <ClCompile Include="..\tests\input_host\execution_evdev.cpp" />
     <ClCompile Include="..\tests\input_host\execution_measurement.cpp" />
     <ClCompile Include="..\tests\module_lifecycle\local_type_ids.cpp" />
   </ItemGroup>

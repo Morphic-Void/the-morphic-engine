@@ -16,7 +16,7 @@
 namespace input_host
 {
 inline constexpr std::uint32_t k_expansion_actions = 64u;
-inline std::string desktop_schema(const bool editing = false)
+inline std::string desktop_schema(const bool editing = false, const bool controllers = false)
 {
     std::string schema = tests::input_schema();
     const std::size_t instances = schema.find("\"instances\":");
@@ -26,8 +26,8 @@ inline std::string desktop_schema(const bool editing = false)
         schema.insert((schema.find(key, instances) + key.size()), text);
     };
     std::string actions, sources, bindings, contexts;
-    const char* const keys[]{ "key_c", "key_r", "key_u" };
-    for (std::uint32_t index = 0u; index < 3u; ++index)
+    const char* const keys[]{ "key_c", "key_r", "key_u", "digit_1", "digit_2", "digit_3", "digit_4", "escape" };
+    for (std::uint32_t index = 0u; index < (controllers ? 8u : 3u); ++index)
     {
         const std::string id = std::to_string(20u + index);
         actions += "\"command_" + id + "\":{\"declaration\":{\"id\":" + id + ",\"kind\":\"digital_state\"}},";

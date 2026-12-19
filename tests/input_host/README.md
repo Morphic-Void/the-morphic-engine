@@ -175,3 +175,59 @@ it does not establish successful resource retirement or exempt other timeouts.
 A watchdog failure retains diagnostics and does not authorize terminating a live
 borrower or claiming successful cleanup. Inspect any surviving process before
 starting another run.
+
+## Linux USB controllers
+
+After a full Linux build, use the build directory containing `bin/MorphicEngine`.
+The [LP07 review record](../../docs/modules/linux_controller_input.md#section-4--host-integration)
+separates controlled delivery, native discovery and witnessed input.
+
+```bash
+b=/path/to/build
+ctest --test-dir "$b" -R '^MorphicInputHost-evdev-' --output-on-failure
+python3 -B tests/input_host/run_tests.py --engine "$b/bin/MorphicEngine" \
+    --output-directory "$b/input-host" --source evdev-smoke --host-workers 2
+```
+
+CTest runs `evdev-empty`, `evdev-denied` and `evdev-delivery` with one and two
+requested Host workers. The instrumented Platform supplies controlled Linux
+calls, desktop input and window state. These cases need no display or devices.
+The separate `evdev-smoke` command loads ordinary Platform without a display.
+It requires a ready backend, records the native discovery result and leaves
+all four pipes unassigned. Check the device count, error and overflow in
+`report.json` even on success.
+
+For [witnessed qualification](../../docs/modules/linux_controller_input.md#physical-qualification)
+run the following only in the operator's X11 session with their agreement.
+
+```bash
+python3 -B tests/input_host/run_tests.py --engine "$b/bin/MorphicEngine" \
+    --output-directory "$b/input-host" --source evdev-observe --host-workers 2 --seconds 120
+```
+
+Focus the Host window and match each pipe to its USB ID and token. Press
+`1`–`4` to select a pipe. `C` switches its context between 4 and 5, `U`
+unassigns it and `R` requests the default device. Select an empty pipe and
+press `R` after attaching or reconnecting a pad. Wait for each command to
+settle before sending another. Use `A` for desktop activity and `Esc` to
+finish early. The default observation lasts 60 seconds. The status panel
+draws to the Host window through libxcb without selecting input events.
+
+The runner prints the run directory. Compare the operator's actions with
+`console.log` and the evidence retained in `report.json`.
+
+- `DEVICE`, `STATE`, `COMMAND` and `FOCUS` identify assignments, barriers,
+  losses and focus changes. `EDGE` records button actions. `AXIS` records
+  changes in movement, sign or full travel (magnitude at least 0.99).
+  The session retains up to 8,192 edges and 4,096 axis transitions.
+  Check `omitted` before using a trace to establish absence.
+- `ENDPAD` summarises each assignment. Button bits from low to high are
+  south, east, west, north, LB, RB, LS, RS, up, down, left, right, menu
+  and view. Axis bits and extrema follow LX, LY, RX, RY, LT, RT.
+  Diagonal bits are up-left, up-right, down-left and down-right.
+  The two bits in `both` indicate simultaneous trigger activity and
+  simultaneous full travel.
+- `OVERLAP` records pairs of active pipes sampled after their readers
+  caught up. Hold each overlap briefly. The panel updates about five
+  times per second and may miss a quick tap. A successful process exit
+  alone establishes neither physical button positions nor timing.

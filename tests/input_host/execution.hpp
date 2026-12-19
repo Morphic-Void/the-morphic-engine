@@ -75,7 +75,7 @@ private:
         load, input_route, window_route, control_route, control_acquire, desktop_install, controller_install,
         window_acquire, window_notification, window_ready, catalogue_acquire, catalogue_notification,
         catalogue_ready, pipe_acquire, pipe_notification, pipe_ready, active,
-        availability_rendering, availability_window
+        availability_rendering, availability_window, controller_backend
     };
 
     enum class ECleanup { pipes, source, secondary_barrier, configurations, borrows, routes, unload, finished };
@@ -117,6 +117,16 @@ private:
     void second_consumer() noexcept;
     void advance_secondary() noexcept;
     void native_pass() noexcept;
+    void evdev_setup() noexcept;
+    void evdev_pass() noexcept;
+    void evdev_delivery() noexcept;
+    void evdev_observe() noexcept;
+    void evdev_commands() noexcept;
+    void evdev_aggregate() noexcept;
+    void evdev_record(const unsigned pipe, const platform::input::SInputEvent& event) noexcept;
+    void evdev_refresh(const unsigned pipe) noexcept;
+    void evdev_summary(const unsigned pipe) noexcept;
+    void evdev_status(const bool closing) noexcept;
     void x11_pass() noexcept;
     void x11_record(const platform::input::SInputEvent& event) noexcept;
     void next_scenario(const unsigned step) noexcept;
@@ -174,6 +184,28 @@ private:
         float horizontal{}, vertical{};
         bool desktop{}, injected{}, physical{}, fullscreen{}, refresh_overlap{};
     } x11;
+
+    struct SPad
+    {
+        std::uint64_t device{}, records{}, generation{}, cancellations{}, ingress_loss{}, action_loss{};
+        std::uint64_t domain{}, epoch{}, time{}, receipt{}, stable_since{};
+        unsigned vendor{}, product{}, buttons{}, pressed{}, released{}, diagonals{}, overlap{}, context{};
+        unsigned returned{}, moving{}, negative{}, full{}, both_triggers{}, transitions{};
+        float low[6]{}, high[6]{};
+        bool identified{}, pending{};
+    };
+
+    struct SEvdev
+    {
+        const platform::input::SControllerCatalogueV1* catalogue{};
+        platform::input::SCatalogueSnapshot snapshot;
+        SPad pads[k_pipe_count];
+        std::uint64_t devices[k_pipe_count]{}, connections[k_pipe_count]{};
+        std::uint64_t previous_window{}, previous_desktop{}, desktop_records{}, overlap_records{};
+        std::uint64_t display{}, focus_changes{}, transition{}, edges{}, axes{}, omitted{};
+        unsigned cycle{}, rounds{}, selected{ 1u }, target{}, control{}, resume{}, focus{}, overlaps{};
+        bool enabled{}, delivery{}, observe{}, smoke{}, denied{}, started{}, exit{}, announced{};
+    } evdev;
 
     const platform::windows::SWindowAvailabilityViewV1* availability_view{};
     platform::windows::SWindowAvailabilitySnapshot availability_snapshot;

@@ -29,6 +29,14 @@ CInputExecution::CInputExecution(const modules::SExecutionContext& context, cons
 {
     native = option("MORPHIC_INPUT_SOURCE", "native");
     ordinary = option("MORPHIC_INPUT_SOURCE", "ordinary");
+#if MV_PLATFORM_LINUX
+    evdev.delivery = option("MORPHIC_INPUT_SOURCE", "evdev-delivery");
+    evdev.observe = option("MORPHIC_INPUT_SOURCE", "evdev-observe");
+    evdev.smoke = option("MORPHIC_INPUT_SOURCE", "evdev-smoke");
+    evdev.denied = option("MORPHIC_INPUT_SOURCE", "evdev-denied");
+    evdev.enabled = evdev.delivery || evdev.observe || evdev.smoke || evdev.denied || option("MORPHIC_INPUT_SOURCE", "evdev-empty");
+    ordinary = ordinary || evdev.observe || evdev.smoke;
+#endif
     x11.injected = option("MORPHIC_INPUT_SOURCE", "x11-isolated");
     x11.physical = option("MORPHIC_INPUT_SOURCE", "x11-physical");
     x11.desktop = x11.injected || x11.physical || option("MORPHIC_INPUT_SOURCE", "x11-passive");
@@ -368,7 +376,9 @@ bool CInputExecution::receive(const threading::CErasedPodMsg& message) noexcept
         ((operation.kind == EOperation::command) && !operation.acknowledged)) return false;
     operation.result = reply;
     operation.done = true;
-    if (!availability_closed && (reply.status != operation.expected) && (operation.kind != EOperation::close))
+    const bool interactive_change = evdev.observe && (stage == EStage::exercise) &&
+        ((reply.status == EStatus::stale) || (reply.status == EStatus::busy) || (reply.status == EStatus::unavailable));
+    if (!availability_closed && !interactive_change && (reply.status != operation.expected) && (operation.kind != EOperation::close))
     {
         MV_LOG(error, "Input Host: request {} completed with status {}, expected {}",
             reply.request.value, static_cast<unsigned>(reply.status), static_cast<unsigned>(operation.expected));
@@ -475,7 +485,7 @@ void CInputExecution::advance_setup() noexcept
                 source_installation = (setup == ESetup::desktop_install) ? 0u : 1u;
                 const std::string schema = source_installation ?
                     (option("MORPHIC_INPUT_CASE", "work-pressure") ? expanded_schema() : tests::controller_schema()) :
-                    ((native || ordinary) ? desktop_schema(x11.desktop) : tests::input_schema());
+                    ((native || ordinary || evdev.delivery) ? desktop_schema(x11.desktop, (evdev.observe || evdev.delivery)) : tests::input_schema());
                 source_captured = false;
                 source_active = source.start(schema.data(), schema.size(), input_route, { ++next_request });
                 if (!source_active) fail();
@@ -488,6 +498,7 @@ void CInputExecution::advance_setup() noexcept
                 if (!installations[source_installation].value) fail();
                 source_active = false;
                 if ((setup == ESetup::desktop_install) && !x11.desktop) next_setup(ESetup::controller_install);
+                else if (evdev.enabled) next_setup(ESetup::catalogue_acquire);
                 else
                 {
                     index = (secondary || availability) ? 1u : 0u;
@@ -521,7 +532,9 @@ void CInputExecution::advance_setup() noexcept
                 else
                 {
                     const SAcquireDesktop desktop{ window, installations[0], 3u, 4u };
-                    const SAcquireController controller{ installations[1], availability ? k_unassigned_device : k_default_device, 8u, 4u };
+                    const bool unassigned = availability || evdev.smoke ||
+                        (evdev.observe && (evdev.snapshot.backend != EControllerBackend::ready));
+                    const SAcquireController controller{ installations[1], unassigned ? k_unassigned_device : k_default_device, 8u, 4u };
                     started = begin_acquire(borrow, input_route, static_cast<std::uint16_t>(index ? ECommand::acquire_controller : ECommand::acquire_desktop),
                         index ? static_cast<const void*>(&controller) : static_cast<const void*>(&desktop), sizeof(desktop));
                 }
@@ -560,7 +573,8 @@ void CInputExecution::advance_setup() noexcept
                     }
                     const auto& view = *static_cast<const platform::windows::SWindowViewV1*>(descriptor.descriptor);
                     using namespace platform::windows;
-                    const ENativeWindow kind = x11.desktop ? ENativeWindow::x11 : ENativeWindow::windows;
+                    const bool linux_window = x11.desktop || evdev.observe;
+                    const ENativeWindow kind = linux_window ? ENativeWindow::x11 : ENativeWindow::windows;
                     const EWindowMode requested = x11.fullscreen ? EWindowMode::fullscreen_windowed : EWindowMode::windowed;
                     if (!view.is_valid() || !view.controller || (view.kind != kind) ||
                         (view.provider.value != window_provider.value) ||
@@ -570,8 +584,9 @@ void CInputExecution::advance_setup() noexcept
                         break;
                     }
                     window = view.window;
-                    native_window = x11.desktop ? view.x11.client : view.native_window;
-                    if (x11.desktop)
+                    native_window = linux_window ? view.x11.client : view.native_window;
+                    if (evdev.delivery) x11.publication = view.state;
+                    if (linux_window)
                     {
                         x11.publication = view.state;
                         MV_LOG(info, "Input Host: X11 fullscreen requested {} established {} fallback {}",
@@ -645,11 +660,16 @@ void CInputExecution::advance_setup() noexcept
                 clear_operation();
                 if (setup == ESetup::window_ready)
                 {
-                    if (x11.desktop) next_setup(ESetup::pipe_acquire);
+                    if (x11.desktop || evdev.enabled) next_setup(ESetup::pipe_acquire);
                     else next_setup(availability ? ESetup::availability_window : ESetup::catalogue_acquire);
                 }
                 else if (setup == ESetup::catalogue_ready)
                 {
+                    if (evdev.enabled)
+                    {
+                        next_setup(ESetup::controller_backend);
+                        break;
+                    }
                     if (shared && !native)
                     {
                         for (unsigned device = 0u; device < 4u; ++device)
@@ -664,7 +684,8 @@ void CInputExecution::advance_setup() noexcept
                 }
                 else
                 {
-                    if (availability)
+                    if (evdev.enabled && !index) next_setup(ESetup::active);
+                    else if (availability)
                     {
                         if (index == 1u)
                         {
@@ -704,6 +725,11 @@ void CInputExecution::advance_setup() noexcept
                 }
             }
             else poll();
+            break;
+        }
+        case ESetup::controller_backend:
+        {
+            evdev_setup();
             break;
         }
         case ESetup::availability_rendering:
@@ -830,6 +856,7 @@ void CInputExecution::service() noexcept
                     x11_record(event);
                 }
                 ++pipe.applied;
+                if (evdev.observe || evdev.delivery) evdev_record(pipe_index, event);
                 if (shared && shared->tracing && !sample(trace.applied)) fail();
             }
             else
@@ -844,6 +871,7 @@ void CInputExecution::service() noexcept
             }
             if (count == 31u) runnable = true;
         }
+        if ((evdev.observe || evdev.delivery) && pipe_index && pipe.view) evdev_refresh(pipe_index);
         if (pipe.view && !pipe.pending && !pipe.boundary_prepared && !publication_pending() &&
             pipe.reader->boundary_ready(pipe.boundary))
         {
@@ -883,6 +911,7 @@ void CInputExecution::close_all() noexcept
 {
     for (unsigned pipe_index = 0u; pipe_index < k_pipe_count; ++pipe_index) close_reader(pipe_index);
     shared = nullptr;
+    evdev.catalogue = nullptr;
     availability_view = nullptr;
     for (unsigned borrow = 0u; borrow < CBorrowExecution::k_count; ++borrow) borrows.close_local(borrow);
 }
@@ -895,7 +924,8 @@ bool CInputExecution::active() const noexcept
         if (!pipe.view) continue;
         SInputSnapshot state;
         if (!borrows.record(3u + pipe_index).terminal || (pipe.view->state->read(state) != EStateRead::success) ||
-            (state.phase != EPhase::active) || state.pending || state.ingress_pending || pipe.pending || pipe.boundary_prepared)
+            (state.phase != EPhase::active) || state.pending || (state.ingress_pending && !evdev.observe) ||
+            pipe.pending || pipe.boundary_prepared)
         {
             return false;
         }
@@ -939,6 +969,11 @@ bool CInputExecution::feed(SFeed frame) noexcept
 
 void CInputExecution::advance_exercise() noexcept
 {
+    if (evdev.enabled)
+    {
+        evdev_pass();
+        return;
+    }
     if (availability)
     {
         availability_exercise();
@@ -1203,6 +1238,7 @@ void CInputExecution::advance_cleanup() noexcept
         {
             close_all();
             if (!borrows.complete()) return;
+            if (evdev.enabled) MV_LOG(info, "Input Host: evdev borrows quiescent");
             index = 0u;
             cleanup = ECleanup::routes;
             settling = false;

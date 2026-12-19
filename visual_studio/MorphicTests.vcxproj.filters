@@ -123,6 +123,7 @@
     <ClCompile Include="..\tests\input_host\execution.cpp"><Filter>Tests\input_host</Filter></ClCompile>
     <ClCompile Include="..\tests\input_host\execution_scenarios.cpp"><Filter>Tests\input_host</Filter></ClCompile>
     <ClCompile Include="..\tests\input_host\execution_availability.cpp"><Filter>Tests\input_host</Filter></ClCompile>
+    <ClCompile Include="..\tests\input_host\execution_evdev.cpp"><Filter>Tests\input_host</Filter></ClCompile>
     <ClCompile Include="..\tests\input_host\execution_measurement.cpp"><Filter>Tests\input_host</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\HostPump_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\ModulePreamble_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
