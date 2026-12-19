@@ -43,7 +43,7 @@ Earlier entries describe their own checkpoints.
 | [LP07 Controllers](#lp07) | Partly qualified | Xbox One and three-pad observations remain open. |
 | [LP08 Vulkan surfaces](#lp08) | Linux complete | Native Windows desktop verification remains separate. |
 | [LP09 Rendering](#lp09) | Linux complete | RX 7600 with RADV on X11. Native Windows desktop verification remains separate. |
-| [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
+| [LP10 Audio](#lp10) | Further work deferred | Native HDMI playback confirmed. Revisit recovery, timing and unload after Audio changes. |
 | [LP11 Module lifecycle](#lp11) | Coverage review | Identify uncovered ELF lifecycle cases. |
 | [LP12 Filesystem and assets](#lp12) | Semantic review | Compare native filesystem guarantees and evidence. |
 | [LP13 Threading and timing](#lp13) | Policy review | Scheduling, permissions, suspend and load. |
@@ -218,11 +218,10 @@ Surface loss and deliberate device faults used controlled dispatch.
 
 ### LP10
 
-**Audio.** The miniaudio backend and isolated headless startup already exist.
-Extend [audio validation](../modules/audio_module_validation.md) to physical
-output. Use observed failures to decide whether implementation changes are needed.
+**Audio.** Ritchie confirmed clean playback on the native Linux desktop.
+Defer further qualification pending the planned Audio module changes.
 
-- [ ] Exercise the desktop audio session and verify audible tone playback on physical output.
+- [x] Verify [audible tone playback over HDMI](../modules/audio_module_validation.md#native-linux-hdmi-listening-test) through the desktop audio session.
 - [ ] Test device startup, unavailability, supported recovery, callback timing and shutdown.
 - [ ] Verify unload after playback while retaining isolated headless CI coverage.
 
@@ -395,3 +394,4 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP07 | The [DualSense retest](../modules/linux_controller_input.md#dualsense-retest) on `90be974` delivered 5,242 actions without loss. Ritchie reported smooth analogue motion. Keyboard A worked during movement and focused Escape closed the session. |
 | 19 Dec 2026 | LP07 | [Held startup and focus](../modules/linux_controller_input.md#held-controls-and-focus), [assignment](../modules/linux_controller_input.md#context-and-assignment), [two-pad overlap and isolation](../modules/linux_controller_input.md#two-pad-overlap-and-hotplug), late attachment, reconnection and active shutdown were observed. Ritchie [deferred the Xbox One and three-pad sessions](../modules/linux_controller_input.md#deferred-hardware) after a suspected cable problem. |
 | 19 Dec 2026 | LP07 | Series A was held during unplug. The reader saw south up about 17 ms before disconnect. Ritchie accepted the [native release limitation](../modules/linux_controller_input.md#release-before-detected-removal). GCC Debug passed 120,702 PlatformInput checks, including both event orders and cancellation without a release pulse. |
+| 19 Dec 2026 | LP10 | GCC Debug Host acceptance passed with two workers. Ritchie heard a clean, clear [middle-C tone over HDMI](../modules/audio_module_validation.md#native-linux-hdmi-listening-test) using the PulseAudio backend at 48 kHz. Further audio work deferred. |

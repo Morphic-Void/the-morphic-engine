@@ -185,6 +185,20 @@ result while the rest of Host acceptance continues. Missing native runtime
 libraries previously produced an initialization failure; an ALSA default-open
 error likewise remained a failure rather than being hidden as a skip.
 
-Physical Linux listening, other native output devices and suspend/resume during
-real playback have not been manually validated. The automated timing and
-lifecycle evidence and the native Windows listening confirmation are distinct.
+### Native Linux HDMI listening test
+
+On 19 December 2026, the GCC Debug Host acceptance run passed with two
+workers using the desktop audio session. MorphicAudio opened
+`Navi 31 HDMI/DP Audio Digital Stereo (HDMI)` through miniaudio's PulseAudio
+backend at a 48 kHz callback rate. Ritchie heard the five-second middle-C
+tone and described it as “clean and clear”. The log records successful
+cleanup (status 0) and Audio exit.
+
+The saved run is under `build/Morphic-gcc-Debug/host-acceptance/host-2-2x862l_e`
+in the workstation development tree. See incidents 430–431 and 1349 in
+`development/logical-roots/test-logs/morphic_debug.host-acceptance.p2535792.log`.
+
+This single playback did not reproduce the earlier WSLg crackle. Its cause
+remains unresolved. Other outputs and suspend/resume during playback remain
+untested. Further [LP10 work](../backlog/linux_parity.md#lp10) is deferred
+pending the planned Audio module changes.
