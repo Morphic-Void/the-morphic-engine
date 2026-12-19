@@ -3,8 +3,8 @@
 Reviewed **19 December 2026** during LP07. The original baseline was
 `bff2e67`. Host waiting, X11 windows, desktop input, RandR display capture
 and Vulkan XCB surface setup now work together. Visible rendering and
-compute passed on the RX 7600. Linux controller acquisition has passed
-controlled Host checks. Physical USB qualification remains open.
+compute passed on the RX 7600. The Linux Host delivered Xbox Series
+and DualSense input over USB. Xbox One and three-pad checks are deferred.
 See [current scope](current_scope_backlog.md) before starting work.
 
 Target native Linux x86-64 with X11, GCC and Clang, C++17, Debug and Release.
@@ -22,7 +22,7 @@ owns general engine failure and lifetime coverage.
 
 | Order | Area | Completion evidence |
 |---|---|---|
-| 1 | [LP07 Controllers](#lp07) | Deliver native readings to existing consumers and qualify device arrival, removal and recovery. |
+| 1 | [LP07 Controllers](#lp07) | Finish USB qualification when the Xbox One can connect to the Linux workstation. |
 
 ## Tracking progress
 
@@ -40,7 +40,7 @@ Earlier entries describe their own checkpoints.
 | [LP04 X11 window](#lp04) | Linux complete | Windows interactive checks remain separate. |
 | [LP05 Display reporting](#lp05) | Implemented | Physical multi-display and hotplug observations remain separate. |
 | [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
-| [LP07 Controllers](#lp07) | In progress | Native backend implemented. Witnessed USB checks remain open. |
+| [LP07 Controllers](#lp07) | Partly qualified | Xbox One and three-pad observations remain open. |
 | [LP08 Vulkan surfaces](#lp08) | Linux complete | Native Windows desktop verification remains separate. |
 | [LP09 Rendering](#lp09) | Linux complete | RX 7600 with RADV on X11. Native Windows desktop verification remains separate. |
 | [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
@@ -170,7 +170,10 @@ added requirements for baseline invalidation, recovery tests and discovery error
 - [x] Cover [discovery, identity, hotplug, replacement, multiple devices, no devices and permission failures](../modules/linux_controller_input.md#section-1--native-boundary-and-discovery) with controlled calls.
 - [x] Map [buttons, axes, triggers, sticks and directional controls](../modules/linux_controller_input.md#section-2--reports-and-mapping) with timestamps and [initial state recovery](../modules/linux_controller_input.md#section-3--recovery-and-scheduling).
 - [x] Check [windowless startup, four-pipe delivery, replacement and unload](../modules/linux_controller_input.md#section-4--host-integration) through the Host.
-- [ ] Qualify [physical controllers](../modules/linux_controller_input.md#physical-qualification) through the existing input pipeline.
+- [x] Observe [Xbox Series and DualSense controls](../modules/linux_controller_input.md#witnessed-usb-observations) and [retest DualSense analogue movement](../modules/linux_controller_input.md#dualsense-retest) through the Host.
+- [x] Check [focus](../modules/linux_controller_input.md#held-controls-and-focus), [context and assignment](../modules/linux_controller_input.md#context-and-assignment), [two-pad isolation](../modules/linux_controller_input.md#two-pad-overlap-and-hotplug), [reconnection](../modules/linux_controller_input.md#held-unplug-and-reconnection) and [shutdown with input active](../modules/linux_controller_input.md#closing-with-input-active). Record the release seen before disconnect.
+- [ ] Qualify the [Xbox One over USB](../modules/linux_controller_input.md#deferred-hardware), including held startup and first deliberate press.
+- [ ] Repeat [individual and brief overlap checks](../modules/linux_controller_input.md#physical-qualification) with all three pads connected.
 
 ### LP08
 
@@ -388,3 +391,7 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP07 | On `69dfb47` all four Linux jobs passed 53 CTests and the isolated X11 loss case. The failure on `1a19674` did not recur. Its original cause remains unknown. |
 | 19 Dec 2026 | LP07 | [Witnessed input](../modules/linux_controller_input.md#witnessed-usb-observations) confirmed Series controls and the DualSense face buttons. The full DualSense pass reported 89 ingress losses. [Time-sliced mapping](../modules/linux_controller_input.md#continuation-after-time-sliced-mapping) reproduced the failure at 250 Hz. The reviewed follow-up delivered all 250 updates. |
 | 19 Dec 2026 | LP06, LP07 | Two retries failed during desktop acquisition. Review fixed a separate acknowledgement race and identified [Xorg query padding](../modules/linux_x11_desktop_input.md#xorg-pointer-query-padding) on the second retry. Ritchie approved the narrow exception. GCC Debug passed 112,132 PlatformInput, 34 fixture and 260 borrow checks. Physical retest pending. |
+| 19 Dec 2026 | LP07 | `90be974` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50504687748) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50504687824) jobs. |
+| 19 Dec 2026 | LP07 | The [DualSense retest](../modules/linux_controller_input.md#dualsense-retest) on `90be974` delivered 5,242 actions without loss. Ritchie reported smooth analogue motion. Keyboard A worked during movement and focused Escape closed the session. |
+| 19 Dec 2026 | LP07 | [Held startup and focus](../modules/linux_controller_input.md#held-controls-and-focus), [assignment](../modules/linux_controller_input.md#context-and-assignment), [two-pad overlap and isolation](../modules/linux_controller_input.md#two-pad-overlap-and-hotplug), late attachment, reconnection and active shutdown were observed. Ritchie [deferred the Xbox One and three-pad sessions](../modules/linux_controller_input.md#deferred-hardware) after a suspected cable problem. |
+| 19 Dec 2026 | LP07 | Series A was held during unplug. The reader saw south up about 17 ms before disconnect. Ritchie accepted the [native release limitation](../modules/linux_controller_input.md#release-before-detected-removal). GCC Debug passed 120,702 PlatformInput checks, including both event orders and cancellation without a release pulse. |

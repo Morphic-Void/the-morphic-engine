@@ -1,12 +1,18 @@
 # Linux controller input
 
-**[LP07](../backlog/linux_parity.md#lp07) · Design and implementation · 19 December 2026**
+**[LP07](../backlog/linux_parity.md#lp07) · Implementation and USB observations · 19 December 2026**
 
 LP07 adds Linux acquisition of standard gamepad reports. Platform
 already owns discovery publication, assignment, mapping and delivery. Linux
 x86-64 comes first. A window can affect eligibility, but finding and reading
 a controller must work without X11. Preserve Windows and headless operation.
 SteamOS, Steam Input, wireless qualification and vendor extensions are separate.
+
+The [witnessed runs](#witnessed-usb-observations) cover the Xbox Series
+and DualSense over USB, including two-pad overlap, disconnect isolation
+and closing with input active. See the [held unplug](#held-unplug-and-reconnection)
+for the release observed before disconnect. Ritchie [deferred](#deferred-hardware)
+the Xbox One and the three-pad runs.
 
 ## Discussion and decisions
 
@@ -232,6 +238,8 @@ declaring the initial pass complete.
   Prioritise these over buffered input. Rescan promptly after a loss or
   capacity return. Do not infer departure from an incomplete scan. A pad
   attached and removed entirely between scans may never be catalogued.
+  A [release delivered before detected removal](#release-before-detected-removal)
+  can trigger an action even if the player kept the button held.
 
 | Condition | Observable outcome |
 |---|---|
@@ -555,6 +563,9 @@ panel creation, drawing and watchdog failures.
 
 ### Physical qualification
 
+The procedure below describes the intended coverage. The
+[observations](#witnessed-usb-observations) record which checks ran.
+
 Use [`evdev-observe`](../../tests/input_host/README.md#linux-usb-controllers)
 with the operator's agreement. It loads ordinary Platform and uses the
 [all-control schema](../../tests/support/input_schema.hpp), desktop
@@ -566,8 +577,8 @@ at least 10 ms apart. It measures overlapping visible state, without
 establishing simultaneous hardware report times.
 
 1. Start with the attached Xbox pad. Record kernel, driver, USB IDs,
-   permissions and actual observations. Include held startup. Try late
-   attachment from empty, then explicitly assign.
+   permissions and actual observations. Check held startup separately
+   on each pad. Try late attachment from empty, then explicitly assign.
 2. On each pad check all 14 buttons by physical position, D-pad diagonals,
    both stick directions and centres, and full independent and simultaneous
    trigger travel and return. Check fresh input after idle.
@@ -607,6 +618,7 @@ under `input-host` in the external build. Each contains `console.log`,
   The run retained 64 button edges and 84 axis transitions, with zero
   losses or omissions. Escape closed the session.
 - **DualSense, USB `054c:0ce6`, playstation** (`lifecycle-2-gox8xqor`).
+  The first Cross press arrived about 1.77 seconds after focus.
   Cross, Circle, Square and Triangle went down and up in that order on
   pipe 1. Ritchie confirmed the display used directional names for
   these buttons. South, east, west and north are the positions shared
@@ -692,3 +704,172 @@ headers found two words after the declared classes, which the parser
 rejected. The [LP06 record](linux_x11_desktop_input.md#xorg-pointer-query-padding)
 distinguishes that length observation from Xorg's zero-padding behaviour.
 Neither failed startup supplies physical evidence.
+
+#### DualSense retest
+
+The corrected build at `90be974` started successfully on the same X11
+desktop (`lifecycle-2-dlxcprxu`). The remaining runs used this build.
+Ritchie confirmed all six steps and reported smooth stick and trigger
+response. Pipe 1 delivered 5,242 DualSense actions, with 34 button
+edges and 132 logged axis transitions.
+Both sticks reached ±1 on both axes. Each trigger reached full travel
+alone and the panel showed 1.00 on both together. All six axes returned
+to neutral and all four D-pad diagonals registered. The Series stayed
+idle. No ingress loss, action loss or evidence omission occurred.
+
+Ritchie used keyboard A during stick movement. The desktop count
+advanced to one and then two around controller records 4,077 to 5,242.
+The window remained focused and Escape ended observation as the third
+desktop action. The runner verified quiescence and both module unloads.
+
+#### Late attachment
+
+In `lifecycle-2-jy3lgnr4` the focused window started with a ready
+catalogue, no devices, zero error and four unassigned pipes. Connecting
+the Xbox Series raised the count to one while the pipes stayed empty.
+Ritchie selected pipe 1 and pressed R. The assignment succeeded with
+USB ID `045e:0b12`. This was the Series again. Its 889 action records
+covered all 14 buttons, three diagonals, both sticks and both triggers.
+The other three pipes stayed empty. No loss occurred and Escape
+closed the session.
+
+#### Deferred hardware
+
+Ritchie deferred physical Xbox One `045e:02ea` qualification and
+the three-pad sessions. The Xbox One did not appear in the Linux
+workstation's USB or input metadata. After trying his main workstation
+he suspected the micro-USB cable and had no suitable replacement
+available for the Linux box. This provides no result for the Linux
+backend on that model. Its controlled layout coverage remains in the
+suite. The remaining physical cases use the Series and DualSense.
+
+#### Held controls and focus
+
+With the Series on pipe 1 and DualSense idle on pipe 2,
+`lifecycle-2-wa0sjqm8` recorded four focus loss and return cycles.
+Ritchie confirmed that stick movement stayed suppressed until he
+fully released the stick. The run closed at its time limit without
+loss. The combined keyboard and controller sequence was difficult
+to perform, so the remaining checks used short separate runs.
+
+In `lifecycle-2-5z7qftva` Ritchie held Series A through startup and
+confirmed that it stayed suppressed. Releasing it and pressing again
+produced exactly one new south press and release. Escape closed the
+session. The controlled `evdev_known_holds` test separately verified
+that A could rearm while the stick and trigger remained deflected.
+That precise combination was not established physically.
+
+In `lifecycle-2-04g4squ7` Ritchie started with DualSense Cross held.
+Pipe 1 delivered one south press and release about 3.30 and 3.37
+seconds after focus. No earlier edge appeared. The Series stayed idle
+on pipe 2. Escape closed the focused window with no losses or omitted
+evidence. The Host log verified quiescence and both module unloads.
+
+In `lifecycle-2-zfsqslms` the first south press preceded Alt+Tab.
+Focus loss cancelled it at 4.57 seconds. Focus returned at 9.23 seconds.
+Ritchie confirmed suppression until release and a working fresh press.
+The next events were the fresh press and release at 12.39 and
+13.66 seconds. There was no release pulse or loss. Escape closed
+the session.
+
+#### Context and assignment
+
+In `lifecycle-2-iiprfm8v` Ritchie held Series A while changing pipe 1
+from context 4 to 5. He confirmed suppression through the change and
+the next fresh press. A new press and release were the only actions
+after cancellation. The idle DualSense retained token 2, context 4
+and generation 3 without another cancellation. Neither pipe lost input.
+
+In `lifecycle-2-w0mq3vyl` Ritchie held DualSense Cross while
+unassigning and reassigning the Series. The Series went from token 1
+to unassigned at 4.58 seconds and back to token 1 at 8.88 seconds.
+The Cross press at 2.34 seconds stayed active on pipe 2 until its
+release at 14.67 seconds. The next press and release also stayed on
+pipe 2, with the same generation and no loss.
+
+Ritchie then held Series A across U and R in `lifecycle-2-m2wilv8q`.
+The Series press in generation 3 was cancelled. Unassignment advanced
+the generation to 4. Reassignment restored the still-connected token 1
+in generation 5. Ritchie confirmed the held input stayed suppressed
+and the fresh tap worked. Only its press and release followed. The
+DualSense stayed idle on the same token and generation. Losses were zero.
+
+#### Two-pad overlap and hotplug
+
+In `lifecycle-2-vf0mfudc` the Host observed Series A and DualSense
+Cross active together on pipes 1 and 2. There were 234 overlap samples,
+one press and one release on each token and no loss. Pipes 3 and 4
+stayed unassigned.
+
+In `lifecycle-2-j22bj75m` Series A went down at 2.40 seconds.
+The reader saw the DualSense disconnect at 4.59 seconds.
+Only pipe 2 was cancelled.
+Ritchie confirmed that Series A stayed held. The same token and
+generation delivered its release at 9.55 seconds and a fresh tap.
+The run ended on Escape with no loss.
+
+#### Held unplug and reconnection
+
+In `lifecycle-2-rqsfh9sh` Ritchie kept Series A held until the USB
+cable was completely disconnected. The reader saw a south press
+and **a south release** on token 1, generation 3. The release had
+source time and sequence 4. About 17 ms later on the reader's awake
+clock, pipe 1 reported disconnection, a cancellation and generation 4.
+This run does not demonstrate pulse-free physical unplug. The observer
+records public actions and state. It cannot identify the native cause
+of the release or measure the interval from physical removal.
+
+The catalogue went from one device to zero and back to one. Pipe 1
+stayed unassigned until Ritchie pressed R. The new Series connection
+received token 2 in generation 5 and a new clock domain. Ritchie
+confirmed the unassigned state and the successful fresh A tap.
+The trace shows just one press and release on token 2, no losses
+on either connection and a focused Escape exit.
+
+#### Release before detected removal
+
+**Accepted limitation.** Ritchie agreed to keep ordered reports until
+disconnection becomes observable. A complete earlier release can fire
+a release binding, even during a physical unplug. At detection, discard
+retained input and cancel without generating an additional release.
+Delaying every release would add latency without reliably distinguishing
+a physical release from one sent during teardown.
+
+Upstream Linux 6.8 provides a possible explanation. The
+[xpad disconnect path](https://github.com/torvalds/linux/blob/v6.8/drivers/input/joystick/xpad.c#L2173-L2182)
+[unregisters the input device](https://github.com/torvalds/linux/blob/v6.8/drivers/input/joystick/xpad.c#L1877-L1884).
+The [input core](https://github.com/torvalds/linux/blob/v6.8/drivers/input/input.c#L732-L779)
+can send key-up events for held buttons and a complete report
+[before disconnecting the handlers](https://github.com/torvalds/linux/blob/v6.8/drivers/input/input.c#L2213-L2223).
+The [evdev handler](https://github.com/torvalds/linux/blob/v6.8/drivers/input/evdev.c#L1402-L1410)
+then [marks the file dead](https://github.com/torvalds/linux/blob/v6.8/drivers/input/evdev.c#L1312-L1325).
+A reader can therefore receive a release before
+[poll reports a hangup](https://github.com/torvalds/linux/blob/v6.8/drivers/input/evdev.c#L610-L626).
+The [event protocol](https://github.com/torvalds/linux/blob/v6.8/Documentation/input/event-codes.rst#L91-L102)
+leaves `EV_SYN` values undefined. A `SYN_REPORT` value of 1 cannot
+reliably identify removal.
+
+The [controlled removal tests](../../tests/test_suites/PlatformInput_test_cases.cpp)
+exercise these distinctions. GCC Debug passed 120,702 PlatformInput
+checks. A separate binding fired a pulse on a normal release and
+none when hangup cancelled a held button.
+
+| State when removal becomes visible | Observed result |
+|---|---|
+| Held button, readable file with hangup and queued key-up, or `ENODEV` on read | Cancellation and one boundary. No release action. |
+| Release buffered by the adapter or suspended during mapping | The unfinished release was discarded. |
+| Release committed but unread | The reader skipped the stale action. |
+| Key-up delivered 17 ms before hangup in the controlled clock | The reader saw an ordinary release in the old generation, then cancellation in the next. Both `SYN_REPORT` values 0 and 1 produced this order. |
+
+Each disconnect committed only its boundary, closed the file once
+and left the pipe unassigned. A consumer may already have acted on
+an earlier release by the time it receives the cancellation.
+
+#### Closing with input active
+
+In `lifecycle-2-8hha4d62` Ritchie held Series A, pressed Escape while
+focused and kept A down until the window disappeared. Pipe 1 recorded
+one south press, no release and an active mask of `0001` at close.
+There was no input loss or evidence omission. The Host log confirmed
+borrow quiescence, then retirement and unload of Platform, followed
+by retirement and unload of Executive.

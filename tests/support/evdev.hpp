@@ -81,7 +81,7 @@ struct SEvdevNode
     int key_bytes{ KEY_CNT >> 3u };
     bool flush_keys{};
     unsigned read_limit{ 32u }, event_reads{}, samples{}, read_interrupts{};
-    int metadata_error{}, open_error{}, clock_error{}, range_error{};
+    int metadata_error{}, open_error{}, clock_error{}, range_error{}, read_error{};
     unsigned incarnation{};
     unsigned attempts{}, opens{}, closes{}, clocks{}, ranges{};
     short events{};
@@ -274,6 +274,10 @@ struct SEvdevCalls
             ++node.reads;
             if (current->advance_on_read) *current->advance_on_read += 500000u;
             if (node.before_read) node.before_read(node);
+            if (node.read_error)
+            {
+                return failure(node.read_error);
+            }
             if (node.read_interrupts)
             {
                 --node.read_interrupts;

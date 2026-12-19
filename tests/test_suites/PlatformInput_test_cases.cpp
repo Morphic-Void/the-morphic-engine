@@ -4079,7 +4079,19 @@ static void evdev_release_pulse(TTestContext& ctx)
     pad.event(EV_KEY, BTN_A, 0);
     pad.report();
     run.pump();
-    (void)run.take(100u, EActionKind::pulse, 10000000000u);
+    const SInputEvent pulse = run.take(100u, EActionKind::pulse, 10000000000u);
+    run.empty();
+    //  The same release binding must not fire when a held pad disappears.
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.empty();
+    pad.absent = true;
+    pad.events = POLLHUP;
+    run.settle();
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    TEST_EXPECT(ctx, (!run.use.records && (state.controller_state == EControllerState::disconnected) &&
+        (state.committed == (pulse.action.sequence + 1u))));
     run.empty();
 }
 
@@ -4779,6 +4791,93 @@ static void evdev_cancel_continuation(TTestContext& ctx, const bool release)
     TEST_EXPECT(ctx, ((run.pad.reads == reads) && !fixture.progress.work_pending && !connection.mapper().pending() &&
         !run.use.records && !run.use.reader.snapshot().ingress_loss));
     run.empty();
+}
+
+enum class ERemoval { held, readable_hangup, read_error, buffered, mapping, published, delivered };
+
+static void evdev_removal(TTestContext& ctx, const ERemoval removal, const int syn_value = 0)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    SFixture& fixture = run.fixture;
+    tests::SEvdevNode& pad = run.pad;
+    const CInputConnection& connection = *SPlatformInputTestAccess::connection(*fixture.runtime, run.use.view->connection);
+    const auto release = [&]
+    {
+        pad.event(EV_KEY, BTN_A, 0);
+        pad.report(10, 50000);
+        pad.events_in.back().value = syn_value;
+    };
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    if (removal == ERemoval::buffered) release();
+    fixture.step();
+    const SInputEvent held = run.digital(0u, true);
+    run.empty();
+    TEST_EXPECT(ctx, (pad.events_in.empty() && (pad.event_reads == 1u)));
+    if ((removal != ERemoval::held) && (removal != ERemoval::buffered)) release();
+    if (removal == ERemoval::mapping)
+    {
+        //  Interrupt mapping after the complete key-up report has been
+        //  read but before the first action can be published.
+        SPlatformInputTestAccess::late_dispatch(*fixture.runtime);
+        fixture.clock.charge = k_split_charge_ns << 1u;
+        fixture.step();
+        fixture.clock.charge = 0u;
+        TEST_EXPECT(ctx, (connection.mapper().pending() && (pad.event_reads == 2u) && pad.events_in.empty()));
+        run.empty();
+    }
+    const bool published = (removal == ERemoval::published) || (removal == ERemoval::delivered);
+    if (published) fixture.step();
+    SInputEvent up;
+    if (removal == ERemoval::delivered)
+    {
+        //  A valid report can precede the first observable disconnect.
+        up = run.digital(0u, false, 10050000000u);
+        run.empty();
+        TEST_EXPECT(ctx, ((up.device == held.device) && (up.generation == held.generation) &&
+            (up.action.sequence == (held.action.sequence + 1u))));
+        fixture.clock.time += 17000000u;
+        run.calls.now.tv_nsec += 17000000;
+    }
+    const std::uint64_t committed = connection.snapshot().committed;
+    TEST_EXPECT(ctx, ((committed == (held.action.sequence + (published ? 1u : 0u))) &&
+        (connection.snapshot().device == held.device) && (connection.snapshot().action_generation == held.generation)));
+    const unsigned reads = pad.reads;
+    const unsigned batches = pad.event_reads;
+    pad.absent = true;
+    if (removal == ERemoval::read_error)
+    {
+        //  The poll succeeds, then the file disappears at read time.
+        pad.read_error = ENODEV;
+    }
+    else
+    {
+        pad.events = (removal == ERemoval::readable_hangup) ? (POLLIN | POLLHUP) : POLLHUP;
+    }
+    fixture.step();
+    SInputEvent event;
+    TEST_EXPECT(ctx, ((run.use.reader.next(event) == EInputRead::cancelled) && (run.use.reader.take_cancellation() == k_actions)));
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    //  Count committed records as well as visible ones. A stale release
+    //  would otherwise be discarded by the reader at the new generation.
+    TEST_EXPECT(ctx, (!state.device && (state.controller_state == EControllerState::disconnected) &&
+        (state.action_reasons == static_cast<unsigned>(EReason::disconnected)) &&
+        (state.action_generation == (held.generation + 1u)) && (state.committed == (committed + 1u)) &&
+        (state.pending == k_actions) && !state.ingress_loss && !state.action_loss && !connection.mapper().pending()));
+    TEST_EXPECT(ctx, ((run.use.reader.next(event) == EInputRead::boundary) &&
+        (run.use.reader.validate(held) == EInputValidation::stale)));
+    if (removal == ERemoval::delivered)
+    {
+        TEST_EXPECT(ctx, (run.use.reader.validate(up) == EInputValidation::stale));
+    }
+    run.empty();
+    run.use.acknowledge(fixture);
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (!state.pending && !state.device && (state.committed == (committed + 1u)) &&
+        (pad.reads == (reads + ((removal == ERemoval::read_error) ? 1u : 0u))) && (pad.event_reads == batches) &&
+        (pad.closes == 1u) && !pad.active && !fixture.progress.work_pending));
 }
 
 static void evdev_pressure(TTestContext& ctx)
@@ -6220,6 +6319,14 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     evdev_cadence(ctx, true);
     evdev_cancel_continuation(ctx, false);
     evdev_cancel_continuation(ctx, true);
+    for (const ERemoval removal : { ERemoval::held, ERemoval::readable_hangup, ERemoval::read_error,
+        ERemoval::buffered, ERemoval::mapping, ERemoval::published, ERemoval::delivered })
+    {
+        evdev_removal(ctx, removal);
+    }
+    //  EV_SYN values are undefined. A terminating report with value 1
+    //  must deliver the same early key-up as an ordinary report.
+    evdev_removal(ctx, ERemoval::delivered, 1);
     evdev_pressure(ctx);
     evdev_stop_pending(ctx);
 #endif

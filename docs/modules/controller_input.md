@@ -142,6 +142,13 @@ access or classification failures can leave a working catalogue with
 no visible usable pads. A complete neutral baseline allows the first
 eligible press, subject to the [late initial report limitation](linux_controller_input.md#preserving-the-first-press).
 
+Linux can report a button release while the player still holds the
+button during unplug. Platform processes ordered reports until it
+detects disconnection. At that point it discards pending input and
+cancels without generating a release. An earlier native release can
+already have triggered a binding. See the
+[held unplug and controlled tests](linux_controller_input.md#held-unplug-and-reconnection).
+
 ## Windows and acceptance
 
 Use pinned Microsoft.GameInput 4.0.306 behind the private native adapter. Validate

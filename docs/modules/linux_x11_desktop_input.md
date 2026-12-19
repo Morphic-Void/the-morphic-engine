@@ -450,7 +450,8 @@ one read-only XI 2.1 class metadata query and approved the following
 correction. The master pointer reply was 81 words long. Its seven
 classes started at word 8 and occupied 71 words. Their lengths were
 15, 11, 11, 11, 11, 6 and 6. Two words remained. The diagnostic
-collected lengths and identifiers only. It did not inspect the tail.
+collected class counts, types, lengths and identifiers. It did not
+inspect the tail.
 
 In [Xorg 21.1.12](https://www.x.org/releases/individual/xserver/xorg-server-21.1.12.tar.xz),
 `Xi/xiquerydevice.c` includes space for an eight-byte gesture class
