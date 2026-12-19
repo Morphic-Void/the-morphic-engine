@@ -31,6 +31,7 @@
     <Filter Include="Platform\src"><UniqueIdentifier>{65c02b7e-ae23-46a5-8404-5f795034e92f}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native"><UniqueIdentifier>{bba7e073-d35e-4be3-97ef-955fc5c22526}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\unsupported"><UniqueIdentifier>{2e90bff0-bfc4-481f-9afc-b0674cb9f41d}</UniqueIdentifier></Filter>
+    <Filter Include="Platform\src\native\evdev"><UniqueIdentifier>{8be84f09-0617-4d1f-bfdf-7ce6640b6c25}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\x11"><UniqueIdentifier>{174a7299-ea09-4758-a4b0-0ee15e2ff223}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\windows"><UniqueIdentifier>{94da698c-4d58-47f8-85ce-16302dd752ba}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\runtime"><UniqueIdentifier>{3720017a-f249-4661-ae43-16b66344ad52}</UniqueIdentifier></Filter>
@@ -254,6 +255,7 @@
     <ClInclude Include="..\tests\support\test_allocator.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_context.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\test_scopes.hpp"><Filter>Tests\support</Filter></ClInclude>
+    <ClInclude Include="..\tests\support\evdev.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\input_schema.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\support\endpoint_fixture.hpp"><Filter>Tests\support</Filter></ClInclude>
     <ClInclude Include="..\tests\test_suites\ExecutionFixture_test_cases.hpp"><Filter>Tests\test_suites</Filter></ClInclude>
@@ -399,6 +401,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\evdev\controllers_evdev.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\evdev\evdev_probe.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\input_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_randr.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
@@ -407,6 +411,7 @@
     <ClCompile Include="..\platform\native\x11\pointer_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\window_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\unsupported\report_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
+    <ClInclude Include="..\platform\native\evdev\evdev.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\x11\input_x11.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\x11\report_x11.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\window.hpp"><Filter>Platform\include\native</Filter></ClInclude>

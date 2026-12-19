@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
 # License: MIT (see LICENSE file in repository root)
 
-"""Check that the input fixture mirrors Platform's project-owned runtime files."""
+"""Check the input fixture and component tests against Platform's native sources."""
 
 import argparse
 from pathlib import Path
@@ -57,6 +57,7 @@ def check_sources(repository):
     projects = repository / "visual_studio"
     production = project_filters(projects / "MorphicPlatform.vcxproj", repository)
     acceptance = project_filters(projects / "MorphicInputPlatform.vcxproj", repository)
+    component = project_filters(projects / "MorphicTests.vcxproj", repository)
     expected_extra = {
         ("ClCompile", "tests/input_host/platform_fixture.cpp"),
         ("ClInclude", "tests/input_host/control.hpp"),
@@ -73,6 +74,9 @@ def check_sources(repository):
     for key, folder in production.items():
         if acceptance[key] != folder:
             raise ValueError(f"Input Platform filter differs for {key[1]}")
+    for key in production.keys() | component.keys():
+        if key[1].startswith("platform/native/") and production.get(key) != component.get(key):
+            raise ValueError(f"MorphicTests native item or filter differs for {key[1]}")
     return len(production)
 
 
@@ -84,7 +88,7 @@ def main():
         count = check_sources(args.root)
     except (ValueError, OSError, ET.ParseError) as error:
         parser.exit(1, f"Input Platform source check failed: {error}\n")
-    print(f"Input Platform: {count} runtime source/header entries and filters match.")
+    print(f"Input Platform: {count} runtime entries and filters match. MorphicTests native entries match.")
 
 
 if __name__ == "__main__":

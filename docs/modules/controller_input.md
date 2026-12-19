@@ -133,12 +133,20 @@ independently. Callback unregistration must establish quiescence before freeing
 context. Timeouts and disconnection do not prove safety. Backend shutdown stops
 callbacks, retires affected pipes and releases native references before unloading.
 
+## Linux
+
+The [Linux controller record](linux_controller_input.md) covers direct
+evdev discovery, USB layouts, report recovery and qualification. Inspect
+the catalogue error alongside the backend state and count. Individual
+access or classification failures can leave a working catalogue with
+no visible usable pads. A complete neutral baseline allows the first
+eligible press, subject to the [late initial report limitation](linux_controller_input.md#preserving-the-first-press).
+
 ## Windows and acceptance
 
 Use pinned Microsoft.GameInput 4.0.306 behind the private native adapter. Validate
 x64 and Win32 and stage the matching redistributable binaries; keep vendor headers
-and binaries in ignored build dependency storage. Linux retains portable tests and
-an explicitly unavailable native backend. No other backend is silently substituted.
+and binaries in ignored build dependency storage. No other backend is silently substituted.
 
 One `TInstance<SGameInput>` owns the shared runtime, dispatcher and stable callback
 context. `TOrderedSlots<SDevice, SDeviceKey>` owns movable device records keyed by

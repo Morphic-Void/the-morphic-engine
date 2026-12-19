@@ -27,6 +27,7 @@ execute_process(
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/tests/input_host/check_sources.py"
     "${CMAKE_SOURCE_DIR}/visual_studio/MorphicPlatform.vcxproj.filters"
+    "${CMAKE_SOURCE_DIR}/visual_studio/MorphicTests.vcxproj.filters"
     "${CMAKE_SOURCE_DIR}/visual_studio/MorphicInputPlatform.vcxproj.filters")
 find_package(Threads REQUIRED)
 set(CMAKE_CXX_STANDARD 17)

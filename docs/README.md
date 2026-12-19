@@ -86,6 +86,8 @@ ordering are unchanged by this source-layout reconfiguration.
   decisions, native implementation and production Host evidence.
 - [Controller acquisition](modules/controller_input.md): device catalogue, exclusive
   assignment, four independent pipes, source clocks and Windows GameInput acceptance.
+- [Linux controller input](modules/linux_controller_input.md) records the LP07
+  evdev implementation, first-press tradeoff and planned qualification through the Host.
 - [Audio implementation and validation](modules/audio_module_validation.md), with
   the completed [tone-service design](modules/audio_module_design.md): on-demand
   tone acceptance and callback/shutdown ownership.

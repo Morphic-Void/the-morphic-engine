@@ -30,6 +30,9 @@
 #include "platform/windows_include.hpp"
 #include "platform/native/windows/input_windows.hpp"
 #elif MV_PLATFORM_LINUX
+#include "tests/support/evdev.hpp"
+#include "tests/support/test_allocator.hpp"
+#include "tests/support/test_scopes.hpp"
 #include "platform/native/x11/input_x11.hpp"
 #include <cstdlib>
 #include <sys/socket.h>
@@ -127,6 +130,30 @@ struct SPlatformInputTestAccess
     }
     static void late_dispatch(CPlatformRuntime& runtime) noexcept { runtime.m_native_first = true; }
 #if MV_PLATFORM_LINUX
+    static const native::SControllers& controllers(const CPlatformRuntime& runtime) noexcept
+    {
+        return runtime.m_controllers;
+    }
+    static const native::SControllerInfo* info(const CPlatformRuntime& runtime, const std::uint64_t instance) noexcept
+    {
+        for (const CPlatformRuntime::SDevice& device : runtime.m_devices)
+        {
+            if (device.token && (device.info.device == instance))
+            {
+                return &device.info;
+            }
+        }
+        return nullptr;
+    }
+    //  Temporary for discovery review. Test claims before layout selection
+    //  is connected, leaving the production adapter unable to assign a pad.
+    static void allow_claims(CPlatformRuntime& runtime) noexcept
+    {
+        for (CPlatformRuntime::SDevice& device : runtime.m_devices)
+        {
+            if (device.token) device.info.eligible = true;
+        }
+    }
     static int descriptor(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.wait_source.descriptor; }
     static xcb_window_t client(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.x11.client; }
 #endif
@@ -2949,6 +2976,366 @@ static void controller_settle(SFixture& fixture, SUse& use)
     for (unsigned step = 0u; step < 12u; ++step) fixture.step();
 }
 
+#if MV_PLATFORM_LINUX
+//==============================================================================
+//  Linux discovery through the native adapter and shared catalogue
+//==============================================================================
+
+static SCatalogueSnapshot evdev_scan(SFixture& fixture, const SCatalogue& catalogue, const bool later = true)
+{
+    if (later) fixture.clock.time += 500000000u;
+    const platform::native::SControllers& source = SPlatformInputTestAccess::controllers(*fixture.runtime);
+    fixture.step();
+    for (unsigned step = 0u; source.work_pending && (step < 32u); ++step) fixture.step();
+    TEST_EXPECT(fixture.tests, !source.work_pending);
+    SCatalogueSnapshot snapshot;
+    TEST_EXPECT(fixture.tests, (catalogue.view->state->read(snapshot) == EStateRead::success));
+    return snapshot;
+}
+
+static void evdev_startup(TTestContext& ctx)
+{
+    {
+        tests::TAllocationFailureFixture allocations;
+        allocations.fail_on = 0u;
+        memory::CMemoryAllocator allocator{ &allocations, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+        memory::CMemoryContext memory{ allocator };
+        const tests::TMemoryContextScope scope{ &memory };
+        platform::native::SControllers source;
+        const platform::native::SControllerAdapter& adapter = platform::native::controller_adapter();
+        TEST_EXPECT(ctx, !adapter.initialise(source));
+        TEST_EXPECT(ctx, (allocations.failed && (source.error == ENOMEM) && !source.state &&
+            source.evdev.is_empty() && !source.work_pending));
+        TEST_EXPECT(ctx, (adapter.destroy(source) && !memory.get_live_allocation_count()));
+    }
+    {
+        tests::SEvdevCalls calls{ ctx };
+        calls.directory_error = EACCES;
+        SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+        TEST_EXPECT(ctx, !calls.attempts);
+        SCatalogue catalogue;
+        TEST_EXPECT(ctx, catalogue.acquire(fixture));
+        if (!catalogue.view) return;
+        const SCatalogueSnapshot unavailable = evdev_scan(fixture, catalogue, false);
+        TEST_EXPECT(ctx, ((unavailable.backend == EControllerBackend::unavailable) && (unavailable.error == EACCES) &&
+            !unavailable.count && !SPlatformInputTestAccess::controllers(*fixture.runtime).state));
+        SUse unassigned;
+        TEST_EXPECT(ctx, unassigned.acquire(fixture, EConnection::controller, false, {}, 1u, 1u, k_unassigned_device));
+        TEST_EXPECT(ctx, (calls.attempts == 1u));
+    }
+    {
+        tests::SEvdevCalls calls{ ctx };
+        calls.count = 1u;
+        calls.next_error = EIO;
+        SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+        SCatalogue catalogue;
+        TEST_EXPECT(ctx, catalogue.acquire(fixture));
+        if (!catalogue.view) return;
+        const SCatalogueSnapshot failed = evdev_scan(fixture, catalogue, false);
+        TEST_EXPECT(ctx, ((failed.backend == EControllerBackend::unavailable) && (failed.error == EIO) &&
+            !failed.count && (calls.nodes[0].closes == 1u) && (calls.closed == 1u)));
+    }
+    {
+        //  Stop with ownership of both a directory and an unfinished probe.
+        tests::SEvdevCalls calls{ ctx };
+        calls.count = 1u;
+        calls.range_interrupts = 100000u;
+        SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+        SCatalogue catalogue;
+        TEST_EXPECT(ctx, catalogue.acquire(fixture));
+        TEST_EXPECT(ctx, (calls.directory && calls.nodes[0].active && !calls.nodes[0].closes));
+    }
+}
+
+static void evdev_visibility(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.directory_error = ENOENT;
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && !snapshot.count && !snapshot.error));
+    const std::uint64_t empty_revision = snapshot.revision;
+    calls.directory_error = 0;
+    fixture.clock.time += 499999999u;
+    fixture.step();
+    TEST_EXPECT(ctx, ((calls.attempts == 1u) && !SPlatformInputTestAccess::controllers(*fixture.runtime).work_pending));
+    ++fixture.clock.time;
+    snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.revision == empty_revision) && (calls.directories == 1u) && (calls.closed == 1u)));
+
+    calls.count = 4u;
+    calls.nodes[0].key_bits = "7cdb000000000000 0 0 0 40000000\n"; //  Composite keyboard.
+    calls.nodes[1].key_bits = "10000000000 0 0 0 0 0\n"; //  Touch.
+    calls.nodes[2].key_bits = "0\n";
+    calls.nodes[3].key_bits = "10000 0 0 0 0\n"; //  Mouse.
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.revision == empty_revision) && !snapshot.error));
+    for (unsigned i = 0u; i < calls.count; ++i)
+    {
+        TEST_EXPECT(ctx, !calls.nodes[i].attempts);
+    }
+
+    calls.count = 5u;
+    tests::SEvdevNode& pad = calls.nodes[4];
+    for (const int error : { EACCES, ENOENT })
+    {
+        pad.metadata_error = error;
+        snapshot = evdev_scan(fixture, catalogue);
+        TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && !snapshot.count &&
+            (snapshot.error == ENODATA) && !pad.attempts));
+    }
+    pad.metadata_error = 0;
+    pad.wrong_device = true;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.error == ENODATA) && !pad.attempts));
+    pad.wrong_device = false;
+    pad.key_bits = "7cdb000000000000 not-hex 0 0 0\n";
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.error == ENODATA) && !pad.attempts));
+
+    pad = {};
+    pad.open_error = EACCES;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && !snapshot.count &&
+        (snapshot.error == EACCES) && (pad.attempts == 1u) && !pad.opens));
+    const std::uint64_t denied_revision = snapshot.revision;
+    for (unsigned i = 0u; i < 8u; ++i) fixture.step();
+    TEST_EXPECT(ctx, (pad.attempts == 1u));
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.revision == denied_revision) && (pad.attempts == 2u)));
+
+    calls.count = 7u;
+    calls.nodes[5].metadata_error = EACCES;
+    calls.nodes[6].name = "Pad \xc3\xa9\xed\xa0\x80";
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.count == 1u) && (snapshot.error == EACCES)));
+    const platform::native::SControllerInfo* const info = SPlatformInputTestAccess::info(*fixture.runtime, 1u);
+    TEST_EXPECT(ctx, (info && (info->vendor == 0x045eu) && (info->product == 0x0b12u) &&
+        !std::strcmp(info->name, "Pad \xc3\xa9") && (calls.nodes[6].ranges == 8u)));
+    const std::uint64_t first = SPlatformInputTestAccess::device(*fixture.runtime, 1u);
+    pad.open_error = 0;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.count == 2u) && (snapshot.error == ENODATA) && pad.active));
+    calls.nodes[5].metadata_error = 0;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.count == 3u) && !snapshot.error && first &&
+        (first == SPlatformInputTestAccess::device(*fixture.runtime, 1u)) && (calls.nodes[6].opens == 1u)));
+    const std::uint64_t clean_revision = snapshot.revision;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.revision == clean_revision) && (pad.opens == 1u) && (pad.clocks == 1u)));
+}
+
+static void evdev_probe_access(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.count = 2u;
+    tests::SEvdevNode& pad = calls.nodes[0];
+    const tests::SEvdevNode& peer = calls.nodes[1];
+    pad.open_error = EACCES;
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
+    const std::uint64_t token = SPlatformInputTestAccess::device(*fixture.runtime, 1u);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && (snapshot.error == EACCES) &&
+        (snapshot.count == 1u) && !pad.opens && !pad.closes && peer.active && token));
+
+    //  The same errno now comes from EVIOCGABS on a successfully opened fd zero.
+    pad.open_error = 0;
+    pad.range_error = EACCES;
+    calls.range_interrupts = 1u;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && (snapshot.error == ENODATA) &&
+        (snapshot.count == 1u) && !pad.active && (pad.opens == 1u) && (pad.closes == 1u) && !calls.range_interrupts &&
+        (SPlatformInputTestAccess::device(*fixture.runtime, 1u) == token)));
+    const std::uint64_t revision = snapshot.revision;
+    pad.range_error = 0;
+    pad.clock_error = EPERM;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.error == ENODATA) && (snapshot.revision == revision) &&
+        (pad.opens == 2u) && (pad.closes == 2u)));
+    pad.clock_error = EIO;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.error == EIO) && (pad.opens == 3u) && (pad.closes == 3u)));
+    pad.clock_error = 0;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && !snapshot.error && (snapshot.count == 2u) &&
+        pad.active && (pad.opens == 4u) && (pad.closes == 3u) && peer.active && (peer.opens == 1u) && !peer.closes &&
+        (SPlatformInputTestAccess::device(*fixture.runtime, 1u) == token) && SPlatformInputTestAccess::device(*fixture.runtime, 2u)));
+}
+
+static void evdev_probe_failures(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.count = 6u;
+    calls.nodes[0].mismatch = true;
+    calls.nodes[1].clock_error = EINVAL;
+    calls.nodes[2].buttons = 0u;
+    calls.nodes[3].range_error = ENODEV;
+    calls.nodes[4].events = POLLHUP;
+    calls.nodes[5].driver = nullptr;
+    calls.nodes[5].name = "01234567890123456789012345678901234567890123456789012345678901\xc3\xa9";
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    const SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && (snapshot.count == 1u) && snapshot.error));
+    TEST_EXPECT(ctx, (!calls.nodes[0].clocks && !calls.nodes[1].ranges && !calls.nodes[2].ranges));
+    for (unsigned i = 0u; i < 5u; ++i)
+    {
+        TEST_EXPECT(ctx, ((calls.nodes[i].opens == 1u) && (calls.nodes[i].closes == 1u)));
+    }
+    const platform::native::SControllerInfo* const info = SPlatformInputTestAccess::info(*fixture.runtime, 1u);
+    TEST_EXPECT(ctx, (info && !info->eligible && (std::strlen(info->name) == 62u)));
+}
+
+static void evdev_scan_races(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.count = 1u;
+    calls.disconnect_at_end = true;
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    tests::SEvdevNode& node = calls.nodes[0];
+    SCatalogueSnapshot snapshot;
+    TEST_EXPECT(ctx, (catalogue.view->state->read(snapshot) == EStateRead::success));
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && !snapshot.count &&
+        (node.opens == 1u) && (node.closes == 1u)));
+
+    //  Spend the dispatch grant on classification. A new character node
+    //  occupies the path before open, with the same major and minor numbers.
+    node.absent = false;
+    calls.advance_on_keys = &fixture.clock.time;
+    fixture.clock.time += 500000000u;
+    fixture.step();
+    TEST_EXPECT(ctx, (!calls.advance_on_keys && calls.directory && (node.attempts == 1u) &&
+        SPlatformInputTestAccess::controllers(*fixture.runtime).work_pending));
+    ++node.incarnation;
+    node.key_bits = "40000000\n";
+    snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.error == ESTALE) && !snapshot.count && (node.attempts == 1u)));
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, (!snapshot.error && !snapshot.count && (node.attempts == 1u)));
+}
+
+static void evdev_capacity(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.count = calls.k_nodes;
+    calls.interrupted = 100000u;
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    SCatalogueSnapshot snapshot;
+    TEST_EXPECT(ctx, (catalogue.view->state->read(snapshot) == EStateRead::success));
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::initialising) && calls.directory && !snapshot.count));
+    const std::uint64_t busy = fixture.submit(ECommand::acquire_controller, SAcquireController{ { 2u }, 0u, 1u, 1u });
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.terminal(busy) == EServiceStatus::busy));
+    calls.interrupted = 2u;
+    calls.range_interrupts = 2u;
+    calls.poll_interrupts = 2u;
+    fixture.step();
+    TEST_EXPECT(ctx, (calls.directory && calls.cursor && (calls.cursor < calls.count) &&
+        SPlatformInputTestAccess::controllers(*fixture.runtime).work_pending));
+    snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && (snapshot.count == k_device_capacity) &&
+        snapshot.overflow && !snapshot.error && (calls.directories == 1u) && !calls.nodes[k_device_capacity].attempts));
+
+    //  A partial pass or even a completed omission does not retire a live file.
+    const std::uint64_t first = SPlatformInputTestAccess::device(*fixture.runtime, 1u);
+    calls.nodes[0].omit = true;
+    calls.interrupted = 1000u;
+    fixture.clock.time += 500000000u;
+    const unsigned reads = calls.reads;
+    fixture.step();
+    TEST_EXPECT(ctx, (calls.directory && ((calls.reads - reads) <= 64u) && calls.nodes[0].active));
+    calls.interrupted = 0u;
+    snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, (first && (SPlatformInputTestAccess::device(*fixture.runtime, 1u) == first) && calls.nodes[0].active));
+    calls.nodes[0].absent = true;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.count == k_device_capacity) && snapshot.overflow && !calls.nodes[0].active &&
+        calls.nodes[k_device_capacity].active && !SPlatformInputTestAccess::device(*fixture.runtime, 1u)));
+}
+
+static void evdev_replacement(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.count = 3u;
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
+    const std::uint64_t one = SPlatformInputTestAccess::device(*fixture.runtime, 1u);
+    const std::uint64_t two = SPlatformInputTestAccess::device(*fixture.runtime, 2u);
+    TEST_EXPECT(ctx, ((snapshot.count == 3u) && one && two && (one != two)));
+    SPlatformInputTestAccess::allow_claims(*fixture.runtime);
+    SUse first, second;
+    if (!first.acquire(fixture, EConnection::controller) || !second.acquire(fixture, EConnection::controller, true))
+    {
+        return;
+    }
+    first.activate(fixture);
+    second.activate(fixture);
+    controller_settle(fixture, first);
+    controller_settle(fixture, second);
+    TEST_EXPECT(ctx, ((first.reader.snapshot().device == one) && (second.reader.snapshot().device == two)));
+    const std::uint64_t generation = second.reader.snapshot().action_generation;
+
+    calls.poll_interrupts = 1u;
+    calls.nodes[0].events = POLLHUP | POLLIN;
+    snapshot = evdev_scan(fixture, catalogue, false);
+    const std::uint64_t replacement = SPlatformInputTestAccess::device(*fixture.runtime, 4u);
+    TEST_EXPECT(ctx, ((snapshot.count == 3u) && replacement && (replacement != one) &&
+        (calls.nodes[0].opens == 2u) && (calls.nodes[0].closes == 1u)));
+    fixture.runtime->controller_departed(1u); //  A late removal cannot revoke its successor.
+    controller_settle(fixture, first);
+    second.drain(fixture);
+    TEST_EXPECT(ctx, (!first.reader.snapshot().device && (first.reader.snapshot().controller_state == EControllerState::disconnected) &&
+        (second.reader.snapshot().device == two) && (second.reader.snapshot().action_generation == generation)));
+    SPlatformInputTestAccess::allow_claims(*fixture.runtime);
+    const std::uint64_t stale = fixture.submit(ECommand::assign_device,
+        SAssignDevice{ first.view->connection, one, first.reader.snapshot().action_generation });
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.terminal(stale) == EServiceStatus::stale));
+    const std::uint64_t assign = fixture.submit(ECommand::assign_device,
+        SAssignDevice{ first.view->connection, replacement, first.reader.snapshot().action_generation });
+    fixture.step();
+    TEST_EXPECT(ctx, (fixture.terminal(assign) == EServiceStatus::success));
+    controller_settle(fixture, first);
+    TEST_EXPECT(ctx, (first.reader.snapshot().device == replacement));
+
+    fixture.runtime->input_focus(false);
+    calls.nodes[2].events = POLLERR; //  Revoked, unclaimed and suppressed.
+    calls.nodes[2].open_error = EPERM;
+    snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.count == 2u) && (snapshot.error == EPERM) && !calls.nodes[2].active));
+    calls.nodes[2].open_error = 0;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.count == 3u) && !snapshot.error && !SPlatformInputTestAccess::device(*fixture.runtime, 3u) &&
+        SPlatformInputTestAccess::device(*fixture.runtime, 5u)));
+    fixture.runtime->input_focus(true);
+    calls.next_error = EIO;
+    snapshot = evdev_scan(fixture, catalogue);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::failed) && (snapshot.error == EIO) &&
+        !snapshot.count && !SPlatformInputTestAccess::controllers(*fixture.runtime).state));
+    controller_settle(fixture, first);
+    controller_settle(fixture, second);
+    TEST_EXPECT(ctx, ((first.reader.snapshot().controller_state == EControllerState::unavailable) &&
+        (second.reader.snapshot().controller_state == EControllerState::unavailable)));
+}
+#endif
+
 void controller_catalogue_and_claims(TTestContext& ctx)
 {
     SFixture fixture{ ctx };
@@ -4210,6 +4597,15 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     controller_parallel_recovery(ctx);
     controller_eligibility_edges(ctx);
     controller_unavailable_and_catalogue_retirement(ctx);
+#if MV_PLATFORM_LINUX
+    evdev_startup(ctx);
+    evdev_visibility(ctx);
+    evdev_probe_access(ctx);
+    evdev_probe_failures(ctx);
+    evdev_scan_races(ctx);
+    evdev_capacity(ctx);
+    evdev_replacement(ctx);
+#endif
 }
 
 int run_platform_input_focused()

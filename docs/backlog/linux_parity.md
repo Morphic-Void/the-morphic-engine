@@ -40,7 +40,7 @@ Earlier entries describe their own checkpoints.
 | [LP04 X11 window](#lp04) | Linux complete | Windows interactive checks remain separate. |
 | [LP05 Display reporting](#lp05) | Implemented | Physical multi-display and hotplug observations remain separate. |
 | [LP06 Desktop input](#lp06) | Implemented | Physical keyboard and pointer qualification. |
-| [LP07 Controllers](#lp07) | Implementation | Native backend and physical qualification. |
+| [LP07 Controllers](#lp07) | In progress | Native backend and physical qualification. |
 | [LP08 Vulkan surfaces](#lp08) | Linux complete | Native Windows desktop verification remains separate. |
 | [LP09 Rendering](#lp09) | Linux complete | RX 7600 with RADV on X11. Native Windows desktop verification remains separate. |
 | [LP10 Audio](#lp10) | Qualification | Desktop output, recovery and unload. |
@@ -157,13 +157,19 @@ either server capability is unavailable.
 
 ### LP07
 
-**Controller input.** Review the [controller contract](../modules/controller_input.md)
-and [current adapter](../../platform/native/unsupported/controllers_unsupported.cpp).
+**Controller input.** The [LP07 investigation](../modules/linux_controller_input.md)
+compares the [controller contract](../modules/controller_input.md) with the
+[fallback adapter](../../platform/native/unsupported/controllers_unsupported.cpp).
+Ritchie selected [direct evdev and separate mapping](../modules/linux_controller_input.md#discussion-and-decisions)
+and accepted the Linux [first-press tradeoff](../modules/linux_controller_input.md#preserving-the-first-press).
+The [independent review](../modules/linux_controller_input.md#independent-review)
+added requirements for baseline invalidation, recovery tests and discovery errors.
 
-- [ ] Evaluate evdev, udev-assisted discovery and controller libraries independently of X11.
-- [ ] Cover discovery, identity, hotplug, replacement, multiple devices, no devices and permission failures.
+- [x] Evaluate [evdev, udev-assisted discovery and controller libraries](../modules/linux_controller_input.md#acquisition-options) independently of X11.
+- [x] Agree the design and [four review sections](../modules/linux_controller_input.md#review-and-validation) with Ritchie.
+- [x] Cover [discovery, identity, hotplug, replacement, multiple devices, no devices and permission failures](../modules/linux_controller_input.md#section-1--native-boundary-and-discovery) with controlled calls.
 - [ ] Map buttons, axes, triggers, sticks and directional controls with timestamps and initial state recovery.
-- [ ] Qualify physical controllers through the existing input pipeline.
+- [ ] Qualify [physical controllers](../modules/linux_controller_input.md#physical-qualification) through the existing input pipeline.
 
 ### LP08
 
@@ -366,3 +372,8 @@ feature. Separate runtime dependencies from workstation administration.
 | 19 Dec 2026 | LP09 | `d694e4f` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50434207755) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50434207695) jobs. The [GCC Debug rehearsal](../modules/linux_x11_vulkan_rendering.md#window-changes-during-presentation) verified suspension, recreation and resumed presentation on RADV. Fifteen controlled cases passed. Live observation remains open. |
 | 19 Dec 2026 | LP09 | `be16c13` passed all four [Linux](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50440996198) and four [Windows](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50440996047) jobs. Both [RADV recovery rehearsals](../modules/linux_x11_vulkan_rendering.md#recovery-during-presentation) passed. [Sixteen controlled cases](../modules/linux_x11_vulkan_rendering.md#controlled-recovery-and-shutdown) covered shutdown, active surface loss and device transitions. |
 | 19 Dec 2026 | LP09 | Ritchie witnessed the triangle during [three timed physical runs](../modules/linux_x11_vulkan_rendering.md#timed-physical-runs) covering resize, restore, a fresh window and same-GPU device replacement. All 3,206 submissions completed and all 3,204 accepted presents were released. Engine timing warnings are recorded separately. No desktop pixels were collected. |
+| 19 Dec 2026 | LP07 | [Investigation at `badf30e`](../modules/linux_controller_input.md#evidence-at-the-baseline) traced controller delivery, identified differing Xbox and PlayStation button codes and reviewed the Linux fixture gaps. Design discussion only. |
+| 19 Dec 2026 | LP07 | Ritchie chose [direct evdev without udev](../modules/linux_controller_input.md#steamos-and-accessibility) and separate mapping. He confirmed [three available USB pads](../modules/linux_controller_input.md#available-hardware) and asked how to preserve the first deliberate press. |
+| 19 Dec 2026 | LP07 | Ritchie agreed to [accept the first eligible press](../modules/linux_controller_input.md#preserving-the-first-press) despite the risk of a late held report. He agreed the access policy, Host cadence, periodic scans, four review sections and brief physical overlaps. Design only. |
+| 19 Dec 2026 | LP07 | After [independent review](../modules/linux_controller_input.md#independent-review), Ritchie authorised implementation with all three safeguards and separate witnessed USB qualification. |
+| 19 Dec 2026 | LP07 | [Discovery review](../modules/linux_controller_input.md#section-1--native-boundary-and-discovery) distinguished denied opens from failed verification after open. GCC Debug passed 47,476 focused checks. Production devices remain ineligible at this checkpoint. |

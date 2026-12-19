@@ -1,0 +1,489 @@
+# Linux controller input
+
+**[LP07](../backlog/linux_parity.md#lp07) · Design and implementation · 19 December 2026**
+
+LP07 adds Linux acquisition of standard gamepad reports. Platform
+already owns discovery publication, assignment, mapping and delivery. Linux
+x86-64 comes first. A window can affect eligibility, but finding and reading
+a controller must work without X11. Preserve Windows and headless operation.
+SteamOS, Steam Input, wireless qualification and vendor extensions are separate.
+
+## Discussion and decisions
+
+**Direction from Ritchie, 19 December.** Prefer a route that will minimise
+changes for SteamOS. Keep the initial implementation simple and leave room
+for non-standard controllers used by disabled players. All three USB pads
+can be connected together. Simultaneous operation is physically awkward.
+Plan short overlaps and let automated checks carry the sustained load.
+
+**Agreed on 19 December.** Ritchie chose A–F below.
+The initial recommendation for udev-assisted discovery changed after
+reviewing [Steam runtime behaviour](#steamos-and-accessibility). After
+considering the [first-press tradeoff](#preserving-the-first-press),
+Ritchie preferred accepting the first deliberate press even at some risk
+of a false action. He requested independent design review in the originating
+chat. After that review he authorised implementation, including the three
+safeguards below.
+
+| Area | Direction | Tradeoff |
+|---|---|---|
+| A. [Acquisition](#acquisition-options) | Direct evdev and directory discovery without udev | No new library. Morphic owns hotplug, report assembly and recovery. |
+| B. [Mapping](#standard-controls) | Separate layout selection, initially the Xbox pair and DualSense over USB | Smaller coverage than SDL. Avoid guessing button positions. |
+| C. [Availability](#discovery-and-lifetime) | Keep a functioning catalogue ready through individual access failures | Consumers can distinguish access errors from clean absence, with one aggregate error. |
+| D. [First press](#preserving-the-first-press) | Accept the first eligible press after a complete initial baseline, without requiring prior movement | A late initial report of a held control can cause a false action. |
+| E. [Scheduling](#host-and-shutdown) | Check live devices at existing Host opportunities and scan periodically for arrivals | No controller wake while parked. Measure before revisiting the wait design. |
+| F. [Evidence](#review-and-validation) | Four review sections and a separate witnessed pass with brief overlaps | Automated results can stand independently of hardware availability. |
+
+### Independent review
+
+1. **Superseding baselines.** An outstanding request can stay pending
+   while its owner changes. Invalidate unfinished acquisition on assignment,
+   context change, eligibility change or renewed recovery. A pending bit
+   alone cannot distinguish a continuation from a new request.
+2. **Recovery boundary.** Use controlled reports and queries to prove
+   that input incorporated into a baseline cannot replay and that the
+   first genuine eligible press afterwards survives. Continuous movement
+   must allow recovery or produce an observable failure. A second loss
+   invalidates unfinished recovery. Retain partial packets across ordinary
+   budget stops and discard them on invalidation. Keep the first-open
+   ambiguity separate from known holds, focus return and history loss.
+3. **Discovery diagnostics.** Distinguish clean absence, a denied candidate
+   open, insufficient information to classify a visible node and failure of
+   discovery itself. Missing or inaccessible metadata cannot establish clean
+   absence. Keep usable devices available through individual failures and
+   report degraded discovery in the existing catalogue snapshot.
+
+The comparison and rejected options explain the decisions. The proposed
+mapping details, scan interval, fixture display and test sequences below
+are guidance for review. Preserve the existing [controller contract](controller_input.md)
+apart from the documented Linux first-open limitation.
+
+## Evidence at the baseline
+
+- At `badf30e` Linux selected the [unavailable adapter](../../platform/native/unsupported/controllers_unsupported.cpp).
+  The [private interface](../../platform/native/controllers.hpp) has startup,
+  dispatch, read, destruction and an optional synchronous eligibility hook.
+  [Catalogue subscription](../../platform/runtime/controller_catalogue.cpp)
+  or [controller acquisition](../../platform/runtime/platform_input.cpp) starts
+  it once, even for an explicitly unassigned pipe. Ordinary window creation
+  needs no controller. Subscription readiness says nothing about device readiness.
+- The [Windows adapter](../../platform/native/windows/controllers_windows.cpp)
+  manually dispatches GameInput, checks the standard layout, owns references
+  and walks ordered readings. It distinguishes an expired cursor still pointing
+  to the current reading from missing history. The [USB record](controller_input.md#usb-physical-acceptance-10-november-2026)
+  documents a false neutral after focus loss. A held button reactivated when
+  the stick moved, despite passing assertions. Windows now waits for a reading
+  strictly newer than the return cutoff. Keep that guard and its [tests](../../tests/test_suites/GameInput_test_cases.cpp).
+- [Shared ingestion](../../platform/runtime/controller_input.cpp) turns a
+  [complete reading](../../platform/native/controller_types.hpp) into 14 digital
+  controls, two vectors and two independent scalars. It skips a busy mapper.
+  [Mapping](../../platform/runtime/input_mapper.cpp) handles conditioning,
+  suppression and binding-local rearming. The [connection](../../platform/runtime/input_connection.cpp)
+  owns cancellation, generations and the 256-record ring. The
+  [reader](../../framework/platform/input_reader.hpp) validates the boundary
+  and supplies device and clock identity for each event.
+- Keep [input service 2 version 4](../../framework/platform/input.hpp),
+  [catalogue V1](../../framework/platform/controllers.hpp), configuration
+  format 1, control IDs and 48-byte action records. No public contract change
+  appears necessary. Bring any such need back for discussion under the
+  [versioning rules](../../AGENTS.md#versioning-and-compatibility).
+
+### Available hardware
+
+Ritchie confirmed that one Xbox pad is attached to the server and both
+Xbox pads and the DualSense are available in any combination. On 19 December
+read-only sysfs metadata showed the Microsoft Xbox Series S|X Controller
+(`045e:0b12`, USB) using `xpad`. Its absolute-axis mask `0x3003f` advertises
+X, Y, Z, RX, RY, RZ and both hat axes. Kernel `6.8.0-155-generic` has evdev
+built in and the installed module aliases match `hid_playstation` to the
+[DualSense USB ID](https://codebrowser.dev/linux/linux/drivers/hid/hid-ids.h.html#1274)
+`054c:0ce6`. No device was opened. Access, mappings, physical response
+and simultaneous operation on Linux remained unverified at that checkpoint.
+
+During implementation, sysfs showed both the Series and DualSense USB
+gamepad interfaces with axis mask `0x3003f`. The session had read access
+to both gamepad nodes. The DualSense also exposed separate motion and
+touchpad nodes without read access. Their key masks lack the gamepad
+controls, so discovery can exclude both before opening a node. These
+checks used metadata and filesystem access queries only.
+
+## Acquisition options
+
+Discovery tells us which nodes might be usable. Reading and mapping them
+are separate choices. None requires taking ownership of the X11 event stream.
+
+| Approach | What it provides | Cost or gap |
+|---|---|---|
+| [evdev](https://docs.kernel.org/input/event-codes.html) with sysfs and directory scans | Kernel interfaces only. Capability bits, current values, ordered packets and explicit overrun. | Own filtering, directory absence, permissions, rescans and layout exceptions. Optional [inotify](https://man7.org/linux/man-pages/man7/inotify.7.html) requires handling watch replacement and overflow. |
+| evdev plus [libudev](https://man7.org/linux/man-pages/man3/libudev.3.html) | Device properties, parent information and a [monitor descriptor](https://github.com/systemd/systemd/blob/main/src/libudev/libudev-monitor.c). Filter candidates before opening input nodes. | Adds a development and runtime dependency. Properties cannot establish a layout, access or continuous identity. Upstream favours [sd-device](https://man7.org/linux/man-pages/man3/sd-device.3.html) in libsystemd for new projects. |
+| [libevdev](https://www.freedesktop.org/software/libevdev/doc/latest/group__events.html) with either discovery route | Wraps queries and tracks state through [synchronisation](https://www.freedesktop.org/software/libevdev/doc/latest/syn_dropped.html). | Another library. Still need discovery, profiles, framing, timing and cancellation. Recovered differences cannot be played as actions. |
+| [SDL3 Gamepad](https://wiki.libsdl.org/SDL3/CategoryGamepad) | Broad maintained mappings, hotplug, [connection IDs](https://wiki.libsdl.org/SDL3/SDL_JoystickID) and driver selection. [Gamepad initialisation](https://wiki.libsdl.org/SDL3/SDL_Init) brings joystick and events without requiring video. | Own SDL subsystem lifetime, event pumping, background policy and mapping updates. Prove coherent reports, bounded draining, loss detection and freshness per driver. [Axis event time](https://wiki.libsdl.org/SDL3/SDL_GamepadAxisEvent) uses SDL's clock. |
+| [GLFW gamepad polling](https://www.glfw.org/docs/3.3/input_guide.html#gamepad) | Standard state and a mapping database. | Sampling current state alone loses a press and release between polls and supplies no report history or source timestamps. |
+
+**Decision A.** Use direct evdev and one discovery path based on visible
+`/dev/input/event*` nodes and sysfs. No new runtime library.
+
+Keep Linux headers private, limit the unavailable fallback to other targets
+and mirror project/filter entries through the [source check](../../tests/input_host/check_sources.py).
+Check the [three consumers](../../CMakeLists.txt) MorphicPlatform,
+MorphicInputPlatform and MorphicTests. Refer any workstation packages,
+session permissions and hardware prerequisites to **Morphic Linux Administration**.
+
+### SteamOS and accessibility
+
+The initial libudev proposal offered candidate filtering and a monitor.
+A [Steam Runtime maintainer's investigation](https://github.com/ValveSoftware/steam-runtime/issues/550)
+describes missed udev hotplug messages across container namespaces and
+direct enumeration in SDL and Proton. This risk depends on the launch
+environment. Direct enumeration avoids relying on that channel.
+
+SDL has the strongest ready-made mapping and [Steam filtering](https://partner.steamgames.com/doc/features/steam_controller/getting_started_for_devs)
+support. Its [Linux evdev path](https://github.com/libsdl-org/SDL/blob/main/src/joystick/linux/SDL_sysjoystick.c)
+can consume several packets in one update and handle `SYN_DROPPED` internally
+by polling current values. The [joystick update notification](https://github.com/libsdl-org/SDL/blob/main/src/joystick/SDL_joystick.c)
+does not prove a one-to-one match with kernel reports. A missed release and
+repress can look like a continuous hold. That leaves Morphic without a
+reliable cancellation signal on this path. Revisit SDL if those guarantees
+can be demonstrated for the selected drivers.
+
+[Steam Input emulation](https://partner.steamgames.com/doc/features/steam_controller/steam_input_gamepad_emulation_bestpractices)
+can expose a virtual Xbox controller on Linux. Later verify the runtime's
+visible nodes, virtual layout, hotplug and simultaneous mouse input with
+Steam Input enabled and disabled. Check that one pad cannot drive two pipes
+via physical and emulated views. Keep source selection and duplicate
+filtering private. Identical vendor/product IDs do not prove duplication.
+No promise of zero changes, native Steam Input actions or Deck qualification.
+
+Keep device lifetime and packet assembly independent of layout rules.
+The first three pads are qualification targets. Avoid a product whitelist
+in discovery. A future adaptive device or external remapper presenting a
+known standard layout can reuse that path. An arbitrary switch bank or a
+partial pad needs a separate decision on representing available controls
+and user assignments. The current complete-reading interface gives no
+per-control presence mask. Never assume a missing control was released.
+Defer new configuration formats and multi-device composition.
+
+## Standard controls
+
+**Decision B.** Keep layout mapping separate. Start with the USB models
+in the Windows record, subject to Linux confirmation.
+
+Identify a layout by transport, vendor/product, driver evidence and actual
+event capabilities and ranges. Use small reviewable exceptions per layout.
+List readable but unsupported gamepads
+as ineligible. Ignore unrelated interfaces, including separate touchpad
+and motion nodes. Do not merge devices by name, model or USB parent.
+
+The [kernel specification](https://docs.kernel.org/input/gamepad.html)
+describes positions, but [Linux aliases](https://codebrowser.dev/linux/linux/include/uapi/linux/input-event-codes.h.html#387)
+make `BTN_X` equal to `BTN_NORTH` and `BTN_Y` equal to `BTN_WEST`.
+[xpad](https://codebrowser.dev/linux/linux/drivers/input/joystick/xpad.c.html#1114)
+reports Xbox labels. [hid-playstation](https://codebrowser.dev/linux/linux/drivers/hid/hid-playstation.c.html#1474)
+reports positions. Capability bits alone cannot settle the distinction.
+These upstream examples guide the checks on the target kernel.
+
+| [Morphic control](../../tests/support/input_schema.hpp) | Proposed source and checks |
+|---|---|
+| South, East, West, North | Xbox `045e:02ea` and `045e:0b12` with xpad use `BTN_A/B/X/Y` respectively. DualSense `054c:0ce6` uses Cross, Circle, Square, Triangle in positional order. |
+| Shoulders, stick clicks, Menu, View | `BTN_TL/TR`, `BTN_THUMBL/R`, `BTN_START/SELECT`. Check Options/Create on DualSense. Ignore Guide and extra buttons. |
+| Up, Down, Left, Right | Use one complete representation. Prefer four `BTN_DPAD_*` keys, otherwise `ABS_HAT0X/Y` with negative left/up. Preserve diagonals and simultaneous changes. Never double-count both. |
+| Left and right sticks | `ABS_X/Y` and `ABS_RX/RY`. Scale either side of the layout centre to −1…1 using checked ranges. Preserve positive right and invert Y to positive up. Check signed asymmetric and unsigned centred ranges. |
+| Left and right triggers | Independent `ABS_Z/RZ` for these profiles, rest to full travel 0…1. Ignore digital duplicates. A shared axis or two digital buttons cannot represent both analogue values. |
+
+Reject missing controls and degenerate ranges. Check arithmetic and clamp
+normalised values. Keep radial dead zones, projections, trigger scaling,
+hysteresis and neutral decisions in the [portable mapper](input_mapping.md).
+Do not apply a second dead zone based on device `flat` values. Additional
+axis conventions need their own evidence.
+
+## Discovery and lifetime
+
+**Decision C.** Start a bounded directory scan on demand. Keep a cursor
+across pumps and schedule later passes at a modest interval. About half
+a second is a starting point for measurement. Arrival can wait for that
+pass. Consider directory notifications only if measured discovery delay
+or scan cost warrants them. Check sysfs capabilities before opening event
+nodes. Exclude desktop devices and avoid opening unrelated nodes. Open
+read-only, nonblocking and close-on-exec, without grabbing. Verify the opened character device
+against current discovery and query its ID, capabilities, ranges and
+bounded UTF-8 name. Reconcile scan results with live handles before
+declaring the initial pass complete.
+
+- Give each admitted live handle a checked, increasing private instance.
+  Let Platform issue its own session token. Repeated discovery of that
+  live instance is harmless. Never inherit an assignment because a path,
+  descriptor number, device number or descriptive ID matches. On replacement,
+  retire the old instance first. A late removal must not detach its successor.
+  If continuity cannot be proved, retire affected identities and rescan.
+- Check disconnect and revocation even for unclaimed, suppressed or blocked
+  devices. On hangup, removal or lost access discard retained input, close
+  once and report departure. A read returning `failed` alone clears the
+  pipe but leaves the catalogue entry. Withdraw unusable entries too.
+  Preserve unrelated claims, contexts and the disconnected pipe's borrow.
+- Use the existing [selection rules](controller_input.md#acquisition-and-assignment).
+  Four exclusive pipes can share the catalogue of 16 devices. On excess
+  arrivals record durable overflow and rescan when space returns. Keep discovery
+  order for default selection. An empty pipe stays empty on arrival until
+  the consumer assigns it. A reconnect requires a fresh token. Repeat
+  enumeration on revision change, including claim changes.
+- [evdev hangup and error](https://codebrowser.dev/linux/linux/drivers/input/evdev.c.html#619)
+  on the old file distinguish an unplug and rapid replug between scans.
+  Prioritise these over buffered input. Rescan promptly after a loss or
+  capacity return. Do not infer departure from an incomplete scan. A pad
+  attached and removed entirely between scans may never be catalogued.
+
+| Condition | Observable outcome |
+|---|---|
+| Discovery pending | `initialising`. Default and exact requests can return `busy`. Explicit unassigned is valid. |
+| Healthy discovery, no visible devices | `ready`, count zero, error zero. Include an absent input directory on a headless host and retry discovery. Default succeeds unassigned. |
+| One or all likely gamepads denied | Keep `ready` with an access error in the existing catalogue snapshot, even with count zero. No token for an unopened node. Keep healthy pads usable. Retry on change or bounded backoff and clear the diagnostic after a clean reconciliation. |
+| Visible nodes with insufficient metadata | Keep `ready` with a distinct classification error. Skip uncertain candidates, preserve known usable devices and retry. |
+| Discovery itself cannot start or fails irrecoverably | `unavailable` at startup or `failed` during service, with a native error. Existing shared failure handling revokes claims. Catalogue inspection and explicitly unassigned pipes remain possible. |
+
+Keep diagnostics stable between changes. No permission alterations, elevated
+execution or access to keyboard input as a fallback. Treat access restoration
+after retirement as a new arrival.
+
+### Linux discovery
+
+The [adapter](../../platform/native/evdev/controllers_evdev.cpp) owns
+the directory cursor, the candidate being examined and up to 16 live
+files. It checks for hangup and error on the old descriptors before
+advancing discovery. A completed scan schedules another after 500 ms.
+Departure requests an earlier pass. If a directory walk misses an existing
+entry, a direct path check distinguishes disappearance from an omission.
+
+The [probe](../../platform/native/evdev/evdev_probe.cpp) compares the
+sysfs device number with the character node and checks the key bitmap
+before open. It checks the filesystem, inode and device number again
+on the opened file and before admission. A new handle gets a new
+instance even if all descriptive metadata matches its predecessor.
+
+Read the backend state first. For a `ready` catalogue, `EACCES` or
+`EPERM` takes priority over `ENODATA` for insufficient metadata, then
+other per-device errors. Only one error is visible at a time. A clean
+pass clears it. The count includes readable pads with unsupported layouts,
+so check the eligibility and claim flags before choosing a device.
+
+## Reports, time and recovery
+
+Use the [evdev packet boundary](https://docs.kernel.org/input/event-codes.html#ev-syn)
+as the unit of observation. Accumulate changed keys and absolute axes in a
+bounded working copy. Ignore key repeat as a press. Retain partial packets
+across reads and budget stops. Commit the full state at `SYN_REPORT`, with
+no invented order inside a report. Preserve consecutive reports even at
+equal time. Never reduce an ordinary backlog to the latest state.
+
+Select [`EVIOCSCLOCKID`](https://codebrowser.dev/linux/linux/include/uapi/linux/input.h.html#243)
+with `CLOCK_MONOTONIC` before accepting history. Handle a
+[clock selection flush](https://codebrowser.dev/linux/linux/drivers/input/evdev.c.html#194)
+during setup. Reject a candidate if the required clock cannot be established.
+Use the report timestamp, validate seconds and microseconds and convert to
+nanoseconds with overflow checks. Increment a checked ordinal per delivered
+observation. Keep the opaque domain and epoch separate from receipt awake
+time and desktop order. Compare unread age against that same source clock.
+A rollback invalidates continuity. Stop delivery, advance the affected epoch
+through `controller_arrived` in dispatch and rebaseline behind the shared
+clock boundary. Never clamp time or wrap identifiers.
+
+1. **Open and recover.** Query current keys and every required absolute
+   value. [Key queries can flush queued key events](https://codebrowser.dev/linux/linux/drivers/input/evdev.c.html#871).
+   Separate queries are not one atomic report. Discard pre-cutover buffers,
+   fold concurrent complete packets into the candidate state without actions
+   and reach a clean packet boundary with the nonblocking queue drained.
+   Retry inconsistent samples in bounded turns. Keep ingress inhibited if
+   values are missing, invalid or inconsistent. Mark query-only baselines
+   without source time.
+2. **First open.** Begin [establishing a baseline](#preserving-the-first-press)
+   during discovery. Do not wait for a new physical report every time an
+   existing connection needs a current state.
+3. **Assignment, context and focus.** Retain a trustworthy current state
+   separately from unread history. Discard superseded work on each new
+   baseline request. Latch aggregate focus/modal return synchronously,
+   including between pumps and during discovery. Reconcile current state
+   after return on a continuous handle. Suppressed input cannot replay.
+   Keep delivery inhibited until fresh trustworthy state is available.
+   Preserve independent neutral rearming and marker acknowledgement.
+   Text focus alone does not suppress controllers.
+4. **Loss.** On `SYN_DROPPED`, discard the partial packet through the
+   next `SYN_REPORT` inclusive and resynchronise state. An overfull private
+   buffer or unread history **older than 100 ms** also needs the shared
+   history-loss path. Signal loss once per incident, cancel without release
+   pulses, retain a proven connection and establish a fresh baseline.
+   Never replay reconstructed edges. An idle current state does not expire.
+   A lost connection instead requires departure and explicit assignment.
+
+### Preserving the first press
+
+The [first input user](https://codebrowser.dev/linux/linux/drivers/input/input.c.html#592)
+can cause [xpad to start reading](https://codebrowser.dev/linux/linux/drivers/input/joystick/xpad.c.html#1899).
+The [state queries](https://codebrowser.dev/linux/linux/include/uapi/linux/input.h.html#173)
+do not date the last physical sample. The [input core](https://codebrowser.dev/linux/linux/drivers/input/input.c.html#341)
+can omit an otherwise empty sync. A zero snapshot followed by A down
+therefore has two possible explanations. The pad was held before open and
+its first hardware state arrived late, or it was neutral and the player
+just pressed A. Waiting a fixed interval, reading zero twice or checking
+the timestamp of A down alone cannot distinguish those histories.
+
+| Approach | Consequence |
+|---|---|
+| Accept the first eligible transition after a complete initial snapshot | Preserves a quick first press but can activate a held control whose initial report was delayed. |
+| Always consume the first report after assignment or refocus | Discards a deliberate press even when the same open device has already supplied reliable state. |
+| Require evidence of a normal report since discovery | Earlier activity can establish readiness, but a quiet pad's first deliberate press may still be lost. |
+
+**Decision D.** Open during discovery and reconcile current keys and axes
+when a baseline is requested. A complete, consistent initial state is
+sufficient even if every value is neutral and no change has yet arrived.
+Do not require a movement, delay or extra press. The baseline itself
+publishes no actions. A control observed held stays suppressed until its
+own neutral threshold. Once the pipe is eligible and its barriers are
+clear, accept the first fresh press of a neutral binding, even after long
+idle. Never replay pre-assignment or suppressed input.
+
+**Accepted limitation.** The delayed held-A case above can produce a
+false press. The same ambiguity can apply to a stick or trigger on a
+newly opened device, including a reconnect. This preference does not
+authorise treating missing values as neutral, bypassing focus or history
+recovery, or changing Windows GameInput freshness handling.
+
+Test both indistinguishable histories with the same expected first edge.
+Contrast with A already down in the baseline, input queued before assignment,
+another control still held, long idle and an old path reused for a new pad.
+On each real pad record the first deliberate press and held startup separately.
+Record any false activation explicitly so the frequency and impact can be
+reviewed without weakening unrelated recovery checks.
+
+## Host and shutdown
+
+**Decision E.** Use [normal Host service opportunities](host_timed_wait.md)
+including the anchored 120 Hz cadence. An idle controller may wait until
+the next opportunity. There is no 8.33 ms latency guarantee. Platform's
+[one borrowed source](../../platform/runtime/platform_runtime.cpp) belongs
+to the window and its failure is routed to window handling. Keep controllers
+out of that loan. Window replacement retains the existing rule requiring
+a fresh wait generation even if the descriptor number is reused.
+Only reconsider multiplexing readiness if measured loss, latency or cost
+justifies the additional ownership and fault routing.
+
+- Keep startup lazy and light. No new thread. Check live handles and
+  progress discovery in dispatch even without a focused window or an
+  assigned pipe. Bound raw events, lookup work and retries as well as
+  complete readings. Treat `EAGAIN` as drained and retry interruptions
+  within the remaining allowance. Retain cursors
+  between turns. A nonblocking descriptor cannot bound time inside every
+  system or library call. Measure overruns under churn.
+- Preserve Platform's 2 ms ceiling and alternation with window dispatch.
+  Controllers receive up to 500 µs, with half the granted slice offered
+  to adapter dispatch and up to 64 shared read attempts. Mapping has its
+  own shared ceiling of 500 µs, 2,048 credits and 64 output attempts.
+  Rotate among devices. Advertise immediately serviceable work through
+  `work_pending`. Clear it on drain. Never spin for a future report,
+  permission retry, incomplete packet, suppressed queue or blocked reader.
+- Keep the existing aggregate [eligibility path](../../platform/runtime/platform_input.cpp).
+  A windowless start is initially eligible. The [X11 window](../../platform/native/x11/window_x11.cpp)
+  can subsequently signal loss and return. A desktop borrow, capture or
+  text session does not own the controller. Exercise window retirement and
+  replacement with a surviving pipe. Do not assume closing a window grants focus.
+- Stop admission and publication on shutdown. Platform calls controller
+  progress even with zero budget during stop. Retire discovery, handles
+  and pending buffers without waiting for another report or neutral.
+  Roll back partial startup and release native ownership exactly once.
+  Retain borrowed endpoints and catalogue state until [quiescence](input_connections.md#wakes-and-retirement).
+  Verify actual module unload separately from a successful close.
+
+## Review and validation
+
+**Decision F.** Review four sections before witnessed qualification.
+Reuse the [portable tests](../../tests/test_suites/PlatformInput_test_cases.cpp)
+for claims, stale tokens, capacity, recovery and retirement. The
+[Host matrix](../../tests/input_host/README.md) already exercises synthetic
+pressure, expiry, fairness and cleanup with one and two requested workers.
+Follow the [runtime audit](../project/runtime_test_instrumentation_audit.md#reading-the-remaining-work)
+by comparing the exact trigger, retained state and observable outcome.
+These tests do not establish Linux native delivery.
+
+| Section | Focused automated evidence |
+|---|---|
+| 1. Native boundary and discovery | Guarded sources and projects. Control discovery and open results below the adapter. Check startup rollback, absent directory, empty and denied scans, mixed access, retries, repeated scans, identical models, capacity and interrupted scans. Replace a device at the same path and descriptor number. Verify stale tokens and explicit reassignment. |
+| 2. Reports and mapping | Feed raw records and state queries through the production decoder. Check both face layouts, unsupported and composite interfaces, each D-pad form, diagonals, simultaneous triggers, axis endpoints, centre, partial and multiple packets, equal times, overflow and epoch reset. Assert complete mapped actions through the reader. |
+| 3. Recovery and scheduling | Race queries with reports, including held startup, focus return between pumps, delayed discovery and repeated drops. Test exactly 100 ms and just over, idle state, no release pulses and independent rearming. Verify no idle spin, quiet-pipe and desktop progress beside noise, and stop during recovery, blocked delivery and hotplug. |
+| 4. Host integration and regression | Exercise windowless catalogue and four-pipe startup and teardown. Separate a real native smoke from deterministic empty and denied fixtures. Check loaded-module delivery with concurrent desktop input, window replacement, stale requests, quiescence and unload. Record effective workers. Keep synthetic and X11-only runs independent of local devices. |
+
+Use controlled native calls in test builds only. Avoid privileged injection
+or a physical-device requirement in CI. Run focused checks as sections
+change, then cover the final Linux GCC/Clang Debug and Release builds,
+headless and isolated X11 paths, and Windows x64/Win32 regressions once.
+Reuse passing results for unchanged work. Capture environment, backend
+status, evidence and limits separately.
+
+### Section 1 · Native boundary and discovery
+
+GCC Debug built all three consumers. The source check compares their
+native items and filters. All 11 CMake source extraction tests passed.
+The [controlled calls](../../tests/support/evdev.hpp) exercise production
+discovery through [PlatformInput](../../tests/test_suites/PlatformInput_test_cases.cpp).
+The focused suite passed 47,476 checks after review.
+
+- Allocation failure, an absent directory, an empty directory, access
+  failures, interrupted scans, capacity return and shutdown during a probe
+  exercise the different ownership paths.
+- A keyboard replaced a candidate between classification and open in a
+  controlled scan. The changed inode prevented the open. Another case
+  reused event number, descriptor zero and model after hangup. The old
+  token became stale, a late departure left the replacement intact and
+  the other claim survived.
+- Review found that a denied query after a successful open could report
+  an open denial. The correction maps that case to `ENODATA`. Tests change
+  the same candidate from a denied open to denied range and clock queries,
+  then a native error and a successful retry. Each failed probe closes
+  its file once. The peer retains its token.
+
+At this checkpoint production discovery lists devices as ineligible.
+The replacement test enables claims in the fixture for the assignment
+checks. Actual mapping and report delivery follow in the next section.
+
+### Physical qualification
+
+The current `--platform-controller-native` and interactive
+[component harness](../../tests/test_suites/PlatformInput_test_cases.cpp)
+return 2 off Windows. The [Host runner](../../tests/input_host/run_tests.py)
+restricts native and ordinary observation to Windows. Its
+[X11 setup](../../tests/input_host/execution.cpp) skips controller installation,
+catalogue and pipes. The [Windows observation](../../tests/input_host/execution_scenarios.cpp)
+displays just the first controller. Preserve the separate
+[unassigned controller before window creation](../../tests/input_host/execution_availability.cpp)
+case. It establishes lifetime independence, without physical input.
+
+Propose one opt-in Linux observation mode in the existing Host fixture.
+Load ordinary Platform and reuse the [all-control schema](../../tests/support/input_schema.hpp),
+desktop commands, catalogue, public reader and bounded observation period.
+Check backend readiness separately from subscription success. The existing
+fixture's `active()` waits for ingress on every pipe. For observation, show
+an outstanding baseline per pipe and let the operator use the others or exit.
+Show tokens, contexts, button masks, sticks, triggers, record counts, losses
+and clock diagnostics. Retain a short summary of overlap and cancellation
+so the operator can inspect it after releasing the pads. No direct device
+reader in the consumer or second interactive fixture is needed.
+
+1. Start with the attached Xbox pad. Record kernel, driver, USB IDs,
+   permissions and actual observations. Include held startup. Try late
+   attachment from empty, then explicitly assign.
+2. On each pad check all 14 buttons by physical position, D-pad diagonals,
+   both stick directions and centres, and full independent and simultaneous
+   trigger travel and return. Check fresh input after idle.
+3. Change context and unassign/reassign while held. Repeat first and later
+   Alt+Tab cycles with a button and stick held. Move the stick after return.
+   Release and rearm one control while another stays held. Check desktop
+   input during controller activity.
+4. Connect all three. Check each in turn with two idle, distinct tokens
+   and a fourth unassigned pipe. For overlap, rest two pads on a surface,
+   hold one face button and tap another pad's button. Use separate passes
+   for disconnect and context isolation. Keep a button down on one pad
+   while unplugging another. Check unplug during active input separately.
+   Require a fresh token and explicit reassignment after reconnect. Close
+   with input outstanding. Leave sustained simultaneous movement and
+   multiple held controls during hotplug to the automated cases.
+
+Record witnessed results per model and transport. Leave missing hardware
+and unobserved cases open. A clean exit or Windows evidence alone cannot
+qualify Linux controls, wireless operation, SteamOS or physical latency.

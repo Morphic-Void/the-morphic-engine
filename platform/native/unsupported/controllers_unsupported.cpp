@@ -10,7 +10,7 @@
 
 #include "native/controllers.hpp"
 
-#if !MV_PLATFORM_WINDOWS
+#if !MV_PLATFORM_WINDOWS && !MV_PLATFORM_LINUX
 namespace platform::native
 {
 static bool initialise(SControllers&) noexcept { return false; }

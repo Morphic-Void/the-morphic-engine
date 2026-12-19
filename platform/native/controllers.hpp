@@ -22,6 +22,10 @@ namespace platform::runtime { class CPlatformRuntime; }
 namespace platform::native
 {
 
+#if MV_PLATFORM_LINUX
+struct SEvdev;
+#endif
+
 struct SControllers
 {
     runtime::CPlatformRuntime* runtime{};
@@ -29,6 +33,10 @@ struct SControllers
     void* state{}; //  Non-owning adapter context; synthetic adapters may borrow it.
 #if MV_PLATFORM_WINDOWS
     TInstance<SGameInput> gameinput;
+#elif MV_PLATFORM_LINUX
+    SControllers() noexcept;
+    ~SControllers() noexcept;
+    TInstance<SEvdev> evdev;
 #endif
     std::uint32_t error{};
     bool work_pending{};

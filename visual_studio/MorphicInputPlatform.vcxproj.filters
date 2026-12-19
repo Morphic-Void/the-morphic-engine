@@ -20,6 +20,7 @@
     <Filter Include="Platform\src\module\types"><UniqueIdentifier>{330f17f2-3ff3-4d48-b5e6-c6d1ddb2d3f7}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native"><UniqueIdentifier>{bf05085a-73e6-44ab-876e-ce5fa2080dab}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\unsupported"><UniqueIdentifier>{a8d4f3f4-f542-4754-a23f-8777cb43dcf1}</UniqueIdentifier></Filter>
+    <Filter Include="Platform\src\native\evdev"><UniqueIdentifier>{404621b5-e684-484c-9d51-41217244f0cc}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\x11"><UniqueIdentifier>{19cba989-4f0e-4513-bf93-79555d059ccb}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\native\windows"><UniqueIdentifier>{1dfb2c7e-1320-4ac1-be33-3971c93d7a6c}</UniqueIdentifier></Filter>
     <Filter Include="Platform\src\runtime"><UniqueIdentifier>{a970baac-7e85-46fa-a68a-3fe1d5047037}</UniqueIdentifier></Filter>
@@ -32,6 +33,8 @@
     <ClInclude Include="..\platform\module\types\local_type_ids.hpp"><Filter>Platform\include\module\types</Filter></ClInclude>
     <ClInclude Include="..\platform\module\types\local_types.hpp"><Filter>Platform\include\module\types</Filter></ClInclude>
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\evdev\controllers_evdev.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\evdev\evdev_probe.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\input_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_randr.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
@@ -40,6 +43,7 @@
     <ClCompile Include="..\platform\native\x11\pointer_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\window_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\unsupported\report_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
+    <ClInclude Include="..\platform\native\evdev\evdev.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\x11\input_x11.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\x11\report_x11.hpp"><Filter>Platform\include\native</Filter></ClInclude>
     <ClInclude Include="..\platform\native\window.hpp"><Filter>Platform\include\native</Filter></ClInclude>
