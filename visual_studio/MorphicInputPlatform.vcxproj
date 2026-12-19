@@ -124,7 +124,9 @@
     <ClInclude Include="..\platform\module\types\local_types.hpp" />
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp" />
     <ClCompile Include="..\platform\native\evdev\controllers_evdev.cpp" />
+    <ClCompile Include="..\platform\native\evdev\evdev_layout.cpp" />
     <ClCompile Include="..\platform\native\evdev\evdev_probe.cpp" />
+    <ClCompile Include="..\platform\native\evdev\evdev_reports.cpp" />
     <ClCompile Include="..\platform\native\x11\input_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\report_x11.cpp" />
     <ClCompile Include="..\platform\native\x11\report_randr.cpp" />

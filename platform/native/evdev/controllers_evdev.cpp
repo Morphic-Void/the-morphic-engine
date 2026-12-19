@@ -43,12 +43,13 @@ struct SEvdev
     const SEvdevApi api;
     SEvdevDevice devices[input::k_device_capacity];
     SEvdevDevice pending;
+    SEvdevClock clock;
     DIR* directory{};
     EScan scan{ EScan::begin };
     std::uint64_t next_instance{ 1u }, last_scan{};
     unsigned cursor{};
     int diagnostic{};
-    bool ready{}, rescan{};
+    bool ready{}, rescan{}, checked{};
 };
 
 SControllers::SControllers() noexcept = default;
@@ -85,7 +86,7 @@ static bool initialise(SControllers& source) noexcept
         [](const char* const path, const int flags) noexcept { return ::open(path, flags); },
         &close, &read, &readlink,
         [](const int fd, const unsigned long query, void* const value) noexcept { return ioctl(fd, query, value); },
-        &poll };
+        &poll, &clock_gettime };
     return initialise_evdev(source, api);
 }
 
@@ -118,13 +119,44 @@ static void diagnostic(SEvdev& state, const int error) noexcept
     }
 }
 
-static void depart(SControllers& source, SEvdevDevice& device) noexcept
+static void retire(SEvdev& state, SEvdevDevice& device) noexcept
 {
-    SEvdev& state = *source.evdev;
-    source.runtime->controller_departed(device.info.device);
     (void)state.api.close(device.fd);
     device = {};
     state.rescan = true;
+}
+
+static void depart(SControllers& source, SEvdevDevice& device) noexcept
+{
+    source.runtime->controller_departed(device.info.device);
+    retire(*source.evdev, device);
+}
+
+static int check_clock(SControllers& source) noexcept
+{
+    SEvdev& state = *source.evdev;
+    sample_evdev_clock(state.api, state.clock);
+    if (state.clock.failed) return EIO;
+    for (SEvdevDevice& device : state.devices)
+    {
+        if ((device.fd < 0) || (!state.clock.reset && !device.reports.reset))
+        {
+            continue;
+        }
+        if (device.info.clock_epoch == UINT64_MAX)
+        {
+            return EOVERFLOW;
+        }
+        ++device.info.clock_epoch;
+        //  Keep unread bytes only for the new baseline to discard through
+        //  the packet boundary. No partial state or ordinal crosses epochs.
+        device.reports.reset = false;
+        device.reports.ordinal = device.reports.last_report = 0u;
+        device.reports.current = device.reports.packet = {};
+        source.runtime->controller_arrived(device.info);
+    }
+    state.clock.reset = false;
+    return 0;
 }
 
 //  Poll the old files before using any buffered data. Device numbers, path,
@@ -222,6 +254,12 @@ static int admit(SControllers& source) noexcept
 {
     SEvdev& state = *source.evdev;
     SEvdevDevice& pending = state.pending;
+    pending.info.eligible = select_evdev_layout(pending);
+    if (pending.info.eligible)
+    {
+        const int sampled = sample_evdev(state.api, pending, true);
+        if (sampled) return sampled;
+    }
     struct stat current{};
     const int error = evdev_status(state.api, pending.event, current);
     if (error) return error;
@@ -240,7 +278,7 @@ static int admit(SControllers& source) noexcept
     {
         if (device.fd >= 0) continue;
         pending.info.device = state.next_instance++;
-        pending.info.eligible = false; //  No claim until a complete layout and reading source are available.
+        pending.info.clock_domain = pending.info.device;
         pending.seen = true;
         device = pending;
         pending = {};
@@ -393,11 +431,10 @@ static int advance(SControllers& source, const std::uint64_t now) noexcept
 
 static void dispatch(SControllers& source, const std::uint64_t budget_ns) noexcept
 {
-    if (!source.evdev || !budget_ns)
-    {
-        return;
-    }
+    if (!source.evdev) return;
     SEvdev& state = *source.evdev;
+    state.checked = false;
+    if (!budget_ns) return;
     std::uint64_t start{};
     if ((source.clock.read(start).code != threading::EWaitError::none) || (start < state.last_scan))
     {
@@ -405,7 +442,6 @@ static void dispatch(SControllers& source, const std::uint64_t budget_ns) noexce
         return;
     }
     constexpr std::uint64_t k_scan_interval_ns = 500000000u;
-    bool checked = false;
     source.work_pending = true;
     for (unsigned work = 0u; work < 64u; ++work)
     {
@@ -416,19 +452,20 @@ static void dispatch(SControllers& source, const std::uint64_t budget_ns) noexce
             return;
         }
         if ((now - start) >= budget_ns) return;
-        const int error = checked ? advance(source, now) : check_live(source);
+        int error = state.checked ? advance(source, now) : check_live(source);
+        if (!state.checked && !error) error = check_clock(source);
         if (error == EINTR) continue;
         if (error)
         {
             fail(source, error);
             return;
         }
-        if (!checked && (state.scan == EScan::idle) &&
+        if (!state.checked && (state.scan == EScan::idle) &&
             (state.rescan || ((now - state.last_scan) >= k_scan_interval_ns)))
         {
             state.scan = EScan::begin;
         }
-        checked = true;
+        state.checked = true;
         if (state.scan == EScan::idle)
         {
             source.work_pending = false;
@@ -437,9 +474,23 @@ static void dispatch(SControllers& source, const std::uint64_t budget_ns) noexce
     }
 }
 
-static EControllerRead read_controller(SControllers&, const std::uint64_t, const bool, SControllerReading&) noexcept
+static EControllerRead read_controller(SControllers& source, const std::uint64_t instance, const bool baseline,
+    SControllerReading& reading) noexcept
 {
-    return EControllerRead::empty;
+    if (!source.evdev || !source.evdev->checked)
+    {
+        return EControllerRead::empty;
+    }
+    SEvdev& state = *source.evdev;
+    for (SEvdevDevice& device : state.devices)
+    {
+        if (device.info.device != instance) continue;
+        const EControllerRead result = read_evdev(state.api, state.clock, device, baseline, reading, source.work_pending);
+        //  The shared read path publishes departure for this result.
+        if (result == EControllerRead::disconnected) retire(state, device);
+        return result;
+    }
+    return EControllerRead::disconnected;
 }
 
 const SControllerAdapter& controller_adapter() noexcept

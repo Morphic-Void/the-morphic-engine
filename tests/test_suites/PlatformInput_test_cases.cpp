@@ -34,6 +34,7 @@
 #include "tests/support/test_allocator.hpp"
 #include "tests/support/test_scopes.hpp"
 #include "platform/native/x11/input_x11.hpp"
+#include <cmath>
 #include <cstdlib>
 #include <sys/socket.h>
 #include <xcb/xcb.h>
@@ -144,15 +145,6 @@ struct SPlatformInputTestAccess
             }
         }
         return nullptr;
-    }
-    //  Temporary for discovery review. Test claims before layout selection
-    //  is connected, leaving the production adapter unable to assign a pad.
-    static void allow_claims(CPlatformRuntime& runtime) noexcept
-    {
-        for (CPlatformRuntime::SDevice& device : runtime.m_devices)
-        {
-            if (device.token) device.info.eligible = true;
-        }
     }
     static int descriptor(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.wait_source.descriptor; }
     static xcb_window_t client(const CPlatformRuntime& runtime) noexcept { return runtime.m_window.native.x11.client; }
@@ -3279,7 +3271,6 @@ static void evdev_replacement(TTestContext& ctx)
     const std::uint64_t one = SPlatformInputTestAccess::device(*fixture.runtime, 1u);
     const std::uint64_t two = SPlatformInputTestAccess::device(*fixture.runtime, 2u);
     TEST_EXPECT(ctx, ((snapshot.count == 3u) && one && two && (one != two)));
-    SPlatformInputTestAccess::allow_claims(*fixture.runtime);
     SUse first, second;
     if (!first.acquire(fixture, EConnection::controller) || !second.acquire(fixture, EConnection::controller, true))
     {
@@ -3303,7 +3294,6 @@ static void evdev_replacement(TTestContext& ctx)
     second.drain(fixture);
     TEST_EXPECT(ctx, (!first.reader.snapshot().device && (first.reader.snapshot().controller_state == EControllerState::disconnected) &&
         (second.reader.snapshot().device == two) && (second.reader.snapshot().action_generation == generation)));
-    SPlatformInputTestAccess::allow_claims(*fixture.runtime);
     const std::uint64_t stale = fixture.submit(ECommand::assign_device,
         SAssignDevice{ first.view->connection, one, first.reader.snapshot().action_generation });
     fixture.step();
@@ -3333,6 +3323,387 @@ static void evdev_replacement(TTestContext& ctx)
     controller_settle(fixture, second);
     TEST_EXPECT(ctx, ((first.reader.snapshot().controller_state == EControllerState::unavailable) &&
         (second.reader.snapshot().controller_state == EControllerState::unavailable)));
+}
+
+//==============================================================================
+//  Linux gamepad reports through production discovery, mapping and the reader
+//==============================================================================
+
+static void evdev_layouts(TTestContext& ctx)
+{
+    tests::SEvdevCalls calls{ ctx };
+    calls.count = 13u;
+    calls.nodes[1].id.product = 0x02ea;
+    calls.nodes[2].dualsense();
+    calls.nodes[3].id.bustype = BUS_BLUETOOTH;
+    calls.nodes[4].driver = "../../drivers/playstation";
+    calls.nodes[5].id.product = 0x9999;
+    calls.nodes[6].buttons &= ~(1ul << (BTN_SELECT & 63u));
+    calls.nodes[7].axes &= ~(1ul << ABS_RZ);
+    calls.nodes[8].absolute[ABS_RX].minimum = 0;
+    calls.nodes[9].absolute[ABS_Z].maximum = 0;
+    calls.nodes[10].axes &= ~(1ul << ABS_HAT0Y);
+    calls.nodes[10].dpad = 7ul << 32u;
+    calls.nodes[11].absolute[ABS_HAT0X].minimum = 0;
+    calls.nodes[12].dualsense();
+    calls.nodes[12].absolute[ABS_Y].maximum = 1;
+    SFixture fixture{ ctx, true, SNative::adapter(), calls.adapter };
+    SCatalogue catalogue;
+    TEST_EXPECT(ctx, catalogue.acquire(fixture));
+    if (!catalogue.view) return;
+    const SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
+    TEST_EXPECT(ctx, ((snapshot.backend == EControllerBackend::ready) && (snapshot.count == calls.count) && !snapshot.error));
+    for (unsigned i = 0u; i < calls.count; ++i)
+    {
+        const platform::native::SControllerInfo* const info = SPlatformInputTestAccess::info(*fixture.runtime, (i + 1u));
+        TEST_EXPECT(ctx, (info && (info->eligible == (i < 3u)) && (calls.nodes[i].samples == ((i < 3u) ? 1u : 0u))));
+    }
+    const std::uint64_t unsupported = SPlatformInputTestAccess::device(*fixture.runtime, 4u);
+    const std::uint64_t request = fixture.submit(ECommand::acquire_controller, SAcquireController{ { 2u }, unsupported, 1u, 1u });
+    fixture.step();
+    TEST_EXPECT(ctx, (unsupported && (fixture.terminal(request) == EServiceStatus::unsupported)));
+}
+
+struct SEvdevRun
+{
+    explicit SEvdevRun(TTestContext& context) noexcept :
+        ctx{ context }, calls{ ctx }, fixture{ ctx, false, SNative::adapter(), calls.adapter }
+    {
+        calls.count = 1u;
+    }
+
+    TTestContext& ctx;
+    tests::SEvdevCalls calls;
+    SFixture fixture;
+    SCatalogue catalogue;
+    SUse use;
+    tests::SEvdevNode& pad{ calls.nodes[0] };
+    std::uint64_t sequence{};
+
+    bool start()
+    {
+        const CAssetId source = fixture.schema_source();
+        fixture.source = tests::controller_schema();
+        const std::uint64_t install = fixture.submit(ECommand::install_configuration, SInstallConfiguration{ source });
+        for (unsigned step = 0u; !installation_token(fixture, install).value && (step < 20000u); ++step) fixture.step();
+        const SInstallationToken installation = installation_token(fixture, install);
+        TEST_EXPECT(ctx, installation.value);
+        TEST_EXPECT(ctx, catalogue.acquire(fixture));
+        if (!catalogue.view) return false;
+        const SCatalogueSnapshot snapshot = evdev_scan(fixture, catalogue, false);
+        TEST_EXPECT(ctx, ((snapshot.count == calls.count) && !snapshot.error));
+        if (!use.acquire(fixture, EConnection::controller, false, installation, 8u, 4u))
+        {
+            return false;
+        }
+        use.activate(fixture);
+        controller_settle(fixture, use);
+        use.drain(fixture);
+        TEST_EXPECT(ctx, (use.reader.snapshot().device && !use.reader.snapshot().ingress_pending &&
+            !use.reader.snapshot().pending && !use.records && (pad.samples >= 2u)));
+        return use.reader.snapshot().device != 0u;
+    }
+    void pump(const unsigned turns = 12u)
+    {
+        for (unsigned i = 0u; i < turns; ++i) fixture.step();
+    }
+    void empty()
+    {
+        SInputEvent event;
+        TEST_EXPECT(ctx, (use.reader.next(event) == EInputRead::empty));
+    }
+    SInputEvent take(const std::uint32_t subject, const EActionKind kind, const std::uint64_t time)
+    {
+        SInputEvent event;
+        TEST_EXPECT(ctx, (use.reader.next(event) == EInputRead::record));
+        TEST_EXPECT(ctx, ((use.reader.validate(event) == EInputValidation::current) &&
+            (event.action.subject == subject) && (event.action.kind == kind) && !event.action.flags &&
+            (event.action.sequence > sequence) && (event.action.time_ns == time) && (event.stream == k_actions) &&
+            (event.device == use.reader.snapshot().device) && (event.clock_domain == use.reader.snapshot().clock_domain) &&
+            (event.clock_epoch == use.reader.snapshot().clock_epoch) && (event.generation == use.reader.snapshot().action_generation)));
+        sequence = event.action.sequence;
+        return event;
+    }
+    SInputEvent digital(const unsigned index, const bool active, const std::uint64_t time = 10000000000u)
+    {
+        const SInputEvent event = take((100u + index), EActionKind::digital, time);
+        SDigitalAction payload;
+        std::memcpy(&payload, event.action.payload, sizeof(payload));
+        TEST_EXPECT(ctx, (payload.active == static_cast<unsigned>(active)));
+        return event;
+    }
+    void analog(const unsigned index, const float x, const float y = 0.0f)
+    {
+        const SInputEvent event = take((100u + index), ((index < 16u) ? EActionKind::vector : EActionKind::scalar), 10000000000u);
+        SVectorAction payload;
+        std::memcpy(&payload, event.action.payload, sizeof(payload));
+        TEST_EXPECT(ctx, ((std::abs(payload.x - x) < 0.00001f) && (std::abs(payload.y - y) < 0.00001f)));
+    }
+};
+
+static void evdev_buttons(TTestContext& ctx, const bool sony)
+{
+    SEvdevRun run{ ctx };
+    tests::SEvdevNode& pad = run.pad;
+    if (sony) pad.dualsense();
+    else pad.dpad = 15ul << 32u;
+    if (!run.start()) return;
+
+    const int codes[]{ BTN_SOUTH, BTN_EAST, (sony ? BTN_WEST : BTN_X), (sony ? BTN_NORTH : BTN_Y),
+        BTN_TL, BTN_TR, BTN_THUMBL, BTN_THUMBR, BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT,
+        BTN_START, BTN_SELECT };
+    for (unsigned i = 0u; i < 14u; ++i)
+    {
+        if (sony && (i >= 8u) && (i < 12u))
+        {
+            continue;
+        }
+        const unsigned reads = pad.event_reads;
+        pad.event(EV_KEY, codes[i], 1);
+        pad.report(10, 1234);
+        pad.event(EV_KEY, codes[i], 0);
+        pad.report(10, 1234);
+        run.pump();
+        const SInputEvent down = run.digital(i, true, 10001234000u);
+        const SInputEvent up = run.digital(i, false, 10001234000u);
+        TEST_EXPECT(ctx, ((up.action.sequence == (down.action.sequence + 1u)) && (pad.event_reads == (reads + 1u)) &&
+            (run.use.reader.snapshot().receipt_awake_ns == run.fixture.clock.time)));
+        run.empty();
+    }
+    pad.event(EV_KEY, BTN_SOUTH, 2);
+    pad.event(EV_KEY, BTN_MODE, 1);
+    pad.event(EV_KEY, BTN_TL2, 1);
+    pad.event(EV_KEY, BTN_TR2, 1);
+    pad.event(EV_ABS, ABS_HAT0X, (sony ? -1 : 1));
+    pad.event(EV_ABS, ABS_HAT0Y, (sony ? -1 : 1));
+    pad.event(EV_KEY, BTN_DPAD_LEFT, (sony ? 0 : 1));
+    pad.event(EV_KEY, BTN_DPAD_UP, (sony ? 0 : 1));
+    pad.report(10, 1234);
+    pad.event(EV_ABS, ABS_HAT0X, 0);
+    pad.event(EV_ABS, ABS_HAT0Y, 0);
+    pad.event(EV_KEY, BTN_DPAD_LEFT, 0);
+    pad.event(EV_KEY, BTN_DPAD_UP, 0);
+    pad.report(10, 1234);
+    if (sony)
+    {
+        pad.event(EV_ABS, ABS_HAT0X, 1);
+        pad.event(EV_ABS, ABS_HAT0Y, 1);
+    }
+    else
+    {
+        pad.event(EV_KEY, BTN_DPAD_DOWN, 1);
+        pad.event(EV_KEY, BTN_DPAD_RIGHT, 1);
+    }
+    pad.report(10, 1234);
+    run.pump();
+    run.digital(8u, true, 10001234000u);
+    run.digital(10u, true, 10001234000u);
+    run.digital(8u, false, 10001234000u);
+    run.digital(10u, false, 10001234000u);
+    run.digital(9u, true, 10001234000u);
+    run.digital(11u, true, 10001234000u);
+    run.empty();
+}
+
+static void evdev_axes(TTestContext& ctx, const bool sony)
+{
+    SEvdevRun run{ ctx };
+    tests::SEvdevNode& pad = run.pad;
+    if (sony) pad.dualsense();
+    else pad.id.product = 0x02ea;
+    pad.absolute[ABS_X].flat = 25000;
+    if (!run.start()) return;
+    const int low = sony ? 0 : -32768;
+    const int high = sony ? 255 : 32767;
+    const int centre = sony ? 128 : 0;
+    const int trigger = sony ? 255 : 1023;
+
+    //  Split one report across several reads, interruptions and empty turns.
+    pad.read_limit = 2u;
+    pad.read_interrupts = 1u;
+    pad.event(EV_ABS, ABS_X, low);
+    pad.event(EV_ABS, ABS_RX, high);
+    pad.event(EV_ABS, ABS_Z, trigger);
+    pad.event(EV_ABS, ABS_RZ, trigger);
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, ((pad.event_reads == 2u) && !SPlatformInputTestAccess::controllers(*run.fixture.runtime).work_pending));
+    pad.report();
+    run.pump();
+    run.analog(14u, -1.0f);
+    run.analog(15u, 1.0f);
+    run.analog(16u, 1.0f);
+    run.analog(17u, 1.0f);
+    run.empty();
+
+    pad.read_limit = 32u;
+    pad.event(EV_ABS, ABS_X, centre);
+    pad.event(EV_ABS, ABS_RX, centre);
+    pad.event(EV_ABS, ABS_Y, low);
+    pad.event(EV_ABS, ABS_RY, high);
+    pad.event(EV_ABS, ABS_Z, 0);
+    pad.report();
+    pad.event(EV_ABS, ABS_Y, centre);
+    pad.event(EV_ABS, ABS_RY, centre);
+    pad.event(EV_ABS, ABS_RZ, 0);
+    pad.report();
+    run.pump();
+    run.analog(14u, 0.0f, 1.0f);
+    run.analog(15u, 0.0f, -1.0f);
+    run.analog(16u, 0.0f);
+    run.analog(14u, 0.0f);
+    run.analog(15u, 0.0f);
+    run.analog(17u, 0.0f);
+    run.empty();
+
+    //  Half travel on the negative side is exact for both layouts.
+    //  Only the portable mapper applies the radial 0.15 dead zone.
+    pad.event(EV_ABS, ABS_X, (sony ? 64 : -16384));
+    pad.event(EV_ABS, ABS_RX, INT32_MIN);
+    pad.event(EV_ABS, ABS_Z, INT32_MAX);
+    pad.report();
+    run.pump();
+    run.analog(14u, (-0.35f / 0.85f));
+    run.analog(15u, -1.0f);
+    run.analog(16u, 1.0f);
+    run.empty();
+}
+
+static void evdev_clock(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    tests::SEvdevNode& pad = run.pad;
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report(10, 100);
+    run.pump();
+    const SInputEvent first = run.digital(0u, true, 10000100000u);
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report(10, 99); //  A report itself went backwards.
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report(10, 101); //  Buffered behind the discontinuity.
+    controller_settle(run.fixture, run.use);
+    run.empty();
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    TEST_EXPECT(ctx, ((state.device == first.device) && (state.clock_domain == first.clock_domain) &&
+        (state.clock_epoch == (first.clock_epoch + 1u)) && (state.action_reasons == static_cast<unsigned>(EReason::source_clock)) &&
+        (run.use.reader.validate(first) == EInputValidation::stale) && !run.use.records && !state.ingress_pending));
+
+    //  No new report is needed to detect rollback of the selected clock.
+    const std::uint64_t epoch = state.clock_epoch;
+    run.calls.now = { 3, 0 };
+    controller_settle(run.fixture, run.use);
+    run.empty();
+    TEST_EXPECT(ctx, ((state.device == first.device) && (state.clock_epoch == (epoch + 1u)) && !state.ingress_pending));
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report(3);
+    run.pump();
+    const SInputEvent after = run.digital(0u, true, 3000000000u);
+    TEST_EXPECT(ctx, ((after.clock_epoch == state.clock_epoch) && (after.action.time_ns < first.action.time_ns)));
+
+    const auto malformed = [&](const std::int64_t seconds, const std::int64_t micros)
+    {
+        const std::uint64_t losses = state.ingress_loss;
+        pad.event(EV_KEY, BTN_A, 0);
+        pad.report(seconds, micros);
+        controller_settle(run.fixture, run.use);
+        run.empty();
+        TEST_EXPECT(ctx, ((state.ingress_loss == (losses + 1u)) && (state.device == first.device) &&
+            (state.clock_epoch == after.clock_epoch) && !state.ingress_pending && !run.use.records));
+    };
+    malformed(-1, 0);
+    malformed(3, -1);
+    malformed(3, 1000000);
+    malformed(18446744073, 709552); //  Seconds fit, adding microseconds overflows.
+    malformed(INT64_MAX, 0);
+
+    run.calls.now = { 18446744073, 709551615 };
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report(18446744073, 709551);
+    run.pump();
+    run.digital(0u, true, (UINT64_MAX - 615u));
+    run.empty();
+}
+
+static void evdev_ordinal(TTestContext& ctx)
+{
+    //  Exercise the otherwise unreachable ordinal limit at the decoder.
+    //  Dispatch handles the same reset request as a backwards report.
+    using namespace platform::native;
+    tests::SEvdevCalls calls{ ctx };
+    SEvdevApi api{};
+    api.time = &tests::SEvdevCalls::time;
+    SEvdevClock clock;
+    SEvdevDevice device;
+    device.reports.ordinal = UINT64_MAX;
+    device.reports.events[0].type = EV_SYN;
+    device.reports.events[0].code = SYN_REPORT;
+    device.reports.events[0].input_event_sec = 10;
+    device.reports.count = 1u;
+    SControllerReading reading;
+    bool pending = false;
+    TEST_EXPECT(ctx, (read_evdev(api, clock, device, false, reading, pending) == EControllerRead::empty));
+    TEST_EXPECT(ctx, (pending && device.reports.reset && (device.reports.ordinal == UINT64_MAX) && !reading.ordinal));
+}
+
+static void evdev_overrun(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t token = state.device;
+    const std::uint64_t generation = state.action_generation;
+    tests::SEvdevNode& pad = run.pad;
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.event(EV_SYN, SYN_DROPPED, 0);
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    pad.event(EV_KEY, BTN_B, 0);
+    pad.report();
+    controller_settle(run.fixture, run.use);
+    run.empty();
+    TEST_EXPECT(ctx, ((state.device == token) && (state.ingress_loss == 1u) &&
+        (state.action_generation == (generation + 1u)) && !state.ingress_pending &&
+        (state.action_reasons == static_cast<unsigned>(EReason::native_history)) && !run.use.records));
+    pad.event(EV_KEY, BTN_A, 0);
+    pad.report();
+    pad.event(EV_KEY, BTN_A, 1);
+    pad.report();
+    run.pump();
+    run.digital(0u, true);
+    run.empty();
+}
+
+static void evdev_pending_replacement(TTestContext& ctx)
+{
+    SEvdevRun run{ ctx };
+    if (!run.start()) return;
+    const std::uint64_t old = run.use.reader.snapshot().device;
+    tests::SEvdevNode& pad = run.pad;
+    pad.event(EV_KEY, BTN_A, 1);
+    run.pump();
+    run.empty();
+    TEST_EXPECT(ctx, (pad.event_reads == 1u));
+    pad.report(); //  The old file has a readable tail and a hangup.
+    pad.events = POLLIN | POLLHUP;
+    pad.held = {};
+    controller_settle(run.fixture, run.use);
+    run.empty();
+    const SInputSnapshot& state = run.use.reader.snapshot();
+    const std::uint64_t replacement = SPlatformInputTestAccess::device(*run.fixture.runtime, 2u);
+    TEST_EXPECT(ctx, (!state.device && !run.use.records && (pad.event_reads == 1u) && replacement && (replacement != old)));
+    const std::uint64_t request = run.fixture.submit(ECommand::assign_device,
+        SAssignDevice{ run.use.view->connection, replacement, state.action_generation });
+    run.fixture.step();
+    TEST_EXPECT(ctx, (run.fixture.terminal(request) == EServiceStatus::success));
+    controller_settle(run.fixture, run.use);
+    run.empty();
+    pad.event(EV_KEY, BTN_B, 1);
+    pad.report();
+    run.pump();
+    const SInputEvent event = run.digital(1u, true);
+    TEST_EXPECT(ctx, ((event.device == replacement) && !run.use.records));
+    run.empty();
 }
 #endif
 
@@ -4605,6 +4976,15 @@ void run_platform_input_tests(tests::TTestContext& ctx)
     evdev_scan_races(ctx);
     evdev_capacity(ctx);
     evdev_replacement(ctx);
+    evdev_layouts(ctx);
+    evdev_buttons(ctx, false);
+    evdev_buttons(ctx, true);
+    evdev_axes(ctx, false);
+    evdev_axes(ctx, true);
+    evdev_clock(ctx);
+    evdev_ordinal(ctx);
+    evdev_overrun(ctx);
+    evdev_pending_replacement(ctx);
 #endif
 }
 

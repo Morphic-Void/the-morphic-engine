@@ -165,8 +165,9 @@ Defer new configuration formats and multi-device composition.
 
 ## Standard controls
 
-**Decision B.** Keep layout mapping separate. Start with the USB models
-in the Windows record, subject to Linux confirmation.
+**Decision B.** [Layout selection and mapping](../../platform/native/evdev/evdev_layout.cpp)
+cover the USB models in the Windows record. Physical confirmation on
+Linux is separate.
 
 Identify a layout by transport, vendor/product, driver evidence and actual
 event capabilities and ranges. Use small reviewable exceptions per layout.
@@ -182,7 +183,7 @@ reports Xbox labels. [hid-playstation](https://codebrowser.dev/linux/linux/drive
 reports positions. Capability bits alone cannot settle the distinction.
 These upstream examples guide the checks on the target kernel.
 
-| [Morphic control](../../tests/support/input_schema.hpp) | Proposed source and checks |
+| [Morphic control](../../tests/support/input_schema.hpp) | Source and checks |
 |---|---|
 | South, East, West, North | Xbox `045e:02ea` and `045e:0b12` with xpad use `BTN_A/B/X/Y` respectively. DualSense `054c:0ce6` uses Cross, Circle, Square, Triangle in positional order. |
 | Shoulders, stick clicks, Menu, View | `BTN_TL/TR`, `BTN_THUMBL/R`, `BTN_START/SELECT`. Check Options/Create on DualSense. Ignore Guide and extra buttons. |
@@ -267,7 +268,8 @@ so check the eligibility and claim flags before choosing a device.
 
 ## Reports, time and recovery
 
-Use the [evdev packet boundary](https://docs.kernel.org/input/event-codes.html#ev-syn)
+The [decoder](../../platform/native/evdev/evdev_reports.cpp) uses the
+[evdev packet boundary](https://docs.kernel.org/input/event-codes.html#ev-syn)
 as the unit of observation. Accumulate changed keys and absolute axes in a
 bounded working copy. Ignore key repeat as a press. Retain partial packets
 across reads and budget stops. Commit the full state at `SYN_REPORT`, with
@@ -441,6 +443,31 @@ The focused suite passed 47,476 checks after review.
 At this checkpoint production discovery lists devices as ineligible.
 The replacement test enables claims in the fixture for the assignment
 checks. Actual mapping and report delivery follow in the next section.
+
+### Section 2 · Reports and mapping
+
+The Linux adapter now offers eligible layouts for assignment. The
+temporary test override from section 1 is gone. GCC Debug rebuilt
+MorphicPlatform, MorphicInputPlatform and MorphicTests. PlatformInput
+passed 60,705 checks.
+
+- Controlled Xbox and DualSense inputs passed through the ordinary mapper
+  and public reader. The checks inspect action IDs, values, source times,
+  tokens, generations, domains and epochs. They cover the face-button
+  aliases, D-pad keys and hats, diagonals, stick centres and endpoints,
+  one radial dead zone and independent trigger returns from full travel.
+- A press and release in one read with equal timestamps produced two
+  ordered records. A split report produced none before its terminator.
+  Hangup with a readable tail discarded the old packet. Only an explicit
+  assignment let the replacement publish.
+- Invalid timestamps and queue overrun caused history loss. A backwards
+  report or source clock crossed an epoch boundary on the same token.
+  Tests include the last representable whole microsecond, conversion
+  overflow and a direct decoder test at ordinal exhaustion.
+
+The initial implementation waits for a drained queue when sampling a
+baseline. Section 3 covers superseding requests, continued movement and
+the recovery boundary.
 
 ### Physical qualification
 

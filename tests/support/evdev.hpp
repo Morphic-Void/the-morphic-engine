@@ -21,17 +21,59 @@
 #include <ctime>
 #include <fcntl.h>
 #include <sys/sysmacros.h>
+#include <vector>
 
 namespace tests
 {
 
 struct SEvdevNode
 {
+    SEvdevNode() noexcept
+    {
+        for (const unsigned code : { ABS_X, ABS_Y, ABS_RX, ABS_RY })
+        {
+            absolute[code] = { 0, -32768, 32767 };
+        }
+        absolute[ABS_Z] = absolute[ABS_RZ] = { 0, 0, 1023 };
+        absolute[ABS_HAT0X] = absolute[ABS_HAT0Y] = { 0, -1, 1 };
+    }
+    void dualsense() noexcept
+    {
+        driver = "../../../drivers/playstation";
+        id = { BUS_USB, 0x054c, 0x0ce6, 1u };
+        for (const unsigned code : { ABS_X, ABS_Y, ABS_RX, ABS_RY })
+        {
+            absolute[code] = { 128, 0, 255 };
+        }
+        absolute[ABS_Z] = absolute[ABS_RZ] = { 0, 0, 255 };
+    }
+    void event(const std::uint16_t type, const std::uint16_t code, const int value)
+    {
+        input_event input{};
+        input.type = type;
+        input.code = code;
+        input.value = value;
+        events_in.push_back(input);
+        if ((type == EV_KEY) && (value != 2)) held.set(code, (value != 0));
+        if ((type == EV_ABS) && (code <= ABS_HAT0Y)) absolute[code].value = value;
+    }
+    void report(const std::int64_t seconds = 10, const std::int64_t micros = 0)
+    {
+        event(EV_SYN, SYN_REPORT, 0);
+        events_in.back().input_event_sec = seconds;
+        events_in.back().input_event_usec = micros;
+    }
+
     const char* key_bits{ "7cdb000000000000 0 0 0 0\n" };
     const char* name{ "Xbox pad" };
     const char* driver{ "../../../drivers/xpad" };
     input_id id{ BUS_USB, 0x045e, 0x0b12, 1u };
     unsigned long buttons{ 0x7cdb000000000000ul }, axes{ 0x3003ful };
+    unsigned long dpad{};
+    input_absinfo absolute[ABS_HAT0Y + 1]{};
+    platform::native::TEvdevBits<KEY_CNT> held;
+    std::vector<input_event> events_in;
+    unsigned read_limit{ 32u }, event_reads{}, samples{}, read_interrupts{};
     int metadata_error{}, open_error{}, clock_error{}, range_error{};
     unsigned incarnation{};
     unsigned attempts{}, opens{}, closes{}, clocks{}, ranges{};
@@ -71,6 +113,7 @@ struct SEvdevCalls
     int directory_error{}, next_error{};
     unsigned interrupted{}, poll_interrupts{}, range_interrupts{};
     std::uint64_t* advance_on_keys{};
+    timespec now{ 10, 50000000 };
     bool directory{}, disconnect_at_end{};
 
     static int failure(const int error) noexcept
@@ -209,11 +252,34 @@ struct SEvdevCalls
         ++node.closes;
         node.active = false;
         node.events = 0;
+        node.events_in.clear();
         return 0;
     }
     static ssize_t read(const int fd, void* const target, const std::size_t capacity) noexcept
     {
-        if ((fd != k_attribute) || !current->attribute)
+        if (fd != k_attribute)
+        {
+            SEvdevNode& node = current->nodes[fd];
+            TEST_EXPECT(current->ctx, node.active);
+            if (node.read_interrupts)
+            {
+                --node.read_interrupts;
+                return failure(EINTR);
+            }
+            if (node.events_in.empty())
+            {
+                return failure(EAGAIN);
+            }
+            std::size_t count = node.events_in.size();
+            if (count > node.read_limit) count = node.read_limit;
+            if (count > (capacity / sizeof(input_event))) count = capacity / sizeof(input_event);
+            const std::size_t bytes = count * sizeof(input_event);
+            std::memcpy(target, node.events_in.data(), bytes);
+            node.events_in.erase(node.events_in.begin(), (node.events_in.begin() + count));
+            ++node.event_reads;
+            return static_cast<ssize_t>(bytes);
+        }
+        if (!current->attribute)
         {
             TEST_EXPECT(current->ctx, false);
             return failure(EIO);
@@ -259,7 +325,15 @@ struct SEvdevCalls
         }
         else if (request == EVIOCGBIT(EV_KEY, (KEY_CNT >> 3u)))
         {
-            static_cast<platform::native::TEvdevBits<KEY_CNT>*>(target)->words[4] = node.buttons;
+            auto& keys = *static_cast<platform::native::TEvdevBits<KEY_CNT>*>(target);
+            keys.words[4] = node.buttons;
+            keys.words[8] = node.dpad;
+            return KEY_CNT >> 3u;
+        }
+        else if (request == EVIOCGKEY(KEY_CNT >> 3u))
+        {
+            ++node.samples;
+            *static_cast<platform::native::TEvdevBits<KEY_CNT>*>(target) = node.held;
             return KEY_CNT >> 3u;
         }
         else if (request == EVIOCGBIT(EV_ABS, (ABS_CNT >> 3u)))
@@ -281,10 +355,7 @@ struct SEvdevCalls
             const unsigned axis = request - EVIOCGABS(0);
             TEST_EXPECT(current->ctx, (node.axes & (1ul << axis)));
             ++node.ranges;
-            input_absinfo& range = *static_cast<input_absinfo*>(target);
-            if (axis >= ABS_HAT0X) range = { 0, -1, 1 };
-            else if ((axis == ABS_Z) || (axis == ABS_RZ)) range = { 0, 0, 1023 };
-            else range = { 0, -32768, 32767 };
+            *static_cast<input_absinfo*>(target) = node.absolute[axis];
         }
         else
         {
@@ -312,10 +383,16 @@ struct SEvdevCalls
         }
         return ready;
     }
+    static int time(const clockid_t clock, timespec* const value) noexcept
+    {
+        TEST_EXPECT(current->ctx, (clock == CLOCK_MONOTONIC));
+        *value = current->now;
+        return 0;
+    }
     static bool initialise(platform::native::SControllers& source) noexcept
     {
         const platform::native::SEvdevApi api{ &open_directory, &next, &close_directory, &status,
-            &opened, &open, &close, &read, &link, &query, &poll };
+            &opened, &open, &close, &read, &link, &query, &poll, &time };
         return platform::native::initialise_evdev(source, api);
     }
 };

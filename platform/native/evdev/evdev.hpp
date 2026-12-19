@@ -13,6 +13,7 @@
 #include "platform/platform_defines.hpp"
 #if MV_PLATFORM_LINUX
 #include "native/controllers.hpp"
+#include <ctime>
 #include <dirent.h>
 #include <linux/input.h>
 #include <poll.h>
@@ -36,6 +37,7 @@ struct SEvdevApi
     ssize_t (*link)(const char* const, char* const, const std::size_t);
     int (*query)(const int, const unsigned long, void* const);
     int (*poll)(pollfd* const, const nfds_t, const int);
+    int (*time)(const clockid_t, timespec* const);
 };
 
 template<unsigned Count>
@@ -49,6 +51,41 @@ struct TEvdevBits
     {
         return (code < Count) && (words[code >> k_shift] & (1ul << (code & k_mask)));
     }
+    void set(const unsigned code, const bool down) noexcept
+    {
+        if (code >= Count) return;
+        const unsigned long bit = 1ul << (code & k_mask);
+        if (down) words[code >> k_shift] |= bit;
+        else words[code >> k_shift] &= ~bit;
+    }
+};
+
+struct SEvdevLayout
+{
+    unsigned buttons[14]{};
+    int centre[ABS_RY + 1]{};
+    bool hat{};
+};
+
+struct SEvdevValues
+{
+    TEvdevBits<KEY_CNT> keys;
+    int axes[ABS_HAT0Y + 1]{};
+};
+
+struct SEvdevReports
+{
+    SEvdevValues current, packet;
+    input_event events[32]{};
+    unsigned next{}, count{};
+    std::uint64_t ordinal{}, last_report{};
+    bool partial{}, reset{};
+};
+
+struct SEvdevClock
+{
+    std::uint64_t last{};
+    bool reset{}, failed{};
 };
 
 struct SEvdevDevice
@@ -61,6 +98,8 @@ struct SEvdevDevice
     TEvdevBits<KEY_CNT> keys;
     TEvdevBits<ABS_CNT> axes;
     input_absinfo ranges[ABS_HAT0Y + 1]{};
+    SEvdevLayout layout;
+    SEvdevReports reports;
     SControllerInfo info;
     bool seen{};
 };
@@ -71,6 +110,13 @@ struct SEvdevDevice
 [[nodiscard]] int evdev_candidate(const SEvdevApi& api, const SEvdevDevice& device, bool& candidate) noexcept;
 [[nodiscard]] int open_evdev(const SEvdevApi& api, SEvdevDevice& device) noexcept;
 [[nodiscard]] int identify_evdev(const SEvdevApi& api, SEvdevDevice& device) noexcept;
+[[nodiscard]] bool select_evdev_layout(SEvdevDevice& device) noexcept;
+[[nodiscard]] bool evdev_axis(const SEvdevLayout& layout, const unsigned code) noexcept;
+void map_evdev(const SEvdevDevice& device, SControllerReading& reading) noexcept;
+void sample_evdev_clock(const SEvdevApi& api, SEvdevClock& clock) noexcept;
+[[nodiscard]] int sample_evdev(const SEvdevApi& api, SEvdevDevice& device, const bool opening) noexcept;
+[[nodiscard]] EControllerRead read_evdev(const SEvdevApi& api, SEvdevClock& clock, SEvdevDevice& device,
+    const bool baseline, SControllerReading& reading, bool& pending) noexcept;
 
 }   //  namespace platform::native
 #endif

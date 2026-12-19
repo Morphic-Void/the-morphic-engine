@@ -402,7 +402,9 @@
   <ItemGroup>
     <ClCompile Include="..\platform\native\unsupported\window_unsupported.cpp"><Filter>Platform\src\native\unsupported</Filter></ClCompile>
     <ClCompile Include="..\platform\native\evdev\controllers_evdev.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\evdev\evdev_layout.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
     <ClCompile Include="..\platform\native\evdev\evdev_probe.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
+    <ClCompile Include="..\platform\native\evdev\evdev_reports.cpp"><Filter>Platform\src\native\evdev</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\input_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_x11.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
     <ClCompile Include="..\platform\native\x11\report_randr.cpp"><Filter>Platform\src\native\x11</Filter></ClCompile>
