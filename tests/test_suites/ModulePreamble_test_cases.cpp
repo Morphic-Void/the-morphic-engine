@@ -1216,6 +1216,163 @@ void common_dispatch_and_frontiers(tests::TTestContext& ctx)
     TEST_EXPECT(ctx, (state.copied.submit({}, threading::make_pod_message(42, services::OpenServiceResult{})) == modules::ESubmission::invalid));
 }
 
+struct SNotificationBudgetProbe
+{
+    const std::uint32_t request_count;
+    const modules::SExecutionContext* context{};
+    std::uint32_t notifications{}, services{}, notices_at_completion{};
+    bool received{}, batch_executed{};
+
+    static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context,
+        void** const runtime) noexcept
+    {
+        SNotificationBudgetProbe& self = *static_cast<SNotificationBudgetProbe*>(context->creation_context);
+        self.context = context;
+        *runtime = &self;
+        return modules::EExecutionStatus::success;
+    }
+
+    static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const) noexcept
+    {
+        return modules::EExecutionStatus::success;
+    }
+
+    static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime,
+        const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept
+    {
+        using EEvent = modules::EExecutionEvent;
+        using EIntent = modules::SExecutionIntent::EKind;
+        using EStatus = modules::EExecutionStatus;
+        SNotificationBudgetProbe& self = *static_cast<SNotificationBudgetProbe*>(runtime);
+        *progress = {};
+        if (invocation->event == EEvent::start)
+        {
+            for (std::uint32_t index = 0u; index < self.request_count; ++index)
+            {
+                modules::SExecutionIntent intent;
+                //  Participation can be outstanding alongside a full request table.
+                intent.kind = (index == 64u) ? EIntent::participate : EIntent::connect;
+                intent.correlation = static_cast<std::int32_t>(index);
+                if (!modules::accepted(self.context->communication->submit(intent)))
+                {
+                    return EStatus::failed;
+                }
+            }
+            const threading::SBatchSubmission batch = self.context->batch->submit(&execute_batch, &self.batch_executed, 1u);
+            if (batch.status != threading::EBatchSubmission::queued)
+            {
+                return EStatus::failed;
+            }
+        }
+        else if ((invocation->event == EEvent::connection_result) || (invocation->event == EEvent::participation))
+        {
+            ++self.notifications;
+        }
+        else if (invocation->event == EEvent::service_async)
+        {
+            ++self.services;
+            threading::SBatchResponse response;
+            if (self.context->batch->receive(response))
+            {
+                self.received = (response.correlation == 1u) && (response.completion == threading::EBatchCompletion::executed) &&
+                    self.batch_executed;
+                self.notices_at_completion = self.notifications;
+            }
+        }
+        return EStatus::success;
+    }
+
+    static void MV_STD_ABI_CALL execute_batch(void* const object) noexcept
+    {
+        *static_cast<bool*>(object) = true;
+    }
+
+    static bool complete_batch(threading::SBatchShared& shared) noexcept
+    {
+        threading::transports::TAcquiredArenaSlot<threading::SBatchWork, threading::k_batch_channel_capacity> work{ shared.work };
+        if (!work) return false;
+        const threading::SBatchWork item = *work;
+        if (!work.recycle()) return false;
+        item.function(item.object);
+        return item.requester->complete({ item.correlation, threading::EBatchCompletion::executed });
+    }
+};
+
+void notification_budget_keeps_batch_runnable(tests::TTestContext& ctx, const std::uint32_t request_count,
+    const char* const case_name)
+{
+    platform::threading::COwnerWait wake;
+    TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
+    threading::CThreadResources resources{ module_ids::executable, module_ids::executable, thread_ids::executive, {} };
+    resources.identity = { 583u };
+    resources.instance = { 993u };
+    resources.owner_wake = wake.endpoint();
+    threading::SBatchShared shared;
+    shared.owner_wake = wake.endpoint();
+    shared.runner_count = 1u;
+    threading::CBatchClient client{ shared, resources.control_state, resources.wait_predicate, module_ids::executable, &shared };
+    resources.batch_client = &client;
+    host::CModuleChannel channel{ resources };
+    memory::CMemoryContext& memory = *memory::get_ambient_memory_context();
+    TEST_EXPECT(ctx, channel.initialise(memory, 32u));
+    modules::CBoundModule binding;
+    modules::SBoundModuleTestAccess::install(binding);
+    modules::SExecutionV1 execution;
+    execution.create = &SNotificationBudgetProbe::create;
+    execution.handle = &SNotificationBudgetProbe::handle;
+    execution.destroy = &SNotificationBudgetProbe::destroy;
+    SNotificationBudgetProbe state{ request_count };
+    std::uint64_t ticks = 0u;
+    host::CModulePreamble preamble{ resources, channel, binding, execution, memory, &state, { &ticks, &SExecutionFixture::clock } };
+    TEST_EXPECT(ctx, shared.wake.acquire_control());
+    TEST_EXPECT(ctx, resources.wait_predicate.acquire_control());
+    resources.wait_target = &resources.wait_predicate;
+    TEST_EXPECT(ctx, preamble.activate());
+    preamble.process();
+    TEST_EXPECT(ctx, (!preamble.failed() && (client.outstanding() == 1u)));
+    state.services = 0u;
+
+    std::uint32_t replies = 0u;
+    host::SLifecycleMessage request;
+    while (channel.read_host_control(request))
+    {
+        host::SLifecycleMessage reply;
+        reply.correlation = request.correlation;
+        reply.operation = (request.operation == host::ELifecycle::participate) ?
+            host::ELifecycle::participated : host::ELifecycle::connection_result;
+        if (reply.operation == host::ELifecycle::participated)
+        {
+            reply.notification.connection_status = connections::EStatus::success;
+        }
+        TEST_EXPECT(ctx, channel.host_control(reply));
+        ++replies;
+    }
+    TEST_EXPECT(ctx, (replies == request_count));
+    const std::uint32_t before_completion = resources.wait_predicate.get_word();
+    TEST_EXPECT(ctx, SNotificationBudgetProbe::complete_batch(shared));
+
+    //  Follow the serviced driver's park decision with the wake already observed.
+    //  Drive another turn only when the preamble reports runnable work.
+    const std::uint32_t epoch = resources.wait_predicate.get_word();
+    TEST_EXPECT(ctx, (epoch != before_completion));
+    bool pending = true;
+    for (std::uint32_t turn = 0u; (turn < 3u) && pending; ++turn)
+    {
+        const std::uint32_t before = state.notifications;
+        preamble.process();
+        TEST_CASE_EXPECT_TRUE(ctx, case_name, ((state.notifications - before) <= 64u));
+        pending = preamble.work_pending();
+    }
+    std::uint64_t remaining = UINT64_MAX;
+    preamble.limit_wait(remaining);
+    TEST_CASE_EXPECT_TRUE(ctx, case_name, ((resources.wait_predicate.get_word() == epoch) && (remaining == UINT64_MAX)));
+    TEST_CASE_EXPECT_TRUE(ctx, case_name, ((state.notifications == request_count) && !preamble.failed()));
+    TEST_CASE_EXPECT_TRUE(ctx, case_name, (state.received && (state.notices_at_completion == request_count)));
+    TEST_CASE_EXPECT_TRUE(ctx, case_name, ((state.services == 1u) && (client.outstanding() == 0u) && !pending));
+    resources.wait_predicate.release_control();
+    shared.wake.release_control();
+}
+
 //==============================================================================
 //  Peer execution
 //==============================================================================
@@ -2438,6 +2595,9 @@ void run_module_preamble_tests(tests::TTestContext& ctx)
     retained_reply_storage(ctx);
     finite_output_turns(ctx);
     common_dispatch_and_frontiers(ctx);
+    notification_budget_keeps_batch_runnable(ctx, 63u, "63 lifecycle replies");
+    notification_budget_keeps_batch_runnable(ctx, 64u, "64 lifecycle replies");
+    notification_budget_keeps_batch_runnable(ctx, 65u, "65 lifecycle replies");
     standard_coordinator_controls(ctx);
     run_pump_fixture_tests(ctx);
     run_input_fixture_tests(ctx);

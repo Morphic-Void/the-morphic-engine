@@ -611,6 +611,9 @@ bool CModulePreamble::work_pending() noexcept
     {
         return false;
     }
+    //  A full notification budget can leave async service gated after the
+    //  last callback. Continue until the dispatch scan can clear that gate.
+    if (m_event_pending) return true;
     if (m_channel.lifecycle.to_preamble.readable_count() || (m_stopping && !m_stop_notified) ||
         m_wait_failure.generation || m_progress.work_pending || capacity_ready() || m_participation_pending || m_seal_seen ||
         (m_admission_seen && !m_admission_notified && (m_host_dispatched >= m_admission_frontier)))
