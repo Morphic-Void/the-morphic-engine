@@ -15,6 +15,10 @@
 
 namespace audio
 {
+//  Provisional for the 48 kHz output. Check more often than a refill block
+//  drains. Busy servicing can replenish earlier without moving this deadline.
+static constexpr std::uint64_t k_check_ms = 5u;
+
 SRunClock native_run_clock() noexcept
 {
     return { nullptr,
@@ -51,6 +55,15 @@ bool CAudioRun::remaining(const threading::CWaitDeadline& deadline, std::uint64_
     return false;
 }
 
+bool CAudioRun::budgets(std::uint64_t& overall, std::uint64_t& progress, std::uint64_t& check_time) noexcept
+{
+    //  Both modes bound device preparation and stalled playback. Only the
+    //  finite acceptance exercise has a deadline for the entire performance.
+    overall = UINT64_MAX;
+    return (m_output.stream().continuous() || remaining(m_overall, overall)) &&
+        remaining(m_progress, progress) && remaining(m_check, check_time);
+}
+
 void CAudioRun::finish(modules::ETestRunStatus status) noexcept
 {
     if (!m_output.close())
@@ -81,12 +94,25 @@ void CAudioRun::begin() noexcept
         finish(opened);
         return;
     }
+    m_output.stream().produce(CToneStream::k_capacity);
     if (!m_output.start())
     {
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    if (!set(m_progress, 2000u) || !set(m_check, 20u))
+    //  Continuous playback drops the overall budget only after the blocking
+    //  start has returned. The finite path checks completion first in check().
+    if (m_output.stream().continuous())
+    {
+        if (!remaining(m_overall, overall)) return;
+        if (!overall)
+        {
+            MV_LOG(error, "Audio: Overall deadline expired during device start");
+            finish(modules::ETestRunStatus::failed);
+            return;
+        }
+    }
+    if (!set(m_progress, 2000u) || !set(m_check, k_check_ms))
     {
         return;
     }
@@ -97,23 +123,22 @@ void CAudioRun::check() noexcept
 {
     if (!m_active) return;
     std::uint64_t overall, progress, check_time;
-    if (!remaining(m_overall, overall) || !remaining(m_progress, progress) || !remaining(m_check, check_time))
-    {
-        return;
-    }
+    if (!budgets(overall, progress, check_time)) return;
 
     //  Observe again after querying the clocks: a completed callback wins over
     //  expiry, but interruption still fails even if all frames were submitted.
-    const auto observed = m_output.observe();
-    if (observed.interrupted)
+    CToneStream& stream = m_output.stream();
+    if (m_output.interrupted())
     {
         MV_LOG(error, "Audio: Output interrupted");
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    if (observed.complete)
+    if (stream.complete())
     {
-        finish(modules::ETestRunStatus::success);
+        const std::uint64_t missing = stream.missing();
+        if (missing) MV_LOG(error, "Audio: Starvation inserted {} silent frames", missing);
+        finish(missing ? modules::ETestRunStatus::failed : modules::ETestRunStatus::success);
         return;
     }
     if (overall == 0u)
@@ -122,9 +147,10 @@ void CAudioRun::check() noexcept
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    if (observed.frames > m_frames)
+    const std::uint64_t consumed = stream.consumed();
+    if (consumed > m_frames)
     {
-        m_frames = observed.frames;
+        m_frames = consumed;
         if (!set(m_progress, 2000u) || !remaining(m_progress, progress))
         {
             return;
@@ -136,16 +162,12 @@ void CAudioRun::check() noexcept
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    if (check_time == 0u)
+    const std::uint32_t deficit = stream.deficit();
+    if (deficit)
     {
-        if (!set(m_check, 20u) || !remaining(m_check, check_time))
-        {
-            return;
-        }
+        stream.produce((deficit < CToneStream::k_block) ? deficit : CToneStream::k_block);
     }
-    //  Copy the original nearest deadline; never renew a budget to wait.
-    m_wait = ((overall <= progress) && (overall <= check_time)) ? m_overall :
-        ((progress <= check_time) ? m_progress : m_check);
+    if (!check_time) (void)set(m_check, k_check_ms);
 }
 
 void CAudioRun::cancel() noexcept
@@ -161,12 +183,14 @@ bool CAudioRun::remaining_wait(std::uint64_t& nanoseconds) noexcept
     nanoseconds = UINT64_MAX;
     if (!m_active) return true;
     std::uint64_t overall = 0u, progress = 0u, check_time = 0u;
-    if (!remaining(m_overall, overall) || !remaining(m_progress, progress) || !remaining(m_check, check_time))
+    if (!budgets(overall, progress, check_time))
     {
         return false;
     }
     nanoseconds = (overall < progress) ? overall : progress;
     if (check_time < nanoseconds) nanoseconds = check_time;
+    //  A burst during start or a late wake may need another bounded turn.
+    if (m_output.stream().deficit()) nanoseconds = 0u;
     return true;
 }
 

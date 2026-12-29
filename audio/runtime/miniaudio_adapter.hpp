@@ -36,9 +36,10 @@ public:
     explicit CMiniaudioOutput(memory::CMemoryContext& memory) noexcept : m_memory{ memory } {}
     ~CMiniaudioOutput() noexcept override;
     modules::ETestRunStatus open() noexcept override;
+    CToneStream& stream() noexcept override;
     bool start() noexcept override;
     bool close() noexcept override;
-    SProgress observe() const noexcept override;
+    bool interrupted() const noexcept override;
     CMiniaudioOutput(const CMiniaudioOutput&) = delete;
     CMiniaudioOutput& operator=(const CMiniaudioOutput&) = delete;
 private:

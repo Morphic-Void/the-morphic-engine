@@ -24,17 +24,39 @@ driver and direct-connection mechanics. Loading Audio leaves
 the device closed. A `RunTestsRequest` on the Executive/Audio direct connection
 opens the default real output and
 plays middle C as float stereo: two seconds fading up, one second at peak 0.1,
-two seconds fading down, then 250 ms of silence before stopping. The callback
-fills every requested frame and publishes bounded atomic progress. Device
-creation, start, stop, cleanup, logging and completion remain on the service.
+two seconds fading down, then 250 ms of silence before stopping. The serviced
+Audio thread generates the samples. It also owns device creation, start, stop,
+cleanup, logging and completion.
 
-The service waits indefinitely while idle. Active runs retain awake-time
-deadlines for a 15-second overall budget, a two-second no-progress budget and
-20-ms checks. Only advancing frame progress renews the no-progress deadline;
-message wakeups do not renew either budget. Message drains are bounded. Clock
-construction, query and wait errors fail the run. Cancellation does not depend
-on another callback. All vendor execution is stopped before completion or a
-terminal service state is published.
+### Stage 1 buffered delivery
+
+The output state includes a single-producer/single-consumer ring of interleaved
+stereo floats. Audio primes up to 8,192 frames before starting the device,
+which can request samples before start returns. Each subsequent service pass
+produces up to 2,048 frames towards a target of 4,096 queued frames. An
+outstanding deficit requests another immediate turn. Otherwise the next
+check is due within 5 ms. These provisional settings assume the requested
+48 kHz rate. They establish no latency guarantee.
+
+The callback copies published frames and fills shortages with silence.
+Missing frames count separately and leave the generator position unchanged.
+Generation continues after a shortage, but the finite acceptance exercise
+reports failure if any content was delayed by starvation. Completion requires
+callback consumption of the final padding frame. Further silence is expected.
+The adapter and device can still hold samples after callback consumption.
+
+The service waits indefinitely while idle. The finite run retains a 15-second
+overall budget and a two-second no-progress budget in awake time. Only
+advancing content consumption renews the latter. Early invocations retain
+the existing check deadline. Clock and wait errors fail the run. Cancellation
+requires no further callback. Device teardown quiesces vendor execution before
+releasing the ring or reporting completion.
+
+The device-free `MorphicTests --audio` fixture also exercises a continuous
+tone through the same servicing path beyond 15 simulated seconds, then closes
+the connection. It retains the no-progress guard. The real Executive request
+continues to select only the finite exercise. Earlier listening and timing
+records below predate buffered delivery.
 
 Current [direct POD connections](direct_pod_connections.md) carry test
 requests/results through Host-owned fixed 1,024-message rings. Host handles connection

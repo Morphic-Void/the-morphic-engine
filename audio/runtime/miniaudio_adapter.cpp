@@ -30,7 +30,7 @@ namespace audio
 
 struct CMiniaudioOutput::SState
 {
-    CToneTest tone;
+    CToneStream stream;
     ma_log log{};
     ma_context context{};
     SContextLifetime context_lifetime;
@@ -92,7 +92,13 @@ struct CMiniaudioOutput::SState
 
     static void data(ma_device* const device, void* const output, const void* const, const ma_uint32 frames) noexcept
     {
-        static_cast<SState*>(device->pUserData)->tone.fill(static_cast<float*>(output), frames);
+        SState& state = *static_cast<SState*>(device->pUserData);
+        if (state.stopping.load(std::memory_order_acquire))
+        {
+            ma_silence_pcm_frames(output, frames, ma_format_f32, 2u);
+            return;
+        }
+        state.stream.consume(static_cast<float*>(output), frames);
     }
     static void notification(const ma_device_notification* const notice) noexcept
     {
@@ -102,7 +108,6 @@ struct CMiniaudioOutput::SState
             ((notice->type == ma_device_notification_type_stopped) && (state.stopping.load(std::memory_order_acquire) == 0u)))
         {
             state.terminal_notification.store((static_cast<std::uint32_t>(notice->type) + 1u), std::memory_order_release);
-            state.tone.interrupt();
         }
     }
 };
@@ -181,13 +186,18 @@ modules::ETestRunStatus CMiniaudioOutput::open(const bool cleanup_guard_only, SC
             modules::ETestRunStatus::unavailable : modules::ETestRunStatus::failed;
     }
     m_state->device_ready = true;
-    if (!m_state->tone.reset(m_state->device.sampleRate))
+    if (!m_state->stream.reset(m_state->device.sampleRate))
     {
         return modules::ETestRunStatus::failed;
     }
     MV_LOG_RICH(info, "Audio: Real backend %s, output %s, callback rate %u", ma_get_backend_name(m_state->context.backend),
         m_state->device.playback.name, m_state->device.sampleRate);
     return modules::ETestRunStatus::success;
+}
+
+CToneStream& CMiniaudioOutput::stream() noexcept
+{
+    return m_state->stream;
 }
 
 bool CMiniaudioOutput::start() noexcept
@@ -205,7 +215,6 @@ bool CMiniaudioOutput::close() noexcept
 {
     if (m_state == nullptr) return true;
     m_state->stopping.store(1u, std::memory_order_release);
-    m_state->tone.cancel();
     bool success = true;
     if (m_state->device_ready)
     {
@@ -245,11 +254,9 @@ bool CMiniaudioOutput::close() noexcept
     return success;
 }
 
-SProgress CMiniaudioOutput::observe() const noexcept
+bool CMiniaudioOutput::interrupted() const noexcept
 {
-    if (m_state == nullptr) return {};
-    auto result = m_state->tone.observe();
-    result.interrupted = result.interrupted || (m_state->allocation_failed.load(std::memory_order_acquire) != 0u);
-    return result;
+    return (m_state->terminal_notification.load(std::memory_order_acquire) != 0u) ||
+        (m_state->allocation_failed.load(std::memory_order_acquire) != 0u);
 }
 }   //  namespace audio

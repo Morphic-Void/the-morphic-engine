@@ -6,7 +6,7 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    31 Oct 26
 //
-//  Service-owned finite run, with device and clock seams for hardware-free tests.
+//  Service-owned playback, with device and clock seams for hardware-free tests.
 
 #pragma once
 #include "framework/communications/module_tests.hpp"
@@ -23,10 +23,13 @@ class IAudioOutput
 public:
     virtual ~IAudioOutput() noexcept = default;
     virtual modules::ETestRunStatus open() noexcept = 0;
+    //  A successful open supplies a reset stream until close. Only the service
+    //  produces, including the initial fill before start can call the consumer.
+    virtual CToneStream& stream() noexcept = 0;
     virtual bool start() noexcept = 0;
     //  Always quiesces callbacks, including after a partial open/start failure.
     virtual bool close() noexcept = 0;
-    virtual SProgress observe() const noexcept = 0;
+    virtual bool interrupted() const noexcept = 0;
 };
 
 struct SRunClock
@@ -51,17 +54,17 @@ public:
     void wait_failed(const threading::WaitResult& result) noexcept;
     [[nodiscard]] bool active() const noexcept { return m_active; }
     [[nodiscard]] modules::ETestRunStatus result() const noexcept { return m_result; }
-    [[nodiscard]] const threading::CWaitDeadline& next_wait() const noexcept { return m_wait; }
     [[nodiscard]] bool remaining_wait(std::uint64_t& nanoseconds) noexcept;
 
 private:
     bool set(threading::CWaitDeadline& deadline, const std::uint64_t milliseconds) noexcept;
     bool remaining(const threading::CWaitDeadline& deadline, std::uint64_t& value) noexcept;
+    bool budgets(std::uint64_t& overall, std::uint64_t& progress, std::uint64_t& check_time) noexcept;
     void finish(modules::ETestRunStatus status) noexcept;
     IAudioOutput& m_output;
     SRunClock m_clock;
-    threading::CWaitDeadline m_overall, m_progress, m_check, m_wait;
-    std::uint32_t m_frames{ 0u };
+    threading::CWaitDeadline m_overall, m_progress, m_check;
+    std::uint64_t m_frames{ 0u };
     bool m_active{ false };
     modules::ETestRunStatus m_result{ modules::ETestRunStatus::invalid_request };
 };

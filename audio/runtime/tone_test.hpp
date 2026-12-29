@@ -6,7 +6,7 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    31 Oct 26
 //
-//  Finite callback-owned signal and lock-free publication to the service.
+//  Service-generated stereo tone and single-producer/single-consumer delivery.
 
 #pragma once
 
@@ -16,33 +16,54 @@
 namespace audio
 {
 
-struct SProgress
+enum class EToneDuration
 {
-    std::uint32_t frames{ 0u };
-    bool complete{ false };
-    bool interrupted{ false };
+    finite, continuous
 };
 
 class CToneTest
 {
 public:
-    //  Only reset while all vendor callbacks are quiescent.
-    [[nodiscard]] bool reset(std::uint32_t sample_rate) noexcept;
-    void fill(float* output, std::uint32_t frames) noexcept;
-    void cancel() noexcept { m_cancelled.store(1u, std::memory_order_release); }
-    void interrupt() noexcept { m_interrupted.store(1u, std::memory_order_release); }
-    [[nodiscard]] SProgress observe() const noexcept;
+    [[nodiscard]] bool reset(const std::uint32_t sample_rate, const EToneDuration duration = EToneDuration::finite) noexcept;
+    void fill(float* const output, const std::uint32_t frames) noexcept;
+    [[nodiscard]] std::uint64_t position() const noexcept { return m_cursor; }
+    [[nodiscard]] std::uint64_t end() const noexcept { return m_end; }
 
 private:
     std::uint32_t m_rate{ 48000u };
-    std::uint32_t m_cursor{ 0u };
+    std::uint64_t m_cursor{ 0u }, m_end{ 0u };
     double m_phase{ 0.0 };
-    std::atomic<std::uint32_t> m_frames{ 0u };
-    std::atomic<std::uint32_t> m_complete{ 0u };
-    std::atomic<std::uint32_t> m_interrupted{ 0u };
-    std::atomic<std::uint32_t> m_cancelled{ 0u };
 };
 
-static_assert(std::atomic<std::uint32_t>::is_always_lock_free, "Audio callback publication must be lock-free");
+class CToneStream
+{
+public:
+    //  Provisional lead in frames. Start may consume several buffers before returning.
+    static constexpr std::uint32_t k_capacity = 8192u;
+    static constexpr std::uint32_t k_target = k_capacity >> 1u;
+    static constexpr std::uint32_t k_block = k_target >> 1u;
+
+    //  Service only. Reset requires a quiescent device.
+    [[nodiscard]] bool reset(const std::uint32_t sample_rate, const EToneDuration duration = EToneDuration::finite) noexcept;
+    void produce(const std::uint32_t limit) noexcept;
+    [[nodiscard]] std::uint32_t deficit() const noexcept;
+    [[nodiscard]] std::uint64_t published() const noexcept { return m_tone.position(); }
+    [[nodiscard]] std::uint64_t consumed() const noexcept { return m_read.load(std::memory_order_acquire); }
+    [[nodiscard]] std::uint64_t missing() const noexcept { return m_missing.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool continuous() const noexcept { return m_tone.end() == UINT64_MAX; }
+    [[nodiscard]] bool complete() const noexcept { return consumed() == m_tone.end(); }
+
+    //  Device callback only. Always initialise the full output, even after the tail.
+    void consume(float* const output, const std::uint32_t frames) noexcept;
+
+private:
+    static constexpr std::uint32_t k_mask = k_capacity - 1u;
+    static_assert((k_capacity & k_mask) == 0u);
+    CToneTest m_tone;
+    float m_samples[k_capacity << 1u];
+    std::atomic<std::uint64_t> m_written{ 0u }, m_read{ 0u }, m_missing{ 0u };
+};
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "Audio callback publication must be lock-free");
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free, "Audio callback flags must be lock-free");
 
 }   //  namespace audio
