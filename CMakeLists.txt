@@ -165,7 +165,7 @@ target_compile_definitions(MorphicInputPlatform PRIVATE MV_INPUT_ACCEPTANCE=1)
 target_compile_definitions(MorphicInputSecondary PRIVATE MV_INPUT_SECONDARY=1)
 target_include_directories(MorphicAudio PRIVATE "${CMAKE_SOURCE_DIR}/audio")
 add_custom_command(TARGET MorphicAudio POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/external/miniaudio/LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/external/miniaudio-LICENSE.txt"
         "$<TARGET_FILE_DIR:MorphicAudio>/miniaudio-LICENSE.txt"
     VERBATIM)
 target_include_directories(MorphicTests PRIVATE

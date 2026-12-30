@@ -6,7 +6,7 @@
 //  Authors: Ritchie Brannan / OpenAI Codex
 //  Date:    31 Oct 26
 //
-//  Awake-time budgets persist through message wakeups and periodic checks.
+//  Awake-time budgets persist through device and message wakeups.
 
 #include "framework/communications/module_tests.hpp"
 #include "framework/module/module_messages.hpp"
@@ -16,15 +16,14 @@
 
 namespace audio
 {
-//  Callback queue checks and bounded retries after backpressure. Native
-//  readiness normally wakes the owner without a periodic refill timer.
-static constexpr std::uint64_t k_check_ms = 5u;
+//  Retry a short write on a deadline even if native readiness stays asserted.
+static constexpr std::uint64_t k_retry_ms = 5u;
 
 SRunClock native_run_clock() noexcept
 {
     return { nullptr,
-        [](void* const, threading::CWaitDeadline& deadline, const std::uint64_t ms) noexcept { return deadline.set_after_milliseconds(ms); },
-        [](void* const, const threading::CWaitDeadline& deadline, std::uint64_t& ns) noexcept { return deadline.remaining_nanoseconds(ns); } };
+        [](void* const, platform::threading::CWaitDeadline& deadline, const std::uint64_t ms) noexcept { return deadline.set_after_milliseconds(ms); },
+        [](void* const, const platform::threading::CWaitDeadline& deadline, std::uint64_t& ns) noexcept { return deadline.remaining_nanoseconds(ns); } };
 }
 
 CAudioRun::~CAudioRun() noexcept
@@ -32,7 +31,7 @@ CAudioRun::~CAudioRun() noexcept
     if (m_active) cancel();
 }
 
-bool CAudioRun::set(threading::CWaitDeadline& deadline, const std::uint64_t milliseconds) noexcept
+bool CAudioRun::set(platform::threading::CWaitDeadline& deadline, const std::uint64_t milliseconds) noexcept
 {
     const auto error = m_clock.set(m_clock.context, deadline, milliseconds);
     if (error.code == platform::threading::EWaitError::none)
@@ -44,7 +43,7 @@ bool CAudioRun::set(threading::CWaitDeadline& deadline, const std::uint64_t mill
     return false;
 }
 
-bool CAudioRun::remaining(const threading::CWaitDeadline& deadline, std::uint64_t& value) noexcept
+bool CAudioRun::remaining(const platform::threading::CWaitDeadline& deadline, std::uint64_t& value) noexcept
 {
     const auto error = m_clock.remaining(m_clock.context, deadline, value);
     if (error.code == platform::threading::EWaitError::none)
@@ -56,15 +55,15 @@ bool CAudioRun::remaining(const threading::CWaitDeadline& deadline, std::uint64_
     return false;
 }
 
-bool CAudioRun::budgets(std::uint64_t& overall, std::uint64_t& progress, std::uint64_t& check_time) noexcept
+bool CAudioRun::budgets(std::uint64_t& overall, std::uint64_t& progress, std::uint64_t& retry_time) noexcept
 {
     //  Both modes bound device preparation and stalled playback. Only the
     //  finite acceptance exercise has a deadline for the entire performance.
     overall = UINT64_MAX;
-    check_time = UINT64_MAX;
+    retry_time = UINT64_MAX;
     return ((m_duration == EToneDuration::continuous) || remaining(m_overall, overall)) &&
         remaining(m_progress, progress) &&
-        ((m_output.event_driven() && !m_backpressure) || remaining(m_check, check_time));
+        (!m_backpressure || remaining(m_retry, retry_time));
 }
 
 void CAudioRun::finish(modules::ETestRunStatus status) noexcept
@@ -144,8 +143,7 @@ void CAudioRun::prepare() noexcept
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    //  Preserve the callback adapter's initial lead. A short write ends
-    //  priming without retrying against a blocked output.
+    //  Bound priming to four blocks. A short write defers the exact suffix.
     for (unsigned block = 0u; block < 4u; ++block)
     {
         const std::uint32_t demand = m_output.progress().writable;
@@ -174,8 +172,7 @@ void CAudioRun::prepare() noexcept
             return;
         }
     }
-    if (!set(m_progress, 2000u) ||
-        ((!m_output.event_driven() || m_backpressure) && !set(m_check, k_check_ms)))
+    if (!set(m_progress, 2000u) || (m_backpressure && !set(m_retry, k_retry_ms)))
     {
         return;
     }
@@ -193,8 +190,8 @@ void CAudioRun::check() noexcept
             return;
         }
     }
-    std::uint64_t overall, progress, check_time;
-    if (!budgets(overall, progress, check_time)) return;
+    std::uint64_t overall, progress, retry_time;
+    if (!budgets(overall, progress, retry_time)) return;
 
     //  Observe consumption after querying the clocks. A drained tail wins
     //  over expiry, but interruption still fails after the last submission.
@@ -207,9 +204,7 @@ void CAudioRun::check() noexcept
     const SPcmProgress output = m_output.progress();
     if ((m_accepted == m_tone.end()) && (output.consumed == m_accepted))
     {
-        const std::uint64_t missing = output.missing;
-        if (missing) MV_LOG(error, "Audio: Starvation inserted {} silent frames", missing);
-        finish(missing ? modules::ETestRunStatus::failed : modules::ETestRunStatus::success);
+        finish(modules::ETestRunStatus::success);
         return;
     }
     if (overall == 0u)
@@ -233,17 +228,15 @@ void CAudioRun::check() noexcept
         return;
     }
     //  After backpressure keep the original retry deadline, even on busy turns.
-    if (!m_backpressure || !check_time)
+    if (m_backpressure && retry_time)
     {
-        deliver(output.writable);
-        if (!m_active) return;
-        if (m_output.event_driven())
-        {
-            if (m_backpressure) (void)set(m_check, k_check_ms);
-            return;
-        }
+        return;
     }
-    if (!check_time) (void)set(m_check, k_check_ms);
+    deliver(output.writable);
+    if (m_active && m_backpressure)
+    {
+        (void)set(m_retry, k_retry_ms);
+    }
 }
 
 void CAudioRun::cancel() noexcept
@@ -262,13 +255,13 @@ bool CAudioRun::remaining_wait(std::uint64_t& nanoseconds) noexcept
     {
         return remaining(m_overall, nanoseconds);
     }
-    std::uint64_t overall = 0u, progress = 0u, check_time = 0u;
-    if (!budgets(overall, progress, check_time))
+    std::uint64_t overall = 0u, progress = 0u, retry_time = 0u;
+    if (!budgets(overall, progress, retry_time))
     {
         return false;
     }
     nanoseconds = (overall < progress) ? overall : progress;
-    if (check_time < nanoseconds) nanoseconds = check_time;
+    if (retry_time < nanoseconds) nanoseconds = retry_time;
     //  A burst during start or a late wake may need another bounded turn.
     const SPcmProgress output = m_output.progress();
     if ((output.consumed == m_tone.end()) ||
@@ -279,9 +272,4 @@ bool CAudioRun::remaining_wait(std::uint64_t& nanoseconds) noexcept
     return true;
 }
 
-void CAudioRun::wait_failed(const threading::WaitResult& result) noexcept
-{
-    MV_LOG(error, "Audio: Epoch wait failed ({}, native {})", static_cast<unsigned>(result.status), result.native_error);
-    if (m_active) finish(modules::ETestRunStatus::failed);
-}
 }   //  namespace audio

@@ -72,7 +72,6 @@ jobs:
       - name: Validate Visual Studio source extraction
         id: manifests
         run: |
-          python3 tests/audio/check_vendor.py
           python3 -B -m unittest discover -s tools/tests -p test_cmake_sources.py -v \
             2>&1 | tee build/linux-ci/logs/source-tests.log
 

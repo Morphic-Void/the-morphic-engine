@@ -394,15 +394,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\audio\runtime\tone_test.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\audio\runtime\vendor_allocator.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\audio_run.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\audio_execution.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\audio\runtime\miniaudio_adapter.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\alsa_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\pulse_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
-    <ClInclude Include="..\audio\runtime\vendor_allocator.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\audio\runtime\miniaudio_context.inl"><Filter>Audio\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\audio\runtime\miniaudio_adapter.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Audio_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Alsa_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>

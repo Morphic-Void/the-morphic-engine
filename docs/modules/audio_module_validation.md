@@ -87,8 +87,7 @@ the production output and run. It checks partial acquisition, COM balancing,
 format and capacity, buffer pairing, sample order, depletion and recovery,
 bounded retry, watchdogs, a withheld final frame, simultaneous readiness,
 aggregate failure, cancellation before further service, cleanup and reopening.
-It never opens an audio endpoint. The Linux suite retains the pinned adapter
-allocation and teardown cases.
+It never opens an audio endpoint.
 
 On 30 December 2026, focused local Debug x64 and Release Win32 builds
 passed the Audio suite with 5,305 assertions each. The pinned vendor check
@@ -274,42 +273,59 @@ descriptor. All 252,000 frames drained without a reported underrun.
 The channels matched, the final 12,000 frames were silent and the maximum
 error against the reference was 7.45e-9 full scale.
 
-The file capture cannot establish physical output quality or hardware
-timing. For a separately supervised check, confirm the intended PCM and
-listener before starting Host. Record the negotiated format, period,
-capacity, descriptor count, drain and cleanup, and the listener's report.
-Real-device underrun restart, suspension and removal require separate
-qualification.
+#### Supervised Ubuntu ALSA evidence at `27ae3e37`
 
-### Stage 1 buffered delivery (Linux regression fixture)
+On 30 December 2026 the hash-verified two-worker GCC Debug Host opened
+`hw:CARD=PCH,DEV=0` on the ALC221 front headphones. The kernel reported
+interleaved S16_LE stereo at 48 kHz, period 480 and capacity 1,920.
+Audio observed one descriptor, submitted and consumed all 252,000 frames,
+reported no underrun, drained and returned status 0. Service joined before
+unload. Ritchie reported “That was smooth with no issues, though quite quiet.”
+Mixer and default settings were unchanged. HDMI remained the desktop default.
+The Ubuntu log is `front-1/host-2-dyps13_2/development/logical-roots/test-logs/morphic_debug.host-acceptance.p22214.log`
+under `/ext/ssd/icabod66/development/build/Morphic-audio-3c-39cc9287/`.
 
-The output state includes a single-producer/single-consumer ring of interleaved
-stereo floats. Audio primes up to 8,192 frames before starting the device,
-which can request samples before start returns. Each subsequent service pass
-produces up to 2,048 frames towards a target of 4,096 queued frames. An
-outstanding deficit requests another immediate turn. Otherwise the next
-check is due within 5 ms. These provisional settings assume the requested
-48 kHz rate. They establish no latency guarantee.
+A separate authorised silent probe used the same production
+`CAlsaOutput` object code and a test allocator. With a 40 ms buffer on
+the same device, withholding zero-valued samples for 130 ms forced
+`RUNNING → XRUN → PREPARED → RUNNING → DRAINING → SETUP → closed`.
+It submitted and consumed 3,841 silent frames. Despite successful restart
+and drain, the terminal refresh correctly failed the interrupted run.
+Memory attribution was empty after cleanup. See `silent-recovery.log` in
+the same directory. Physical suspension and removal remain untested.
+The separate PulseAudio HDMI observation remains unresolved.
 
-The callback copies published frames and fills shortages with silence.
-Missing frames count separately and leave the generator position unchanged.
-Generation continues after a shortage, but the finite acceptance exercise
-reports failure if any content was delayed by starvation. Completion requires
-callback consumption of the final padding frame. Further silence is expected.
-The adapter and device can still hold samples after callback consumption.
+### Stage 3D native ownership and retirement
 
-The service waits indefinitely while idle. The finite run retains a 15-second
-overall budget and a two-second no-progress budget in awake time. Only
-advancing content consumption renews the latter. Early invocations retain
-the existing check deadline. Clock and wait errors fail the run. Cancellation
-requires no further callback. Device teardown quiesces vendor execution before
-releasing the ring or reporting completion.
+The serviced execution owns the generator, committed PCM and selected
+output through `TExecutionInstance<CNativeAudioExecution>`. The service
+memory context accounts for the execution and any ALSA session storage.
+Stop, completion of active work and settlement of replies precede
+destruction. The native boundaries above retain their own API resources.
 
-The device-free `MorphicTests --audio` fixture also exercises a continuous
-tone through the same servicing path beyond 15 simulated seconds, then closes
-the connection. It retains the no-progress guard. The real Executive request
-continues to select only the finite exercise. Earlier listening and timing
-records below predate buffered delivery.
+Production and ordinary tests now build without the miniaudio checkout,
+private initializer, allocator bridge, device worker or callback ring.
+The native implementations retain David Reid's credit and the exact
+upstream revision. Both build systems stage the
+[retained licence](../../external/miniaudio-LICENSE.txt) as
+`miniaudio-LICENSE.txt` beside the module. A target without a native
+Audio implementation is rejected at build time.
+
+Idle service waits for native readiness or the earliest applicable
+deadline. The finite run retains a 15-second overall budget and a
+two-second no-progress budget in awake time. Only advancing consumption
+renews the latter. Continuous generation remains private to tests.
+An ordinary early wake never renews a pending short-write retry.
+The native backends report depletion, underflow or XRUN using their
+respective evidence. No callback inserts or counts missing frames.
+
+With the submodule absent on 30 December 2026, focused Debug builds
+of Audio and its tests passed `MorphicTests --audio` on Windows x64
+(9,290 assertions) and WSL GCC (9,261). The isolated PulseAudio and
+ALSA CTests passed 17 and 67 checks respectively. The generated Linux
+build and both Linux binaries were checked for removed adapter and
+vendor dependencies. Both staged licences matched the standalone file.
+These checks involved no physical playback.
 
 ### Stage 2A delivery
 
@@ -323,19 +339,21 @@ any pending suffix. A new run resets the generator and counters.
 
 Priming allows up to four writes before start. A service check offers at most
 one block. Zero capacity causes no generation or write. Short or zero writes
-defer retry until the existing check deadline. Only consumption advances the
-progress watchdog. The retained test adapter accepts frames into its callback
-queue and reports consumption separately. Completion requires the
-entire finite tail to be consumed. Physical presentation remains unmeasured.
+defer retry by 5 ms. Completion requires consumption of the entire finite
+tail. Physical presentation remains a separate listening check.
 
 The hardware-free Audio suite drives this operation through a scripted output
 without a queue. It compares the complete recording against uninterrupted
 generation, changes the harmonic workload while a suffix is pending, delays
 the last frame and exercises cancellation, failed writes and reopening.
-A separate callback queue exercise injects starvation, resumes at the next
-content frame and varies the workload with ambient Morphic allocations
-refused. The optional workload uses up to 16 additional harmonics with
-continuous oscillator phase. Ordinary playback keeps the single tone.
+A separate refill exercise consumes the entire primed buffer, verifies
+immediate bounded refills and varies the harmonic workload while ambient
+Morphic allocations are refused. The optional workload uses up to 16
+additional harmonics with continuous oscillator phase. Ordinary playback
+keeps the single tone. The sustained test drives actual Audio execution
+for 15.5 simulated seconds (744,000 frames at 48 kHz) with additional busy
+invocations, compares each refill with uninterrupted generation and closes
+the connection while playback is active.
 
 Current [direct POD connections](direct_pod_connections.md) carry test
 requests/results through Host-owned fixed 1,024-message rings. Host handles connection
@@ -367,84 +385,40 @@ representing the current workload. The existing heuristic is deliberately
 retained and should be revisited if sustained concurrent Audio work is added;
 there is no Audio-specific Host scheduling path.
 
-## Stage 1A ownership and pinned adapter (Linux regression fixture)
+## Historical Stage 1 and 1A failure evidence
 
-The following adapter account applies to the retained device-free tests.
-Desktop module builds use the native outputs above.
+The retired adapter and its device-free fixtures can be inspected at
+`27ae3e37`. Its single-producer/single-consumer ring handled variable
+callback demand, concurrent publication, wrap, startup bursts, silence
+on starvation and recovery without advancing the generator for inserted
+silence. Those checks applied to the removed callback mechanism.
 
-| Lifetime | Owner and last use |
-| --- | --- |
-| Serviced execution | `TExecutionInstance<CNativeAudioExecution>` takes the service memory context at creation. The run owns the generator and pending PCM and borrows the output. Destruction requires stop, no active run and no pending replies. |
-| One open attempt | The output constructs `TInstance<SState>` in that same context. The callback queue, cursors, flags, log, context and device live inline. No second open can replace them while miniaudio holds their addresses. |
-| Callback use | The device borrows the state. Its data callback copies or silences and the notification callback records status. Neither allocates. The stop flag requests silence. Device uninitialization joins the synchronous worker or relies on asynchronous backend shutdown to end callback access. |
-| Final release | Audio tears down the backend, context resources and log, checks failure flags, then resets the owner. A failed open goes through the same close path. The destructor also closes an outstanding attempt. |
+The private initializer corrected two miniaudio 0.11.25 failure paths.
+Exhausting the backend list could clear acquired native handles, and
+a partial mutex acquisition after backend success needed individual
+release tracking. A separate device setup correction released a stop
+event after backend rejection. After successful backend setup, a later
+converter, buffer or worker failure could leave the device marked
+uninitialized, so ordinary uninitialization would return without cleanup.
+The adapter released only acquired resources and never joined a worker
+that failed to start.
 
-The vendor remains miniaudio 0.11.25 at
-`9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`, with its source unchanged. Decoder,
-encoder, resource manager, node graph, high-level engine, vendor waveform
-generation and null backend are disabled. The private bridge retains a
-maximally aligned size header because vendor free lacks the byte count required
-by Morphic. Reallocation allocates, copies and frees only after success.
-Callbacks borrow the explicit memory context even on threads without engine
-thread-local state. An observed allocation failure overrides unavailability.
-
-For this playback path the external log's formatting spill, enumeration list,
-converter heap, optional input cache, intermediary buffer and thread proxy
-allocations use the supplied callbacks. A worker frees its proxy on entry.
-The reviewed desktop path uses neither the implicit context nor miniaudio's
-standalone conversion helper with default allocation. This does not guarantee
-that backend code or native libraries are allocation-free during playback.
-
-PulseAudio owns its mainloop, context, streams and mapped writes.
-ALSA hint strings and channel maps require native free even though miniaudio's
-parameter and poll storage uses the callbacks. Native stacks, loaders and
-drivers remain outside Morphic accounting. Backend-internal error paths still
-need review during backend adoption.
-
-Review found two ownership gaps in the pinned context initializer: it clears
-native handles after exhausting backends, and it does not safely distinguish
-partial mutex acquisition after a backend succeeds. The user approved a private
-initializer, replacing the earlier proposed production cleanup guard.
-`audio/runtime/miniaudio_context.inl` preserves the pinned native API setup and
-backend preference/dispatch, requires Audio's owned external log, tracks each
-acquired resource and stops at the first failed mutex. Cleanup releases only
-acquired resources, once, and reports native teardown errors.
-
-The adapter also observes the backend device initializer during playback
-setup. On backend rejection, 0.11.25 leaves the stop event for Audio to
-release. After backend success, converter, intermediary buffer or worker
-setup can fail while the device still reports uninitialized. In this case
-upstream device uninitialization returns immediately. Audio releases the
-backend, events, lock, successfully constructed converter and any buffers
-without joining a nonexistent worker. Fully initialized devices continue to
-use normal miniaudio teardown. This correction assumes playback only.
-
-The private initializer records its upstream revision and function hash. A
-compile-time version assertion and `tests/audio/check_vendor.py` require review
-when the pinned header changes. The script also compares backend dispatch
-against the pinned source. MIT No Attribution provenance is recorded in the
-private source and [third-party notices](../../THIRD_PARTY_LICENSES.md); both build
-systems stage `miniaudio-LICENSE.txt` beside the module.
-
-The device-free suite uses a private custom backend. It exercises real API
-and mutex setup, enumeration, conversion from 48 to 44.1 kHz and buffering.
-It rejects either mutex, backend device acquisition and each allocation up
-to the worker proxy in separate cases. Repeated opens check identity, fresh
-state, a data callback at start and silent delivery during stop with further
-allocations refused. Tests check release counts, double close, destructor
-cleanup and empty attribution. The probe cannot be selected by an Executive
-request. Native playback and cancellation require the separate
-`audio-lifecycle` fixture.
+The historical tests injected both mutex failures, backend rejection
+and allocation failures through worker preparation. They checked
+reallocation preservation, cross-thread release, repeated opens, callback
+quiescence, double close, destructor cleanup and empty attribution.
+An observed allocation failure took precedence over device absence.
+These failure cases explain the old private corrections. The current
+suite exercises the corresponding native ownership boundaries directly.
 
 ## Automated coverage
 
-The ordinary Audio suite covers sample continuity across callback partitions,
-stereo equality, frequency, envelope endpoints and padding at 44.1/48/96 kHz;
-allocation failure, overflow, realloc preservation and cross-thread freeing;
-clock errors, overall/no-progress budgets, completion races and message storms;
-and the actual service thread's idle behavior, invalid/busy requests, completion,
-repeated cancellation and failed result delivery. Fake devices exercise failed
-open/start/close and stalled/interrupted callbacks without depending on hardware.
+The ordinary Audio suite covers sample continuity across generation
+partitions, stereo equality, frequency, envelope endpoints and padding
+at 44.1/48/96 kHz. It exercises asynchronous preparation, clock errors,
+overall and no-progress deadlines, completion races, busy and invalid
+requests, result backpressure and cancellation. Fake outputs exercise
+failed open, start, refresh and close, including cleanup and reopening.
 
 The same private watchdog operations used by Executive are tested with a
 controlled clock: a fresh 30-second budget per module, 5,000 checks without

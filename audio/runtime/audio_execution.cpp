@@ -20,7 +20,7 @@
 #include "pulse_output.hpp"
 #include <cstdlib>
 #else
-#include "miniaudio_adapter.hpp"
+#error "Audio requires a native output for this target."
 #endif
 #include "framework/module/module_binding_context.hpp"
 #include "framework/module/TExecutionInstance.hpp"
@@ -227,10 +227,8 @@ public:
     static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context, void** const runtime) noexcept;
     static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept;
     static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const runtime) noexcept;
-#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
     static modules::EIdleResult MV_STD_ABI_CALL wait(void* const runtime, const std::uint64_t latest_awake_ns,
         platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept;
-#endif
 
 private:
 #if MV_PLATFORM_WINDOWS
@@ -238,8 +236,6 @@ private:
 #elif MV_PLATFORM_LINUX
     CAlsaOutput m_alsa;
     CPulseOutput m_output;
-#else
-    CMiniaudioOutput m_output;
 #endif
     CAudioExecution m_execution;
 };
@@ -255,14 +251,8 @@ CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& c
     : m_output{ context.engine_wake }, m_execution{ context, m_output }
 {
 }
-#else
-CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext& memory) noexcept
-    : m_output{ memory }, m_execution{ context, m_output }
-{
-}
 #endif
 
-#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
 modules::EIdleResult MV_STD_ABI_CALL CNativeAudioExecution::wait(void* const runtime, const std::uint64_t latest_awake_ns,
     platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept
 {
@@ -279,7 +269,6 @@ modules::EIdleResult MV_STD_ABI_CALL CNativeAudioExecution::wait(void* const run
 #endif
     return self->m_output.wait(latest_awake_ns, *diagnostic);
 }
-#endif
 
 modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::create(const modules::SExecutionContext* const context, void** const runtime) noexcept
 {
@@ -289,12 +278,10 @@ modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::create(const mo
         return modules::EExecutionStatus::invalid_argument;
     }
     *runtime = nullptr;
-#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
     if (!context->engine_wake.valid())
     {
         return modules::EExecutionStatus::invalid_argument;
     }
-#endif
     memory::CMemoryContext* const memory = memory::get_ambient_memory_context();
     if (!memory)
     {
@@ -330,9 +317,7 @@ modules::SExecutionV1 audio_execution() noexcept
     execution.create = &CNativeAudioExecution::create;
     execution.handle = &CNativeAudioExecution::handle;
     execution.destroy = &CNativeAudioExecution::destroy;
-#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
     execution.wait = &CNativeAudioExecution::wait;
-#endif
     return execution;
 }
 

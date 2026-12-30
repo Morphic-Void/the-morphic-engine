@@ -11,7 +11,7 @@
 //  Provenance: adapted from David Reid's miniaudio 0.11.25, miniaudio.h
 //  (PulseAudio playback negotiation, initial filling, writable demand and
 //  drain), commit 9634bedb5b5a2ca38c1ee7108a9358a4e233f14d, MIT No Attribution
-//  (external/miniaudio/LICENSE). Uses public libpulse interfaces, a non-threaded
+//  (external/miniaudio-LICENSE.txt). Uses public libpulse interfaces, a non-threaded
 //  mainloop, Morphic's serviced wait and prepared PCM. Blocking operation loops
 //  and the vendor thread, allocator, mapped writes and converter are omitted.
 

@@ -38,8 +38,8 @@ unselected.
 
 ## Audio device runtime
 
-Audio uses material from David Reid's miniaudio 0.11.25, git submodule commit
-`9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`. On Windows the private
+Audio uses material from David Reid's [miniaudio 0.11.25](https://github.com/mackron/miniaudio/blob/9634bedb5b5a2ca38c1ee7108a9358a4e233f14d/miniaudio.h),
+upstream commit `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`. On Windows the private
 [`wasapi_output.cpp`](audio/runtime/wasapi_output.cpp) adapts default endpoint
 selection, shared initialization, padding and render-buffer handling to the
 Windows SDK and Morphic's serviced thread. Windows omits the vendor runtime.
@@ -49,19 +49,13 @@ negotiation, priming, writable demand and drain from the same revision.
 Morphic drives libpulse's non-threaded mainloop and generates the PCM.
 [`alsa_output.cpp`](audio/runtime/alsa_output.cpp) adapts the same
 revision's ALSA parameter sequence, polling, interleaved writes and explicit
-restart to libasound and the serviced owner. Both use MIT No Attribution.
-Neither desktop Audio module links the miniaudio runtime. Linux
-`MorphicTests` retains the pinned adapter and allocation callbacks for
-device-free ownership and failure cleanup tests.
+restart to libasound and the serviced owner. The engine and tests build
+without the miniaudio implementation.
 
-The private `audio/runtime/miniaudio_context.inl` derives its context initializer
-from that exact upstream revision under MIT No Attribution. It retains native
-backend selection and platform setup, while tracking partial acquisition for
-failure cleanup. Its provenance and backend dispatch are checked by
-`tests/audio/check_vendor.py`. Upstream files and the submodule pin are unchanged.
-
-The [upstream licence](external/miniaudio/LICENSE) offers public domain or MIT
-No Attribution; the selected distribution option remains MIT No Attribution.
+All three adaptations use MIT No Attribution. The
+[retained licence](external/miniaudio-LICENSE.txt) contains the complete
+[upstream text](https://github.com/mackron/miniaudio/blob/9634bedb5b5a2ca38c1ee7108a9358a4e233f14d/LICENSE)
+with a final newline added for repository formatting.
 Windows and Linux Audio builds stage the full licence as
 `miniaudio-LICENSE.txt` alongside the module. Keep it with binary distributions.
 Native operating-system/driver libraries and Linux audio-session services are

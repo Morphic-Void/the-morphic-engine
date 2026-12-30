@@ -130,7 +130,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="MorphicPolicy.targets" />
   <Target Name="DeployMiniaudioLicence" AfterTargets="Build">
-    <Copy SourceFiles="$(ProjectDir)..\external\miniaudio\LICENSE" DestinationFiles="$(OutDir)miniaudio-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\external\miniaudio-LICENSE.txt" DestinationFiles="$(OutDir)miniaudio-LICENSE.txt" SkipUnchangedFiles="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets" />
 </Project>

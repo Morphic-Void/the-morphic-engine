@@ -11,7 +11,8 @@ Date:    30 Oct 2026
 
 This is the completed Audio design and historical planning record. See the
 [implementation and validation record](audio_module_validation.md) for current
-coverage, the approved private context initializer and playback limitations.
+coverage, native playback and limitations. Stage 3D retired the miniaudio
+runtime, private context initializer and submodule described in this plan.
 The [Host execution reference](host_pump_foundation.md) and
 [preamble qualification ledger](module_preamble_validation.md) supersede the old
 thread-entry, bootstrap and receiver mechanics below. Original planning and review
@@ -60,12 +61,10 @@ guidance; Audio implementation and the later execution-context migration are com
 | Executive | [executive_thread.cpp](../../executive/runtime/executive_execution.cpp) | Extend the existing test flow to load Audio as it loads Rendering and run both modules' generic tests sequentially. |
 | Waiting | `core/threading/CThreadPackage.hpp`, `core/threading/CWaitPredicate.hpp`, `core/platform/threading/wait_deadline.hpp` | Commit `0481576` supplies deadline-taking waits with explicit outcomes; existing indefinite waits and message/exit wakeups remain available. |
 | Memory | `core/memory/memory_context.hpp` | Explicit-context allocate/deallocate and allocation attribution; no direct realloc operation. |
-| Vendor | [miniaudio.h](../../external/miniaudio/miniaudio.h), [sine example](../../external/miniaudio/examples/simple_playback_sine.c) | Low-level playback/device API and a standalone sine example already exist in the checkout. |
+| Vendor | [miniaudio.h](https://github.com/mackron/miniaudio/blob/9634bedb5b5a2ca38c1ee7108a9358a4e233f14d/miniaudio.h), [sine example](https://github.com/mackron/miniaudio/blob/9634bedb5b5a2ca38c1ee7108a9358a4e233f14d/examples/simple_playback_sine.c) | Low-level playback/device API and a standalone sine example were available at this checkpoint. |
 
-The pinned miniaudio gitlink is
-`9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`; its header reports version 0.11.25.
-It is already a submodule and has solution-folder visibility, but is not integrated
-into an engine Audio project. No dependency update is proposed.
+The original miniaudio gitlink was
+`9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`. Its header reports version 0.11.25.
 
 The sample opens an output device without creating a window. The DirectSound
 context option has an optional window handle; the engine does not need to obtain

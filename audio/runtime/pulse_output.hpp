@@ -28,7 +28,6 @@ public:
     CPulseOutput& operator=(const CPulseOutput&) = delete;
     modules::ETestRunStatus open(std::uint32_t& sample_rate) noexcept override;
     bool refresh() noexcept override;
-    bool event_driven() const noexcept override { return true; }
     SPcmProgress progress() const noexcept override { return m_session.progress; }
     std::int32_t write(const float* const samples, const std::uint32_t frames) noexcept override;
     bool start(const std::uint64_t end) noexcept override;

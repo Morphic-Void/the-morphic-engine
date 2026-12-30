@@ -33,6 +33,9 @@ EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MorphicPolicyValidator", "visual_studio\MorphicPolicyValidator.vcxproj", "{9F240D42-75CB-4F16-A5B4-2B8D6A7E2C41}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "External", "External", "{02EA681E-C7D8-13C7-8484-4AC65E1B71E8}"
+	ProjectSection(SolutionItems) = preProject
+		external\miniaudio-LICENSE.txt = external\miniaudio-LICENSE.txt
+	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Basis Universal", "Basis Universal", "{D02DC606-1D6D-4D98-BC9A-A447D956FC1E}"
 	ProjectSection(SolutionItems) = preProject
@@ -48,13 +51,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "SPIRV-Reflect", "SPIRV-Refl
 		external\SPIRV-Reflect\README.md = external\SPIRV-Reflect\README.md
 		external\SPIRV-Reflect\spirv_reflect.c = external\SPIRV-Reflect\spirv_reflect.c
 		external\SPIRV-Reflect\spirv_reflect.h = external\SPIRV-Reflect\spirv_reflect.h
-	EndProjectSection
-EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "miniaudio", "miniaudio", "{D289D623-38CD-4C40-8F7A-CC32C9215351}"
-	ProjectSection(SolutionItems) = preProject
-		external\miniaudio\LICENSE = external\miniaudio\LICENSE
-		external\miniaudio\miniaudio.h = external\miniaudio\miniaudio.h
-		external\miniaudio\README.md = external\miniaudio\README.md
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Vulkan SDK", "Vulkan SDK", "{8F0EBD7C-1250-488D-BC80-AD7D41A21C96}"
@@ -390,7 +386,6 @@ Global
 		{0BF5D948-138E-45A7-915F-AA8C3D6DBA08} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{D02DC606-1D6D-4D98-BC9A-A447D956FC1E} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{B665F890-8A20-4F5C-958B-475BFFB1FDEA} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
-		{D289D623-38CD-4C40-8F7A-CC32C9215351} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{8F0EBD7C-1250-488D-BC80-AD7D41A21C96} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{A1440ED4-93DE-4C9E-BC15-49167E863FA8} = {7AF023C4-3013-B9A5-3FBF-F7DD4B582158}
 		{A09F97A3-E95E-4773-AE43-F6DA3EE12607} = {7AF023C4-3013-B9A5-3FBF-F7DD4B582158}

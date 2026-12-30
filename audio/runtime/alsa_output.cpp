@@ -12,7 +12,7 @@
 //  (ALSA hardware/software parameter order, poll descriptor grouping,
 //  interleaved write and explicit restart), commit
 //  9634bedb5b5a2ca38c1ee7108a9358a4e233f14d, MIT No Attribution
-//  (external/miniaudio/LICENSE). Uses libasound directly, Morphic's serviced
+//  (external/miniaudio-LICENSE.txt). Uses libasound directly, Morphic's serviced
 //  wait and typed workspace. Omits mmap, enumeration, blocking recovery,
 //  the vendor allocator, callback worker and implicit device selection.
 

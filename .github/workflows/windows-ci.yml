@@ -62,11 +62,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tools/check_line_endings.ps1
 
-      - name: Check pinned Audio initializer
-        run: |
-          python tests/audio/check_vendor.py
-          exit $LASTEXITCODE
-
       - name: Validate repository policy
         id: policy
         run: |

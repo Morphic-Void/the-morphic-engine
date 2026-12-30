@@ -11,7 +11,7 @@
 //  Provenance: adapted from David Reid's miniaudio 0.11.25, miniaudio.h
 //  (WASAPI default endpoint, shared initialization, padding and render buffer
 //  handling), commit 9634bedb5b5a2ca38c1ee7108a9358a4e233f14d,
-//  MIT No Attribution (external/miniaudio/LICENSE). Uses Windows SDK interfaces,
+//  MIT No Attribution (external/miniaudio-LICENSE.txt). Uses Windows SDK interfaces,
 //  Morphic's serviced wait and one synchronous write per delivery. No vendor
 //  device thread, callback, converter, command queue or automatic rerouting.
 
@@ -123,7 +123,7 @@ bool CWasapiOutput::start(const std::uint64_t end) noexcept
 
 SPcmProgress CWasapiOutput::progress() const noexcept
 {
-    return { (m_capacity - m_padding), (m_submitted - m_padding), 0u };
+    return { (m_capacity - m_padding), (m_submitted - m_padding) };
 }
 
 bool CWasapiOutput::refresh() noexcept
