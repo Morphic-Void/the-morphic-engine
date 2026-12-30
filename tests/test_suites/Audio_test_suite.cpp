@@ -35,20 +35,9 @@ namespace audio
 {
 struct SMiniaudioTestAccess
 {
-    //  Exercise native API and mutex ownership with a device-free test backend.
-    static modules::ETestRunStatus cleanup_guard(CMiniaudioOutput& output) noexcept { return output.open(true); }
-    static bool mutex_failure(CMiniaudioOutput& output, const unsigned failure) noexcept
+    static modules::ETestRunStatus open(CMiniaudioOutput& output, SContextProbe& probe) noexcept
     {
-        SContextProbe probe;
-        probe.fail_mutex = failure;
-        const auto result = output.open(true, &probe);
-        const bool closed = output.close() && output.close();
-        const unsigned acquired = (failure == 1u) ? 0u : ((failure == 2u) ? 1u : 2u);
-        return (result == modules::ETestRunStatus::failed) && closed &&
-            (probe.mutex_attempts == ((failure == 1u) ? 1u : 2u)) &&
-            (probe.mutex_acquisitions == acquired) && (probe.mutex_releases == acquired) &&
-            (probe.api_attempts == 1u) && (probe.api_releases == 1u) &&
-            (probe.backend_acquisitions == 1u) && (probe.backend_releases == 1u);
+        return output.open(&probe);
     }
 };
 }
@@ -214,47 +203,111 @@ void allocator_tests(TTestContext& ctx)
     tests::TAllocatorFixture fixture;
     memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_test_memory, &tests::deallocate_test_memory };
     memory::CMemoryContext memory{ allocator };
-    TEST_EXPECT(ctx, (audio::vendor_allocate(0u, &memory) == nullptr));
-    TEST_EXPECT(ctx, (audio::vendor_allocate(std::numeric_limits<std::size_t>::max(), &memory) == nullptr));
-    void* block = audio::vendor_reallocate(nullptr, 37u, &memory);
+    TEST_EXPECT(ctx, (audio::vendor_allocate(0u, memory) == nullptr));
+    TEST_EXPECT(ctx, (audio::vendor_allocate(memory::k_byte_size_ceiling, memory) == nullptr));
+    TEST_EXPECT(ctx, (audio::vendor_allocate(std::numeric_limits<std::size_t>::max(), memory) == nullptr));
+    void* block = audio::vendor_reallocate(nullptr, 37u, memory);
     TEST_EXPECT(ctx, (block != nullptr));
     if (!block) return;
-    TEST_EXPECT(ctx, ((reinterpret_cast<std::uintptr_t>(block) % alignof(std::max_align_t)) == 0u));
+    TEST_EXPECT(ctx, ((reinterpret_cast<std::uintptr_t>(block) & (alignof(std::max_align_t) - 1u)) == 0u));
     std::memset(block, 0x5a, 37u);
     fixture.reject_allocation = true;
-    TEST_EXPECT(ctx, (audio::vendor_reallocate(block, 100u, &memory) == nullptr));
+    TEST_EXPECT(ctx, (audio::vendor_reallocate(block, 100u, memory) == nullptr));
     TEST_EXPECT(ctx, ((static_cast<unsigned char*>(block)[36] == 0x5a) && (memory.get_live_allocation_count() == 1u)));
     fixture.reject_allocation = false;
-    block = audio::vendor_reallocate(block, 100u, &memory);
+    block = audio::vendor_reallocate(block, 100u, memory);
     TEST_EXPECT(ctx, ((block != nullptr) && (static_cast<unsigned char*>(block)[36] == 0x5a)));
-    block = audio::vendor_reallocate(block, 11u, &memory);
+    block = audio::vendor_reallocate(block, 11u, memory);
     TEST_EXPECT(ctx, ((block != nullptr) && (static_cast<unsigned char*>(block)[10] == 0x5a)));
     //  Free/reallocate on a vendor-like thread with no engine TLS installation.
     std::thread vendor([&] {
-        block = audio::vendor_reallocate(block, 64u, &memory);
-        audio::vendor_free(block, &memory);
+        block = audio::vendor_reallocate(block, 64u, memory);
+        audio::vendor_free(block, memory);
     });
     vendor.join();
     TEST_EXPECT(ctx, memory.is_attribution_empty());
-    block = audio::vendor_allocate(13u, &memory);
-    TEST_EXPECT(ctx, (audio::vendor_reallocate(block, 0u, &memory) == nullptr));
-    audio::vendor_free(nullptr, &memory);
+    block = audio::vendor_allocate(13u, memory);
+    TEST_EXPECT(ctx, (audio::vendor_reallocate(block, 0u, memory) == nullptr));
+    audio::vendor_free(nullptr, memory);
     TEST_EXPECT(ctx, memory.is_attribution_empty());
+}
+
+void output_ownership_tests(TTestContext& ctx)
+{
+    using audio::SMiniaudioTestAccess;
+    using modules::ETestRunStatus;
+    tests::TAllocationFailureFixture fixture;
+    memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext memory{ allocator };
     audio::CMiniaudioOutput output{ memory };
-    for (unsigned i = 0u; i < 3u; ++i)
+    TEST_EXPECT(ctx, (memory.is_attribution_empty() && output.close()));
+
+    for (const unsigned failure : { 1u, 2u })
     {
-        TEST_EXPECT(ctx, (audio::SMiniaudioTestAccess::cleanup_guard(output) == modules::ETestRunStatus::failed));
-        TEST_EXPECT(ctx, output.close());
+        audio::SContextProbe probe;
+        probe.fail_mutex = failure;
+        TEST_EXPECT(ctx, (SMiniaudioTestAccess::open(output, probe) == ETestRunStatus::failed));
+        TEST_EXPECT(ctx, (output.close() && output.close() && memory.is_attribution_empty()));
+        TEST_EXPECT(ctx, ((probe.mutex_attempts == failure) && (probe.mutex_acquisitions == (failure - 1u)) &&
+            (probe.mutex_releases == probe.mutex_acquisitions) && (probe.api_attempts == 1u) &&
+            (probe.api_releases == 1u) && (probe.backend_acquisitions == 1u) && (probe.backend_releases == 1u)));
+    }
+    {
+        audio::SContextProbe probe;
+        probe.reject_device = true;
+        TEST_EXPECT(ctx, (SMiniaudioTestAccess::open(output, probe) == ETestRunStatus::unavailable));
+        TEST_EXPECT(ctx, (output.close() && memory.is_attribution_empty() &&
+            (probe.device_attempts == 1u) && !probe.device_releases && (probe.rejected_stop_releases == 1u) &&
+            (probe.backend_releases == 1u)));
+    }
+
+    //  State, backend block, enumeration, converter, intermediary buffer and
+    //  finally the synchronous backend's thread proxy. No thread need start.
+    for (std::size_t failure = 0u; failure < 6u; ++failure)
+    {
+        fixture = {};
+        fixture.fail_on = failure;
+        audio::SContextProbe probe;
+        probe.require_worker = true;
+        TEST_EXPECT(ctx, (SMiniaudioTestAccess::open(output, probe) == ETestRunStatus::failed));
+        TEST_EXPECT(ctx, (fixture.failed && (fixture.attempts == (failure + 1u))));
+        const bool closed = output.close();
+        TEST_EXPECT(ctx, ((closed == (failure == 0u)) && output.close()));
+        TEST_EXPECT(ctx, ((probe.backend_releases == probe.backend_acquisitions) &&
+            (probe.mutex_releases == probe.mutex_acquisitions) && (probe.api_releases == probe.api_attempts)));
+        TEST_EXPECT(ctx, (probe.device_attempts == ((failure >= 3u) ? 1u : 0u)));
+        TEST_EXPECT(ctx, (probe.device_releases == probe.device_attempts));
         TEST_EXPECT(ctx, memory.is_attribution_empty());
     }
-    for (unsigned failure : { 0u, 1u, 2u })
+
+    for (unsigned pass = 0u; pass < 2u; ++pass)
     {
-        TEST_EXPECT(ctx, audio::SMiniaudioTestAccess::mutex_failure(output, failure));
-        TEST_EXPECT(ctx, memory.is_attribution_empty());
+        fixture = {};
+        audio::SContextProbe probe;
+        const ETestRunStatus opened = SMiniaudioTestAccess::open(output, probe);
+        TEST_EXPECT(ctx, (opened == ETestRunStatus::success));
+        if (opened == ETestRunStatus::success)
+        {
+            TEST_EXPECT(ctx, ((memory.get_live_allocation_count() == 5u) && (fixture.attempts == 5u)));
+            audio::CToneStream& stream = output.stream();
+            TEST_EXPECT(ctx, (!stream.published() && !stream.consumed()));
+            fixture.reject_all = true;
+            stream.produce(17u);
+            TEST_EXPECT(ctx, (SMiniaudioTestAccess::open(output, probe) == ETestRunStatus::failed));
+            TEST_EXPECT(ctx, ((&output.stream() == &stream) && output.start() && (stream.consumed() == 1u)));
+        }
+        TEST_EXPECT(ctx, (output.close() && output.close() && memory.is_attribution_empty()));
+        TEST_EXPECT(ctx, (!fixture.failed && probe.stopped_silently && (probe.device_releases == 1u) &&
+            (probe.backend_releases == 1u) && (probe.mutex_releases == 2u) && (probe.api_releases == 1u)));
     }
-    fixture.reject_allocation = true;
-    TEST_EXPECT(ctx, (audio::SMiniaudioTestAccess::cleanup_guard(output) == modules::ETestRunStatus::failed));
-    TEST_EXPECT(ctx, (output.close() && memory.is_attribution_empty()));
+
+    audio::SContextProbe probe;
+    fixture = {};
+    {
+        audio::CMiniaudioOutput scoped{ memory };
+        TEST_EXPECT(ctx, (SMiniaudioTestAccess::open(scoped, probe) == ETestRunStatus::success));
+    }
+    TEST_EXPECT(ctx, (memory.is_attribution_empty() && (probe.device_releases == 1u) && (probe.backend_releases == 1u)));
 }
 
 struct FakeOutput : audio::IAudioOutput
@@ -691,6 +744,7 @@ int run_audio_tests()
     stream_tests(ctx);
     concurrent_stream_test(ctx);
     allocator_tests(ctx);
+    output_ownership_tests(ctx);
     run_tests(ctx);
     execution_tests(ctx);
     return ctx.report("Audio");

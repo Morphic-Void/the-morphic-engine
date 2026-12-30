@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
 # License: MIT (see LICENSE file in repository root)
 #
-# The private initializer must be reviewed whenever its pinned source changes.
+# Review private context and playback cleanup whenever the pinned source changes.
 
 import hashlib
 from pathlib import Path
@@ -22,4 +22,10 @@ begin = "    for (iBackend = 0; iBackend <= ma_backend_null; ++iBackend)"
 finish = "        /* If this iteration was successful, return. */"
 if initializer[initializer.index(begin):initializer.index(finish)] != private[private.index(begin):private.index(finish)]:
     raise SystemExit("Private Audio backend preference/dispatch differs from pinned miniaudio")
-print("Pinned miniaudio initializer and private backend dispatch match")
+# Failed playback setup depends on ordering across the backend callbacks,
+# device events, converter ownership, worker startup and uninit guard. Pin the
+# complete LF-normalised header so changes outside ma_device_init are covered.
+header = "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89"
+if hashlib.sha256(source.encode()).hexdigest() != header:
+    raise SystemExit("Pinned miniaudio changed: review Audio playback allocation and partial device teardown")
+print("Pinned miniaudio header, context initializer and private backend dispatch match")

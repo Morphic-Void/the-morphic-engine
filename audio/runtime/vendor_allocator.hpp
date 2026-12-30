@@ -14,7 +14,7 @@
 
 namespace audio
 {
-void* vendor_allocate(std::size_t bytes, void* context) noexcept;
-void* vendor_reallocate(void* block, std::size_t bytes, void* context) noexcept;
-void vendor_free(void* block, void* context) noexcept;
+[[nodiscard]] void* vendor_allocate(const std::size_t bytes, memory::CMemoryContext& memory) noexcept;
+[[nodiscard]] void* vendor_reallocate(void* const block, const std::size_t bytes, memory::CMemoryContext& memory) noexcept;
+void vendor_free(void* const block, memory::CMemoryContext& memory) noexcept;
 }   //  namespace audio

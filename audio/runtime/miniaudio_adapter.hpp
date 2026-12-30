@@ -12,6 +12,7 @@
 #include "framework/communications/module_tests.hpp"
 #include "framework/module/module_messages.hpp"
 #include "audio_run.hpp"
+#include "containers/TInstance.hpp"
 #include "memory/memory_context.hpp"
 
 namespace audio
@@ -28,12 +29,18 @@ struct SContextProbe
     unsigned api_releases{ 0u };
     unsigned backend_acquisitions{ 0u };
     unsigned backend_releases{ 0u };
+    bool reject_device{ false };
+    bool require_worker{ false };
+    unsigned device_attempts{ 0u };
+    unsigned device_releases{ 0u };
+    unsigned rejected_stop_releases{ 0u };
+    bool stopped_silently{ false };
 };
 
 class CMiniaudioOutput final : public IAudioOutput
 {
 public:
-    explicit CMiniaudioOutput(memory::CMemoryContext& memory) noexcept : m_memory{ memory } {}
+    explicit CMiniaudioOutput(memory::CMemoryContext& memory) noexcept;
     ~CMiniaudioOutput() noexcept override;
     modules::ETestRunStatus open() noexcept override;
     CToneStream& stream() noexcept override;
@@ -44,9 +51,9 @@ public:
     CMiniaudioOutput& operator=(const CMiniaudioOutput&) = delete;
 private:
     friend struct SMiniaudioTestAccess;
-    modules::ETestRunStatus open(const bool cleanup_guard_only, SContextProbe* const probe = nullptr) noexcept;
+    modules::ETestRunStatus open(SContextProbe* const probe) noexcept;
     struct SState;
     memory::CMemoryContext& m_memory;
-    SState* m_state{ nullptr };
+    TInstance<SState> m_state;
 };
 }   //  namespace audio

@@ -87,16 +87,39 @@ representing the current workload. The existing heuristic is deliberately
 retained and should be revisited if sustained concurrent Audio work is added;
 there is no Audio-specific Host scheduling path.
 
-## Pinned adapter and failure ownership
+## Stage 1A ownership and pinned adapter
+
+| Lifetime | Owner and last use |
+| --- | --- |
+| Serviced execution | `TExecutionInstance<CNativeAudioExecution>` takes the service memory context at creation. The run borrows the output. Destruction requires stop, no active run and no pending replies. |
+| One open attempt | The output constructs `TInstance<SState>` in that same context. The generator, PCM, cursors, flags, log, context and device live inline. No second open can replace them while miniaudio holds their addresses. |
+| Callback use | The device borrows the state. Audio generates in place. Its data callback copies or silences and the notification callback records status. Neither allocates. The stop flag requests silence. Device uninitialization joins the synchronous worker or relies on asynchronous backend shutdown to end callback access. |
+| Final release | Audio tears down the backend (including the WASAPI command thread), context resources and log, checks failure flags, then resets the owner. A failed open goes through the same close path. The destructor also closes an outstanding attempt. |
 
 The vendor remains miniaudio 0.11.25 at
 `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`, with its source unchanged. Decoder,
 encoder, resource manager, node graph, high-level engine, vendor waveform
-generation and null backend are disabled. Every vendor allocation callback uses
-the stable explicit engine memory context, including calls from vendor threads;
-native system/driver allocations retain native ownership. Failed reallocations
-preserve the old allocation, and vendor-observed allocation failures cannot be
-misreported as unavailable.
+generation and null backend are disabled. The private bridge retains a
+maximally aligned size header because vendor free lacks the byte count required
+by Morphic. Reallocation allocates, copies and frees only after success.
+Callbacks borrow the explicit memory context even on threads without engine
+thread-local state. An observed allocation failure overrides unavailability.
+
+For this playback path the external log's formatting spill, enumeration list,
+converter heap, optional input cache, intermediary buffer and thread proxy
+allocations use the supplied callbacks. A worker frees its proxy on entry.
+The reviewed desktop path uses neither the implicit context nor miniaudio's
+standalone conversion helper with default allocation. This does not guarantee
+that backend code or native libraries are allocation-free during playback.
+
+Windows still owns COM objects, task-allocated strings, events and mapped
+buffers. PulseAudio owns its mainloop, context, streams and mapped writes.
+ALSA hint strings and channel maps require native free even though miniaudio's
+parameter and poll storage uses the callbacks. Native stacks, loaders and
+drivers remain outside Morphic accounting. Backend-internal error paths still
+need review during backend adoption. For example, the pinned WASAPI context
+can load AVRT and then fail command-thread setup before registering its normal
+library cleanup.
 
 Review found two ownership gaps in the pinned context initializer: it clears
 native handles after exhausting backends, and it does not safely distinguish
@@ -107,19 +130,31 @@ backend preference/dispatch, requires Audio's owned external log, tracks each
 acquired resource and stops at the first failed mutex. Cleanup releases only
 acquired resources, once, and reports native teardown errors.
 
+The adapter also observes the backend device initializer during playback
+setup. On backend rejection, 0.11.25 leaves the stop event for Audio to
+release. After backend success, converter, intermediary buffer or worker
+setup can fail while the device still reports uninitialized. In this case
+upstream device uninitialization returns immediately. Audio releases the
+backend, events, lock, successfully constructed converter and any buffers
+without joining a nonexistent worker. Fully initialized devices continue to
+use normal miniaudio teardown. This correction assumes playback only.
+
 The private initializer records its upstream revision and function hash. A
 compile-time version assertion and `tests/audio/check_vendor.py` require review
-when the upstream initializer changes; the script also compares backend dispatch
+when the pinned header changes. The script also compares backend dispatch
 against the pinned source. MIT No Attribution provenance is recorded in the
 private source and [third-party notices](../../THIRD_PARTY_LICENSES.md); both build
 systems stage `miniaudio-LICENSE.txt` beside the module.
 
-Device-free tests use a private custom backend solely to exercise acquisition
-and cleanup; production does not install it. It allocates a real owned block,
-uses native API setup and real mutexes, and can inject failure at either mutex
-acquisition. Assertions check exact acquisition/release counts, double-close
-idempotence and engine allocation baseline. It never opens a device or reports
-playback success.
+The device-free suite uses a private custom backend. It exercises real API
+and mutex setup, enumeration, conversion from 48 to 44.1 kHz and buffering.
+It rejects either mutex, backend device acquisition and each allocation up
+to the worker proxy in separate cases. Repeated opens check identity, fresh
+state, a data callback at start and silent delivery during stop with further
+allocations refused. Tests check release counts, double close, destructor
+cleanup and empty attribution. The probe cannot be selected by an Executive
+request. Native playback and cancellation require the separate
+`audio-lifecycle` fixture.
 
 ## Automated coverage
 
