@@ -19,6 +19,7 @@
     <ClInclude Include="..\audio\module\types\local_types.hpp"><Filter>Audio\include\module\types</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\audio_run.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\audio_execution.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\audio\runtime\alsa_output.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\pulse_output.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\wasapi_output.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\tone_test.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
@@ -28,6 +29,7 @@
     <ClCompile Include="..\audio\module\types\local_type_ids.cpp"><Filter>Audio\src\module\types</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\audio_run.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\audio_execution.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\audio\runtime\alsa_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\pulse_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\tone_test.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>

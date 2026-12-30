@@ -59,7 +59,7 @@ jobs:
       - name: Install XCB and isolated test runtimes
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pulseaudio libpulse-dev libxcb1-dev xvfb xauth pkg-config \
+          sudo apt-get install -y --no-install-recommends pulseaudio libpulse-dev libasound2-dev libxcb1-dev xvfb xauth pkg-config \
             libxcb-randr0-dev libxcb-dri3-dev libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libx11-data \
             libxcb-xtest0 x11-xkb-utils
 

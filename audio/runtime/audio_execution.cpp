@@ -16,7 +16,9 @@
 #if MV_PLATFORM_WINDOWS
 #include "wasapi_output.hpp"
 #elif MV_PLATFORM_LINUX
+#include "alsa_output.hpp"
 #include "pulse_output.hpp"
+#include <cstdlib>
 #else
 #include "miniaudio_adapter.hpp"
 #endif
@@ -234,6 +236,7 @@ private:
 #if MV_PLATFORM_WINDOWS
     CWasapiOutput m_output;
 #elif MV_PLATFORM_LINUX
+    CAlsaOutput m_alsa;
     CPulseOutput m_output;
 #else
     CMiniaudioOutput m_output;
@@ -241,12 +244,25 @@ private:
     CAudioExecution m_execution;
 };
 
-#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
+#if MV_PLATFORM_LINUX
+CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext& memory) noexcept
+    : m_alsa{ context.engine_wake, memory, std::getenv("MORPHIC_AUDIO_ALSA_PCM") }, m_output{ context.engine_wake },
+      m_execution{ context, (m_alsa.selected() ? static_cast<IAudioOutput&>(m_alsa) : m_output) }
+{
+}
+#elif MV_PLATFORM_WINDOWS
 CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext&) noexcept
     : m_output{ context.engine_wake }, m_execution{ context, m_output }
 {
 }
+#else
+CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext& memory) noexcept
+    : m_output{ memory }, m_execution{ context, m_output }
+{
+}
+#endif
 
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
 modules::EIdleResult MV_STD_ABI_CALL CNativeAudioExecution::wait(void* const runtime, const std::uint64_t latest_awake_ns,
     platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept
 {
@@ -254,12 +270,14 @@ modules::EIdleResult MV_STD_ABI_CALL CNativeAudioExecution::wait(void* const run
     {
         return modules::EIdleResult::failed;
     }
-    return modules::TExecutionInstance<CNativeAudioExecution>::get(runtime)->m_output.wait(latest_awake_ns, *diagnostic);
-}
-#else
-CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext& memory) noexcept
-    : m_output{ memory }, m_execution{ context, m_output }
-{
+    CNativeAudioExecution* const self = modules::TExecutionInstance<CNativeAudioExecution>::get(runtime);
+#if MV_PLATFORM_LINUX
+    if (self->m_alsa.selected())
+    {
+        return self->m_alsa.wait(latest_awake_ns, *diagnostic);
+    }
+#endif
+    return self->m_output.wait(latest_awake_ns, *diagnostic);
 }
 #endif
 

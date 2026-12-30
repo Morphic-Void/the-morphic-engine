@@ -149,8 +149,9 @@ endforeach()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
+pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 foreach(target IN ITEMS MorphicAudio MorphicTests)
-    target_link_libraries(${target} PRIVATE PkgConfig::PULSE)
+    target_link_libraries(${target} PRIVATE PkgConfig::PULSE PkgConfig::ALSA)
 endforeach()
 pkg_check_modules(X11_INPUT REQUIRED IMPORTED_TARGET xcb-xinput xcb-xkb xkbcommon xkbcommon-x11)
 pkg_check_modules(X11_REPORT REQUIRED IMPORTED_TARGET xcb-randr xcb-dri3)
@@ -178,6 +179,11 @@ target_link_libraries(MorphicTests PRIVATE BasisUniversal)
 # The wrappers pass through outside the selected native test thread.
 target_link_options(MorphicTests PRIVATE "LINKER:--wrap=eventfd" "LINKER:--wrap=eventfd_read"
     "LINKER:--wrap=eventfd_write" "LINKER:--wrap=ppoll" "LINKER:--wrap=clock_gettime")
+# Inject ALSA boundary faults only in the isolated PCM fixture.
+foreach(operation IN ITEMS hw_params_test_format poll_descriptors_count poll_descriptors
+        poll_descriptors_revents start writei resume drain state)
+    target_link_options(MorphicTests PRIVATE "LINKER:--wrap=snd_pcm_${operation}")
+endforeach()
 set(vulkan_headers_check "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/acquire_vulkan_headers.py" --verify)
 execute_process(COMMAND ${vulkan_headers_check} COMMAND_ERROR_IS_FATAL ANY)
 add_custom_target(MorphicVulkanHeadersCheck COMMAND ${vulkan_headers_check} VERBATIM)
@@ -231,6 +237,9 @@ set_tests_properties(MorphicOrdinary PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURC
 add_test(NAME MorphicPulsePlayback COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/audio/run_headless.py" --verify-pulse "$<TARGET_FILE:MorphicTests>")
 set_tests_properties(MorphicPulsePlayback PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 90)
+add_test(NAME MorphicAlsaPlayback COMMAND MorphicTests --audio-private-alsa --log-tag=alsa-private)
+set_tests_properties(MorphicAlsaPlayback PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 30
+    ENVIRONMENT "ALSA_CONFIG_PATH=tests/audio/private-alsa.conf;MORPHIC_AUDIO_ALSA_PCM=morphic_private")
 add_test(NAME MorphicOwnerWaitNative COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/owner_wait/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/owner-wait")

@@ -103,6 +103,8 @@
     <ClInclude Include="..\audio\runtime\audio_run.hpp" />
     <ClCompile Include="..\audio\runtime\audio_execution.cpp" />
     <ClInclude Include="..\audio\runtime\audio_execution.hpp" />
+    <ClCompile Include="..\audio\runtime\alsa_output.cpp" />
+    <ClInclude Include="..\audio\runtime\alsa_output.hpp" />
     <ClCompile Include="..\audio\runtime\pulse_output.cpp" />
     <ClInclude Include="..\audio\runtime\pulse_output.hpp" />
     <ClCompile Include="..\audio\runtime\tone_test.cpp" />

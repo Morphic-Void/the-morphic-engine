@@ -260,6 +260,10 @@ int main(const int argc, char** const argv)
             return run_audio_tests();
         }
 #if MV_PLATFORM_LINUX
+        if (std::strcmp(argv[i], "--audio-private-alsa") == 0)
+        {
+            return run_private_alsa_tests();
+        }
         if (std::strcmp(argv[i], "--audio-private-pulse") == 0)
         {
             return run_private_pulse_tests();

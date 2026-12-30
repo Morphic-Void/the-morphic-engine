@@ -208,7 +208,7 @@ On Ubuntu, the build tools can be installed with:
 ```sh
 sudo apt-get update
 sudo apt-get install build-essential clang cmake ninja-build python3 pkg-config \
-  libpulse-dev \
+  libpulse-dev libasound2-dev \
   libxcb1-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-xinput-dev libxcb-xkb-dev \
   libxkbcommon-dev libxkbcommon-x11-dev \
   xkb-data libx11-data
@@ -233,6 +233,8 @@ python3 tests/audio/run_headless.py ctest --test-dir build/linux-gcc --output-on
 The [Audio fixture](building_and_testing.md#audio-acceptance-and-headless-linux)
 isolates Host acceptance from the desktop. `MorphicPulsePlayback` also
 exercises a disconnected socket and a private virtual sink.
+`MorphicAlsaPlayback` loads an isolated ALSA configuration containing
+only a null PCM. Neither test requires an audio device.
 
 For Clang, use a separate `build/linux-clang` directory and
 `-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++`. For Release, choose a separate build directory

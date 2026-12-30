@@ -538,12 +538,14 @@
     <ClCompile Include="..\audio\runtime\audio_run.cpp" />
     <ClCompile Include="..\audio\runtime\audio_execution.cpp" />
     <ClCompile Include="..\audio\runtime\miniaudio_adapter.cpp" />
+    <ClCompile Include="..\audio\runtime\alsa_output.cpp" />
     <ClCompile Include="..\audio\runtime\pulse_output.cpp" />
     <ClInclude Include="..\audio\runtime\miniaudio_adapter.hpp" />
     <ClInclude Include="..\audio\runtime\miniaudio_context.inl" />
     <ClInclude Include="..\audio\runtime\vendor_allocator.hpp" />
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp" />
     <ClCompile Include="..\tests\test_suites\Audio_test_suite.cpp" />
+    <ClCompile Include="..\tests\test_suites\Alsa_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\Pulse_test_cases.cpp" />
     <ClInclude Include="..\tests\test_suites\Audio_test_suite.hpp" />
     <ClInclude Include="..\tests\test_suites\Wasapi_test_device.hpp" />

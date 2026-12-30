@@ -579,15 +579,20 @@ behaviour separately from the automated pass result.
 
 The normal Executive now runs Rendering tests, then loads `MorphicAudio` and
 requests its finite tone test, then continues the existing acceptance cases.
-This can produce a five-second middle-C tone on the default output. Loading the
+This can produce a five-second middle-C tone on the selected output. Loading the
 Audio module alone does not open a device. Ordinary `MorphicTests -t1` Audio
 checks use generated buffers and fake output; they never open a real device.
 
-Linux builds require `pkg-config` and libpulse development files
-(`libpulse-dev` on Ubuntu). Playback needs a reachable PulseAudio or
-PipeWire-Pulse server. Connection or configured output failures fail the
+Linux builds require `pkg-config`, libpulse and libasound development files
+(`libpulse-dev` and `libasound2-dev` on Ubuntu). The default route needs a
+reachable PulseAudio or PipeWire-Pulse server. Connection or configured output failures fail the
 request. Successful enumeration with zero sinks skips one test and lets
 acceptance continue. Audio does not start a server or fall back to ALSA.
+
+To select ALSA explicitly, set `MORPHIC_AUDIO_ALSA_PCM` for the Host process
+to the exact playback PCM name (1–255 bytes). Audio reads the selection at
+execution creation. An empty name, an unsupported format or an unavailable
+named device fails the request. Unset the variable for PulseAudio.
 
 The [native Linux listening check](../modules/audio_module_validation.md#native-linux-hdmi-listening-test)
 used the desktop audio session. For silent headless acceptance, make the
@@ -597,12 +602,15 @@ used the desktop audio session. For silent headless acceptance, make the
 python3 tests/audio/run_headless.py ctest --test-dir build/linux-ci --output-on-failure
 ```
 
-The wrapper starts a private PulseAudio server with no sinks or sources,
-sets `PULSE_SERVER` for its children and stops that server after the run.
+The wrapper clears any inherited ALSA selection for its children,
+starts a private PulseAudio server with no sinks or sources, sets
+`PULSE_SERVER` and stops that server after the run.
 Host acceptance therefore exercises genuine absence. A separate CTest,
 `MorphicPulsePlayback`, selects its own private sockets to check connection
-failure, zero sinks and a 44.1 kHz virtual sink. Neither fixture changes the
-desktop server. Linux CI uses this same path. Only run Host acceptance
+failure, zero sinks and a 44.1 kHz virtual sink. `MorphicAlsaPlayback`
+selects only the private null PCM in `tests/audio/private-alsa.conf`.
+These fixtures leave the desktop server unchanged. Linux CI uses this
+same path. Only run Host acceptance
 without the wrapper for a deliberate listening session. See the
 [Audio implementation and validation record](../modules/audio_module_validation.md)
 for the distinction between submitted frames and listening evidence.

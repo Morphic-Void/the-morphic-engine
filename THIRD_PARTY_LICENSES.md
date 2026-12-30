@@ -47,6 +47,9 @@ Windows SDK and Morphic's serviced thread. Windows omits the vendor runtime.
 On Linux [`pulse_output.cpp`](audio/runtime/pulse_output.cpp) adapts playback
 negotiation, priming, writable demand and drain from the same revision.
 Morphic drives libpulse's non-threaded mainloop and generates the PCM.
+[`alsa_output.cpp`](audio/runtime/alsa_output.cpp) adapts the same
+revision's ALSA parameter sequence, polling, interleaved writes and explicit
+restart to libasound and the serviced owner. Both use MIT No Attribution.
 Neither desktop Audio module links the miniaudio runtime. Linux
 `MorphicTests` retains the pinned adapter and allocation callbacks for
 device-free ownership and failure cleanup tests.

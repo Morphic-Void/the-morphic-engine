@@ -22,7 +22,7 @@ standard coordinator requests its serviced context; a module-owned execution
 class handles domain messages through the bound facade. Host owns the native
 driver and direct-connection mechanics. Loading Audio leaves
 the device closed. A `RunTestsRequest` on the Executive/Audio direct connection
-opens the default real output and
+opens the selected output and
 plays middle C as float stereo: two seconds fading up, one second at peak 0.1,
 two seconds fading down, then 250 ms of silence before stopping. The serviced
 Audio thread generates the samples. It also owns device creation, start, stop,
@@ -31,7 +31,7 @@ cleanup, logging and completion.
 ### Stage 3A Windows shared output
 
 Windows uses [WASAPI](../../audio/runtime/wasapi_output.cpp) directly.
-Linux uses libpulse. Both use
+Linux uses libpulse by default or an explicitly named ALSA PCM. Both platforms use
 the Stage 2A generation and delivery operation. The Windows implementation
 adapts the pinned miniaudio WASAPI sequence credited in the source and
 [distribution notice](../../THIRD_PARTY_LICENSES.md#audio-device-runtime).
@@ -132,7 +132,8 @@ callback queue or conversion workspace is added to Morphic.
 Opening progresses on service turns under the original 15-second deadline.
 Audio connects without autospawn and enumerates sinks. Only successful empty
 enumeration is unavailable. A missing service, rejected default stream,
-disconnect or failed operation fails that request. ALSA selection is deferred.
+disconnect or failed operation fails that request. Pulse failures never
+redirect playback to a different route.
 The open starts corked with stereo native-endian float at a requested 48 kHz
 and a provisional 80 ms buffer target. The server may fix the rate and
 adjust the buffer. Audio validates the returned format and buffer, generates
@@ -185,8 +186,100 @@ on the empty server. It drained 252,000/252,000 frames on private
 PipeWire-Pulse at 48 kHz. An earlier Ubuntu Host snapshot before the poll
 error correction also drained 231,525/231,525 frames on private PulseAudio
 16.1 at 44.1 kHz. Neither reported pre-tail underflows. These were virtual sinks.
-The historical HDMI result below used the old adapter. Check a current
-Host build on an explicitly supervised desktop for audible quality.
+
+#### Supervised Ubuntu listening at `39cc9287`
+
+On 30 December 2026 the two-worker GCC Debug Host played through
+PipeWire-Pulse to the default HDMI output at 19:58 and 19:59 UTC. Ritchie
+heard a slight wobble and requested the repeat. He reported “The wobble
+was present throughout. it seemed like it was holding and then advancing
+and then holding again, but the overall sound was still smooth with no
+crackle.” The targeted PipeWire journal windows had no matching timing
+faults. Logs `morphic_debug.host-acceptance.p11549.log` and
+`morphic_debug.host-acceptance.p11773.log` identify the two runs.
+
+With the rear Line Out connections checked and the stream observed on the
+analog stereo sink at 40%, Ritchie reported “That was smooth with no wobble.”
+The default HDMI route was unchanged before and after. See
+`morphic_debug.host-acceptance.p12611.log` and `headphones-1/route.txt`.
+All three runs consumed 252,000/252,000 stereo frames at 48 kHz, drained
+with zero reported pre-tail underflows, returned status 0 and joined the
+service before unload.
+
+In a separate private PipeWire monitor capture, each channel's first
+240,000 frames matched an independent sine and envelope reference within
+7.4505806e-09 full scale. The channels matched exactly and all 12,000 tail
+frames were zero (`virtual-tone-1/tone-check.txt`). That measurement covers
+the virtual path only. Analog listening passed for this run. HDMI listening
+remains open and the cause of the wobble is unknown.
+
+### Stage 3C Linux named ALSA output
+
+The agreed policy selects ALSA only by explicit request. [`CAlsaOutput`](../../audio/runtime/alsa_output.cpp)
+captures `MORPHIC_AUDIO_ALSA_PCM` when the serviced execution is created.
+With the selector unset, Pulse retains its normal service and idle paths.
+With it set, only the named PCM is attempted. Neither route falls back
+to the other. Invalid names, failed opens, unsupported modes
+and device loss fail the request. See the [selection and test instructions](../project/building_and_testing.md#audio-acceptance-and-headless-linux).
+
+The owner opens playback with `SND_PCM_NONBLOCK`, interleaved stereo,
+native float or signed 16-bit, and a requested 48 kHz rate. The period
+target is 10 ms with four periods buffered. The generator uses the returned
+rate. The installed buffer must hold at least two periods. Audio sets the
+start threshold to the boundary and explicitly starts after priming two
+periods or the entire remaining short tail. It requests wakeups at one
+period of available space. All thresholds use the actual negotiated sizes.
+Libasound owns the handle and temporary hardware and software parameters.
+A single Audio-attributed `TInstance` per open holds session state, up to
+16 PCM descriptors plus the engine wake and a 2,048-frame S16 array.
+Conversion silences nonfinite input and clips finite values before scaling.
+
+Busy service polls without blocking. Idle `ppoll` uses the earlier of the
+engine limit and any retry deadline. Only the owner interprets the saved
+descriptor slice via `snd_pcm_poll_descriptors_revents` after checking
+controls. Order and masks are preserved. A PCM fault ends the request.
+Engine wake, aggregate poll and clock failures retain their native diagnostic.
+Short writes preserve the pending suffix. Timed retries exclude the level-ready
+PCM from idle waits. Suspension attempts one resume per due turn. Unsupported
+resume fails the request to avoid losing queued content. One pre-tail XRUN
+can prepare, refill and restart. Even a successful restart fails finite
+acceptance. A second XRUN or one at the tail fails immediately.
+
+Before the tail, submitted frames less observed delay advance the progress
+watchdog. Final submission prompts nonblocking `snd_pcm_drain`. After
+`-EAGAIN`, a return to `SETUP` can establish completion even when polling
+would show an error on the stopped PCM. Cancellation drops the stream without
+draining, closes it and releases the session. Mixing, format conversion or
+redirection internal to a named libasound plugin is outside Audio's control.
+Nonblocking mode cannot guarantee the latency of arbitrary plugin calls.
+
+#### ALSA verification
+
+The isolated [ALSA CTest](../../tests/test_suites/Alsa_test_cases.cpp)
+negotiates with a real libasound null PCM. Test-only linker wrappers
+exercise two different descriptor masks, simultaneous engine readiness,
+short writes, restart, suspension, device loss, delayed drain, cancellation
+and reopening. They compare every accepted sample in float and S16 runs
+with uninterrupted generation. Special S16 inputs cover both endpoints,
+clipping and nonfinite values. Separate pipe faults distinguish loss of
+the engine wake from a PCM fault and retain the full wake mask after close.
+
+On 30 December 2026 the Debug Audio suite passed on Windows x64 (5,309
+assertions), WSL GCC and Ubuntu GCC (5,361 each). All 17 private Pulse
+checks passed on WSL and Ubuntu. The expanded private ALSA fixture passed
+67 assertions on WSL. With the production ALSA selection and
+an isolated file PCM backed by a null slave, the native Ubuntu two-worker
+GCC Debug Host negotiated 48 kHz float, period 480, capacity 1,920 and one
+descriptor. All 252,000 frames drained without a reported underrun.
+The channels matched, the final 12,000 frames were silent and the maximum
+error against the reference was 7.45e-9 full scale.
+
+The file capture cannot establish physical output quality or hardware
+timing. For a separately supervised check, confirm the intended PCM and
+listener before starting Host. Record the negotiated format, period,
+capacity, descriptor count, drain and cleanup, and the listener's report.
+Real-device underrun restart, suspension and removal require separate
+qualification.
 
 ### Stage 1 buffered delivery (Linux regression fixture)
 

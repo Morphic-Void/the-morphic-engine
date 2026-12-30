@@ -20,6 +20,7 @@ def run(command, case=None):
                            PULSE_SERVER=f"unix:{socket}")
         environment.pop("PULSE_SINK", None)
         environment.pop("PULSE_SOURCE", None)
+        environment.pop("MORPHIC_AUDIO_ALSA_PCM", None)
         if case:
             environment["MORPHIC_PRIVATE_PULSE"] = case
         if case == "absent":

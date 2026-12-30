@@ -14,4 +14,5 @@ int run_audio_tests();
 namespace tests { struct TTestContext; }
 void pulse_wait_tests(tests::TTestContext& ctx);
 int run_private_pulse_tests();
+int run_private_alsa_tests();
 #endif
