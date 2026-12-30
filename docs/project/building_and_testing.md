@@ -583,10 +583,11 @@ This can produce a five-second middle-C tone on the default output. Loading the
 Audio module alone does not open a device. Ordinary `MorphicTests -t1` Audio
 checks use generated buffers and fake output; they never open a real device.
 
-Linux needs a usable native audio runtime, such as PulseAudio or ALSA. Missing
-backend libraries or a failing configured default output are failures. A real
-backend reporting no output devices is explicitly unavailable with one skipped
-test and permits the remaining acceptance cases to continue.
+Linux builds require `pkg-config` and libpulse development files
+(`libpulse-dev` on Ubuntu). Playback needs a reachable PulseAudio or
+PipeWire-Pulse server. Connection or configured output failures fail the
+request. Successful enumeration with zero sinks skips one test and lets
+acceptance continue. Audio does not start a server or fall back to ALSA.
 
 The [native Linux listening check](../modules/audio_module_validation.md#native-linux-hdmi-listening-test)
 used the desktop audio session. For silent headless acceptance, make the
@@ -596,11 +597,13 @@ used the desktop audio session. For silent headless acceptance, make the
 python3 tests/audio/run_headless.py ctest --test-dir build/linux-ci --output-on-failure
 ```
 
-The wrapper starts a private PulseAudio server with no sinks or sources, sets
-`PULSE_SERVER` only for its child command, then stops that server. It does not
-modify an existing user audio server or substitute a null playback device.
-Linux CI uses this same path. Native playback uses the regular CTest/Host
-harness commands without the wrapper. See the
+The wrapper starts a private PulseAudio server with no sinks or sources,
+sets `PULSE_SERVER` for its children and stops that server after the run.
+Host acceptance therefore exercises genuine absence. A separate CTest,
+`MorphicPulsePlayback`, selects its own private sockets to check connection
+failure, zero sinks and a 44.1 kHz virtual sink. Neither fixture changes the
+desktop server. Linux CI uses this same path. Only run Host acceptance
+without the wrapper for a deliberate listening session. See the
 [Audio implementation and validation record](../modules/audio_module_validation.md)
 for the distinction between submitted frames and listening evidence.
 

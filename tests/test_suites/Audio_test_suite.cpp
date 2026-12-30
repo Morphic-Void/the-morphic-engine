@@ -965,6 +965,29 @@ void run_tests(TTestContext& ctx)
         FakeOutput output;
         FakeClock clock;
         audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
+        output.opening = modules::ETestRunStatus::busy;
+        run.begin();
+        std::uint64_t remaining{};
+        clock.awake_ms = 14999u;
+        run.check();
+        TEST_EXPECT(ctx, (run.active() && !run.committed() && !output.starts && run.remaining_wait(remaining) &&
+            (remaining == 1000000u) && (clock.entries[0].sets == 1u)));
+        ++clock.awake_ms;
+        run.check();
+        TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::failed) && (output.closes == 1u)));
+        run.begin();
+        run.cancel();
+        TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::cancelled) && (output.closes == 2u)));
+        run.begin();
+        output.opening = modules::ETestRunStatus::success;
+        run.check();
+        TEST_EXPECT(ctx, (run.active() && (output.starts == 1u) && run.accepted()));
+        run.cancel();
+    }
+    {
+        FakeOutput output;
+        FakeClock clock;
+        audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
         output.expire_during_start = &clock.awake_ms;
         output.startup_frames = 512u;
         run.begin();
@@ -1115,6 +1138,9 @@ int run_audio_tests()
 #else
     allocator_tests(ctx);
     output_ownership_tests(ctx);
+#endif
+#if MV_PLATFORM_LINUX
+    pulse_wait_tests(ctx);
 #endif
     delivery_tests(ctx);
     recovery_tests(ctx);

@@ -103,13 +103,10 @@
     <ClInclude Include="..\audio\runtime\audio_run.hpp" />
     <ClCompile Include="..\audio\runtime\audio_execution.cpp" />
     <ClInclude Include="..\audio\runtime\audio_execution.hpp" />
-    <ClCompile Include="..\audio\runtime\miniaudio_adapter.cpp" />
-    <ClInclude Include="..\audio\runtime\miniaudio_adapter.hpp" />
-    <ClInclude Include="..\audio\runtime\miniaudio_context.inl" />
+    <ClCompile Include="..\audio\runtime\pulse_output.cpp" />
+    <ClInclude Include="..\audio\runtime\pulse_output.hpp" />
     <ClCompile Include="..\audio\runtime\tone_test.cpp" />
     <ClInclude Include="..\audio\runtime\tone_test.hpp" />
-    <ClCompile Include="..\audio\runtime\vendor_allocator.cpp" />
-    <ClInclude Include="..\audio\runtime\vendor_allocator.hpp" />
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp" />
     <ClInclude Include="..\audio\runtime\wasapi_output.hpp" />
   </ItemGroup>

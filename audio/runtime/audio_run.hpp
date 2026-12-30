@@ -22,6 +22,8 @@ class IAudioOutput
 {
 public:
     virtual ~IAudioOutput() noexcept = default;
+    //  Busy keeps this open attempt alive. Advance it once per service
+    //  turn under the original preparation deadline. Only success sets rate.
     virtual modules::ETestRunStatus open(std::uint32_t& sample_rate) noexcept = 0;
     //  Refresh demand on a service pass. Scheduling reads the snapshot only.
     virtual bool refresh() noexcept = 0;
@@ -69,6 +71,7 @@ private:
     bool set(threading::CWaitDeadline& deadline, const std::uint64_t milliseconds) noexcept;
     bool remaining(const threading::CWaitDeadline& deadline, std::uint64_t& value) noexcept;
     bool budgets(std::uint64_t& overall, std::uint64_t& progress, std::uint64_t& check_time) noexcept;
+    void prepare() noexcept;
     void deliver(const std::uint32_t demand) noexcept;
     void finish(modules::ETestRunStatus status) noexcept;
     IAudioOutput& m_output;
@@ -80,7 +83,7 @@ private:
     std::uint32_t m_offset{ 0u };
     bool m_backpressure{ false };
     threading::CWaitDeadline m_overall, m_progress, m_check;
-    bool m_active{ false };
+    bool m_active{ false }, m_preparing{ false };
     modules::ETestRunStatus m_result{ modules::ETestRunStatus::invalid_request };
 };
 

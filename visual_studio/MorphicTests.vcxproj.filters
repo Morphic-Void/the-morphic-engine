@@ -4,6 +4,7 @@
     <Filter Include="Audio"><UniqueIdentifier>{5e372939-ca8a-4891-8b31-c58e6c836874}</UniqueIdentifier></Filter>
     <Filter Include="Audio\src"><UniqueIdentifier>{76614f5b-75de-404f-9bd3-127cad7086db}</UniqueIdentifier></Filter>
     <Filter Include="Audio\src\runtime"><UniqueIdentifier>{d50257b7-704a-4cba-8b24-476385f37c0f}</UniqueIdentifier></Filter>
+    <Filter Include="Audio\include\runtime"><UniqueIdentifier>{7256ae44-1692-4c82-99bc-e044201e3dc8}</UniqueIdentifier></Filter>
     <Filter Include="Executive"><UniqueIdentifier>{08e14014-ffff-4018-86ff-993bd1099848}</UniqueIdentifier></Filter>
     <Filter Include="Executive\src"><UniqueIdentifier>{2a8996cd-7a03-45f3-8d95-c8b90512e8c7}</UniqueIdentifier></Filter>
     <Filter Include="Executive\src\runtime"><UniqueIdentifier>{4fdb6381-b361-4fe4-818c-ff0db832065b}</UniqueIdentifier></Filter>
@@ -397,8 +398,13 @@
     <ClCompile Include="..\audio\runtime\audio_run.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\audio_execution.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\miniaudio_adapter.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
+    <ClCompile Include="..\audio\runtime\pulse_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
+    <ClInclude Include="..\audio\runtime\vendor_allocator.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\audio\runtime\miniaudio_context.inl"><Filter>Audio\include\runtime</Filter></ClInclude>
+    <ClInclude Include="..\audio\runtime\miniaudio_adapter.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Audio_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
+    <ClCompile Include="..\tests\test_suites\Pulse_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClInclude Include="..\tests\test_suites\Audio_test_suite.hpp"><Filter>Tests\test_suites</Filter></ClInclude>
     <ClInclude Include="..\tests\test_suites\Wasapi_test_device.hpp"><Filter>Tests\test_suites</Filter></ClInclude>
   </ItemGroup>

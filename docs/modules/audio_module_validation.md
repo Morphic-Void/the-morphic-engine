@@ -31,7 +31,7 @@ cleanup, logging and completion.
 ### Stage 3A Windows shared output
 
 Windows uses [WASAPI](../../audio/runtime/wasapi_output.cpp) directly.
-Linux retains the buffered miniaudio adapter described below. Both use
+Linux uses libpulse. Both use
 the Stage 2A generation and delivery operation. The Windows implementation
 adapts the pinned miniaudio WASAPI sequence credited in the source and
 [distribution notice](../../THIRD_PARTY_LICENSES.md#audio-device-runtime).
@@ -93,7 +93,18 @@ allocation and teardown cases.
 On 30 December 2026, focused local Debug x64 and Release Win32 builds
 passed the Audio suite with 5,305 assertions each. The pinned vendor check
 and Linux source extraction passed locally. This verification did not run
-Linux binaries or play sound. The listening records below predate Stage 3A.
+Linux binaries or play sound.
+
+After both CI workflows passed at `c1e8d172`, a supervised Debug x64
+`audio-lifecycle` run with two requested Host workers opened 48 kHz shared
+output with 1,056 frames of capacity. The log
+`morphic_debug.lifecycle-5d3afb34-audio-lifecycle.p14016.log` records two
+252,000/252,000-frame completions and cancellation during unload at 2,016
+submitted and 960 consumed on the third request. There were no observed
+pre-tail depletions. Service joined before unload. Ritchie reported
+“Smooth, two tones, the second tone starting to fade in at almost the
+instant that the first faded out. Then silence.” This covers early
+cancellation. Full-level interruption and endpoint removal remain untested.
 
 Keep listening separate from automated evidence. With the listener ready
 on the intended Windows desktop and a current Debug x64 build, run
@@ -108,7 +119,76 @@ would need to delay the third unload until the steady part of the tone,
 then confirm prompt silence, cleanup before unload and no later use of the
 stream. Terminating the process cannot verify that ordering.
 
-### Stage 1 buffered delivery (retained on Linux)
+### Stage 3B Linux PulseAudio output
+
+[`CPulseOutput`](../../audio/runtime/pulse_output.cpp) lives inline in
+the serviced execution. It owns one non-threaded
+[mainloop](https://www.freedesktop.org/software/pulseaudio/doxygen/mainloop_8h.html),
+context, playback stream and at most one explicit operation. Libpulse owns
+its protocol objects, timing updates, socket and internal buffers. Audio
+holds the typed handles and stable callback state. No worker, vendor allocator,
+callback queue or conversion workspace is added to Morphic.
+
+Opening progresses on service turns under the original 15-second deadline.
+Audio connects without autospawn and enumerates sinks. Only successful empty
+enumeration is unavailable. A missing service, rejected default stream,
+disconnect or failed operation fails that request. ALSA selection is deferred.
+The open starts corked with stereo native-endian float at a requested 48 kHz
+and a provisional 80 ms buffer target. The server may fix the rate and
+adjust the buffer. Audio validates the returned format and buffer, generates
+at the returned rate, primes within available credit and requests uncork.
+
+Busy service performs a nonblocking protocol step even with zero demand.
+On idle, the same loop watches the borrowed engine eventfd via `io_new`.
+The poll hook passes Pulse's descriptors directly to `ppoll`, capping its
+millisecond timeout against the remaining absolute awake deadline. Deferred
+work may skip polling. Each turn returns to the owner, including on interruption.
+Only the preamble clears the wake. A clock or poll failure or bad engine
+event mask stops dispatch, logs the first aggregate diagnostic and retains
+it across close for the idle hook. Stream faults stay local to the request.
+
+[`pa_stream_write`](https://www.freedesktop.org/software/pulseaudio/doxygen/stream_8h.html)
+copies from the prepared block. Writable bytes are credit. Uncorrupted
+server read indices advance the two-second watchdog up to submitted content,
+reserving the last frame for successful asynchronous drain. Pre-tail
+underflow notifications fail acceptance even after recovery. When the
+server omits the underflow index, classification uses submitted position
+at notification and can miss a delayed report. Drain confirms server
+completion only. Cancellation drops pending PCM, cancels the operation,
+detaches callbacks and disconnects only a ready stream on a ready context.
+Context teardown covers incomplete creation. The owner releases all handles
+and the wake registration before freeing the loop. Reopening starts afresh.
+
+#### Linux verification
+
+`MorphicTests --audio` covers pending setup, cancellation, retained deadlines,
+real deferred dispatch with the engine wake pending, wake ownership and a
+combined readable/hangup fault with stale `EINTR` on busy and idle turns.
+It never connects to a server. Run the separate `MorphicPulsePlayback`
+CTest with the [headless fixture](../project/building_and_testing.md#audio-acceptance-and-headless-linux)
+to check failed connection, zero sinks and an isolated 44.1 kHz virtual
+sink. The test cancels during connection, enumeration, stream creation and
+playback, exercises fresh credit and consumption without the idle hook,
+then reopens and requires all 231,525 frames and a successful drain.
+PulseAudio 16.1's [null sink](https://raw.githubusercontent.com/pulseaudio/pulseaudio/v16.1/src/modules/module-null-sink.c)
+defaults to two-second blocks. This exceeded the busy test's nominal
+1.5-second window on Ubuntu. Only the private fixture sets `norewinds=1`
+for 50 ms blocks. The production progress deadline stays at two seconds.
+
+On 30 December 2026 the focused Debug Audio suite passed on Windows x64
+(5,309 assertions) and GCC on WSL and native Ubuntu (5,361 each).
+The isolated CTest passed on WSL (5.67 s) and Ubuntu (5.89 s), with
+2 failed-connection, 2 empty-server and 13 playback checks. The Ubuntu
+coordinator verified matching implementation, build and test files by hash.
+The actual Ubuntu Host reported unavailable (status 3) and exited cleanly
+on the empty server. It drained 252,000/252,000 frames on private
+PipeWire-Pulse at 48 kHz. An earlier Ubuntu Host snapshot before the poll
+error correction also drained 231,525/231,525 frames on private PulseAudio
+16.1 at 44.1 kHz. Neither reported pre-tail underflows. These were virtual sinks.
+The historical HDMI result below used the old adapter. Check a current
+Host build on an explicitly supervised desktop for audible quality.
+
+### Stage 1 buffered delivery (Linux regression fixture)
 
 The output state includes a single-producer/single-consumer ring of interleaved
 stereo floats. Audio primes up to 8,192 frames before starting the device,
@@ -151,8 +231,8 @@ any pending suffix. A new run resets the generator and counters.
 Priming allows up to four writes before start. A service check offers at most
 one block. Zero capacity causes no generation or write. Short or zero writes
 defer retry until the existing check deadline. Only consumption advances the
-progress watchdog. The miniaudio adapter accepts frames into its callback
-queue and reports consumption separately. Completion still requires the
+progress watchdog. The retained test adapter accepts frames into its callback
+queue and reports consumption separately. Completion requires the
 entire finite tail to be consumed. Physical presentation remains unmeasured.
 
 The hardware-free Audio suite drives this operation through a scripted output
@@ -174,8 +254,8 @@ Executive runs Rendering, then Audio, then the existing acceptance flow. Its
 generic module-test watchdog remains a stall detector; the
 [execution design](module_preamble_design.md) records bounded timing retries and
 the separate sustained timing-unavailability failure policy. Audio success
-requires exactly `success` with `1/0/0`. A missing default WASAPI endpoint,
-zero enumerated Linux outputs or `MA_NO_DEVICE` can produce `unavailable`
+requires exactly `success` with `1/0/0`. A missing default WASAPI endpoint
+or successful enumeration of zero PulseAudio sinks can produce `unavailable`
 with `0/0/1`. Allocation,
 backend initialization, device-start, runtime, timing and cleanup failures do
 not become skips. Generic device-open errors remain failures because they do
@@ -194,7 +274,10 @@ representing the current workload. The existing heuristic is deliberately
 retained and should be revisited if sustained concurrent Audio work is added;
 there is no Audio-specific Host scheduling path.
 
-## Stage 1A ownership and pinned adapter (retained on Linux)
+## Stage 1A ownership and pinned adapter (Linux regression fixture)
+
+The following adapter account applies to the retained device-free tests.
+Desktop module builds use the native outputs above.
 
 | Lifetime | Owner and last use |
 | --- | --- |
@@ -337,7 +420,7 @@ isolated native Windows replay was clean. The cause of the WSLg artifact has
 not been established; this is not evidence of clean physical Linux playback.
 Generated-frame completion alone does not establish audible quality.
 
-Remaining Linux automated acceptance uses
+Linux automated acceptance at that checkpoint used
 `tests/audio/run_headless.py`, which starts a private PulseAudio server with no
 sinks or sources and sets `PULSE_SERVER` only for its child command. It does not
 alter the user's WSLg server, create a null output, or claim playback success.

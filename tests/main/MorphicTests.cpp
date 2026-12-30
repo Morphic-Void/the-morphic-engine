@@ -259,6 +259,12 @@ int main(const int argc, char** const argv)
         {
             return run_audio_tests();
         }
+#if MV_PLATFORM_LINUX
+        if (std::strcmp(argv[i], "--audio-private-pulse") == 0)
+        {
+            return run_private_pulse_tests();
+        }
+#endif
         if (std::strcmp(argv[i], "--texture-service") == 0)
         {
             return run_texture_service_tests();

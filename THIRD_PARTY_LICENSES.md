@@ -44,11 +44,12 @@ Audio uses material from David Reid's miniaudio 0.11.25, git submodule commit
 selection, shared initialization, padding and render-buffer handling to the
 Windows SDK and Morphic's serviced thread. Windows omits the vendor runtime.
 
-On Linux `MorphicAudio` privately compiles miniaudio. The ordinary test executable also
-compiles the adapter for device-free allocation and cleanup tests. No upstream
-source was modified. Decoding, encoding, waveform generation, resource manager,
-node graph, high-level engine and null backend are disabled. Audio supplies its
-own finite tone generator and explicit allocation callbacks.
+On Linux [`pulse_output.cpp`](audio/runtime/pulse_output.cpp) adapts playback
+negotiation, priming, writable demand and drain from the same revision.
+Morphic drives libpulse's non-threaded mainloop and generates the PCM.
+Neither desktop Audio module links the miniaudio runtime. Linux
+`MorphicTests` retains the pinned adapter and allocation callbacks for
+device-free ownership and failure cleanup tests.
 
 The private `audio/runtime/miniaudio_context.inl` derives its context initializer
 from that exact upstream revision under MIT No Attribution. It retains native

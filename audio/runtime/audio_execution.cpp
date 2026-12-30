@@ -15,6 +15,8 @@
 #include "audio/runtime/audio_execution.hpp"
 #if MV_PLATFORM_WINDOWS
 #include "wasapi_output.hpp"
+#elif MV_PLATFORM_LINUX
+#include "pulse_output.hpp"
 #else
 #include "miniaudio_adapter.hpp"
 #endif
@@ -223,7 +225,7 @@ public:
     static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context, void** const runtime) noexcept;
     static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept;
     static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const runtime) noexcept;
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
     static modules::EIdleResult MV_STD_ABI_CALL wait(void* const runtime, const std::uint64_t latest_awake_ns,
         platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept;
 #endif
@@ -231,13 +233,15 @@ public:
 private:
 #if MV_PLATFORM_WINDOWS
     CWasapiOutput m_output;
+#elif MV_PLATFORM_LINUX
+    CPulseOutput m_output;
 #else
     CMiniaudioOutput m_output;
 #endif
     CAudioExecution m_execution;
 };
 
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
 CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext&) noexcept
     : m_output{ context.engine_wake }, m_execution{ context, m_output }
 {
@@ -267,7 +271,7 @@ modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::create(const mo
         return modules::EExecutionStatus::invalid_argument;
     }
     *runtime = nullptr;
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
     if (!context->engine_wake.valid())
     {
         return modules::EExecutionStatus::invalid_argument;
@@ -308,7 +312,7 @@ modules::SExecutionV1 audio_execution() noexcept
     execution.create = &CNativeAudioExecution::create;
     execution.handle = &CNativeAudioExecution::handle;
     execution.destroy = &CNativeAudioExecution::destroy;
-#if MV_PLATFORM_WINDOWS
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
     execution.wait = &CNativeAudioExecution::wait;
 #endif
     return execution;

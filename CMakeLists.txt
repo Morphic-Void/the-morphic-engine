@@ -148,6 +148,10 @@ foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicRendering Mo
 endforeach()
 
 find_package(PkgConfig REQUIRED)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
+foreach(target IN ITEMS MorphicAudio MorphicTests)
+    target_link_libraries(${target} PRIVATE PkgConfig::PULSE)
+endforeach()
 pkg_check_modules(X11_INPUT REQUIRED IMPORTED_TARGET xcb-xinput xcb-xkb xkbcommon xkbcommon-x11)
 pkg_check_modules(X11_REPORT REQUIRED IMPORTED_TARGET xcb-randr xcb-dri3)
 foreach(target IN ITEMS MorphicPlatform MorphicInputPlatform MorphicTests)
@@ -224,6 +228,9 @@ set_tests_properties(MorphicPolicyAuditing PROPERTIES TIMEOUT 60)
 add_test(NAME MorphicOrdinary COMMAND MorphicTests -t1 --log-tag=linux-ci
     "--output-directory=${CMAKE_BINARY_DIR}/test-output")
 set_tests_properties(MorphicOrdinary PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 600)
+add_test(NAME MorphicPulsePlayback COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/tests/audio/run_headless.py" --verify-pulse "$<TARGET_FILE:MorphicTests>")
+set_tests_properties(MorphicPulsePlayback PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 90)
 add_test(NAME MorphicOwnerWaitNative COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/owner_wait/run_tests.py" --binary "$<TARGET_FILE:MorphicTests>"
     "--output-directory=${CMAKE_BINARY_DIR}/owner-wait")

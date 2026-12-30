@@ -117,6 +117,12 @@ void CAudioRun::begin() noexcept
     m_accepted = 0u;
     m_backpressure = false;
     if (!set(m_overall, 15000u)) return;
+    m_preparing = true;
+    check();
+}
+
+void CAudioRun::prepare() noexcept
+{
     std::uint32_t rate = 0u;
     const modules::ETestRunStatus opened = m_output.open(rate);
     std::uint64_t overall;
@@ -127,6 +133,7 @@ void CAudioRun::begin() noexcept
         finish(modules::ETestRunStatus::failed);
         return;
     }
+    if (opened == modules::ETestRunStatus::busy) return;
     if (opened != modules::ETestRunStatus::success)
     {
         finish(opened);
@@ -172,12 +179,20 @@ void CAudioRun::begin() noexcept
     {
         return;
     }
-    check();
+    m_preparing = false;
 }
 
 void CAudioRun::check() noexcept
 {
     if (!m_active) return;
+    if (m_preparing)
+    {
+        prepare();
+        if (!m_active || m_preparing)
+        {
+            return;
+        }
+    }
     std::uint64_t overall, progress, check_time;
     if (!budgets(overall, progress, check_time)) return;
 
@@ -243,6 +258,10 @@ bool CAudioRun::remaining_wait(std::uint64_t& nanoseconds) noexcept
 {
     nanoseconds = UINT64_MAX;
     if (!m_active) return true;
+    if (m_preparing)
+    {
+        return remaining(m_overall, nanoseconds);
+    }
     std::uint64_t overall = 0u, progress = 0u, check_time = 0u;
     if (!budgets(overall, progress, check_time))
     {

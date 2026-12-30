@@ -208,10 +208,18 @@ On Ubuntu, the build tools can be installed with:
 ```sh
 sudo apt-get update
 sudo apt-get install build-essential clang cmake ninja-build python3 pkg-config \
+  libpulse-dev \
   libxcb1-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-xinput-dev libxcb-xkb-dev \
   libxkbcommon-dev libxkbcommon-x11-dev \
   xkb-data libx11-data
 ```
+
+The isolated Audio checks also need the standalone `pulseaudio` daemon on
+`PATH` and its matching `module-native-protocol-unix` and `module-null-sink`
+modules. On a PipeWire desktop, keep the existing audio service running.
+Use a private PulseAudio installation or launcher on the test shell's `PATH`
+that lets the daemon find its own modules. The fixture starts and stops
+its own servers.
 
 From a checkout with the SuiteUTF and Basis Universal submodules initialized:
 
@@ -219,8 +227,12 @@ From a checkout with the SuiteUTF and Basis Universal submodules initialized:
 python3 -B -m unittest discover -s tools/tests -p test_cmake_sources.py -v
 cmake -S . -B build/linux-gcc -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
 cmake --build build/linux-gcc --parallel 2
-ctest --test-dir build/linux-gcc --output-on-failure --no-tests=error
+python3 tests/audio/run_headless.py ctest --test-dir build/linux-gcc --output-on-failure --no-tests=error
 ```
+
+The [Audio fixture](building_and_testing.md#audio-acceptance-and-headless-linux)
+isolates Host acceptance from the desktop. `MorphicPulsePlayback` also
+exercises a disconnected socket and a private virtual sink.
 
 For Clang, use a separate `build/linux-clang` directory and
 `-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++`. For Release, choose a separate build directory
