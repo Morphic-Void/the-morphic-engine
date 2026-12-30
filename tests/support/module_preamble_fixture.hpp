@@ -28,12 +28,13 @@ struct SBoundModuleTestAccess
     static EBindingResult MV_STD_ABI_CALL thread(const thread_ids::id_type) noexcept { return EBindingResult::success; }
     static EBindingResult MV_STD_ABI_CALL provision(void* const) noexcept { return EBindingResult::success; }
     static EBindingResult MV_STD_ABI_CALL memory(memory::CMemoryContext* const) noexcept { return EBindingResult::success; }
-    static void install(CBoundModule& binding) noexcept
+    static void install(CBoundModule& binding, const decltype(&provision) provisioning = &provision,
+        const decltype(&memory) install_memory = &memory) noexcept
     {
         binding.m_installed = true;
         binding.m_core.install_ambient_thread_id = &thread;
-        binding.m_core.install_thread_provisioning = &provision;
-        binding.m_core.install_thread_memory_context = &memory;
+        binding.m_core.install_thread_provisioning = provisioning;
+        binding.m_core.install_thread_memory_context = install_memory;
     }
 };
 }

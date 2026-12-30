@@ -78,7 +78,7 @@ public:
     [[nodiscard]] bool capture(CErasedOwnerMsg& msg) noexcept
     {
         const bool captured = m_resources.worker_to_host_owned_msgs.capture(msg);
-        if (captured) (void)m_resources.wait_predicate.poke_epoch_and_wake_one();
+        if (captured) m_resources.wake_worker();
         return captured;
     }
 
@@ -116,7 +116,7 @@ inline CThreadPackage::CThreadPackage(
 inline bool CThreadPackage::read(CErasedPodMsg& msg) noexcept
 {
     const bool consumed = m_resources.worker_to_host_msgs.read(msg);
-    if (consumed) (void)m_resources.wait_predicate.poke_epoch_and_wake_one();
+    if (consumed) m_resources.wake_worker();
     return consumed;
 }
 
@@ -127,7 +127,7 @@ inline SEndpointPost CThreadPackage::post(const CErasedPodMsg& msg) noexcept
         return { EEndpointPost::transport_failed };
     }
     const SEndpointPost result = m_resources.host_to_worker_msgs.post(msg);
-    if (result) m_resources.wait_predicate.poke_epoch_and_wake_one();
+    if (result) m_resources.wake_worker();
     else if (result.status == EEndpointPost::transport_failed)
     {
         m_resources.fail(EEndpointFailure::execution_failed);
@@ -138,7 +138,7 @@ inline SEndpointPost CThreadPackage::post(const CErasedPodMsg& msg) noexcept
 inline bool CThreadPackage::read(CErasedOwnerMsg& msg) noexcept
 {
     const bool consumed = m_resources.worker_to_host_owned_msgs.read(msg);
-    if (consumed) (void)m_resources.wait_predicate.poke_epoch_and_wake_one();
+    if (consumed) m_resources.wake_worker();
     return consumed;
 }
 
@@ -153,7 +153,7 @@ inline void CThreadPackage::request_exit() noexcept
     if (m_resources.wait_predicate.has_control())
     {
         //  Failed startup has already released the wait predicate and joined the thread.
-        (void)m_resources.wait_predicate.poke_epoch_and_wake_one();
+        m_resources.wake_worker();
     }
 }
 

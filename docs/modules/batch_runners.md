@@ -40,6 +40,14 @@ object contains a new result. The requester consumes every outstanding response
 and cleans up borrowed resources before exiting. The Host checks for outstanding
 work before releasing an Executive or rendering thread's module binding.
 
+A successful `CBatchClient::complete` means the terminal response was
+published. A failed wake is reported separately on the target endpoint.
+The runner never retries a published response. The requester can consume
+it before the runner finishes waking it, so Host also waits for the last
+return publisher before releasing the client and its wake targets.
+[Serviced idle callbacks](host_timed_wait.md#serviced-child-idle-waits)
+cannot submit work, including inline work, or consume responses.
+
 For execution, the runner installs its physical thread identity and the captured
 memory context in the destination DLL through its binding. The binding already
 installs module identity and the shared debug service. Work objects are not

@@ -764,6 +764,23 @@ static bool child_notice(SRequestedThread& attempt, const ELifecycle operation) 
     return attempt.requester->terminal() || attempt.requester->channel->host_control(message);
 }
 
+static void report_idle_failure(SClientRecord& client) noexcept
+{
+    if (!client.endpoint->native_wait || client.idle_fault_logged)
+    {
+        return;
+    }
+    const platform::threading::SOwnerWaitDiagnostic detail = client.endpoint->native_wait->diagnostic();
+    if (detail.operation == platform::threading::EOwnerWaitOperation::none)
+    {
+        return;
+    }
+    client.idle_fault_logged = true;
+    MV_LOG(error, "Host: worker wait failure module {}, instance {}, endpoint {}, thread {}, operation {}, domain {}, native error {}",
+        client.module.raw_value(), client.instance.value, client.identity.value, client.endpoint->thread_id.raw_value(),
+        static_cast<std::uint32_t>(detail.operation), static_cast<std::uint32_t>(detail.domain), detail.native_error);
+}
+
 void CHost::progress_threads(SModuleEndpoints& module) noexcept
 {
     using services::EServiceStatus;
@@ -835,6 +852,13 @@ void CHost::progress_threads(SModuleEndpoints& module) noexcept
                 if ((!success || attempt.ended_sent) && retire_endpoint(*attempt.client) &&
                     attempt.client->retire_host_execution(false) && attempt.package->shutdown())
                 {
+                    //  A final publisher can fail after drain_client inspected
+                    //  the endpoint. Shutdown has now excluded every publisher.
+                    report_idle_failure(*attempt.client);
+                    if (!m_emergency_shutdown && attempt.client->idle_fault_logged)
+                    {
+                        begin_emergency_shutdown();
+                    }
                     MV_LOG_RICH(info, "Host: Module %s endpoint retired, endpoint %llu",
                         system_id_registry::lookup_module_name(attempt.client->module), attempt.identity.value);
                     m_asset_service.detach_client(*attempt.client);
@@ -1065,6 +1089,7 @@ void CHost::drain_client(SClientRecord& client) noexcept
         progress_module_frontiers(client);
     }
     if (client.execution_quiescent()) (void)retire_endpoint(client);
+    report_idle_failure(client);
     const threading::EEndpointFailure failure = client.endpoint->failure.load(std::memory_order_acquire);
     if (failure != threading::EEndpointFailure::none)
     {

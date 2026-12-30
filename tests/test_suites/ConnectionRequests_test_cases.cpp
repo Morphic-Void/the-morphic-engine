@@ -343,8 +343,8 @@ struct SFixture
     enum class EInstallFault { none, changed_mode, failed_wake };
     EInstallFault install_fault{};
     host::SDirectEndpointDescriptor altered;
-    platform::threading::COwnerWait uninitialised_wait;
-    std::atomic<std::uint32_t> pending{};
+    platform::threading::COwnerWait failed_native;
+    threading::CWaitPredicate epoch;
     threading::CNotification failed_wake;
     unsigned watch_begin{ 0u }, watch_end{ 0u }, watch_pins[4]{};
     bool watching{ false };
@@ -435,7 +435,13 @@ struct SFixture
                 }
                 else
                 {
-                    require(test, failed_wake.initialise(pending, { &uninitialised_wait }), "install controlled failing wake target");
+                    require(test, (failed_native.initialise().code == platform::threading::EWaitError::none), "prepare peer wake");
+                    require(test, epoch.acquire_control(), "prepare peer epoch");
+                    successor.native_wait = &failed_native;
+                    successor.owner_wake = wake.endpoint();
+                    require(test, failed_wake.initialise(successor.worker_wake(epoch)), "install controlled failing wake target");
+                    failed_native.record_failure({ platform::threading::EOwnerWaitDomain::none,
+                        platform::threading::EOwnerWaitOperation::signal, 1u });
                     altered.peer_notification = failed_wake.endpoint();
                 }
                 messages[count].descriptor = &altered;
@@ -1104,7 +1110,7 @@ void same_module(SFixture& fixture, const bool distinct_instance)
     exchange(fixture, 0u, 3u, next);
 }
 
-void configured_fault(SFixture& fixture, const bool changed_mode)
+void configured_fault(SFixture& fixture, const bool changed_mode, const bool capacity)
 {
     fixture.install_fault = changed_mode ? SFixture::EInstallFault::changed_mode : SFixture::EInstallFault::failed_wake;
     fixture.peers[0].allow_consent = fixture.peers[1].allow_consent = true;
@@ -1114,6 +1120,20 @@ void configured_fault(SFixture& fixture, const bool changed_mode)
     {
         require(fixture.test, (fixture.peers[0].slots[0].consent_sent && fixture.peers[1].slots[0].consent_sent &&
             !fixture.peers[0].slots[0].available && !fixture.peers[1].slots[0].available), "a changed install cannot activate a consented token");
+    }
+    else if (capacity)
+    {
+        const connections::SToken token = fixture.altered.token;
+        fixture.active(0u, 1u, token);
+        fixture.invoke(1u, [&](const modules::CCommunication& communication)
+        {
+            const modules::SDestination destination{ modules::SDestination::EKind::connection, {}, token };
+            const threading::CErasedPodMsg local = threading::make_pod_message(47, test_environment::STestAssetSaveState{});
+            require(fixture.test, (communication.submit(destination, local) == modules::ESubmission::accepted), "publish once");
+        });
+        fixture.process(0u);
+        require(fixture.test, (!fixture.altered.incoming->readable_count() && !fixture.peers[0].slot(token).local),
+            "failed capacity wake consumes once without dispatching before stop");
     }
     else
     {
@@ -1134,6 +1154,16 @@ void configured_fault(SFixture& fixture, const bool changed_mode)
     }
     require(fixture.test, fixture.clients[0].preamble->failed(), "the real Host preamble latches the injected failure");
     fixture.turns();
+    if (!changed_mode)
+    {
+        require(fixture.test, (fixture.peers[0].stopping && !fixture.failed_wake.reader().failed() &&
+            (fixture.successor.failure.load() == threading::EEndpointFailure::wake_failed)), "stop after peer wake failure");
+        const std::uint32_t before = fixture.epoch.get_word();
+        fixture.failed_wake.reader().clear_pending();
+        require(fixture.test, (before && fixture.failed_wake.endpoint().signal() && (fixture.epoch.get_word() != before)),
+            "cleanup still wakes the healthy epoch");
+        fixture.epoch.release_control();
+    }
 }
 
 void replacement(SFixture& fixture, const bool bulk)
@@ -1213,6 +1243,7 @@ int run_connection_request_tests(const char* const case_name)
     SAllocations ledger;
     memory::CMemoryAllocator allocator{ &ledger, &SAllocations::allocate, &SAllocations::free };
     memory::CMemoryContext memory{ allocator };
+    for (unsigned pass = 0u; pass < (failed_wake ? 2u : 1u); ++pass)
     {
         const tests::TMemoryContextScope scope{ &memory };
         SFixture fixture{ ctx, memory, ledger, unregistered, (siblings || distinct || changed_mode || failed_wake), distinct };
@@ -1220,7 +1251,7 @@ int run_connection_request_tests(const char* const case_name)
         else if (first || second) bulk_negotiation(fixture, first ? 0u : 1u);
         else if (invalid) invalid_requests(fixture);
         else if (siblings || distinct) same_module(fixture, distinct);
-        else if (changed_mode || failed_wake) configured_fault(fixture, changed_mode);
+        else if (changed_mode || failed_wake) configured_fault(fixture, changed_mode, (pass != 0u));
         else if (unregistered) unavailable(fixture);
         else if (correlation) correlations(fixture);
         else if (replace) replacement(fixture, bulk);

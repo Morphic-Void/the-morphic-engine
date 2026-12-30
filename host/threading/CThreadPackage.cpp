@@ -80,13 +80,28 @@ bool CThreadPackage::install_preamble(host::CModulePreamble& preamble) noexcept
     {
         return false;
     }
+    //  Dependency notices can be published before startup. Establish both
+    //  targets before any such publication or batch/notification borrow.
+    if (preamble.uses_idle_wait())
+    {
+        if (m_batch_client || (m_resources.idle_wake.initialise().code != platform::threading::EWaitError::none))
+        {
+            return false;
+        }
+        m_resources.native_wait = &m_resources.idle_wake;
+    }
+    if (!m_resources.wait_predicate.acquire_control())
+    {
+        return false;
+    }
+    m_resources.wait_target = &m_resources.wait_predicate;
     m_preamble = &preamble;
     return true;
 }
 
 bool CThreadPackage::startup() noexcept
 {
-    if (!m_preamble && (m_config.entry_point == nullptr))
+    if (m_created || (m_preamble ? !m_resources.wait_predicate.has_control() : !m_config.entry_point))
     {
         return false;
     }
@@ -97,9 +112,9 @@ bool CThreadPackage::startup() noexcept
         {
             if (m_resources.worker_to_host_owned_msgs.initialise(0u))
             {
-                if (m_resources.wait_predicate.acquire_control())
+                if (m_preamble || m_resources.wait_predicate.acquire_control())
                 {
-                    m_resources.wait_target = &m_resources.wait_predicate;
+                    if (!m_preamble) m_resources.wait_target = &m_resources.wait_predicate;
                     bool prepared = !m_host_notification || m_resources.pin_notification(*m_host_notification);
                     if (prepared && m_host_notification)
                     {
@@ -119,7 +134,6 @@ bool CThreadPackage::startup() noexcept
                     }
                     m_resources.control_state.mark_empty();
                     retire_host_execution();
-                    release_wait_control();
                 }
                 m_resources.worker_to_host_owned_msgs.deallocate();
             }
@@ -127,6 +141,7 @@ bool CThreadPackage::startup() noexcept
         }
         m_resources.host_to_worker_msgs.deallocate();
     }
+    if (m_resources.wait_predicate.has_control()) release_wait_control();
     return false;
 }
 
@@ -136,7 +151,7 @@ bool CThreadPackage::install_batch_client(SBatchShared& shared, const module_ids
     {
         return false;
     }
-    if (!m_batch_client.emplace(shared, m_resources.control_state, m_resources.wait_predicate, module_id, binding))
+    if (!m_batch_client.emplace(shared, m_resources.control_state, m_resources.worker_wake(m_resources.wait_predicate), module_id, binding))
     {
         return false;
     }
@@ -190,7 +205,7 @@ bool CThreadPackage::shutdown() noexcept
     if (m_created)
     {
         m_resources.control_state.request_exit();
-        if (m_resources.wait_predicate.has_control()) (void)m_resources.wait_predicate.poke_epoch_and_wake_one();
+        if (m_resources.wait_predicate.has_control()) m_resources.wake_worker();
         if (!execution_ended()) return false;
         if (!join_execution()) return false;
         release_wait_control();
@@ -215,11 +230,14 @@ void CThreadPackage::release_wait_control() noexcept
     {
         std::this_thread::yield();
     }
+    m_resources.wait_target = nullptr;
     m_resources.wait_predicate.release_control();
 }
 
 CThreadPackage::~CThreadPackage() noexcept
 {
+    //  Provisioning may have failed before thread creation.
+    if (!m_created && m_resources.wait_predicate.has_control()) release_wait_control();
     MV_ASSERT(m_resources.notification_pins == 0u);
 }
 

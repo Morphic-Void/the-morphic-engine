@@ -14,6 +14,7 @@
 #include "framework/module/host_restriction.hpp"
 #include "framework/services/service_protocol.hpp"
 #include "foundation/threading/CNotification.hpp"
+#include "foundation/threading/CThreadControlState.hpp"
 
 namespace modules
 {
@@ -24,9 +25,13 @@ struct SHostStopEndpoint
 {
     std::atomic<std::uint32_t>* requested{ nullptr };
     platform::threading::SWakeEndpoint wake;
+    const threading::CThreadControlState* control{ nullptr };
     [[nodiscard]] bool request() const noexcept
     {
-        if (!requested) return false;
+        if (!requested || (control && control->in_idle_callback()))
+        {
+            return false;
+        }
         requested->store(1u, std::memory_order_release);
         return !wake.is_valid() || wake.signal();
     }

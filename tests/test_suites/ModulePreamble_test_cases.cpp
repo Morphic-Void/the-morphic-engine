@@ -33,9 +33,15 @@
 #include "tests/support/module_preamble_fixture.hpp"
 #include "tests/test_suites/ExecutionFixture_test_cases.hpp"
 
+#if MV_PLATFORM_WINDOWS
+#include "platform/windows_include.hpp"
+#elif MV_PLATFORM_LINUX
+#include "tests/test_suites/HostWait_test_cases.hpp"
+#endif
+
 using tests::SDllAllocation;
 
-static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 72u : 48u));
+static_assert(sizeof(modules::SExecutionV1) == ((sizeof(void*) == 8u) ? 80u : 56u));
 static_assert(sizeof(modules::SInvocation) == 232u);
 static_assert(sizeof(modules::SExecutionNotification) == 152u);
 static_assert(offsetof(modules::SExecutionNotification, pod_admission) == 144u);
@@ -608,8 +614,136 @@ void execution_boundary(tests::TTestContext& ctx)
 //  Module execution and dependency probes
 //==============================================================================
 
+enum class EIdleCase : std::uint32_t
+{
+    ordinary, aggregate, decline, failure, malformed, guard, rollback
+};
+
 struct SExecutionFixture
 {
+    EIdleCase mode{ EIdleCase::ordinary };
+    platform::threading::COwnerWait device;
+    threading::CNotification publication;
+    std::atomic<unsigned> phase{};
+    std::atomic<bool> drained{};
+    unsigned idle_calls{}, services_before_idle{}, inline_runs{}, guard_timeouts{};
+    bool device_seen{}, due{}, engine_seen{}, post_stop_service{}, captured{}, discarded{};
+    modules::SHostStopEndpoint stop;
+
+    static inline thread_local void* installed{};
+    static modules::EBindingResult MV_STD_ABI_CALL provision(void* const value) noexcept
+    {
+        installed = value;
+        return modules::EBindingResult::success;
+    }
+    static modules::EBindingResult MV_STD_ABI_CALL install_memory(memory::CMemoryContext* const context) noexcept
+    {
+        (void)memory::set_thread_memory_context(context ? context : test_environment::executive_memory_context());
+        return modules::EBindingResult::success;
+    }
+    static void MV_STD_ABI_CALL inline_work(void* const object) noexcept
+    {
+        ++*static_cast<unsigned*>(object);
+    }
+
+    static modules::EIdleResult MV_STD_ABI_CALL wait(void* const runtime, const std::uint64_t latest,
+        platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept
+    {
+        using namespace platform::threading;
+        using modules::EIdleResult;
+        SExecutionFixture& self = *static_cast<SExecutionFixture*>(runtime);
+        const SNativeWakeView engine = self.context->engine_wake;
+        const SNativeWakeView local = self.device.borrow();
+        std::uint64_t now{};
+        ++self.idle_calls;
+        if ((query_awake_nanoseconds(now).code != EWaitError::none) ||
+            ((latest > now) && ((latest - now) > 250000000u)))
+        {
+            self.valid_sources = false;
+            return EIdleResult::failed;
+        }
+        self.valid_sources = self.valid_sources && !self.stopping && engine.valid() && (installed == self.context) &&
+            (memory::get_ambient_memory_context() == test_environment::executive_memory_context()) &&
+            (self.created_on == query_current_thread_id()) && (self.self_count == 100u) &&
+            (self.async_count > self.services_before_idle) && !self.stop.request() &&
+            (self.copied.submit({}, threading::make_pod_message(42, services::OpenServiceResult{})) == modules::ESubmission::invalid) &&
+            (self.context->batch->submit(&inline_work, &self.inline_runs, 1u).status == threading::EBatchSubmission::rejected);
+        self.services_before_idle = self.async_count;
+        installed = nullptr;
+        if (self.mode == EIdleCase::failure)
+        {
+#if MV_PLATFORM_WINDOWS
+            *diagnostic = { EOwnerWaitDomain::win32, EOwnerWaitOperation::wait, 73u };
+#else
+            *diagnostic = { EOwnerWaitDomain::errno_value, EOwnerWaitOperation::wait, 73u };
+#endif
+            return EIdleResult::failed;
+        }
+        if (self.mode == EIdleCase::malformed)
+        {
+            return static_cast<EIdleResult>(42u);
+        }
+        if (self.mode == EIdleCase::decline)
+        {
+            //  A publisher crossing the decline must defeat an indefinite
+            //  park even though the next epoch observation would miss it.
+            if (self.idle_calls == 1u)
+            {
+                self.valid_sources = self.valid_sources && self.publication.endpoint().signal() && self.publication.endpoint().signal();
+            }
+            else self.phase.store(1u, std::memory_order_release);
+            return EIdleResult::engine_only;
+        }
+        //  The last Host capacity wake can precede epoch capture but
+        //  follow acknowledgement. Take one fresh cycle after drain.
+        if ((self.mode == EIdleCase::guard) && (self.idle_calls == 1u))
+        {
+            return EIdleResult::resume;
+        }
+        if (self.due || (self.mode == EIdleCase::guard))
+        {
+            self.phase.store(1u, std::memory_order_release);
+        }
+        const std::uint64_t left = (now < latest) ? (latest - now) : 0u;
+        if (self.device_seen && !self.due)
+        {
+            self.valid_sources = self.valid_sources && (left <= 10000000u);
+        }
+        const int timeout = static_cast<int>((left + 999999u) / 1000000u);
+#if MV_PLATFORM_WINDOWS
+        const HANDLE handles[]{ engine.handle, local.handle };
+        const DWORD result = WaitForMultipleObjects(2u, handles, FALSE, static_cast<DWORD>(timeout));
+        const bool device_ready = result == (WAIT_OBJECT_0 + 1u);
+        const bool engine_ready = result == WAIT_OBJECT_0;
+        const bool elapsed = result == WAIT_TIMEOUT;
+#elif MV_PLATFORM_LINUX
+        bool device_ready{}, engine_ready{};
+        const int result = poll_test_wakes(engine.descriptor, local.descriptor, timeout, engine_ready, device_ready);
+        const bool elapsed = result == 0;
+#else
+        const bool device_ready = false, engine_ready = false, elapsed = false;
+#endif
+        if (self.mode == EIdleCase::guard)
+        {
+            self.valid_sources = self.valid_sources && elapsed;
+            if (elapsed) ++self.guard_timeouts;
+        }
+        if (device_ready)
+        {
+            self.valid_sources = self.valid_sources && !self.device_seen &&
+                (self.device.begin_cycle().code == EWaitError::none);
+            self.device_seen = true;
+        }
+        if (elapsed && self.device_seen) self.due = true;
+        if (engine_ready && self.due)
+        {
+            self.engine_seen = true;
+            self.captured = true;
+        }
+        self.valid_sources = self.valid_sources && (engine_ready || device_ready || elapsed);
+        return EIdleResult::resume;
+    }
+
     const modules::SExecutionContext* context{ nullptr };
     modules::CCommunication copied;
     std::uint32_t self_count{ 0u }, host_count{ 0u }, async_count{ 0u }, admission_count{ 0u }, destroy_count{ 0u };
@@ -630,6 +764,12 @@ struct SExecutionFixture
         self.context = context;
         self.created_on = platform::threading::query_current_thread_id();
         self.copied = *context->communication;
+        if (context->execution) self.stop = context->execution->stop;
+        if (context->engine_wake.valid())
+        {
+            self.valid_sources = (context->batch->submit(&inline_work, &self.inline_runs, 1u).status ==
+                threading::EBatchSubmission::completed_inline);
+        }
         *runtime = &self;
         return modules::EExecutionStatus::success;
     }
@@ -686,6 +826,7 @@ struct SExecutionFixture
             case modules::EExecutionEvent::service_async:
             {
                 ++self.async_count;
+                self.valid_sources = self.valid_sources && !self.captured;
                 if (self.pending)
                 {
                     const modules::ESubmission posted = communication.submit({}, message);
@@ -696,6 +837,8 @@ struct SExecutionFixture
             case modules::EExecutionEvent::stop:
             {
                 self.stopping = true;
+                self.discarded = self.captured;
+                self.captured = false;
                 break;
             }
             case modules::EExecutionEvent::provider_admission_closed:
@@ -711,6 +854,18 @@ struct SExecutionFixture
         *progress = {};
         progress->ready = 1u;
         progress->work_complete = self.stopping ? 1u : 0u;
+        if (self.stopping && (invocation->event == modules::EExecutionEvent::service_async))
+        {
+            self.post_stop_service = true;
+        }
+        if (self.device_seen && !self.due && !self.stopping) progress->next_wake_ns = 10000000u;
+        if (self.context->engine_wake.valid())
+        {
+            //  Idle scenarios start after the last capacity publication.
+            progress->work_pending = (!self.stopping && !self.drained.load(std::memory_order_acquire)) ? 1u : 0u;
+            installed = nullptr;
+            (void)memory::set_thread_memory_context(nullptr);
+        }
         return modules::EExecutionStatus::success;
     }
     static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const runtime) noexcept
@@ -1587,6 +1742,7 @@ void standard_coordinator_controls(tests::TTestContext& ctx)
         child_execution.create = &CPeerExecution::create;
         child_execution.handle = &CPeerExecution::dispatch;
         child_execution.destroy = &CPeerExecution::destroy;
+        if (!scenario) child_execution.wait = &SExecutionFixture::wait;
         const modules::SChildExecution child{ &child_execution, nullptr, thread_ids::audio };
         modules::SExecutionV1 execution;
         execution.initial_child = &child;
@@ -1711,7 +1867,7 @@ void standard_coordinator_controls(tests::TTestContext& ctx)
 
 void rejected_child_contracts(tests::TTestContext& ctx)
 {
-    for (unsigned fault = 0u; fault < 3u; ++fault)
+    for (unsigned fault = 0u; fault < 5u; ++fault)
     {
         platform::threading::COwnerWait wake;
         TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
@@ -1732,6 +1888,15 @@ void rejected_child_contracts(tests::TTestContext& ctx)
         if (fault == 0u)
         {
             child_execution.size = offsetof(modules::SExecutionV1, asset_message_contract);
+        }
+        else if (fault == 3u)
+        {
+            child_execution.size = offsetof(modules::SExecutionV1, wait);
+        }
+        else if (fault == 4u)
+        {
+            child_execution.wait = &SExecutionFixture::wait;
+            child_execution.flags = modules::k_execution_native_events;
         }
         else
         {
@@ -2400,6 +2565,22 @@ void native_borrows(tests::TTestContext& ctx)
 
 void rejected_execution_roles(tests::TTestContext& ctx)
 {
+    modules::SExecutionV1 descriptor;
+    descriptor.wait = &SExecutionFixture::wait;
+    TEST_EXPECT(ctx, !descriptor.is_valid());
+    descriptor.create = &SExecutionFixture::create;
+    descriptor.handle = &SExecutionFixture::handle;
+    descriptor.destroy = &SExecutionFixture::destroy;
+    TEST_EXPECT(ctx, descriptor.is_valid());
+    modules::CBoundModule pump_binding;
+    modules::SBoundModuleTestAccess::install(pump_binding);
+    host::SClientRecord pump{ module_ids::executive, 41u, nullptr, { 42u } };
+    TEST_EXPECT(ctx, !pump.initialise_execution(pump_binding, descriptor));
+    descriptor.flags = modules::k_execution_native_events;
+    TEST_EXPECT(ctx, !descriptor.is_valid());
+    descriptor.flags = 0u;
+    descriptor.size = offsetof(modules::SExecutionV1, wait);
+    TEST_EXPECT(ctx, !descriptor.is_valid());
     modules::CBoundModule binding;
     modules::SBoundModuleTestAccess::install(binding);
     for (std::uint32_t mode = 0u; mode < 2u; ++mode)
@@ -2460,7 +2641,7 @@ void setup_allocation_rollback(tests::TTestContext& ctx)
 
 }
 
-void serviced_driver(tests::TTestContext& ctx)
+void serviced_driver(tests::TTestContext& ctx, const EIdleCase mode)
 {
     platform::threading::COwnerWait wake;
     TEST_EXPECT(ctx, (wake.initialise().code == platform::threading::EWaitError::none));
@@ -2481,15 +2662,55 @@ void serviced_driver(tests::TTestContext& ctx)
     execution.handle = &SExecutionFixture::handle;
     execution.destroy = &SExecutionFixture::destroy;
     SExecutionFixture state;
+    state.mode = mode;
+    const bool opted = mode != EIdleCase::ordinary;
+    const bool guard = mode == EIdleCase::guard;
+    const bool fault = (mode == EIdleCase::failure) || (mode == EIdleCase::malformed) || guard;
+    if (opted)
+    {
+        modules::SBoundModuleTestAccess::install(binding, &SExecutionFixture::provision, &SExecutionFixture::install_memory);
+        execution.wait = &SExecutionFixture::wait;
+    }
     host::CModulePreamble preamble{ resources, channel, binding, execution, *memory::get_ambient_memory_context(), &state };
     TEST_EXPECT(ctx, package.install_preamble(preamble));
+    threading::SBatchShared shared;
+    modules::SHostExecutionContext view;
+    std::atomic<std::uint32_t> requested{};
+    host::CHostRestrictions restrictions;
+    if (opted)
+    {
+        TEST_EXPECT(ctx, (state.device.initialise().code == platform::threading::EWaitError::none));
+        if (!guard) TEST_EXPECT(ctx, state.device.endpoint().signal());
+        TEST_EXPECT(ctx, package.install_batch_client(shared, module_ids::executive, &binding));
+        view.stop = { &requested, wake.endpoint(), &resources.control_state };
+        view.subscription.value = 1u;
+        view.restriction = restrictions.reader();
+        TEST_EXPECT(ctx, package.install_host_execution(view, state.publication));
+        resources.signal_consumer();
+        TEST_EXPECT(ctx, (resources.wait_predicate.get_word() != 0u));
+        if (mode == EIdleCase::rollback)
+        {
+            //  A previously bound subscription cannot be pinned again.
+            TEST_EXPECT(ctx, state.publication.initialise(requested));
+            if (package.startup()) std::_Exit(1);
+            TEST_EXPECT(ctx, (!resources.notification_pins && !resources.wait_predicate.has_control() &&
+                !package.retains_execution() && !package.preparation()));
+            TEST_EXPECT(ctx, !package.startup());
+            TEST_EXPECT(ctx, package.shutdown());
+            return;
+        }
+    }
     const bool started = package.startup();
     TEST_EXPECT(ctx, started);
     if (!started) return;
+    TEST_EXPECT(ctx, !package.startup());
     threading::CWaitDeadline timeout;
     TEST_EXPECT(ctx, (timeout.set_after_milliseconds(5000u).code == platform::threading::EWaitError::none));
     std::uint32_t received = 0u;
     bool stopped = false, closed = false, sealed = false, valid = true;
+    bool ready = false, injected = false, expired = false;
+    std::uint64_t declined_at{};
+    std::uint32_t heartbeat{};
     while (!package.execution_ended())
     {
         host::SLifecycleMessage control;
@@ -2517,11 +2738,48 @@ void serviced_driver(tests::TTestContext& ctx)
                 control.operation = host::ELifecycle::sealed;
                 valid = valid && channel.host_control(control);
             }
-            else valid = valid && (control.operation == host::ELifecycle::ready);
+            else if (control.operation == host::ELifecycle::ready) ready = true;
+            else valid = false;
         }
         threading::CErasedPodMsg message;
         while (channel.read_host_pod(message)) ++received;
-        if (!stopped && (received == 33u) && state.self_complete.load(std::memory_order_acquire))
+        if (ready && (received == 33u)) state.drained.store(true, std::memory_order_release);
+        const bool committed = state.phase.load(std::memory_order_acquire) != 0u;
+        if (guard && committed && !injected)
+        {
+            //  The worker has selected its aggregate wait. Neither native
+            //  source is ready. Fail only the producer's native leg.
+            using namespace platform::threading;
+            injected = true;
+            TEST_EXPECT(ctx, (wake.begin_cycle().code == EWaitError::none));
+            const std::uint32_t before = resources.wait_predicate.get_word();
+#if MV_PLATFORM_WINDOWS
+            constexpr EOwnerWaitDomain domain = EOwnerWaitDomain::win32;
+#else
+            constexpr EOwnerWaitDomain domain = EOwnerWaitDomain::errno_value;
+#endif
+            resources.idle_wake.record_failure({ domain, EOwnerWaitOperation::signal, 91u });
+            TEST_EXPECT(ctx, !state.publication.endpoint().signal());
+            TEST_EXPECT(ctx, (state.publication.reader().pending() && !state.publication.reader().failed() &&
+                (resources.wait_predicate.get_word() != before)));
+            CWaitDeadline immediate;
+            (void)immediate.set_after_milliseconds(0u);
+            TEST_EXPECT(ctx, (wake.wait(immediate).status == EOwnerWaitStatus::activity));
+        }
+        bool may_stop = !opted || (!fault && committed) || (fault && closed);
+        if ((mode == EIdleCase::decline) && may_stop && !stopped)
+        {
+            std::uint64_t now{};
+            (void)platform::threading::query_awake_nanoseconds(now);
+            if (!declined_at)
+            {
+                declined_at = now;
+                heartbeat = resources.control_state.query_heartbeat_epoch();
+            }
+            may_stop = (now - declined_at) >= 320000000u;
+            if (may_stop) TEST_EXPECT(ctx, (resources.control_state.query_heartbeat_epoch() == heartbeat));
+        }
+        if (!stopped && (received == 33u) && state.self_complete.load(std::memory_order_acquire) && may_stop)
         {
             stopped = true;
             package.request_exit();
@@ -2529,22 +2787,56 @@ void serviced_driver(tests::TTestContext& ctx)
         std::uint64_t remaining = 0u;
         if ((timeout.remaining_nanoseconds(remaining).code != platform::threading::EWaitError::none) || !remaining)
         {
-            valid = false;
+            if (expired)
+            {
+                std::cerr << "Serviced fixture could not retire after exit request" << std::endl;
+                std::_Exit(1);
+            }
+            expired = true;
             package.request_exit();
-            break;
+            (void)timeout.set_after_milliseconds(5000u);
         }
         threading::CWaitDeadline next;
         (void)next.set_after_milliseconds(1u);
+        (void)wake.begin_cycle();
         (void)wake.wait(next);
     }
-    TEST_EXPECT(ctx, (valid && stopped && closed && sealed && package.execution_ended()));
-    //  Join publishes the fixture's non-atomic callback state to this owner.
+    TEST_EXPECT(ctx, (!expired && valid && stopped && closed && sealed && package.execution_ended()));
+    if (!package.join_terminated_execution())
+    {
+        std::cerr << "Serviced fixture could not join" << std::endl;
+        std::_Exit(1);
+    }
+    if (fault)
+    {
+        const std::uint32_t before = resources.wait_predicate.get_word();
+        TEST_EXPECT(ctx, (state.publication.endpoint().signal() && !state.publication.reader().failed() &&
+            (resources.wait_predicate.get_word() != before)));
+    }
+    TEST_EXPECT(ctx, package.retire_host_execution());
     TEST_EXPECT(ctx, package.shutdown());
     TEST_EXPECT(ctx, ((state.self_count == 100u) && (state.host_count == 2u) && (state.admission_count == 1u)));
     TEST_EXPECT(ctx, (state.foreign_rejected && state.valid_sources && (state.destroy_count == 1u)));
     TEST_EXPECT(ctx, ((state.created_on == state.destroyed_on) &&
         (state.created_on != platform::threading::query_current_thread_id())));
-    TEST_EXPECT(ctx, (preamble.destroyed() && !preamble.failed()));
+    TEST_EXPECT(ctx, (preamble.destroyed() && (preamble.failed() == fault)));
+    TEST_EXPECT(ctx, (state.post_stop_service && !requested.load() && (state.inline_runs == (opted ? 1u : 0u))));
+    TEST_EXPECT(ctx, (preamble.context().engine_wake.valid() == opted));
+    if (guard)
+    {
+        TEST_EXPECT(ctx, (injected && state.guard_timeouts && ((state.guard_timeouts + 1u) == state.idle_calls) &&
+            (resources.idle_wake.diagnostic().native_error == 91u)));
+    }
+    else if (fault)
+    {
+        using platform::threading::EOwnerWaitOperation;
+        const EOwnerWaitOperation operation = (mode == EIdleCase::failure) ?
+            EOwnerWaitOperation::wait : EOwnerWaitOperation::invalid_idle_result;
+        TEST_EXPECT(ctx, ((state.idle_calls == 1u) && (resources.idle_wake.diagnostic().operation == operation)));
+        if (mode == EIdleCase::failure) TEST_EXPECT(ctx, (resources.idle_wake.diagnostic().native_error == 73u));
+    }
+    if (mode == EIdleCase::aggregate) TEST_EXPECT(ctx, (state.device_seen && state.due && state.engine_seen && state.discarded));
+    if (mode == EIdleCase::decline) TEST_EXPECT(ctx, (state.idle_calls >= 2u));
 }
 
 }   //  namespace
@@ -2605,7 +2897,15 @@ void run_module_preamble_tests(tests::TTestContext& ctx)
     rejected_execution_roles(ctx);
     native_borrows(ctx);
     setup_allocation_rollback(ctx);
-    serviced_driver(ctx);
+    serviced_driver(ctx, EIdleCase::ordinary);
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
+    serviced_driver(ctx, EIdleCase::aggregate);
+    serviced_driver(ctx, EIdleCase::decline);
+    serviced_driver(ctx, EIdleCase::failure);
+    serviced_driver(ctx, EIdleCase::malformed);
+    serviced_driver(ctx, EIdleCase::guard);
+    serviced_driver(ctx, EIdleCase::rollback);
+#endif
 }
 
 int run_host_control_pressure_focused()
@@ -2635,10 +2935,42 @@ int run_host_observation_focused()
     return ctx.report("Host module observation and dependency delivery");
 }
 
+//  Report elapsed cost without a scheduler-dependent pass threshold. One
+//  publisher, no sleeping consumer. Include reset/drain in each burst.
+static void measure_worker_wakes(tests::TTestContext& ctx)
+{
+    using namespace platform::threading;
+    threading::CThreadResources resources{ module_ids::executable, module_ids::executive, thread_ids::executive, {} };
+    TEST_EXPECT(ctx, resources.wait_predicate.acquire_control());
+    TEST_EXPECT(ctx, (resources.idle_wake.initialise().code == EWaitError::none));
+    resources.wait_target = &resources.wait_predicate;
+    constexpr unsigned count = 65536u;
+    for (const unsigned burst : { 1u, 64u })
+    {
+        for (const bool native : { false, true })
+        {
+            resources.native_wait = native ? &resources.idle_wake : nullptr;
+            std::uint64_t start{}, end{};
+            bool valid = query_awake_nanoseconds(start).code == EWaitError::none;
+            for (unsigned i = 0u; i < count; i += burst)
+            {
+                if (native && (resources.idle_wake.begin_cycle().code != EWaitError::none)) valid = false;
+                for (unsigned j = 0u; j < burst; ++j) resources.wake_worker();
+            }
+            TEST_EXPECT(ctx, (valid && (query_awake_nanoseconds(end).code == EWaitError::none) && (end >= start)));
+            std::cout << "Worker wake, native=" << native << ", burst=" << burst << ", ns/publication="
+                << (static_cast<double>(end - start) / count) << '\n';
+        }
+    }
+    TEST_EXPECT(ctx, (resources.wait_predicate.get_word() == (count << 2u)));
+    resources.wait_predicate.release_control();
+}
+
 int run_module_preamble_focused()
 {
     tests::TTestContext ctx;
     run_module_preamble_tests(ctx);
+    measure_worker_wakes(ctx);
     return ctx.report("ModulePreamble");
 }
 

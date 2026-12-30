@@ -18,5 +18,6 @@ void run_host_wait_tests(tests::TTestContext& ctx);
 int run_owner_wait_native_tests(const char* const case_name);
 
 #if MV_PLATFORM_LINUX
+int poll_test_wakes(const int engine, const int device, const int timeout, bool& engine_ready, bool& device_ready) noexcept;
 bool run_owner_wait_linux_tests(tests::TTestContext& ctx, const char* const case_name);
 #endif

@@ -26,7 +26,7 @@ SClientRecord::SClientRecord(const module_ids::id_type module, const std::uint64
 bool SClientRecord::initialise_execution(modules::CBoundModule& binding, const modules::SExecutionV1& execution,
     void* const creation_context, const std::uint32_t ordinary_capacity, const std::uint32_t fallback_limit) noexcept
 {
-    if (channel || pending_replies || preamble || !execution.is_valid())
+    if (channel || pending_replies || preamble || !execution.is_valid() || (!thread && execution.wait))
     {
         return false;
     }
@@ -294,7 +294,7 @@ bool SClientRecord::install_host_execution(const modules::SHostRestrictionReader
     host_execution.client = identity;
     host_execution.subscription = { identity.value };
     host_execution.restriction = reader;
-    if (module == module_ids::executive) host_execution.stop = { &host_stop_requested, owner_wake };
+    if (module == module_ids::executive) host_execution.stop = { &host_stop_requested, owner_wake, &endpoint->control_state };
     if (thread)
     {
         if (!thread->install_host_execution(host_execution, restriction_notification)) return false;

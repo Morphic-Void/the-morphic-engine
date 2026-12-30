@@ -184,6 +184,8 @@ struct SExecutionContext
     threading::CBatchClient* batch{ nullptr };
     platform::threading::SWakeEndpoint owner_wake;
     void* creation_context{ nullptr };
+    //  Stable through destroy. Register for waiting only, never drain or close.
+    alignas(8) platform::threading::SNativeWakeView engine_wake;
 };
 
 enum class EExecutionEvent : std::uint32_t
@@ -269,6 +271,13 @@ inline constexpr char k_execution_symbol_name[]{ "morphic_module_execution_v1" }
 inline constexpr std::uint32_t k_execution_native_events = 1u;
 inline constexpr std::uint64_t k_asset_message_contract = 1u;
 
+enum class EIdleResult : std::uint32_t
+{
+    resume,      // One native step, including device-local recovery.
+    engine_only, // Side-effect-free decline. The engine may park indefinitely.
+    failed       // Aggregate failure. Supply the first native diagnostic.
+};
+
 struct SExecutionV1
 {
     std::uint32_t size{ sizeof(SExecutionV1) }, version{ 1u }, flags{ 0u };
@@ -295,6 +304,11 @@ struct SExecutionV1
     //  Check size before this field when the descriptor is module-owned.
     alignas(8) std::uint64_t asset_message_contract{ k_asset_message_contract };
 
+    //  Serviced children only. Absolute awake nanoseconds, no progress or
+    //  communication authority. Return to normal dispatch after one step.
+    EIdleResult(MV_STD_ABI_CALL* wait)(void* const, const std::uint64_t latest_awake_ns,
+        platform::threading::SOwnerWaitDiagnostic* const) noexcept{ nullptr };
+
     [[nodiscard]] bool is_valid() const noexcept
     {
         if ((size != sizeof(SExecutionV1)) || (version != 1u))
@@ -308,7 +322,7 @@ struct SExecutionV1
         }
         const bool callbacks = create && handle && destroy;
         const bool coordinator = !create && !handle && !destroy && (flags == 0u);
-        return (callbacks && !initial_child) || coordinator;
+        return (callbacks && !initial_child && (!wait || !flags)) || (coordinator && !wait);
     }
 };
 
@@ -316,9 +330,12 @@ using FQueryExecution = EBindingResult(MV_STD_ABI_CALL*)(const std::uint32_t, SE
 
 static_assert(std::is_standard_layout_v<SExecutionV1> && std::is_trivially_copyable_v<SExecutionV1>);
 static_assert(offsetof(SExecutionV1, asset_message_contract) == ((sizeof(void*) == 8u) ? 64u : 40u));
-static_assert(sizeof(SExecutionV1) == (offsetof(SExecutionV1, asset_message_contract) + 8u));
+static_assert(offsetof(SExecutionV1, wait) == (offsetof(SExecutionV1, asset_message_contract) + 8u));
+static_assert(sizeof(SExecutionV1) == ((sizeof(void*) == 8u) ? 80u : 56u));
 static_assert(alignof(SExecutionV1) == 8u);
 static_assert(std::is_standard_layout_v<SExecutionContext> && std::is_trivially_copyable_v<SExecutionContext>);
+static_assert(offsetof(SExecutionContext, engine_wake) == ((sizeof(void*) == 8u) ? 72u : 56u));
+static_assert(sizeof(SExecutionContext) == ((sizeof(void*) == 8u) ? 80u : 64u));
 static_assert(std::is_standard_layout_v<SInvocation> && std::is_trivially_copyable_v<SInvocation>);
 static_assert(std::is_standard_layout_v<SExecutionProgress> && std::is_trivially_copyable_v<SExecutionProgress>);
 static_assert(offsetof(SInvocation, wait_failure) == 216u);

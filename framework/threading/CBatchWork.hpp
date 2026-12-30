@@ -21,7 +21,7 @@
 #include "foundation/platform/platform_defines.hpp"
 #include "foundation/system/system_ids.hpp"
 #include "foundation/threading/CThreadControlState.hpp"
-#include "foundation/threading/CWaitPredicate.hpp"
+#include "foundation/threading/CNotification.hpp"
 #include "foundation/threading/transports/TMpmcTransport.hpp"
 
 namespace threading
@@ -110,14 +110,14 @@ struct SBatchShared
 class CBatchClient
 {
 public:
-    CBatchClient(SBatchShared& shared, CThreadControlState& control, CWaitPredicate& wake,
+    CBatchClient(SBatchShared& shared, CThreadControlState& control, const SWorkerWake wake,
         const module_ids::id_type module_id, void* const binding) noexcept :
-        m_shared{ &shared }, m_control{ &control }, m_wake{ &wake },
+        m_shared{ &shared }, m_control{ &control }, m_wake{ wake },
         m_module_id{ module_id }, m_binding{ binding } {}
 
     CBatchClient(SBatchShared& shared, CThreadControlState& control, std::atomic<std::uint32_t>& pending,
         const module_ids::id_type module_id, void* const binding) noexcept :
-        m_shared{ &shared }, m_control{ &control }, m_wake{ nullptr }, m_pending_wake{ &pending },
+        m_shared{ &shared }, m_control{ &control }, m_pending_wake{ &pending },
         m_module_id{ module_id }, m_binding{ binding } {}
 
     CBatchClient(const CBatchClient&) = delete;
@@ -126,7 +126,7 @@ public:
     [[nodiscard]] SBatchSubmission submit(FBatchWork function, void* object, const std::uint32_t correlation) noexcept
     {
         memory::CMemoryContext* const context = memory::get_ambient_memory_context();
-        if ((function == nullptr) || (object == nullptr) || (context == nullptr) ||
+        if (m_control->in_idle_callback() || (function == nullptr) || (object == nullptr) || (context == nullptr) ||
             !context->is_usable() || !context->belongs_to_module(m_module_id) ||
             (m_binding == nullptr))
         {
@@ -188,6 +188,7 @@ public:
 
     [[nodiscard]] bool receive(SBatchResponse& response) noexcept
     {
+        if (m_control->in_idle_callback()) return false;
         transports::TAcquiredArenaSlot<SBatchResponse, k_batch_channel_capacity> acquired(m_returns);
         if (!acquired)
         {
@@ -215,7 +216,7 @@ public:
     [[nodiscard]] bool complete(const SBatchResponse& response) noexcept
     {
         m_return_publishers.fetch_add(1u, std::memory_order_acq_rel);
-        bool delivered = false;
+        bool published = false;
         {
             transports::TReservedArenaSlot<SBatchResponse, k_batch_channel_capacity> reserved(m_returns);
             if (reserved)
@@ -223,12 +224,10 @@ public:
                 *reserved = response;
                 if (reserved.publish())
                 {
-                    if (m_wake) delivered = m_wake->poke_epoch_and_wake_one();
-                    else
-                    {
-                        m_pending_wake->store(1u, std::memory_order_release);
-                        delivered = true;
-                    }
+                    //  The requester may already have consumed this response.
+                    published = true;
+                    if (m_pending_wake) m_pending_wake->store(1u, std::memory_order_release);
+                    else (void)m_wake.signal();
                 }
             }
         }
@@ -236,10 +235,10 @@ public:
         //  Publishing quiescence permits the requester to retire this client.
         m_return_publishers.fetch_sub(1u, std::memory_order_release);
         (void)owner_wake.signal();
-        return delivered;
+        return published;
     }
 
-    void close_admission() noexcept { m_admission_closed = true; }
+    void close_admission() noexcept { if (!m_control->in_idle_callback()) m_admission_closed = true; }
 
     [[nodiscard]] bool exit_requested() const noexcept { return m_control->exit_requested(); }
     [[nodiscard]] bool has_runners() const noexcept { return m_shared->runner_count != 0u; }
@@ -264,7 +263,7 @@ private:
 
     SBatchShared* m_shared;
     CThreadControlState* m_control;
-    CWaitPredicate* m_wake;
+    SWorkerWake m_wake;
     std::atomic<std::uint32_t>* m_pending_wake{ nullptr };
     module_ids::id_type m_module_id;
     void* m_binding;

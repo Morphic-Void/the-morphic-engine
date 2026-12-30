@@ -14,6 +14,8 @@
 #if MV_PLATFORM_LINUX
 #include "platform/threading/owner_wait.hpp"
 #include "threading/CNotification.hpp"
+#include "framework/system/system_ids.hpp"
+#include "framework/threading/CThreadResources.hpp"
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -502,6 +504,31 @@ void failures(TTestContext& ctx)
 {
     const CWaitDeadline immediate = deadline(ctx);
     {
+        //  Fail the worker write only. The independent Host eventfd must
+        //  remain readable and the ordinary epoch must still advance.
+        COwnerWait host;
+        TEST_EXPECT(ctx, (host.initialise().code == EWaitError::none));
+        threading::CThreadResources worker{ module_ids::executable, module_ids::executive, thread_ids::executive, {} };
+        SProbe probe;
+        TEST_EXPECT(ctx, (worker.idle_wake.initialise().code == EWaitError::none));
+        TEST_EXPECT(ctx, worker.wait_predicate.acquire_control());
+        worker.native_wait = &worker.idle_wake;
+        worker.wait_target = &worker.wait_predicate;
+        worker.owner_wake = host.endpoint();
+        threading::CNotification notification;
+        TEST_EXPECT(ctx, worker.pin_notification(notification));
+        probe.write_error = EIO;
+        TEST_EXPECT(ctx, !notification.endpoint().signal());
+        TEST_EXPECT(ctx, (worker.idle_wake.diagnostic().native_error == EIO));
+        TEST_EXPECT(ctx, (host.wait(immediate).status == EOwnerWaitStatus::activity));
+        TEST_EXPECT(ctx, (notification.reader().pending() && !notification.reader().failed()));
+        notification.reader().clear_pending();
+        TEST_EXPECT(ctx, notification.endpoint().signal());
+        TEST_EXPECT(ctx, ((worker.wait_predicate.get_word() == 2u) && (probe.writes == 2u)));
+        worker.unpin_notification();
+        worker.wait_predicate.release_control();
+    }
+    {
         COwnerWait owner;
         SProbe probe;
         probe.create_error = EMFILE;
@@ -569,6 +596,15 @@ void failures(TTestContext& ctx)
         TEST_EXPECT(ctx, !owner.endpoint().signal());
     }
 }
+}
+
+int poll_test_wakes(const int engine, const int device, const int timeout, bool& engine_ready, bool& device_ready) noexcept
+{
+    pollfd descriptors[]{ { engine, POLLIN, 0 }, { device, POLLIN, 0 } };
+    const int result = poll(descriptors, 2u, timeout);
+    device_ready = (descriptors[1].revents & POLLIN) != 0;
+    engine_ready = (descriptors[0].revents & POLLIN) != 0;
+    return result;
 }
 
 bool run_owner_wait_linux_tests(TTestContext& ctx, const char* const case_name)

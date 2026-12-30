@@ -46,7 +46,7 @@ struct SBatchClientTestAccess
 
     static bool finish_wake(CBatchClient& client)
     {
-        const bool woken = client.m_wake->poke_epoch_and_wake_one();
+        const bool woken = client.m_wake.signal();
         client.m_return_publishers.fetch_sub(1u, std::memory_order_release);
         return woken;
     }
@@ -88,6 +88,55 @@ void test_batch_policy(TTestContext& ctx)
 void MV_STD_ABI_CALL run_batch_item(void* const object) noexcept
 {
     ++*static_cast<std::uint32_t*>(object);
+}
+
+void test_batch_wake_fault(TTestContext& ctx, const bool native)
+{
+    threading::CThreadResources target{ module_ids::executable, module_ids::executable, thread_ids::executive, {} };
+    platform::threading::COwnerWait host;
+    TEST_EXPECT(ctx, (host.initialise().code == platform::threading::EWaitError::none));
+    target.owner_wake = host.endpoint();
+    TEST_EXPECT(ctx, target.wait_predicate.acquire_control());
+    if (native)
+    {
+        TEST_EXPECT(ctx, (target.idle_wake.initialise().code == platform::threading::EWaitError::none));
+        target.native_wait = &target.idle_wake;
+    }
+    threading::SBatchShared shared;
+    shared.runner_count = 1u;
+    TEST_EXPECT(ctx, shared.wake.acquire_control());
+    threading::CBatchClient client{ shared, target.control_state, target.worker_wake(target.wait_predicate),
+        module_ids::executable, &shared };
+    std::uint32_t object{};
+    TEST_EXPECT(ctx, (client.submit(&run_batch_item, &object, 9u).status == threading::EBatchSubmission::queued));
+    threading::transports::TAcquiredArenaSlot<threading::SBatchWork, threading::k_batch_channel_capacity> work{ shared.work };
+    TEST_EXPECT(ctx, work.is_ready());
+    const std::uint32_t epoch = target.wait_predicate.get_word();
+    if (native)
+    {
+        target.idle_wake.record_failure({ platform::threading::EOwnerWaitDomain::none,
+            platform::threading::EOwnerWaitOperation::signal, 1u });
+        TEST_EXPECT(ctx, client.complete({ 9u, threading::EBatchCompletion::executed }));
+        TEST_EXPECT(ctx, (target.wait_predicate.get_word() != epoch));
+        target.wait_predicate.release_control();
+    }
+    else
+    {
+        tests::TAssertionTestScope assertions{ ctx };
+        target.wait_predicate.release_control();
+        assertions.expect_unconditional_assertion(ctx, [&]()
+        {
+            TEST_EXPECT(ctx, client.complete({ 9u, threading::EBatchCompletion::executed }));
+        });
+    }
+    TEST_EXPECT(ctx, (target.failure.load() == threading::EEndpointFailure::wake_failed));
+    threading::CWaitDeadline timeout;
+    (void)timeout.set_after_milliseconds(50u);
+    TEST_EXPECT(ctx, (host.wait(timeout).status == platform::threading::EOwnerWaitStatus::activity));
+    threading::SBatchResponse response;
+    TEST_EXPECT(ctx, (client.receive(response) && (response.correlation == 9u) && !client.receive(response)));
+    TEST_EXPECT(ctx, (!client.outstanding() && !client.return_publishers()));
+    shared.wake.release_control();
 }
 
 void test_batch_routes(TTestContext& ctx)
@@ -574,6 +623,8 @@ int run_host_workers_tests()
     test_hardware_limits(ctx);
     test_batch_policy(ctx);
     test_batch_routes(ctx);
+    test_batch_wake_fault(ctx, false);
+    test_batch_wake_fault(ctx, true);
     test_batch_concurrent_producers(ctx);
     test_batch_concurrent_returns(ctx);
     test_batch_shutdown_waits_for_publisher(ctx);

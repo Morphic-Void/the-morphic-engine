@@ -42,6 +42,7 @@ public:
     CModulePreamble(const CModulePreamble&) = delete;
     CModulePreamble& operator=(const CModulePreamble&) = delete;
 
+    [[nodiscard]] bool uses_idle_wait() const noexcept { return m_execution.wait != nullptr; }
     [[nodiscard]] bool activate() noexcept;
     [[nodiscard]] std::uint32_t run_serviced(threading::CThreadResources& resources) noexcept;
     void process(const std::uint64_t time_budget_ns = 2000000u) noexcept;
@@ -67,6 +68,11 @@ public:
     [[nodiscard]] const modules::SExecutionContext& context() const noexcept { return m_context; }
 
 private:
+    [[nodiscard]] bool idle_step(const std::uint32_t epoch) noexcept;
+    [[nodiscard]] bool runnable() noexcept;
+    [[nodiscard]] bool can_park(const std::uint32_t epoch) noexcept;
+    void limit_wait_at(const std::uint64_t now, std::uint64_t& remaining) const noexcept;
+
     static constexpr std::uint32_t k_connections = 16u;
     static constexpr std::uint32_t k_requests = 64u;
     static constexpr std::uint32_t k_host_lane = k_connections;

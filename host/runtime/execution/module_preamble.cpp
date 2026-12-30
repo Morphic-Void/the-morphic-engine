@@ -70,7 +70,9 @@ bool CModulePreamble::activate() noexcept
         m_retained = !m_destroyed;
         return false;
     }
-    if (!m_execution.is_valid() ||
+    if (m_resources.native_wait) m_context.engine_wake = m_resources.native_wait->borrow();
+    if (!m_execution.is_valid() || (uses_idle_wait() != m_context.engine_wake.valid()) ||
+        (uses_idle_wait() && (m_resources.thread_id == thread_ids::host)) ||
         ((!m_execution.create || (m_execution.flags & modules::k_execution_native_events)) &&
             (m_resources.thread_id != thread_ids::host)))
     {
@@ -124,9 +126,87 @@ void CModulePreamble::request_stop(const modules::EExecutionStop reason) noexcep
     }
 }
 
+bool CModulePreamble::can_park(const std::uint32_t epoch) noexcept
+{
+    if (runnable() || (!m_stopping && m_resources.control_state.exit_requested()) ||
+        (!m_failed && (m_resources.failure.load(std::memory_order_acquire) != threading::EEndpointFailure::none)) ||
+        (!m_failed && m_resources.native_wait &&
+            (m_resources.native_wait->diagnostic().operation != platform::threading::EOwnerWaitOperation::none)))
+    {
+        return false;
+    }
+    return m_resources.wait_target->get_word() == epoch;
+}
+
+static bool valid_idle_failure(const platform::threading::SOwnerWaitDiagnostic detail) noexcept
+{
+    using namespace platform::threading;
+    if (!detail.native_error)
+    {
+        return (detail.operation == EOwnerWaitOperation::clock) && (detail.domain == EOwnerWaitDomain::none);
+    }
+#if MV_PLATFORM_WINDOWS
+    constexpr EOwnerWaitDomain native = EOwnerWaitDomain::win32;
+#elif MV_PLATFORM_LINUX
+    if (detail.operation == EOwnerWaitOperation::poll_wake)
+    {
+        return (detail.domain == EOwnerWaitDomain::poll_events) && (detail.native_error <= UINT16_MAX);
+    }
+    constexpr EOwnerWaitDomain native = EOwnerWaitDomain::errno_value;
+#else
+    constexpr EOwnerWaitDomain native = EOwnerWaitDomain::wait_word;
+#endif
+    return (detail.domain == native) &&
+        ((detail.operation == EOwnerWaitOperation::wait) || (detail.operation == EOwnerWaitOperation::clock));
+}
+
+//  True only for a clean decline. The caller must recheck the original
+//  epoch and recompute its actual deadline without the native fault guard.
+bool CModulePreamble::idle_step(const std::uint32_t epoch) noexcept
+{
+    using namespace platform::threading;
+    std::uint64_t now = 0u;
+    const WaitError sample = m_clock.read(now);
+    if ((sample.code != EWaitError::none) || (now < m_turn_start))
+    {
+        m_resources.native_wait->record_failure(SOwnerWaitDiagnostic::clock(sample));
+        fail(threading::EEndpointFailure::wake_failed);
+        return false;
+    }
+    constexpr std::uint64_t guard_ns = 250000000u;
+    std::uint64_t remaining = (now > (UINT64_MAX - guard_ns)) ? (UINT64_MAX - now) : guard_ns;
+    limit_wait_at(now, remaining);
+    if (!remaining || !can_park(epoch) || m_stopping || m_failed || !enter_module_invocation())
+    {
+        return false;
+    }
+    SOwnerWaitDiagnostic detail;
+    m_processing = true;
+    m_resources.control_state.set_idle_callback(true);
+    m_resources.control_state.mark_waiting();
+    const modules::EIdleResult result = m_execution.wait(m_runtime, (now + remaining), &detail);
+    m_resources.control_state.mark_running();
+    m_resources.control_state.set_idle_callback(false);
+    m_processing = false;
+    leave_module_invocation();
+    if ((detail.operation != EOwnerWaitOperation::none) || (detail.domain != EOwnerWaitDomain::none) ||
+        detail.native_error || ((result != modules::EIdleResult::resume) && (result != modules::EIdleResult::engine_only)))
+    {
+        if ((result != modules::EIdleResult::failed) || !valid_idle_failure(detail))
+        {
+            detail = { EOwnerWaitDomain::none, EOwnerWaitOperation::invalid_idle_result, 0u };
+        }
+        m_resources.native_wait->record_failure(detail);
+        fail(threading::EEndpointFailure::wake_failed);
+        return false;
+    }
+    return result == modules::EIdleResult::engine_only;
+}
+
 std::uint32_t CModulePreamble::run_serviced(threading::CThreadResources& resources) noexcept
 {
-    if ((&resources != &m_resources) || (resources.thread_id == thread_ids::host) || !m_created)
+    if ((&resources != &m_resources) || (resources.thread_id == thread_ids::host) || !m_created ||
+        (resources.wait_target != &resources.wait_predicate) || !resources.wait_predicate.has_control())
     {
         fail(threading::EEndpointFailure::execution_failed);
         m_retained = m_created && !m_destroyed;
@@ -135,6 +215,12 @@ std::uint32_t CModulePreamble::run_serviced(threading::CThreadResources& resourc
     threading::CThreadContext wait_context{ resources };
     while (!m_destroyed && !m_retained)
     {
+        //  Acknowledge before capture, never between durable checks and park.
+        if (resources.native_wait && !m_failed && !m_stopping &&
+            (resources.native_wait->begin_cycle().code != platform::threading::EWaitError::none))
+        {
+            fail(threading::EEndpointFailure::wake_failed);
+        }
         //  Observe before processing and recheck runnable work before parking.
         //  Capacity returned on either side of that recheck changes this epoch.
         const std::uint32_t epoch = wait_context.observe_epoch();
@@ -146,7 +232,14 @@ std::uint32_t CModulePreamble::run_serviced(threading::CThreadResources& resourc
             break;
         }
         if (m_stopping) wait_context.mark_exiting();
-        if (work_pending()) continue;
+        if (resources.native_wait && !m_stopping && !m_failed && !idle_step(epoch))
+        {
+            continue;
+        }
+        if (resources.native_wait ? !can_park(epoch) : runnable())
+        {
+            continue;
+        }
         std::uint64_t remaining = UINT64_MAX;
         limit_wait(remaining);
         if (!remaining) continue;
@@ -389,7 +482,13 @@ bool CModulePreamble::dispatch_ordinary(const std::uint32_t lane) noexcept
             return false;
         }
         invocation.source = { connections::SSource::EKind::direct, descriptor.peer_address, descriptor.peer, descriptor.token };
-        if (!descriptor.peer_notification.signal()) fail(threading::EEndpointFailure::wake_failed);
+        if (!descriptor.peer_notification.signal())
+        {
+            //  The read already consumed the item. Deliver stop before any
+            //  further domain work, without replaying this message.
+            fail(threading::EEndpointFailure::wake_failed);
+            return false;
+        }
     }
     (void)invoke(invocation);
     m_async_since_work = false;
@@ -403,7 +502,7 @@ void CModulePreamble::process(const std::uint64_t time_budget_ns) noexcept
     {
         return;
     }
-    if (m_processing || (m_native_owner != platform::threading::query_current_thread_id()))
+    if (m_processing || t_invocation || (m_native_owner != platform::threading::query_current_thread_id()))
     {
         fail(threading::EEndpointFailure::execution_failed);
         return;
@@ -607,6 +706,18 @@ bool CModulePreamble::capacity_ready() noexcept
 
 bool CModulePreamble::work_pending() noexcept
 {
+    if (runnable()) return true;
+    if (!m_created || m_destroyed || m_retained)
+    {
+        return false;
+    }
+    std::uint64_t remaining = UINT64_MAX;
+    limit_wait(remaining);
+    return remaining == 0u;
+}
+
+bool CModulePreamble::runnable() noexcept
+{
     if (!m_created || m_destroyed || m_retained)
     {
         return false;
@@ -664,9 +775,7 @@ bool CModulePreamble::work_pending() noexcept
     {
         if (lane.runnable) return true;
     }
-    std::uint64_t remaining = UINT64_MAX;
-    limit_wait(remaining);
-    return remaining == 0u;
+    return false;
 }
 
 void CModulePreamble::limit_wait(std::uint64_t& remaining) noexcept
@@ -686,6 +795,11 @@ void CModulePreamble::limit_wait(std::uint64_t& remaining) noexcept
         }
         return;
     }
+    limit_wait_at(now, remaining);
+}
+
+void CModulePreamble::limit_wait_at(const std::uint64_t now, std::uint64_t& remaining) const noexcept
+{
     if (m_next_wake != UINT64_MAX)
     {
         const std::uint64_t delay = (now < m_next_wake) ? (m_next_wake - now) : 0u;

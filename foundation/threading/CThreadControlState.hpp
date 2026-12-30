@@ -84,6 +84,10 @@ public:
     void mark_exited() noexcept;
     void mark_failed(const std::uint32_t code) noexcept;
 
+    //  Scoped to the serviced idle callback, independently of run state.
+    void set_idle_callback(const bool active) noexcept { m_idle.store(active, std::memory_order_release); }
+    [[nodiscard]] bool in_idle_callback() const noexcept { return m_idle.load(std::memory_order_acquire); }
+
     //  Worker side thread heartbeat
     void advance_heartbeat() noexcept;
 
@@ -92,6 +96,7 @@ public:
 
 private:
     platform::threading::SWakeEndpoint m_owner_wake;
+    std::atomic<bool> m_idle{ false };
     std::atomic<std::uint32_t> m_exit_request{ 0u };
     std::atomic<std::uint32_t> m_state{ static_cast<std::uint32_t>(EThreadRunState::Empty) };
     std::atomic<std::uint32_t> m_heartbeat_epoch{ 0u };

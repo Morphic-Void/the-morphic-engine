@@ -23,7 +23,8 @@ CModulePreamble* CModulePreamble::authenticated(void* const cookie) noexcept
 {
     //  Do not dereference cookie until it equals this thread's active invocation.
     //  The function table has Host lifetime even when a copied facade is stale.
-    return (t_invocation && (cookie == t_invocation)) ? t_invocation : nullptr;
+    return (t_invocation && (cookie == t_invocation) && !t_invocation->m_resources.control_state.in_idle_callback()) ?
+        t_invocation : nullptr;
 }
 
 modules::ESubmission MV_STD_ABI_CALL CModulePreamble::post_pod(void* const cookie,

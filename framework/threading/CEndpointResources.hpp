@@ -53,12 +53,33 @@ public:
         (void)failure.compare_exchange_strong(expected, reason, std::memory_order_acq_rel);
         (void)owner_wake.signal();
     }
+    [[nodiscard]] SWorkerWake worker_wake(CWaitPredicate& predicate) noexcept
+    {
+        SWorkerWake wake{ predicate };
+        wake.native = native_wait;
+        wake.context = this;
+        wake.report_fault = [](void* const context, const bool native_fault) noexcept
+        {
+            CEndpointResources& target = *static_cast<CEndpointResources*>(context);
+            if (native_fault && target.native_fault_reported.exchange(true, std::memory_order_acq_rel))
+            {
+                return false;
+            }
+            target.fail(EEndpointFailure::wake_failed);
+            return true;
+        };
+        return wake;
+    }
+    void wake_worker() noexcept
+    {
+        if (wait_target) (void)worker_wake(*wait_target).signal();
+    }
     void signal_consumer() noexcept
     {
         work_pending.store(1u, std::memory_order_release);
         if (wait_target)
         {
-            if (!wait_target->poke_epoch_and_wake_one()) fail(EEndpointFailure::wake_failed);
+            wake_worker();
         }
         else (void)owner_wake.signal();
     }
@@ -70,7 +91,7 @@ public:
     [[nodiscard]] bool pin_notification(CNotification& notification) noexcept
     {
         if (notification_pins == UINT32_MAX) return false;
-        if (!(wait_target ? notification.initialise(*wait_target) : notification.initialise(work_pending, owner_wake)))
+        if (!(wait_target ? notification.initialise(worker_wake(*wait_target)) : notification.initialise(work_pending, owner_wake)))
         {
             return false;
         }
@@ -97,8 +118,10 @@ public:
     TInstance<CBatchClient> batch_owner;
     const modules::SHostExecutionContext* host_execution{ nullptr };
     platform::threading::SWakeEndpoint owner_wake;
+    platform::threading::COwnerWait* native_wait{ nullptr };
     CWaitPredicate* wait_target{ nullptr };
     std::atomic<std::uint32_t> work_pending{ 0u };
+    std::atomic<bool> native_fault_reported{ false };
     std::atomic<EEndpointFailure> failure{ EEndpointFailure::none };
     std::uint32_t notification_pins{ 0u }; //  Host owned; all publishers relinquish before the final unpin.
 

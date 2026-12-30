@@ -59,7 +59,7 @@ enum class EOwnerWaitDomain : std::uint16_t
 
 enum class EOwnerWaitOperation : std::uint16_t
 {
-    none, signal, reset, wait, clock, poll_wake, poll_source
+    none, signal, reset, wait, clock, poll_wake, poll_source, invalid_idle_result
 };
 
 //  Native compare-exchange requires the full diagnostic's alignment.
@@ -80,6 +80,18 @@ struct SOwnerWaitResult
     SOwnerWaitDiagnostic diagnostic{};
 };
 
+//  Wait only. The owner retains exclusive signal, reset, drain and close rights.
+struct SNativeWakeView
+{
+#if MV_PLATFORM_WINDOWS
+    void* handle{ nullptr };
+    [[nodiscard]] bool valid() const noexcept { return handle != nullptr; }
+#else
+    std::int32_t descriptor{ -1 };
+    [[nodiscard]] bool valid() const noexcept { return descriptor >= 0; }
+#endif
+};
+
 class COwnerWait final
 {
 public:
@@ -90,6 +102,14 @@ public:
 
     [[nodiscard]] WaitError initialise() noexcept;
     [[nodiscard]] SWakeEndpoint endpoint() noexcept { return { m_initialised ? this : nullptr }; }
+    [[nodiscard]] SNativeWakeView borrow() const noexcept
+    {
+#if MV_PLATFORM_WINDOWS || MV_PLATFORM_LINUX
+        return { m_native };
+#else
+        return {};
+#endif
+    }
     //  Owner only, before ALL durable checks and output retries. This is the
     //  sole acknowledgement: never call it between the final check and wait.
     [[nodiscard]] WaitError begin_cycle() noexcept;
@@ -97,6 +117,8 @@ public:
     [[nodiscard]] SOwnerWaitResult wait(const CWaitDeadline& deadline, const SOwnerWaitSource source = {}) noexcept;
     [[nodiscard]] SOwnerWaitDiagnostic diagnostic() const noexcept { return m_failure.load(std::memory_order_acquire); }
     [[nodiscard]] WaitError error() const noexcept;
+    //  Owner may also observe failure in an external aggregate wait.
+    void record_failure(const SOwnerWaitDiagnostic failure) noexcept;
     //  Release interrupts the owner, but does not join producers or permit
     //  destruction. The endpoint remains alive until external quiescence.
     void release() noexcept;
@@ -105,7 +127,6 @@ private:
     friend struct SWakeEndpoint;
     [[nodiscard]] bool signal() noexcept;
     [[nodiscard]] bool wake_native() noexcept;
-    void record_failure(const SOwnerWaitDiagnostic failure) noexcept;
     static constexpr std::uint32_t k_pending = 1u, k_released = 2u;
     std::atomic<std::uint32_t> m_state{ 0u };
     std::atomic<SOwnerWaitDiagnostic> m_failure{ SOwnerWaitDiagnostic{} };

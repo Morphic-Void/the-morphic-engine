@@ -164,7 +164,7 @@ EBindingResult CBoundModule::query_execution(SExecutionV1& execution) const noex
     SExecutionV1 candidate;
     candidate.size = candidate.version = candidate.invocation_size = candidate.progress_size = candidate.intent_size = 0u;
     candidate.asset_message_contract = 0u;
-    if ((query(sizeof(candidate), &candidate) != EBindingResult::success) || !candidate.is_valid())
+    if ((query(sizeof(candidate), &candidate) != EBindingResult::success) || !candidate.is_valid() || candidate.wait)
     {
         return EBindingResult::invalid_argument;
     }

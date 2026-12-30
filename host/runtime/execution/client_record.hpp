@@ -116,7 +116,7 @@ struct SClientRecord
     bool close_frontier_pending{ false }, admission_frontier_fixed{ false };
     SPublicationFrontier close_frontier;
     EClientPhase phase{ EClientPhase::starting };
-    bool stop_requested{ false };
+    bool stop_requested{ false }, idle_fault_logged{ false };
     EDirectConnectionState direct_connections{ EDirectConnectionState::unregistered };
     bool incoming_drained{ false }, terminal_before_drain{ false };
     std::atomic<std::uint32_t>& notifications_pending;

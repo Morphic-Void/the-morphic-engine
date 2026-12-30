@@ -39,6 +39,7 @@ public:
     //  Common resources available to the thread package and context.
     CParkingTicket parking_ticket;
     CWaitPredicate wait_predicate;
+    platform::threading::COwnerWait idle_wake;
 };
 
 inline CThreadResources::CThreadResources(

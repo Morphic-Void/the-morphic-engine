@@ -19,12 +19,49 @@
 namespace threading
 {
 
+//  Stable for the lifetime of the predicate and all pinned publishers.
+struct SWorkerWake
+{
+    SWorkerWake() noexcept = default;
+    SWorkerWake(CWaitPredicate& target) noexcept : predicate{ &target } {}
+
+    CWaitPredicate* predicate{ nullptr };
+
+    void* context{ nullptr };
+    platform::threading::COwnerWait* native{ nullptr };
+    bool (*report_fault)(void* const, const bool native_fault) noexcept{ nullptr };
+
+    //  Publish any native fault before the final epoch wake. A healthy
+    //  predicate remains usable by cleanup even if the native signal failed.
+    [[nodiscard]] bool signal(bool& epoch_ok) const noexcept
+    {
+        //  COwnerWait suppresses native operations after a sticky fault.
+        //  Report the transition once. Later epoch-only cleanup can succeed.
+        bool native_ok = true;
+        if (native && !native->endpoint().signal() &&
+            (native->diagnostic().operation == platform::threading::EOwnerWaitOperation::signal))
+        {
+            //  An owner-side fault already belongs to the target. Never
+            //  attribute it to the peer returning capacity during cleanup.
+            native_ok = report_fault && !report_fault(context, true);
+        }
+        epoch_ok = predicate && predicate->poke_epoch_and_wake_one();
+        if (!epoch_ok && report_fault) (void)report_fault(context, false);
+        return native_ok && epoch_ok;
+    }
+    [[nodiscard]] bool signal() const noexcept
+    {
+        bool epoch_ok;
+        return signal(epoch_ok);
+    }
+};
+
 class CNotification;
 
 struct SNotificationEndpoint
 {
     [[nodiscard]] bool is_valid() const noexcept;
-    //  Reports predicate-control failure; the underlying native wake has no status.
+    //  False reports a wake fault after publication.
     [[nodiscard]] bool signal() const noexcept;
     [[nodiscard]] bool failed() const noexcept;
 
@@ -55,7 +92,7 @@ public:
     CNotification& operator=(CNotification&&) = delete;
 
     //  Initialise once, before exposing handles. Targets outlive every user.
-    [[nodiscard]] bool initialise(CWaitPredicate& predicate) noexcept;
+    [[nodiscard]] bool initialise(const SWorkerWake wake) noexcept;
     [[nodiscard]] bool initialise(std::atomic<std::uint32_t>& work_pending,
         const platform::threading::SWakeEndpoint owner_wake = {}) noexcept;
     [[nodiscard]] SNotificationEndpoint endpoint() noexcept;
@@ -67,22 +104,25 @@ private:
     [[nodiscard]] bool signal() noexcept;
     static constexpr std::uint32_t k_pending = 1u, k_failed = 2u;
     std::atomic<std::uint32_t> m_state{ 0u };
-    CWaitPredicate* m_predicate{ nullptr };
+    SWorkerWake m_worker;
     std::atomic<std::uint32_t>* m_work_pending{ nullptr };
     platform::threading::SWakeEndpoint m_owner_wake;
 };
 
-inline bool CNotification::initialise(CWaitPredicate& predicate) noexcept
+inline bool CNotification::initialise(const SWorkerWake wake) noexcept
 {
-    if (m_predicate || m_work_pending || !predicate.has_control()) return false;
-    m_predicate = &predicate;
+    if (m_worker.predicate || m_work_pending || !wake.predicate || !wake.predicate->has_control())
+    {
+        return false;
+    }
+    m_worker = wake;
     return true;
 }
 
 inline bool CNotification::initialise(std::atomic<std::uint32_t>& work_pending,
     const platform::threading::SWakeEndpoint owner_wake) noexcept
 {
-    if (m_predicate || m_work_pending) return false;
+    if (m_worker.predicate || m_work_pending) return false;
     m_work_pending = &work_pending;
     m_owner_wake = owner_wake;
     return true;
@@ -91,14 +131,14 @@ inline bool CNotification::initialise(std::atomic<std::uint32_t>& work_pending,
 inline SNotificationEndpoint CNotification::endpoint() noexcept
 {
     SNotificationEndpoint result;
-    if (m_predicate || m_work_pending) result.m_state = this;
+    if (m_worker.predicate || m_work_pending) result.m_state = this;
     return result;
 }
 
 inline SNotificationReader CNotification::reader() noexcept
 {
     SNotificationReader result;
-    if (m_predicate || m_work_pending) result.m_state = this;
+    if (m_worker.predicate || m_work_pending) result.m_state = this;
     return result;
 }
 
@@ -118,9 +158,10 @@ inline bool CNotification::signal() noexcept
         m_state.fetch_or(k_failed, std::memory_order_release);
         return false;
     }
-    if (m_predicate && m_predicate->poke_epoch_and_wake_one()) return true;
-    m_state.fetch_or(k_failed, std::memory_order_release);
-    return false;
+    bool epoch_ok;
+    const bool success = m_worker.signal(epoch_ok);
+    if (!epoch_ok) m_state.fetch_or(k_failed, std::memory_order_release);
+    return success;
 }
 
 inline bool SNotificationEndpoint::is_valid() const noexcept { return m_state != nullptr; }

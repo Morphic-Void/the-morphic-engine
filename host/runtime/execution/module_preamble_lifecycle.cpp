@@ -221,6 +221,11 @@ bool CModulePreamble::connections_idle() const noexcept
 
 bool CModulePreamble::drain_controls() noexcept
 {
+    if (!m_failed && m_resources.native_wait &&
+        (m_resources.native_wait->diagnostic().operation != platform::threading::EOwnerWaitOperation::none))
+    {
+        fail(threading::EEndpointFailure::wake_failed);
+    }
     if (m_resources.control_state.exit_requested()) request_stop(modules::EExecutionStop::requested);
     if ((m_resources.thread_id == thread_ids::host) && m_resources.module_state &&
         m_resources.module_state->stopping.load(std::memory_order_acquire))

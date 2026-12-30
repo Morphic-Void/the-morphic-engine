@@ -55,6 +55,58 @@ become an expired native deadline. Ordinary idle sleep remains eligible time.
 Every wait return rechecks work and time; wake reasons are hints, not exclusive
 proof that a particular operation completed or expired.
 
+## Serviced child idle waits
+
+A serviced child's version-1 [execution descriptor](../../framework/module/module_execution.hpp)
+may supply the trailing `wait` callback. Initial and dynamically requested
+children use the same contract. Pumped callbacks and standard coordinators
+cannot opt in. The Host native-event flag and borrowed source remain exclusive
+to the pump. Rebuild all participants for the current descriptor and context
+sizes, including children that leave `wait` null.
+
+At creation, `SExecutionContext::engine_wake` supplies a wait-only Windows
+manual-reset event or Linux nonblocking eventfd. The module may register it
+through destruction. Only Morphic signals, acknowledges, drains and closes it.
+Host establishes the target before dependency notices and retains it through
+join, notification pins and the last batch return publisher. A worker without
+the callback uses only its ordinary predicate.
+
+The [driver](../../host/runtime/execution/module_preamble.cpp) acknowledges
+the native wake before observing the epoch and checking durable work.
+Producers always signal the opted-in target first and then advance and wake
+the epoch, even during shutdown. A coalesced signal carries no count or source
+identity. Publication transfers ownership even if waking fails. In particular
+a batch response is consumed once and a failed capacity wake after a direct
+read ends dispatch of that item before the handler can run.
+
+Busy execution keeps servicing asynchronous work. At idle the same bound
+thread may take one native step, limited by the earliest real deadline and a
+provisional 250 ms fault guard. The limit is absolute awake nanoseconds. Check
+remaining time before blocking. The callback cannot communicate, submit batch
+work, report progress, acknowledge preparation or request stop. Cached handles
+have the same restrictions.
+
+- Return `resume` after one step, including device-local trouble. The next
+  normal turn checks controls first. Discard captured work on stop or if its
+  device has since been replaced, even when a descriptor number is reused.
+- Return `engine_only` only for a side-effect-free decline. The driver rechecks
+  work and the original epoch and recomputes the real deadline. An indefinite
+  epoch wait is possible. The fault guard applies only to native blocking.
+- Return `failed` for aggregate failure with the platform wait or clock
+  diagnostic, or Linux wake poll events. Leave the diagnostic empty on other
+  returns. Malformed results fail the execution.
+
+The first native diagnostic survives until Host reporting. A signal failure
+also wakes Host independently before the epoch wake. Native waiting ends on
+failure or stopping. Ordinary cleanup can still wake the epoch, service replies
+and retain Exiting until destruction. The guard bounds a cooperative wait when
+the native signal itself fails. It cannot preempt a blocked callback.
+
+The device-free `--module-preamble` fixture exercises the serviced driver and
+reports elapsed nanoseconds per publication for one publisher, no sleeping
+consumer and bursts of one or 64 wakes including acknowledgement. These
+measurements do not establish device latency or scheduling guarantees.
+
 ## Aggregate wake and lifetime
 
 Foundation's `foundation/platform/threading/` and `foundation/threading/` contain native wake,

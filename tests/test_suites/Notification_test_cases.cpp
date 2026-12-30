@@ -80,6 +80,25 @@ void publication_order(TTestContext& ctx, const unsigned placement)
     predicate.release_control();
 }
 
+void cleanup_after_owner_fault(TTestContext& ctx)
+{
+    using namespace platform::threading;
+    threading::CThreadResources worker{ module_ids::executable, module_ids::executive, thread_ids::executive, {} };
+    TEST_EXPECT(ctx, (worker.idle_wake.initialise().code == EWaitError::none));
+    TEST_EXPECT(ctx, worker.wait_predicate.acquire_control());
+    worker.wait_target = &worker.wait_predicate;
+    worker.native_wait = &worker.idle_wake;
+    threading::CNotification notification;
+    TEST_EXPECT(ctx, worker.pin_notification(notification));
+    worker.idle_wake.record_failure({ EOwnerWaitDomain::none, EOwnerWaitOperation::clock, 0u });
+    worker.fail(threading::EEndpointFailure::wake_failed);
+    const std::uint32_t before = worker.wait_predicate.get_word();
+    TEST_EXPECT(ctx, notification.endpoint().signal());
+    TEST_EXPECT(ctx, (!notification.reader().failed() && (worker.wait_predicate.get_word() != before)));
+    worker.unpin_notification();
+    worker.wait_predicate.release_control();
+}
+
 void coalescing_and_failure(TTestContext& ctx)
 {
     threading::CWaitPredicate predicate;
@@ -165,5 +184,6 @@ void run_notification_tests(tests::TTestContext& ctx)
 {
     for (unsigned placement = 0u; placement < 3u; ++placement) publication_order(ctx, placement);
     coalescing_and_failure(ctx);
+    cleanup_after_owner_fault(ctx);
     pinned_package(ctx);
 }
