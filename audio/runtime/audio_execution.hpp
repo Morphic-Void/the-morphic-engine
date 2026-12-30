@@ -17,7 +17,8 @@ namespace audio
 class CAudioExecution
 {
 public:
-    CAudioExecution(const modules::SExecutionContext& context, IAudioOutput& output, const SRunClock clock = native_run_clock()) noexcept;
+    CAudioExecution(const modules::SExecutionContext& context, IAudioOutput& output,
+        const SRunClock clock = native_run_clock(), const EToneDuration duration = EToneDuration::finite) noexcept;
     [[nodiscard]] modules::EExecutionStatus handle(const modules::SInvocation& invocation, modules::SExecutionProgress& progress) noexcept;
     [[nodiscard]] bool complete() const noexcept;
 

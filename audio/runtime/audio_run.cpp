@@ -12,6 +12,7 @@
 #include "framework/module/module_messages.hpp"
 #include "audio_run.hpp"
 #include "debug/macros.hpp"
+#include <algorithm>
 
 namespace audio
 {
@@ -60,7 +61,7 @@ bool CAudioRun::budgets(std::uint64_t& overall, std::uint64_t& progress, std::ui
     //  Both modes bound device preparation and stalled playback. Only the
     //  finite acceptance exercise has a deadline for the entire performance.
     overall = UINT64_MAX;
-    return (m_output.stream().continuous() || remaining(m_overall, overall)) &&
+    return ((m_duration == EToneDuration::continuous) || remaining(m_overall, overall)) &&
         remaining(m_progress, progress) && remaining(m_check, check_time);
 }
 
@@ -74,13 +75,48 @@ void CAudioRun::finish(modules::ETestRunStatus status) noexcept
     m_active = false;
 }
 
+void CAudioRun::deliver(const std::uint32_t demand) noexcept
+{
+    if (!demand || (m_accepted == m_tone.end()))
+    {
+        return;
+    }
+
+    //  Generation commits directly into Audio's block. Only an empty block
+    //  can be reused. A short write leaves its exact suffix in place.
+    if (m_accepted == committed())
+    {
+        const std::uint32_t count = static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(std::min(demand, k_block), (m_tone.end() - committed())));
+        m_tone.fill(m_block, count);
+        m_offset = 0u;
+    }
+    const std::uint32_t pending = static_cast<std::uint32_t>(committed() - m_accepted);
+    const std::uint32_t offered = std::min(pending, demand);
+    const std::int32_t written = m_output.write((m_block + (m_offset << 1u)), offered);
+    if ((written < 0) || (static_cast<std::uint32_t>(written) > offered))
+    {
+        MV_LOG(error, "Audio: Output returned {} for {} offered frames", written, offered);
+        finish(modules::ETestRunStatus::failed);
+        return;
+    }
+    const std::uint32_t count = static_cast<std::uint32_t>(written);
+    m_offset += count;
+    m_accepted += count;
+    m_backpressure = count < offered;
+}
+
 void CAudioRun::begin() noexcept
 {
     if (m_active) return;
     m_active = true;
-    m_frames = 0u;
+    m_consumed = 0u;
+    m_tone = {};
+    m_accepted = 0u;
+    m_backpressure = false;
     if (!set(m_overall, 15000u)) return;
-    const auto opened = m_output.open();
+    std::uint32_t rate = 0u;
+    const modules::ETestRunStatus opened = m_output.open(rate);
     std::uint64_t overall;
     if (!remaining(m_overall, overall)) return;
     if (overall == 0u)
@@ -94,15 +130,32 @@ void CAudioRun::begin() noexcept
         finish(opened);
         return;
     }
-    m_output.stream().produce(CToneStream::k_capacity);
-    if (!m_output.start())
+    if (!m_tone.reset(rate, m_duration))
+    {
+        finish(modules::ETestRunStatus::failed);
+        return;
+    }
+    //  Preserve the callback adapter's initial lead. A short write ends
+    //  priming without retrying against a blocked output.
+    for (unsigned block = 0u; block < 4u; ++block)
+    {
+        const std::uint32_t demand = m_output.progress().writable;
+        if (!demand || (m_accepted == m_tone.end()))
+        {
+            break;
+        }
+        deliver(demand);
+        if (!m_active) return;
+        if (m_backpressure) break;
+    }
+    if (!m_output.start(m_tone.end()))
     {
         finish(modules::ETestRunStatus::failed);
         return;
     }
     //  Continuous playback drops the overall budget only after the blocking
     //  start has returned. The finite path checks completion first in check().
-    if (m_output.stream().continuous())
+    if (m_duration == EToneDuration::continuous)
     {
         if (!remaining(m_overall, overall)) return;
         if (!overall)
@@ -127,16 +180,16 @@ void CAudioRun::check() noexcept
 
     //  Observe again after querying the clocks: a completed callback wins over
     //  expiry, but interruption still fails even if all frames were submitted.
-    CToneStream& stream = m_output.stream();
+    const SPcmProgress output = m_output.progress();
     if (m_output.interrupted())
     {
         MV_LOG(error, "Audio: Output interrupted");
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    if (stream.complete())
+    if ((m_accepted == m_tone.end()) && (output.consumed == m_accepted))
     {
-        const std::uint64_t missing = stream.missing();
+        const std::uint64_t missing = output.missing;
         if (missing) MV_LOG(error, "Audio: Starvation inserted {} silent frames", missing);
         finish(missing ? modules::ETestRunStatus::failed : modules::ETestRunStatus::success);
         return;
@@ -147,10 +200,9 @@ void CAudioRun::check() noexcept
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    const std::uint64_t consumed = stream.consumed();
-    if (consumed > m_frames)
+    if (output.consumed > m_consumed)
     {
-        m_frames = consumed;
+        m_consumed = output.consumed;
         if (!set(m_progress, 2000u) || !remaining(m_progress, progress))
         {
             return;
@@ -158,14 +210,15 @@ void CAudioRun::check() noexcept
     }
     if (progress == 0u)
     {
-        MV_LOG(error, "Audio: Callback progress deadline expired");
+        MV_LOG(error, "Audio: Output progress deadline expired");
         finish(modules::ETestRunStatus::failed);
         return;
     }
-    const std::uint32_t deficit = stream.deficit();
-    if (deficit)
+    //  After backpressure keep the original retry deadline, even on busy turns.
+    if (!m_backpressure || !check_time)
     {
-        stream.produce((deficit < CToneStream::k_block) ? deficit : CToneStream::k_block);
+        deliver(output.writable);
+        if (!m_active) return;
     }
     if (!check_time) (void)set(m_check, k_check_ms);
 }
@@ -190,7 +243,12 @@ bool CAudioRun::remaining_wait(std::uint64_t& nanoseconds) noexcept
     nanoseconds = (overall < progress) ? overall : progress;
     if (check_time < nanoseconds) nanoseconds = check_time;
     //  A burst during start or a late wake may need another bounded turn.
-    if (m_output.stream().deficit()) nanoseconds = 0u;
+    const SPcmProgress output = m_output.progress();
+    if ((output.consumed == m_tone.end()) ||
+        (!m_backpressure && output.writable && (m_accepted < m_tone.end())))
+    {
+        nanoseconds = 0u;
+    }
     return true;
 }
 

@@ -32,7 +32,7 @@ struct CMiniaudioOutput::SState
     explicit SState(memory::CMemoryContext& context_memory) noexcept : memory{ context_memory } {}
 
     memory::CMemoryContext& memory;
-    CToneStream stream;
+    CPcmQueue queue;
     ma_log log{};
     ma_context context{};
     SContextLifetime context_lifetime;
@@ -169,7 +169,7 @@ struct CMiniaudioOutput::SState
             float frame[2]{ 1.0f, 1.0f };
             output->onData(output, frame, nullptr, 1u);
             owner.context_lifetime.probe->stopped_silently =
-                (frame[0] == 0.0f) && (frame[1] == 0.0f) && (owner.stream.consumed() == 1u);
+                (frame[0] == 0.0f) && (frame[1] == 0.0f) && (owner.queue.consumed() == 1u);
             return MA_SUCCESS;
         };
         if (state.context_lifetime.probe->require_worker)
@@ -188,7 +188,7 @@ struct CMiniaudioOutput::SState
             ma_silence_pcm_frames(output, frames, ma_format_f32, 2u);
             return;
         }
-        state.stream.consume(static_cast<float*>(output), frames);
+        state.queue.consume(static_cast<float*>(output), frames);
     }
     static void notification(const ma_device_notification* const notice) noexcept
     {
@@ -209,12 +209,12 @@ CMiniaudioOutput::CMiniaudioOutput(memory::CMemoryContext& memory) noexcept
 
 CMiniaudioOutput::~CMiniaudioOutput() noexcept { (void)close(); }
 
-modules::ETestRunStatus CMiniaudioOutput::open() noexcept
+modules::ETestRunStatus CMiniaudioOutput::open(std::uint32_t& sample_rate) noexcept
 {
-    return open(nullptr);
+    return open(sample_rate, nullptr);
 }
 
-modules::ETestRunStatus CMiniaudioOutput::open(SContextProbe* const probe) noexcept
+modules::ETestRunStatus CMiniaudioOutput::open(std::uint32_t& sample_rate, SContextProbe* const probe) noexcept
 {
     //  Once published to miniaudio the state cannot be replaced until close().
     if (!m_state.is_empty() || !m_state.emplace(m_memory))
@@ -277,10 +277,11 @@ modules::ETestRunStatus CMiniaudioOutput::open(SContextProbe* const probe) noexc
             modules::ETestRunStatus::unavailable : modules::ETestRunStatus::failed;
     }
     state.device_ready = true;
-    if (interrupted() || !state.stream.reset(state.device.sampleRate))
+    if (interrupted())
     {
         return modules::ETestRunStatus::failed;
     }
+    sample_rate = state.device.sampleRate;
     if (!probe)
     {
         MV_LOG_RICH(info, "Audio: Real backend %s, output %s, callback rate %u", ma_get_backend_name(state.context.backend),
@@ -289,13 +290,19 @@ modules::ETestRunStatus CMiniaudioOutput::open(SContextProbe* const probe) noexc
     return modules::ETestRunStatus::success;
 }
 
-CToneStream& CMiniaudioOutput::stream() noexcept
+SPcmProgress CMiniaudioOutput::progress() const noexcept
 {
-    return m_state->stream;
+    return m_state->queue.progress();
 }
 
-bool CMiniaudioOutput::start() noexcept
+std::int32_t CMiniaudioOutput::write(const float* const samples, const std::uint32_t frames) noexcept
 {
+    return static_cast<std::int32_t>(m_state->queue.write(samples, frames));
+}
+
+bool CMiniaudioOutput::start(const std::uint64_t end) noexcept
+{
+    m_state->queue.start(end);
     const ma_result result = ma_device_start(&m_state->device);
     m_state->started = (result == MA_SUCCESS);
     if (!m_state->started)

@@ -20,8 +20,9 @@
 namespace audio
 {
 
-CAudioExecution::CAudioExecution(const modules::SExecutionContext& context, IAudioOutput& output, const SRunClock clock) noexcept
-    : m_communication{ *context.communication }, m_run{ output, clock }
+CAudioExecution::CAudioExecution(const modules::SExecutionContext& context, IAudioOutput& output,
+    const SRunClock clock, const EToneDuration duration) noexcept
+    : m_communication{ *context.communication }, m_run{ output, clock, duration }
 {
 }
 

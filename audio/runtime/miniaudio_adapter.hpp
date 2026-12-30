@@ -42,16 +42,17 @@ class CMiniaudioOutput final : public IAudioOutput
 public:
     explicit CMiniaudioOutput(memory::CMemoryContext& memory) noexcept;
     ~CMiniaudioOutput() noexcept override;
-    modules::ETestRunStatus open() noexcept override;
-    CToneStream& stream() noexcept override;
-    bool start() noexcept override;
+    modules::ETestRunStatus open(std::uint32_t& sample_rate) noexcept override;
+    SPcmProgress progress() const noexcept override;
+    std::int32_t write(const float* const samples, const std::uint32_t frames) noexcept override;
+    bool start(const std::uint64_t end) noexcept override;
     bool close() noexcept override;
     bool interrupted() const noexcept override;
     CMiniaudioOutput(const CMiniaudioOutput&) = delete;
     CMiniaudioOutput& operator=(const CMiniaudioOutput&) = delete;
 private:
     friend struct SMiniaudioTestAccess;
-    modules::ETestRunStatus open(SContextProbe* const probe) noexcept;
+    modules::ETestRunStatus open(std::uint32_t& sample_rate, SContextProbe* const probe) noexcept;
     struct SState;
     memory::CMemoryContext& m_memory;
     TInstance<SState> m_state;

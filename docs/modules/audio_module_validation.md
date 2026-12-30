@@ -58,6 +58,32 @@ the connection. It retains the no-progress guard. The real Executive request
 continues to select only the finite exercise. Earlier listening and timing
 records below predate buffered delivery.
 
+### Stage 2A delivery
+
+`CAudioRun` now owns the tone and one inline block of up to 2,048 stereo
+float frames (16 KiB retained for the execution lifetime). Generation commits
+frames into that block at the rate supplied by the output. The output borrows
+the samples only during a write. Its return value advances acceptance by the
+written prefix. The next write offers the retained suffix first, even if the
+generator parameters or writable capacity have changed. Cancellation discards
+any pending suffix. A new run resets the generator and counters.
+
+Priming allows up to four writes before start. A service check offers at most
+one block. Zero capacity causes no generation or write. Short or zero writes
+defer retry until the existing check deadline. Only consumption advances the
+progress watchdog. The miniaudio adapter accepts frames into its callback
+queue and reports consumption separately. Completion still requires the
+entire finite tail to be consumed. Physical presentation remains unmeasured.
+
+The hardware-free Audio suite drives this operation through a scripted output
+without a queue. It compares the complete recording against uninterrupted
+generation, changes the harmonic workload while a suffix is pending, delays
+the last frame and exercises cancellation, failed writes and reopening.
+A separate callback queue exercise injects starvation, resumes at the next
+content frame and varies the workload with ambient Morphic allocations
+refused. The optional workload uses up to 16 additional harmonics with
+continuous oscillator phase. Ordinary playback keeps the single tone.
+
 Current [direct POD connections](direct_pod_connections.md) carry test
 requests/results through Host-owned fixed 1,024-message rings. Host handles connection
 controls, not test payloads. Normal runs consume their result before closing;
@@ -91,9 +117,9 @@ there is no Audio-specific Host scheduling path.
 
 | Lifetime | Owner and last use |
 | --- | --- |
-| Serviced execution | `TExecutionInstance<CNativeAudioExecution>` takes the service memory context at creation. The run borrows the output. Destruction requires stop, no active run and no pending replies. |
-| One open attempt | The output constructs `TInstance<SState>` in that same context. The generator, PCM, cursors, flags, log, context and device live inline. No second open can replace them while miniaudio holds their addresses. |
-| Callback use | The device borrows the state. Audio generates in place. Its data callback copies or silences and the notification callback records status. Neither allocates. The stop flag requests silence. Device uninitialization joins the synchronous worker or relies on asynchronous backend shutdown to end callback access. |
+| Serviced execution | `TExecutionInstance<CNativeAudioExecution>` takes the service memory context at creation. The run owns the generator and pending PCM and borrows the output. Destruction requires stop, no active run and no pending replies. |
+| One open attempt | The output constructs `TInstance<SState>` in that same context. The callback queue, cursors, flags, log, context and device live inline. No second open can replace them while miniaudio holds their addresses. |
+| Callback use | The device borrows the state. Its data callback copies or silences and the notification callback records status. Neither allocates. The stop flag requests silence. Device uninitialization joins the synchronous worker or relies on asynchronous backend shutdown to end callback access. |
 | Final release | Audio tears down the backend (including the WASAPI command thread), context resources and log, checks failure flags, then resets the owner. A failed open goes through the same close path. The destructor also closes an outstanding attempt. |
 
 The vendor remains miniaudio 0.11.25 at

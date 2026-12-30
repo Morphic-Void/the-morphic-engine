@@ -20,7 +20,6 @@
 #include <thread>
 #include <vector>
 #include "audio/runtime/audio_execution.hpp"
-#include "containers/TInstance.hpp"
 #include "platform/threading/thread_lifetime.hpp"
 #include "audio/runtime/miniaudio_adapter.hpp"
 #include "audio/runtime/vendor_allocator.hpp"
@@ -37,7 +36,8 @@ struct SMiniaudioTestAccess
 {
     static modules::ETestRunStatus open(CMiniaudioOutput& output, SContextProbe& probe) noexcept
     {
-        return output.open(&probe);
+        std::uint32_t rate = 0u;
+        return output.open(rate, &probe);
     }
 };
 }
@@ -111,20 +111,21 @@ void signal_tests(TTestContext& ctx)
 
 void stream_tests(TTestContext& ctx)
 {
-    using audio::CToneStream;
-    CToneStream stream;
+    using audio::CPcmQueue;
+    CPcmQueue stream;
     audio::CToneTest reference;
     constexpr std::uint32_t rate = 44101u;
-    TEST_EXPECT(ctx, (stream.reset(rate) && reference.reset(rate)));
+    TEST_EXPECT(ctx, reference.reset(rate));
     const std::uint32_t tail = (rate * 5u) + ((rate + 3u) >> 2u);
     std::vector<float> expected(tail << 1u);
     reference.fill(expected.data(), tail);
-    std::vector<float> output(((CToneStream::k_capacity + 37u) << 1u), 1.0f);
-    stream.produce(UINT32_MAX);
-    stream.produce(1u);
-    TEST_EXPECT(ctx, ((stream.published() == CToneStream::k_capacity) && !stream.consumed()));
-    stream.consume(output.data(), (CToneStream::k_capacity + 37u));
-    TEST_EXPECT(ctx, ((stream.missing() == 37u) && (stream.consumed() == CToneStream::k_capacity)));
+    std::vector<float> output(((CPcmQueue::k_capacity + 37u) << 1u), 1.0f);
+    TEST_EXPECT(ctx, (stream.write(expected.data(), tail) == CPcmQueue::k_capacity));
+    TEST_EXPECT(ctx, !stream.write(expected.data(), 1u));
+    stream.start(tail);
+    TEST_EXPECT(ctx, ((stream.published() == CPcmQueue::k_capacity) && !stream.consumed()));
+    stream.consume(output.data(), (CPcmQueue::k_capacity + 37u));
+    TEST_EXPECT(ctx, ((stream.missing() == 37u) && (stream.consumed() == CPcmQueue::k_capacity)));
     //  Both producer and consumer cross the physical wrap at different offsets.
     //  Missing output never skips content, including the final 250 ms of silence.
     bool correct = true;
@@ -137,11 +138,13 @@ void stream_tests(TTestContext& ctx)
             correct = correct && (output[i] == 0.0f);
         }
     };
-    verify(0u, CToneStream::k_capacity, (CToneStream::k_capacity + 37u));
-    std::uint32_t cursor = CToneStream::k_capacity;
+    verify(0u, CPcmQueue::k_capacity, (CPcmQueue::k_capacity + 37u));
+    std::uint32_t cursor = CPcmQueue::k_capacity;
     for (std::uint32_t turn = 0u; cursor < (tail - 1u); ++turn)
     {
-        stream.produce((turn & 1u) ? 917u : 1023u);
+        const std::uint32_t offset = static_cast<std::uint32_t>(stream.published());
+        const std::uint32_t limit = (turn & 1u) ? 917u : 1023u;
+        (void)stream.write((expected.data() + (offset << 1u)), std::min(limit, (tail - offset)));
         const std::uint32_t requested = (turn & 1u) ? 431u : 877u;
         const std::uint32_t left = (tail - 1u) - cursor;
         const std::uint32_t count = (requested < left) ? requested : left;
@@ -149,29 +152,35 @@ void stream_tests(TTestContext& ctx)
         verify(cursor, count, count);
         cursor += count;
     }
-    TEST_EXPECT(ctx, (correct && (stream.published() == tail) && !stream.complete() && !stream.deficit()));
+    TEST_EXPECT(ctx, (correct && (stream.published() == tail) && (stream.consumed() == (tail - 1u))));
     std::fill(output.begin(), output.end(), 1.0f);
     stream.consume(output.data(), 13u);
     verify(cursor, 1u, 13u);
     stream.consume(output.data(), 19u);
     verify(tail, 0u, 19u);
-    TEST_EXPECT(ctx, (correct && stream.complete() && (stream.consumed() == tail) && (stream.missing() == 37u)));
-    TEST_EXPECT(ctx, (stream.reset(rate) && !stream.consumed() && !stream.published() && !stream.missing()));
+    TEST_EXPECT(ctx, (correct && (stream.consumed() == tail) && (stream.missing() == 37u)));
+    stream.reset();
+    TEST_EXPECT(ctx, (!stream.consumed() && !stream.published() && !stream.missing()));
 }
 
 void concurrent_stream_test(TTestContext& ctx)
 {
-    audio::CToneStream stream;
+    audio::CPcmQueue stream;
     audio::CToneTest reference;
     constexpr std::uint32_t rate = 48000u;
-    TEST_EXPECT(ctx, (stream.reset(rate) && reference.reset(rate)));
-    stream.produce(audio::CToneStream::k_capacity);
+    audio::CToneTest source;
+    TEST_EXPECT(ctx, (source.reset(rate) && reference.reset(rate)));
+    const std::uint32_t tail = static_cast<std::uint32_t>(source.end());
+    std::vector<float> pcm(tail << 1u);
+    source.fill(pcm.data(), tail);
+    TEST_EXPECT(ctx, (stream.write(pcm.data(), tail) == audio::CPcmQueue::k_capacity));
+    stream.start(tail);
     bool matches = true;
     threading::CWaitDeadline deadline;
     TEST_EXPECT(ctx, (deadline.set_after_milliseconds(10000u).code == EWaitError::none));
     const auto running = [&] {
         std::uint64_t ns = 0u;
-        return !stream.complete() && (deadline.remaining_nanoseconds(ns).code == EWaitError::none) && (ns != 0u);
+        return (stream.consumed() < tail) && (deadline.remaining_nanoseconds(ns).code == EWaitError::none) && (ns != 0u);
     };
     std::thread device([&] {
         std::array<float, 762u> samples{}, expected{};
@@ -184,18 +193,22 @@ void concurrent_stream_test(TTestContext& ctx)
             expected.fill(0.0f);
             reference.fill(expected.data(), copied);
             matches = matches && (samples == expected);
-            if (!stream.complete()) missing += 381u - copied;
+            if (stream.consumed() < tail) missing += 381u - copied;
             if (!copied) std::this_thread::yield();
         }
         matches = matches && (missing == stream.missing());
     });
     while (running())
     {
-        if (stream.deficit()) stream.produce(509u);
+        const std::uint32_t offset = static_cast<std::uint32_t>(stream.published());
+        if (stream.progress().writable && (offset < tail))
+        {
+            (void)stream.write((pcm.data() + (offset << 1u)), std::min(509u, (tail - offset)));
+        }
         else std::this_thread::yield();
     }
     device.join();
-    TEST_EXPECT(ctx, (matches && stream.complete() && (reference.position() == reference.end())));
+    TEST_EXPECT(ctx, (matches && (stream.consumed() == tail) && (reference.position() == reference.end())));
 }
 
 void allocator_tests(TTestContext& ctx)
@@ -289,12 +302,12 @@ void output_ownership_tests(TTestContext& ctx)
         if (opened == ETestRunStatus::success)
         {
             TEST_EXPECT(ctx, ((memory.get_live_allocation_count() == 5u) && (fixture.attempts == 5u)));
-            audio::CToneStream& stream = output.stream();
-            TEST_EXPECT(ctx, (!stream.published() && !stream.consumed()));
+            const float samples[34]{};
+            TEST_EXPECT(ctx, ((output.progress().writable == audio::CPcmQueue::k_capacity) && !output.progress().consumed));
             fixture.reject_all = true;
-            stream.produce(17u);
+            TEST_EXPECT(ctx, (output.write(samples, 17u) == 17));
             TEST_EXPECT(ctx, (SMiniaudioTestAccess::open(output, probe) == ETestRunStatus::failed));
-            TEST_EXPECT(ctx, ((&output.stream() == &stream) && output.start() && (stream.consumed() == 1u)));
+            TEST_EXPECT(ctx, (output.start(17u) && (output.progress().consumed == 1u)));
         }
         TEST_EXPECT(ctx, (output.close() && output.close() && memory.is_attribution_empty()));
         TEST_EXPECT(ctx, (!fixture.failed && probe.stopped_silently && (probe.device_releases == 1u) &&
@@ -312,33 +325,35 @@ void output_ownership_tests(TTestContext& ctx)
 
 struct FakeOutput : audio::IAudioOutput
 {
-    audio::CToneStream pcm;
+    audio::CPcmQueue pcm;
     //  The default short fixture fits the entire finite exercise in the prime.
     std::uint32_t rate{ 1000u }, startup_frames{ 0u };
     std::uint64_t* expire_during_start{ nullptr };
-    audio::EToneDuration duration{ audio::EToneDuration::finite };
     modules::ETestRunStatus opening{ modules::ETestRunStatus::success };
     bool start_ok{ true }, close_ok{ true }, lost{ false };
     std::atomic<unsigned> opens{ 0u }, starts{ 0u }, closes{ 0u };
-    modules::ETestRunStatus open() noexcept override
+    modules::ETestRunStatus open(std::uint32_t& sample_rate) noexcept override
     {
         ++opens;
         lost = false;
-        if (!pcm.reset(rate, duration))
-        {
-            return modules::ETestRunStatus::failed;
-        }
+        pcm.reset();
+        sample_rate = rate;
         return opening;
     }
-    audio::CToneStream& stream() noexcept override { return pcm; }
+    audio::SPcmProgress progress() const noexcept override { return pcm.progress(); }
+    std::int32_t write(const float* const samples, const std::uint32_t frames) noexcept override
+    {
+        return static_cast<std::int32_t>(pcm.write(samples, frames));
+    }
     void consume(const std::uint32_t frames) noexcept
     {
         std::vector<float> buffer(static_cast<std::size_t>(frames) << 1u);
         pcm.consume(buffer.data(), frames);
     }
-    bool start() noexcept override
+    bool start(const std::uint64_t end) noexcept override
     {
         ++starts;
+        pcm.start(end);
         if (startup_frames) consume(startup_frames);
         if (expire_during_start) *expire_during_start += 15000u;
         return start_ok;
@@ -404,6 +419,172 @@ struct FakeClock
     }
 };
 
+//  A single-owner sink. Demand and actual acceptance vary independently.
+//  Keep a recording for comparison after close, with no callback or ring.
+struct ScriptedOutput final : audio::IAudioOutput
+{
+    static constexpr std::uint32_t k_rate = 1601u;
+    static constexpr std::uint32_t k_tail = (k_rate * 5u) + ((k_rate + 3u) >> 2u);
+    std::array<float, k_tail << 1u> recording{};
+    std::uint32_t demand{ 0u }, limit{ 0u }, taken{ 0u }, consumed{ 0u };
+    unsigned writes{ 0u }, closes{ 0u };
+    bool fail_write{ false }, over_report{ false };
+
+    modules::ETestRunStatus open(std::uint32_t& rate) noexcept override
+    {
+        rate = k_rate;
+        taken = consumed = writes = 0u;
+        return modules::ETestRunStatus::success;
+    }
+    audio::SPcmProgress progress() const noexcept override { return { demand, consumed, 0u }; }
+    std::int32_t write(const float* const samples, const std::uint32_t frames) noexcept override
+    {
+        ++writes;
+        if (fail_write || !frames || (frames > demand) || (frames > audio::CAudioRun::k_block) ||
+            (frames > (k_tail - taken)))
+        {
+            return -1;
+        }
+        if (over_report)
+        {
+            return static_cast<std::int32_t>(frames + 1u);
+        }
+        const std::uint32_t count = std::min(frames, limit);
+        std::copy_n(samples, (count << 1u), (recording.data() + (taken << 1u)));
+        taken += count;
+        return static_cast<std::int32_t>(count);
+    }
+    bool start(const std::uint64_t end) noexcept override { return end == k_tail; }
+    bool close() noexcept override { ++closes; return true; }
+    bool interrupted() const noexcept override { return false; }
+};
+
+void delivery_tests(TTestContext& ctx)
+{
+    using audio::CAudioRun;
+    using modules::ETestRunStatus;
+    ScriptedOutput output;
+    FakeClock clock;
+    CAudioRun run{ output, clock.clock() };
+    output.demand = UINT32_MAX;
+    output.limit = 257u;
+    run.begin();
+    TEST_EXPECT(ctx, (run.active() && (output.writes == 1u) && (run.committed() == CAudioRun::k_block) &&
+        (run.accepted() == 257u)));
+
+    //  A workload change cannot affect any part of the already committed block.
+    run.set_harmonics(7u);
+    std::uint64_t wait = 0u;
+    clock.awake_ms += 3u;
+    run.check();
+    TEST_EXPECT(ctx, ((output.writes == 1u) && run.remaining_wait(wait) && (wait == 2000000u)));
+    output.limit = 0u;
+    clock.awake_ms += 2u;
+    run.check();
+    TEST_EXPECT(ctx, ((output.writes == 2u) && (run.accepted() == 257u) &&
+        (run.committed() == CAudioRun::k_block) && run.remaining_wait(wait) && (wait == 5000000u)));
+    output.demand = 0u;
+    clock.awake_ms += 5u;
+    run.check();
+    TEST_EXPECT(ctx, ((output.writes == 2u) && (run.accepted() == 257u) && (run.committed() == CAudioRun::k_block)));
+
+    bool bounded = true;
+    for (unsigned turn = 0u; (turn < 100u) && run.active() && (output.taken < output.k_tail); ++turn)
+    {
+        output.consumed = output.taken;
+        output.demand = (turn & 1u) ? 3072u : 131u;
+        output.limit = (turn & 2u) ? 503u : 97u;
+        const unsigned before = output.writes;
+        clock.awake_ms += 5u;
+        run.check();
+        bounded = bounded && (output.writes == (before + 1u)) && (run.accepted() == output.taken) &&
+            (run.committed() >= run.accepted()) && ((run.committed() - run.accepted()) <= CAudioRun::k_block);
+    }
+    audio::CToneTest reference;
+    TEST_EXPECT(ctx, reference.reset(output.k_rate));
+    std::array<float, ScriptedOutput::k_tail << 1u> expected{};
+    reference.fill(expected.data(), CAudioRun::k_block);
+    reference.set_harmonics(7u);
+    reference.fill((expected.data() + (CAudioRun::k_block << 1u)), (output.k_tail - CAudioRun::k_block));
+    TEST_EXPECT(ctx, (bounded && (output.taken == output.k_tail) && (expected == output.recording) &&
+        (expected[CAudioRun::k_block << 1u] != expected[(CAudioRun::k_block << 1u) + 1u])));
+    output.consumed = output.k_tail - 1u;
+    run.check();
+    TEST_EXPECT(ctx, (run.active() && !output.closes));
+    ++output.consumed;
+    run.check();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::success) && (output.closes == 1u)));
+
+    //  Cancel with a suffix outstanding, then reject writes during prime and retry.
+    output.demand = 31u;
+    output.limit = 3u;
+    run.begin();
+    TEST_EXPECT(ctx, ((run.committed() == 31u) && (run.accepted() == 3u) &&
+        std::equal(output.recording.begin(), (output.recording.begin() + 6u), expected.begin())));
+    run.cancel();
+    run.check();
+    TEST_EXPECT(ctx, ((run.result() == ETestRunStatus::cancelled) && (output.writes == 1u) && (output.closes == 2u)));
+    output.fail_write = true;
+    run.begin();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && !run.accepted() && (output.closes == 3u)));
+    output.fail_write = false;
+    run.begin();
+    output.over_report = true;
+    clock.awake_ms += 5u;
+    run.check();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && (run.accepted() == 3u) &&
+        (output.closes == 4u)));
+    output.over_report = false;
+    output.demand = 0u;
+    run.begin();
+    TEST_EXPECT(ctx, (run.active() && !output.writes && !run.committed() && !run.accepted()));
+    clock.awake_ms += 2000u;
+    run.check();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && (output.closes == 5u)));
+}
+
+void recovery_tests(TTestContext& ctx)
+{
+    FakeOutput output;
+    FakeClock clock;
+    output.rate = 44100u;
+    audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
+    constexpr std::uint32_t prime = audio::CPcmQueue::k_capacity;
+    constexpr std::uint32_t block = audio::CAudioRun::k_block;
+    constexpr std::uint32_t shortage = 37u;
+    std::array<float, (prime + shortage) << 1u> actual{}, expected{};
+    audio::CToneTest reference;
+    TEST_EXPECT(ctx, reference.reset(output.rate, audio::EToneDuration::continuous));
+    reference.fill(expected.data(), prime);
+    actual.fill(1.0f);
+    tests::TAllocationFailureFixture fixture;
+    memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_with_failure, &tests::deallocate_test_memory };
+    memory::CMemoryContext memory{ allocator };
+    {
+        const tests::TMemoryContextScope scope{ &memory };
+        fixture.reject_all = true;
+        run.begin();
+        output.pcm.consume(actual.data(), (prime + shortage));
+        TEST_EXPECT(ctx, (run.active() && (actual == expected) && (output.progress().missing == shortage) &&
+            (run.committed() == prime) && (run.accepted() == prime)));
+        //  Inserted silence leaves the next content frame and oscillator phase intact.
+        for (const std::uint32_t harmonics : { 0u, UINT32_MAX, 3u, 0u })
+        {
+            run.set_harmonics(harmonics);
+            reference.set_harmonics(std::min(harmonics, 16u));
+            reference.fill(expected.data(), block);
+            clock.awake_ms += 5u;
+            run.check();
+            output.pcm.consume(actual.data(), block);
+            TEST_EXPECT(ctx, (run.active() && (run.accepted() == reference.position()) &&
+                (output.progress().missing == shortage) &&
+                std::equal(actual.begin(), (actual.begin() + (block << 1u)), expected.begin())));
+        }
+        run.cancel();
+    }
+    TEST_EXPECT(ctx, (!fixture.attempts && memory.is_attribution_empty() && (output.closes == 1u)));
+}
+
 struct SAudioCommunication
 {
     std::vector<threading::CErasedPodMsg> replies;
@@ -457,6 +638,7 @@ void execution_tests(TTestContext& ctx)
     modules::SExecutionContext context;
     context.communication = &communication;
     audio::CAudioExecution execution{ context, output, clock.clock() };
+    audio::CAudioExecution* current = &execution;
     modules::SExecutionProgress progress;
     auto invoke = [&](const modules::EExecutionEvent event, const threading::CErasedPodMsg* const message = nullptr)
     {
@@ -467,7 +649,7 @@ void execution_tests(TTestContext& ctx)
         invocation.source.address = system_ids::executive;
         invocation.source.connection.value = 31u;
         invocation.notification.connection.value = 31u;
-        TEST_EXPECT(ctx, (execution.handle(invocation, progress) == modules::EExecutionStatus::success));
+        TEST_EXPECT(ctx, (current->handle(invocation, progress) == modules::EExecutionStatus::success));
     };
     auto request = [&](const int correlation, const module_ids::id_type module = module_ids::audio)
     {
@@ -519,17 +701,22 @@ void execution_tests(TTestContext& ctx)
     check_reply(2u, 12, modules::ETestRunStatus::invalid_request);
     //  The fixture selects continuous output privately. Drive the production
     //  execution path past both the tone tail and the finite overall timeout.
-    output.duration = audio::EToneDuration::continuous;
+    invoke(modules::EExecutionEvent::stop);
+    TEST_EXPECT(ctx, execution.complete());
+    audio::CAudioExecution sustained{ context, output, clock.clock(), audio::EToneDuration::continuous };
+    current = &sustained;
+    clock = {};
+    invoke(modules::EExecutionEvent::start);
     output.rate = 48000u;
-    output.startup_frames = audio::CToneStream::k_capacity;
+    output.startup_frames = audio::CPcmQueue::k_capacity;
     request(13);
     TEST_EXPECT(ctx, ((progress.next_wake_ns == 0u) && !output.pcm.missing() &&
         (output.pcm.consumed() == output.startup_frames) &&
-        (output.pcm.published() == (output.startup_frames + audio::CToneStream::k_block))));
+        (output.pcm.published() == (output.startup_frames + audio::CAudioRun::k_block))));
     invoke(modules::EExecutionEvent::service_async);
-    TEST_EXPECT(ctx, ((progress.next_wake_ns == 5000000u) && !output.pcm.deficit()));
+    TEST_EXPECT(ctx, ((progress.next_wake_ns == 5000000u) && !output.progress().writable));
     audio::CToneTest reference;
-    TEST_EXPECT(ctx, reference.reset(output.rate, output.duration));
+    TEST_EXPECT(ctx, reference.reset(output.rate, audio::EToneDuration::continuous));
     std::vector<float> prime(output.startup_frames << 1u);
     reference.fill(prime.data(), output.startup_frames);
     std::array<float, 480u> expected{}, actual{};
@@ -543,7 +730,7 @@ void execution_tests(TTestContext& ctx)
         reference.fill(expected.data(), frames);
         output.pcm.consume(actual.data(), frames);
         invoke(modules::EExecutionEvent::service_async);
-        continuous = continuous && (expected == actual) && !output.pcm.deficit() &&
+        continuous = continuous && (expected == actual) && !output.progress().writable &&
             (progress.next_wake_ns == (busy ? 3000000u : 5000000u)) && (output.closes == 1u);
     }
     TEST_EXPECT(ctx, (continuous && !output.pcm.missing() && (output.pcm.consumed() == reference.position()) &&
@@ -571,13 +758,12 @@ void execution_tests(TTestContext& ctx)
     invoke(modules::EExecutionEvent::service_async);
     check_reply(3u, 14, modules::ETestRunStatus::failed);
     TEST_EXPECT(ctx, (output.closes == 3u));
-    output.duration = audio::EToneDuration::finite;
     request(15);
     modules::SInvocation invalid;
     invalid.event = modules::EExecutionEvent::message;
-    TEST_EXPECT(ctx, (execution.handle(invalid, progress) == modules::EExecutionStatus::failed));
+    TEST_EXPECT(ctx, (sustained.handle(invalid, progress) == modules::EExecutionStatus::failed));
     invoke(modules::EExecutionEvent::stop);
-    TEST_EXPECT(ctx, (execution.complete() && (progress.work_complete == 1u) && (output.closes == 4u)));
+    TEST_EXPECT(ctx, (sustained.complete() && (progress.work_complete == 1u) && (output.closes == 4u)));
     FakeOutput rejected_output;
     SAudioCommunication rejected_transport;
     rejected_transport.control_invalid = true;
@@ -596,8 +782,7 @@ void run_tests(TTestContext& ctx)
     {
         FakeOutput output;
         FakeClock clock;
-        audio::CAudioRun run{ output, clock.clock() };
-        output.duration = audio::EToneDuration::continuous;
+        audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
         output.expire_during_start = &clock.awake_ms;
         output.startup_frames = 512u;
         run.begin();
@@ -629,7 +814,7 @@ void run_tests(TTestContext& ctx)
             !output.pcm.missing() && (output.closes == 1u)));
 
         //  Even a failed start can have consumed PCM. A later run starts fresh.
-        output.startup_frames = audio::CToneStream::k_capacity + 47u;
+        output.startup_frames = audio::CPcmQueue::k_capacity + 47u;
         output.start_ok = false;
         run.begin();
         TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::failed) &&
@@ -640,7 +825,7 @@ void run_tests(TTestContext& ctx)
         TEST_EXPECT(ctx, (run.active() && (output.pcm.missing() == 47u)));
         output.consume(208u);
         run.check();
-        TEST_EXPECT(ctx, (output.pcm.complete() && !run.active() &&
+        TEST_EXPECT(ctx, ((output.pcm.consumed() == 8400u) && !run.active() &&
             (run.result() == modules::ETestRunStatus::failed) && (output.closes == 3u)));
     }
     for (const auto failure : { modules::ETestRunStatus::unavailable, modules::ETestRunStatus::failed })
@@ -745,6 +930,8 @@ int run_audio_tests()
     concurrent_stream_test(ctx);
     allocator_tests(ctx);
     output_ownership_tests(ctx);
+    delivery_tests(ctx);
+    recovery_tests(ctx);
     run_tests(ctx);
     execution_tests(ctx);
     return ctx.report("Audio");
