@@ -1,0 +1,9 @@
+<Project>
+  <!-- Select the MSVC host tools before Microsoft.Cpp.props resolves their paths.
+       PROCESSOR_ARCHITEW6432 covers 32-bit MSBuild on x64 Windows. -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj' and
+                            '$(PreferredToolArchitecture)' == '' and
+                            ('$(PROCESSOR_ARCHITECTURE)' == 'AMD64' or '$(PROCESSOR_ARCHITEW6432)' == 'AMD64')">
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+</Project>
