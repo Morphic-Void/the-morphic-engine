@@ -8,6 +8,8 @@
 //
 //  Aligned metadata retains the exact allocation size through realloc/free.
 
+#include "platform/platform_defines.hpp"
+#if !MV_PLATFORM_WINDOWS
 #include "vendor_allocator.hpp"
 #include <cstring>
 
@@ -54,3 +56,4 @@ void* vendor_reallocate(void* const block, const std::size_t bytes, memory::CMem
     return replacement;
 }
 }   //  namespace audio
+#endif

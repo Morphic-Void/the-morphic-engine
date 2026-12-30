@@ -38,8 +38,13 @@ unselected.
 
 ## Audio device runtime
 
-`MorphicAudio` privately compiles miniaudio 0.11.25, git submodule commit
-`9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`. The ordinary test executable also
+Audio uses material from David Reid's miniaudio 0.11.25, git submodule commit
+`9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`. On Windows the private
+[`wasapi_output.cpp`](audio/runtime/wasapi_output.cpp) adapts default endpoint
+selection, shared initialization, padding and render-buffer handling to the
+Windows SDK and Morphic's serviced thread. Windows omits the vendor runtime.
+
+On Linux `MorphicAudio` privately compiles miniaudio. The ordinary test executable also
 compiles the adapter for device-free allocation and cleanup tests. No upstream
 source was modified. Decoding, encoding, waveform generation, resource manager,
 node graph, high-level engine and null backend are disabled. Audio supplies its
@@ -49,7 +54,7 @@ The private `audio/runtime/miniaudio_context.inl` derives its context initialize
 from that exact upstream revision under MIT No Attribution. It retains native
 backend selection and platform setup, while tracking partial acquisition for
 failure cleanup. Its provenance and backend dispatch are checked by
-`tests/audio/check_vendor.py`; upstream files and the submodule pin are unchanged.
+`tests/audio/check_vendor.py`. Upstream files and the submodule pin are unchanged.
 
 The [upstream licence](external/miniaudio/LICENSE) offers public domain or MIT
 No Attribution; the selected distribution option remains MIT No Attribution.

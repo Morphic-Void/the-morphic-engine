@@ -8,6 +8,8 @@
 //
 //  Pinned miniaudio implementation, compiled once into Audio only.
 
+#include "platform/platform_defines.hpp"
+#if !MV_PLATFORM_WINDOWS
 #include "framework/communications/module_tests.hpp"
 #include "framework/module/module_messages.hpp"
 #include "miniaudio_adapter.hpp"
@@ -277,7 +279,7 @@ modules::ETestRunStatus CMiniaudioOutput::open(std::uint32_t& sample_rate, SCont
             modules::ETestRunStatus::unavailable : modules::ETestRunStatus::failed;
     }
     state.device_ready = true;
-    if (interrupted())
+    if (!refresh())
     {
         return modules::ETestRunStatus::failed;
     }
@@ -362,9 +364,10 @@ bool CMiniaudioOutput::close() noexcept
     return success;
 }
 
-bool CMiniaudioOutput::interrupted() const noexcept
+bool CMiniaudioOutput::refresh() noexcept
 {
-    return (m_state->terminal_notification.load(std::memory_order_acquire) != 0u) ||
-        (m_state->allocation_failed.load(std::memory_order_acquire) != 0u);
+    return (m_state->terminal_notification.load(std::memory_order_acquire) == 0u) &&
+        (m_state->allocation_failed.load(std::memory_order_acquire) == 0u);
 }
 }   //  namespace audio
+#endif

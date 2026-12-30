@@ -13,7 +13,11 @@
 #include "framework/module/module_messages.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "audio/runtime/audio_execution.hpp"
+#if MV_PLATFORM_WINDOWS
+#include "wasapi_output.hpp"
+#else
 #include "miniaudio_adapter.hpp"
+#endif
 #include "framework/module/module_binding_context.hpp"
 #include "framework/module/TExecutionInstance.hpp"
 
@@ -219,16 +223,41 @@ public:
     static modules::EExecutionStatus MV_STD_ABI_CALL create(const modules::SExecutionContext* const context, void** const runtime) noexcept;
     static modules::EExecutionStatus MV_STD_ABI_CALL handle(void* const runtime, const modules::SInvocation* const invocation, modules::SExecutionProgress* const progress) noexcept;
     static modules::EExecutionStatus MV_STD_ABI_CALL destroy(void* const runtime) noexcept;
+#if MV_PLATFORM_WINDOWS
+    static modules::EIdleResult MV_STD_ABI_CALL wait(void* const runtime, const std::uint64_t latest_awake_ns,
+        platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept;
+#endif
 
 private:
+#if MV_PLATFORM_WINDOWS
+    CWasapiOutput m_output;
+#else
     CMiniaudioOutput m_output;
+#endif
     CAudioExecution m_execution;
 };
 
+#if MV_PLATFORM_WINDOWS
+CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext&) noexcept
+    : m_output{ context.engine_wake }, m_execution{ context, m_output }
+{
+}
+
+modules::EIdleResult MV_STD_ABI_CALL CNativeAudioExecution::wait(void* const runtime, const std::uint64_t latest_awake_ns,
+    platform::threading::SOwnerWaitDiagnostic* const diagnostic) noexcept
+{
+    if (!runtime || !diagnostic)
+    {
+        return modules::EIdleResult::failed;
+    }
+    return modules::TExecutionInstance<CNativeAudioExecution>::get(runtime)->m_output.wait(latest_awake_ns, *diagnostic);
+}
+#else
 CNativeAudioExecution::CNativeAudioExecution(const modules::SExecutionContext& context, memory::CMemoryContext& memory) noexcept
     : m_output{ memory }, m_execution{ context, m_output }
 {
 }
+#endif
 
 modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::create(const modules::SExecutionContext* const context, void** const runtime) noexcept
 {
@@ -238,6 +267,12 @@ modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::create(const mo
         return modules::EExecutionStatus::invalid_argument;
     }
     *runtime = nullptr;
+#if MV_PLATFORM_WINDOWS
+    if (!context->engine_wake.valid())
+    {
+        return modules::EExecutionStatus::invalid_argument;
+    }
+#endif
     memory::CMemoryContext* const memory = memory::get_ambient_memory_context();
     if (!memory)
     {
@@ -269,7 +304,14 @@ modules::EExecutionStatus MV_STD_ABI_CALL CNativeAudioExecution::destroy(void* c
 
 modules::SExecutionV1 audio_execution() noexcept
 {
-    return { sizeof(modules::SExecutionV1), 1u, 0u, &CNativeAudioExecution::create, &CNativeAudioExecution::handle, &CNativeAudioExecution::destroy };
+    modules::SExecutionV1 execution;
+    execution.create = &CNativeAudioExecution::create;
+    execution.handle = &CNativeAudioExecution::handle;
+    execution.destroy = &CNativeAudioExecution::destroy;
+#if MV_PLATFORM_WINDOWS
+    execution.wait = &CNativeAudioExecution::wait;
+#endif
+    return execution;
 }
 
 }   //  namespace audio

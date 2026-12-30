@@ -47,7 +47,7 @@ public:
     std::int32_t write(const float* const samples, const std::uint32_t frames) noexcept override;
     bool start(const std::uint64_t end) noexcept override;
     bool close() noexcept override;
-    bool interrupted() const noexcept override;
+    bool refresh() noexcept override;
     CMiniaudioOutput(const CMiniaudioOutput&) = delete;
     CMiniaudioOutput& operator=(const CMiniaudioOutput&) = delete;
 private:

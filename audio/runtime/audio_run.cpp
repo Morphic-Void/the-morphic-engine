@@ -16,8 +16,8 @@
 
 namespace audio
 {
-//  Provisional for the 48 kHz output. Check more often than a refill block
-//  drains. Busy servicing can replenish earlier without moving this deadline.
+//  Callback queue checks and bounded retries after backpressure. Native
+//  readiness normally wakes the owner without a periodic refill timer.
 static constexpr std::uint64_t k_check_ms = 5u;
 
 SRunClock native_run_clock() noexcept
@@ -61,8 +61,10 @@ bool CAudioRun::budgets(std::uint64_t& overall, std::uint64_t& progress, std::ui
     //  Both modes bound device preparation and stalled playback. Only the
     //  finite acceptance exercise has a deadline for the entire performance.
     overall = UINT64_MAX;
+    check_time = UINT64_MAX;
     return ((m_duration == EToneDuration::continuous) || remaining(m_overall, overall)) &&
-        remaining(m_progress, progress) && remaining(m_check, check_time);
+        remaining(m_progress, progress) &&
+        ((m_output.event_driven() && !m_backpressure) || remaining(m_check, check_time));
 }
 
 void CAudioRun::finish(modules::ETestRunStatus status) noexcept
@@ -165,7 +167,8 @@ void CAudioRun::begin() noexcept
             return;
         }
     }
-    if (!set(m_progress, 2000u) || !set(m_check, k_check_ms))
+    if (!set(m_progress, 2000u) ||
+        ((!m_output.event_driven() || m_backpressure) && !set(m_check, k_check_ms)))
     {
         return;
     }
@@ -178,15 +181,15 @@ void CAudioRun::check() noexcept
     std::uint64_t overall, progress, check_time;
     if (!budgets(overall, progress, check_time)) return;
 
-    //  Observe again after querying the clocks: a completed callback wins over
-    //  expiry, but interruption still fails even if all frames were submitted.
-    const SPcmProgress output = m_output.progress();
-    if (m_output.interrupted())
+    //  Observe consumption after querying the clocks. A drained tail wins
+    //  over expiry, but interruption still fails after the last submission.
+    if (!m_output.refresh())
     {
         MV_LOG(error, "Audio: Output interrupted");
         finish(modules::ETestRunStatus::failed);
         return;
     }
+    const SPcmProgress output = m_output.progress();
     if ((m_accepted == m_tone.end()) && (output.consumed == m_accepted))
     {
         const std::uint64_t missing = output.missing;
@@ -219,6 +222,11 @@ void CAudioRun::check() noexcept
     {
         deliver(output.writable);
         if (!m_active) return;
+        if (m_output.event_driven())
+        {
+            if (m_backpressure) (void)set(m_check, k_check_ms);
+            return;
+        }
     }
     if (!check_time) (void)set(m_check, k_check_ms);
 }

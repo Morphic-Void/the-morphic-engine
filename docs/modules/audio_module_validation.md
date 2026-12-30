@@ -28,7 +28,87 @@ two seconds fading down, then 250 ms of silence before stopping. The serviced
 Audio thread generates the samples. It also owns device creation, start, stop,
 cleanup, logging and completion.
 
-### Stage 1 buffered delivery
+### Stage 3A Windows shared output
+
+Windows uses [WASAPI](../../audio/runtime/wasapi_output.cpp) directly.
+Linux retains the buffered miniaudio adapter described below. Both use
+the Stage 2A generation and delivery operation. The Windows implementation
+adapts the pinned miniaudio WASAPI sequence credited in the source and
+[distribution notice](../../THIRD_PARTY_LICENSES.md#audio-device-runtime).
+
+The serviced child receives a borrowed engine wake and owns the stream
+inline in its typed execution instance. Its existing 2,048-frame block is
+the only Audio PCM workspace. There is no Windows callback ring, conversion
+workspace or Audio-created device thread. COM initialization, endpoint
+selection, rendering, stop and release all run on that child. An existing
+compatible COM apartment also requires a matching uninitialization.
+
+Audio selects the default console render endpoint. Only `E_NOTFOUND` from
+that lookup means unavailable. A failed enumerator, incompatible COM
+apartment, unsupported stream, service failure or invalidated device fails
+the run. The next request opens the then-current default and starts the
+generator anew. There is no automatic rerouting or replay of submitted PCM.
+
+The generator uses the endpoint mix rate. Audio asks shared-mode
+[`IAudioClient::Initialize`](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize)
+for 32-bit stereo float with Windows PCM conversion enabled. Both
+event-driven timing arguments are zero. The returned buffer
+capacity limits priming and all later writes. Audio frees the native mix
+format, releases the temporary enumerator and endpoint, and retains the
+render service, client and auto-reset event through use. Teardown attempts
+stop for a started stream, releases the service then client, closes the
+event and balances COM even on failure.
+
+The [serviced idle wait](host_timed_wait.md#serviced-child-idle-waits)
+declines while closed. While running it waits once for the engine or device
+within the remaining absolute awake-time limit. A wake grants no frames.
+Controls can cancel before the next service call. Each service pass, including
+a busy pass without any wake, reads current padding. Scheduling reads cached
+progress only. The engine alone acknowledges its wake.
+
+Audio submits at most the current free capacity. Each successful nonempty
+buffer acquisition is paired on the owner thread. Only successful release
+advances acceptance. A transient buffer-size or buffer error during playback
+permits one delayed retry after 5 ms with fresh padding and the same committed
+samples. A repeat fails. Normal Windows refills use events and the existing
+watchdogs, with no periodic 5 ms poll.
+
+Observed consumption is submitted frames less [current padding](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getcurrentpadding).
+Completion requires the full quarter-second tail to drain. A transition to
+empty before final submission counts as a depletion. Audio resumes at the
+next content frame and logs the count. Padding alone cannot establish an
+audible gap or an exact missing-frame count, so this observation alone does
+not fail acceptance. Neither padding nor submission proves physical playback.
+
+#### Windows verification
+
+`MorphicTests --audio` uses scripted SDK interfaces, real Win32 events and
+the production output and run. It checks partial acquisition, COM balancing,
+format and capacity, buffer pairing, sample order, depletion and recovery,
+bounded retry, watchdogs, a withheld final frame, simultaneous readiness,
+aggregate failure, cancellation before further service, cleanup and reopening.
+It never opens an audio endpoint. The Linux suite retains the pinned adapter
+allocation and teardown cases.
+
+On 30 December 2026, focused local Debug x64 and Release Win32 builds
+passed the Audio suite with 5,305 assertions each. The pinned vendor check
+and Linux source extraction passed locally. This verification did not run
+Linux binaries or play sound. The listening records below predate Stage 3A.
+
+Keep listening separate from automated evidence. With the listener ready
+on the intended Windows desktop and a current Debug x64 build, run
+`tests/module_lifecycle/run_tests.ps1 -Cases audio-lifecycle -SkipSolutionBuild`.
+Listen for two clean five-second fades and no stray audio after unload.
+Check the two successful cleanup reports, negotiated rate and capacity,
+submitted and consumed totals, depletion counts, service join and unload.
+The third request races closure and can be cancelled before it sounds.
+An unavailable result exercises absence only. The existing fixture cannot
+guarantee an audible interruption. A separately supervised mid-tone check
+would need to delay the third unload until the steady part of the tone,
+then confirm prompt silence, cleanup before unload and no later use of the
+stream. Terminating the process cannot verify that ordering.
+
+### Stage 1 buffered delivery (retained on Linux)
 
 The output state includes a single-producer/single-consumer ring of interleaved
 stereo floats. Audio primes up to 8,192 frames before starting the device,
@@ -94,8 +174,9 @@ Executive runs Rendering, then Audio, then the existing acceptance flow. Its
 generic module-test watchdog remains a stall detector; the
 [execution design](module_preamble_design.md) records bounded timing retries and
 the separate sustained timing-unavailability failure policy. Audio success
-requires exactly `success` with `1/0/0`; a backend that genuinely enumerates no
-output (or returns `MA_NO_DEVICE`) can report `unavailable` with `0/0/1`. Allocation,
+requires exactly `success` with `1/0/0`. A missing default WASAPI endpoint,
+zero enumerated Linux outputs or `MA_NO_DEVICE` can produce `unavailable`
+with `0/0/1`. Allocation,
 backend initialization, device-start, runtime, timing and cleanup failures do
 not become skips. Generic device-open errors remain failures because they do
 not establish absence of an output.
@@ -113,14 +194,14 @@ representing the current workload. The existing heuristic is deliberately
 retained and should be revisited if sustained concurrent Audio work is added;
 there is no Audio-specific Host scheduling path.
 
-## Stage 1A ownership and pinned adapter
+## Stage 1A ownership and pinned adapter (retained on Linux)
 
 | Lifetime | Owner and last use |
 | --- | --- |
 | Serviced execution | `TExecutionInstance<CNativeAudioExecution>` takes the service memory context at creation. The run owns the generator and pending PCM and borrows the output. Destruction requires stop, no active run and no pending replies. |
 | One open attempt | The output constructs `TInstance<SState>` in that same context. The callback queue, cursors, flags, log, context and device live inline. No second open can replace them while miniaudio holds their addresses. |
 | Callback use | The device borrows the state. Its data callback copies or silences and the notification callback records status. Neither allocates. The stop flag requests silence. Device uninitialization joins the synchronous worker or relies on asynchronous backend shutdown to end callback access. |
-| Final release | Audio tears down the backend (including the WASAPI command thread), context resources and log, checks failure flags, then resets the owner. A failed open goes through the same close path. The destructor also closes an outstanding attempt. |
+| Final release | Audio tears down the backend, context resources and log, checks failure flags, then resets the owner. A failed open goes through the same close path. The destructor also closes an outstanding attempt. |
 
 The vendor remains miniaudio 0.11.25 at
 `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d`, with its source unchanged. Decoder,
@@ -138,14 +219,11 @@ The reviewed desktop path uses neither the implicit context nor miniaudio's
 standalone conversion helper with default allocation. This does not guarantee
 that backend code or native libraries are allocation-free during playback.
 
-Windows still owns COM objects, task-allocated strings, events and mapped
-buffers. PulseAudio owns its mainloop, context, streams and mapped writes.
+PulseAudio owns its mainloop, context, streams and mapped writes.
 ALSA hint strings and channel maps require native free even though miniaudio's
 parameter and poll storage uses the callbacks. Native stacks, loaders and
 drivers remain outside Morphic accounting. Backend-internal error paths still
-need review during backend adoption. For example, the pinned WASAPI context
-can load AVRT and then fail command-thread setup before registering its normal
-library cleanup.
+need review during backend adoption.
 
 Review found two ownership gaps in the pinned context initializer: it clears
 native handles after exhausting backends, and it does not safely distinguish
@@ -198,7 +276,7 @@ renewal, the last nanosecond before expiry, exact expiry, and explicit
 construction/query errors. Executive retains its check before message reads.
 Executive tests cover ordering, module-load failure, correlation, exact Audio
 counts and rejected failed/cancelled/busy results. The native DLL lifecycle case
-loads Audio, runs it twice, requests unload during the second run, and checks
+loads Audio, runs it twice, requests unload after submitting a third test, and checks
 completion precedes unload and service join. Host harnesses require the
 Rendering-to-Audio-to-assets sequence and distinguish success from explicit skip.
 

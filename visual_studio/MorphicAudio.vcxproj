@@ -66,7 +66,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>Synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Synchronization.lib;Ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -110,6 +110,8 @@
     <ClInclude Include="..\audio\runtime\tone_test.hpp" />
     <ClCompile Include="..\audio\runtime\vendor_allocator.cpp" />
     <ClInclude Include="..\audio\runtime\vendor_allocator.hpp" />
+    <ClCompile Include="..\audio\runtime\wasapi_output.cpp" />
+    <ClInclude Include="..\audio\runtime\wasapi_output.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="MorphicCore.vcxproj">

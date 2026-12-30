@@ -21,8 +21,13 @@
 #include <vector>
 #include "audio/runtime/audio_execution.hpp"
 #include "platform/threading/thread_lifetime.hpp"
+#if MV_PLATFORM_WINDOWS
+#include "tests/test_suites/Wasapi_test_device.hpp"
+#include "platform/threading/awake_clock.hpp"
+#else
 #include "audio/runtime/miniaudio_adapter.hpp"
 #include "audio/runtime/vendor_allocator.hpp"
+#endif
 #include "framework/threading/messages/message_helpers.hpp"
 #include "tests/support/test_allocator.hpp"
 #include "tests/support/test_context.hpp"
@@ -30,6 +35,7 @@
 #include "tests/test_suites/Audio_test_suite.hpp"
 
 
+#if !MV_PLATFORM_WINDOWS
 namespace audio
 {
 struct SMiniaudioTestAccess
@@ -41,6 +47,7 @@ struct SMiniaudioTestAccess
     }
 };
 }
+#endif
 
 namespace
 {
@@ -211,6 +218,7 @@ void concurrent_stream_test(TTestContext& ctx)
     TEST_EXPECT(ctx, (matches && (stream.consumed() == tail) && (reference.position() == reference.end())));
 }
 
+#if !MV_PLATFORM_WINDOWS
 void allocator_tests(TTestContext& ctx)
 {
     tests::TAllocatorFixture fixture;
@@ -322,6 +330,7 @@ void output_ownership_tests(TTestContext& ctx)
     }
     TEST_EXPECT(ctx, (memory.is_attribution_empty() && (probe.device_releases == 1u) && (probe.backend_releases == 1u)));
 }
+#endif
 
 struct FakeOutput : audio::IAudioOutput
 {
@@ -363,7 +372,7 @@ struct FakeOutput : audio::IAudioOutput
         ++closes;
         return close_ok;
     }
-    bool interrupted() const noexcept override { return lost; }
+    bool refresh() noexcept override { return !lost; }
 };
 
 struct FakeClock
@@ -419,6 +428,147 @@ struct FakeClock
     }
 };
 
+#if MV_PLATFORM_WINDOWS
+void wasapi_tests(TTestContext& ctx)
+{
+    using modules::ETestRunStatus;
+    using modules::EIdleResult;
+    using EFault = tests::SWasapiDevice::EFault;
+    const modules::SExecutionV1 descriptor = audio::audio_execution();
+    TEST_EXPECT(ctx, (descriptor.is_valid() && descriptor.wait && !descriptor.flags));
+    COwnerWait owner;
+    TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
+    if (!owner.borrow().valid()) return;
+
+    tests::SWasapiDevice device;
+    audio::CWasapiOutput output{ owner.borrow(), device.system() };
+    FakeClock clock;
+    audio::CAudioRun run{ output, clock.clock() };
+    SOwnerWaitDiagnostic diagnostic{};
+    const auto wait = [&]() {
+        std::uint64_t now{};
+        TEST_EXPECT(ctx, (query_awake_nanoseconds(now).code == EWaitError::none));
+        return output.wait((now + 50000000u), diagnostic);
+    };
+    TEST_EXPECT(ctx, (wait() == EIdleResult::engine_only));
+    for (const EFault fault : { EFault::apartment, EFault::enumeration, EFault::absent, EFault::lookup,
+        EFault::activate, EFault::format, EFault::rate, EFault::initialise, EFault::capacity, EFault::empty,
+        EFault::event, EFault::bind, EFault::service, EFault::acquire, EFault::null_buffer, EFault::release,
+        EFault::start, EFault::padding, EFault::excess })
+    {
+        device.fault = fault;
+        run.begin();
+        const ETestRunStatus expected = (fault == EFault::absent) ? ETestRunStatus::unavailable : ETestRunStatus::failed;
+        TEST_EXPECT(ctx, (!run.active() && (run.result() == expected) && device.clean() && output.close()));
+    }
+    TEST_EXPECT(ctx, ((device.gets == (device.releases + 1u)) && (device.starts == 2u)));
+    device.fault = EFault::none;
+    run.begin();
+    TEST_EXPECT(ctx, (run.active() && (device.prime == 3001u) && (run.accepted() == device.prime)));
+    if (!run.active()) return;
+    const unsigned polls = device.reads;
+    std::uint64_t delay{};
+    TEST_EXPECT(ctx, (run.remaining_wait(delay) && (delay == 2000000000u) && (device.reads == polls)));
+    //  A consumed device wake with no capacity must not advance generation.
+    TEST_EXPECT(ctx, (SetEvent(device.event) && (wait() == EIdleResult::resume) &&
+        (WaitForSingleObject(device.event, 0u) == WAIT_TIMEOUT)));
+    run.check();
+    TEST_EXPECT(ctx, ((run.committed() == device.prime) && (device.reads == (polls + 1u))));
+    //  Engine wins simultaneous readiness. Only its owner acknowledges it.
+    device.padding -= 29u;
+    TEST_EXPECT(ctx, (owner.endpoint().signal() && SetEvent(device.event) && (wait() == EIdleResult::resume) &&
+        (WaitForSingleObject(owner.borrow().handle, 0u) == WAIT_OBJECT_0) &&
+        (WaitForSingleObject(device.event, 0u) == WAIT_OBJECT_0)));
+    TEST_EXPECT(ctx, (owner.begin_cycle().code == EWaitError::none));
+    run.check();
+    TEST_EXPECT(ctx, ((run.accepted() == 3030u) && (output.progress().consumed == 29u)));
+
+    //  One rejected acquisition retains the same samples through busy turns.
+    device.padding -= 137u;
+    device.fault = EFault::retry;
+    run.check();
+    const unsigned gets = device.gets;
+    run.set_harmonics(3u);
+    clock.awake_ms += 4u;
+    run.check();
+    TEST_EXPECT(ctx, ((device.gets == gets) && (run.committed() == 3167u) && (run.accepted() == 3030u) &&
+        run.remaining_wait(delay) && (delay == 1000000u)));
+    device.fault = EFault::none;
+    ++clock.awake_ms;
+    run.check();
+    TEST_EXPECT(ctx, (device.valid && (run.accepted() == 3167u) && (device.gets == (gets + 1u))));
+    device.reference.set_harmonics(3u);
+    //  Busy turns need no native wake. Variable demand includes a completely
+    //  drained queue, with a deficit greater than one generation block.
+    device.padding = 0u;
+    run.check();
+    TEST_EXPECT(ctx, ((device.padding == audio::CAudioRun::k_block) && run.remaining_wait(delay) && !delay &&
+        (output.depletions() == 1u) && !output.progress().missing));
+    const std::uint64_t end = device.reference.end();
+    for (unsigned i = 0u; (i < 1000u) && run.active() && (run.accepted() < end); ++i)
+    {
+        device.padding -= std::min(device.padding, ((i & 1u) ? 79u : 1091u));
+        run.check();
+    }
+    TEST_EXPECT(ctx, (run.active() && (run.accepted() == end) && (device.submitted == end) && device.valid &&
+        (output.depletions() == 1u)));
+    device.padding = 1u;
+    run.check();
+    TEST_EXPECT(ctx, (run.active() && (output.progress().consumed == (end - 1u))));
+    device.padding = 0u;
+    run.check();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::success) && device.clean()));
+
+    device.rate = 96000u;
+    device.capacity = 9600u;
+    run.begin();
+    TEST_EXPECT(ctx, (run.active() && (device.prime == 8192u) && (run.accepted() == 9600u) && !output.depletions()));
+    TEST_EXPECT(ctx, (SetEvent(device.event) && (wait() == EIdleResult::resume)));
+    run.cancel();
+    run.check();
+    TEST_EXPECT(ctx, (device.clean() && (run.result() == ETestRunStatus::cancelled) && (wait() == EIdleResult::engine_only)));
+
+    device.capacity = 511u;
+    run.begin();
+    device.padding = 0u;
+    device.fault = EFault::retry;
+    run.check();
+    clock.awake_ms += 5u;
+    run.check();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && device.clean()));
+    device.fault = EFault::none;
+    run.begin();
+    clock.awake_ms += 2000u;
+    run.check();
+    TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && device.clean()));
+    for (const EFault fault : { EFault::stop, EFault::close })
+    {
+        device.fault = fault;
+        run.begin();
+        run.cancel();
+        TEST_EXPECT(ctx, ((run.result() == ETestRunStatus::failed) && device.clean()));
+    }
+
+    //  Withhold SYNCHRONIZE to exercise an aggregate wait failure on a live handle.
+    HANDLE restricted{};
+    TEST_EXPECT(ctx, DuplicateHandle(GetCurrentProcess(), owner.borrow().handle, GetCurrentProcess(),
+        &restricted, EVENT_MODIFY_STATE, FALSE, 0u));
+    if (!restricted) return;
+    device.fault = EFault::none;
+    {
+        audio::CWasapiOutput other{ { restricted }, device.system() };
+        audio::CAudioRun active{ other };
+        active.begin();
+        std::uint64_t now{};
+        TEST_EXPECT(ctx, (query_awake_nanoseconds(now).code == EWaitError::none));
+        TEST_EXPECT(ctx, (active.active() && (other.wait((now + 250000000u), diagnostic) == EIdleResult::failed) &&
+            (diagnostic.operation == EOwnerWaitOperation::wait) && (diagnostic.domain == EOwnerWaitDomain::win32) &&
+            (diagnostic.native_error == ERROR_ACCESS_DENIED)));
+    }
+    TEST_EXPECT(ctx, (CloseHandle(restricted) && device.clean()));
+}
+#endif
+
 //  A single-owner sink. Demand and actual acceptance vary independently.
 //  Keep a recording for comparison after close, with no callback or ring.
 struct ScriptedOutput final : audio::IAudioOutput
@@ -456,7 +606,7 @@ struct ScriptedOutput final : audio::IAudioOutput
     }
     bool start(const std::uint64_t end) noexcept override { return end == k_tail; }
     bool close() noexcept override { ++closes; return true; }
-    bool interrupted() const noexcept override { return false; }
+    bool refresh() noexcept override { return true; }
 };
 
 void delivery_tests(TTestContext& ctx)
@@ -775,6 +925,38 @@ void execution_tests(TTestContext& ctx)
     TEST_EXPECT(ctx, ((rejected.handle(start, progress) == modules::EExecutionStatus::failed) && !rejected_output.opens.load()));
     start.event = modules::EExecutionEvent::stop;
     TEST_EXPECT(ctx, ((rejected.handle(start, progress) == modules::EExecutionStatus::success) && progress.work_complete));
+
+#if MV_PLATFORM_WINDOWS
+    //  An idle device wake can precede a close control in the very next
+    //  invocation. The subsequent service call must leave the device alone.
+    COwnerWait owner;
+    TEST_EXPECT(ctx, (owner.initialise().code == EWaitError::none));
+    if (!owner.borrow().valid()) return;
+    tests::SWasapiDevice device;
+    audio::CWasapiOutput native{ owner.borrow(), device.system() };
+    transport = {};
+    context.communication = &communication;
+    context.engine_wake = owner.borrow();
+    FakeClock native_clock;
+    audio::CAudioExecution windows{ context, native, native_clock.clock() };
+    current = &windows;
+    invoke(modules::EExecutionEvent::start);
+    TEST_EXPECT(ctx, (!device.apartments && (progress.next_wake_ns == UINT64_MAX)));
+    request(24);
+    TEST_EXPECT(ctx, (device.running && (progress.next_wake_ns == 2000000000u)));
+    if (!device.running) return;
+    const unsigned reads = device.reads;
+    SOwnerWaitDiagnostic diagnostic{};
+    std::uint64_t now{};
+    TEST_EXPECT(ctx, (query_awake_nanoseconds(now).code == EWaitError::none));
+    TEST_EXPECT(ctx, (SetEvent(device.event) &&
+        (native.wait((now + 50000000u), diagnostic) == modules::EIdleResult::resume)));
+    invoke(modules::EExecutionEvent::connection_closing);
+    TEST_EXPECT(ctx, (device.clean() && (progress.next_wake_ns == UINT64_MAX)));
+    invoke(modules::EExecutionEvent::service_async);
+    invoke(modules::EExecutionEvent::stop);
+    TEST_EXPECT(ctx, (windows.complete() && device.clean() && (device.reads == reads) && transport.replies.empty()));
+#endif
 }
 
 void run_tests(TTestContext& ctx)
@@ -928,8 +1110,12 @@ int run_audio_tests()
     signal_tests(ctx);
     stream_tests(ctx);
     concurrent_stream_test(ctx);
+#if MV_PLATFORM_WINDOWS
+    wasapi_tests(ctx);
+#else
     allocator_tests(ctx);
     output_ownership_tests(ctx);
+#endif
     delivery_tests(ctx);
     recovery_tests(ctx);
     run_tests(ctx);

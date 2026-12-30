@@ -538,7 +538,9 @@
     <ClCompile Include="..\audio\runtime\audio_run.cpp" />
     <ClCompile Include="..\audio\runtime\audio_execution.cpp" />
     <ClCompile Include="..\audio\runtime\miniaudio_adapter.cpp" />
+    <ClCompile Include="..\audio\runtime\wasapi_output.cpp" />
     <ClCompile Include="..\tests\test_suites\Audio_test_suite.cpp" />
     <ClInclude Include="..\tests\test_suites\Audio_test_suite.hpp" />
+    <ClInclude Include="..\tests\test_suites\Wasapi_test_device.hpp" />
   </ItemGroup>
 </Project>

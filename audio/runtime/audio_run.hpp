@@ -23,14 +23,16 @@ class IAudioOutput
 public:
     virtual ~IAudioOutput() noexcept = default;
     virtual modules::ETestRunStatus open(std::uint32_t& sample_rate) noexcept = 0;
+    //  Refresh demand on a service pass. Scheduling reads the snapshot only.
+    virtual bool refresh() noexcept = 0;
+    virtual bool event_driven() const noexcept { return false; }
     virtual SPcmProgress progress() const noexcept = 0;
     //  Borrow only during this call. Return accepted frames, zero for
     //  backpressure, or a negative result for failure.
     virtual std::int32_t write(const float* const samples, const std::uint32_t frames) noexcept = 0;
     virtual bool start(const std::uint64_t end) noexcept = 0;
-    //  Always quiesces callbacks, including after a partial open/start failure.
+    //  Ends all device access, including after a partial open/start failure.
     virtual bool close() noexcept = 0;
-    virtual bool interrupted() const noexcept = 0;
 };
 
 struct SRunClock
