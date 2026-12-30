@@ -7,7 +7,7 @@
 # Date:   31 Aug 26
 
 param(
-    [string] $ValidatorPath = (Join-Path $PSScriptRoot '../../build/bin/x64/Debug/MorphicPolicyValidator.exe')
+    [string] $ValidatorPath = (Join-Path $PSScriptRoot '../../build/tools/MorphicPolicyValidator.exe')
 )
 
 $ErrorActionPreference = 'Stop'

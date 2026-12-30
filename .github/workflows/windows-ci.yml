@@ -31,6 +31,8 @@ jobs:
     env:
       BUILD_CONFIGURATION: ${{ matrix.configuration }}
       BUILD_PLATFORM: ${{ matrix.platform }}
+      MORPHIC_POLICY_JOB: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.configuration }}-${{ matrix.platform }}-${{ github.sha }}
+      PYTHONDONTWRITEBYTECODE: '1'
 
     steps:
       - name: Check out source and dependencies
@@ -65,9 +67,21 @@ jobs:
           python tests/audio/check_vendor.py
           exit $LASTEXITCODE
 
-      - name: Build solution and run policy checks
+      - name: Validate repository policy
+        id: policy
         run: |
           New-Item -ItemType Directory -Path build/ci -Force | Out-Null
+          ./tools/check_ci_checkout.ps1
+          $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
+          & msbuild ./visual_studio/MorphicPolicyValidator.vcxproj '/t:Build;RunMorphicPolicy' `
+            "/p:PolicyConfiguration=$env:BUILD_CONFIGURATION" "/p:PolicyPlatform=$outputPlatform" `
+            /verbosity:minimal /bl:build/ci/policy.binlog `
+            '/flp:LogFile=build/ci/policy.log;Verbosity=normal'
+          exit $LASTEXITCODE
+
+      - name: Build solution
+        run: |
+          ./tools/check_ci_checkout.ps1 -PolicyResult '${{ steps.policy.outcome }}'
           & msbuild ./MorphicEngine.sln /m /t:Build `
             "/p:Configuration=$env:BUILD_CONFIGURATION" `
             "/p:Platform=$env:BUILD_PLATFORM" `
@@ -205,6 +219,7 @@ jobs:
 
       - name: Build lifecycle fixtures and test with one Host worker
         run: |
+          ./tools/check_ci_checkout.ps1 -PolicyResult '${{ steps.policy.outcome }}'
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           $msbuild = (Get-Command msbuild -CommandType Application).Source
           ./tests/module_lifecycle/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
@@ -220,6 +235,7 @@ jobs:
 
       - name: Build and test Host pump fixtures with one worker
         run: |
+          ./tools/check_ci_checkout.ps1 -PolicyResult '${{ steps.policy.outcome }}'
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           $msbuild = (Get-Command msbuild -CommandType Application).Source
           ./tests/host_pump/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `
@@ -235,12 +251,14 @@ jobs:
 
       - name: Inspect acquired Platform reports and compare the available desktop
         run: |
+          ./tools/check_ci_checkout.ps1 -PolicyResult '${{ steps.policy.outcome }}'
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           ./tests/host_pump/inspect_reports.ps1 -Platform $outputPlatform -Configuration $env:BUILD_CONFIGURATION `
             2>&1 | Tee-Object -FilePath build/ci/report-inspection.log
 
       - name: Build and test real Host input fixtures with one worker
         run: |
+          ./tools/check_ci_checkout.ps1 -PolicyResult '${{ steps.policy.outcome }}'
           $outputPlatform = if ($env:BUILD_PLATFORM -eq 'x86') { 'Win32' } else { 'x64' }
           $msbuild = (Get-Command msbuild -CommandType Application).Source
           ./tests/input_host/run_tests.ps1 -Configuration $env:BUILD_CONFIGURATION `

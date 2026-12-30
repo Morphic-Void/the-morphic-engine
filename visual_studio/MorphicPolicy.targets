@@ -1,11 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Policy covers files outside the consumer's project, including newly added sources. -->
   <PropertyGroup>
-    <MorphicRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</MorphicRepositoryRoot>
-    <MorphicPolicyValidatorExecutable>$(MorphicRepositoryRoot)\build\bin\$(Platform)\$(Configuration)\MorphicPolicyValidator.exe</MorphicPolicyValidatorExecutable>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+    <!-- Compile-only and reference-disabled requests must ensure the tool is current. -->
+    <MorphicPolicyTargets>Build;RunMorphicPolicy</MorphicPolicyTargets>
   </PropertyGroup>
+  <!-- Direct project builds need the same host configuration as the solution. -->
+  <ItemGroup>
+    <ProjectReference Update="MorphicPolicyValidator.vcxproj">
+      <SetConfiguration>Configuration=Release</SetConfiguration>
+      <SetPlatform>Platform=x64</SetPlatform>
+      <GlobalPropertiesToRemove>FixtureRole</GlobalPropertiesToRemove>
+    </ProjectReference>
+  </ItemGroup>
+  <Target Name="MorphicPolicyReferenceBuilt" AfterTargets="ResolveProjectReferences"
+          Condition="'$(BuildProjectReferences)' == 'true'">
+    <PropertyGroup>
+      <MorphicPolicyTargets>RunMorphicPolicy</MorphicPolicyTargets>
+    </PropertyGroup>
+  </Target>
+  <!-- Keep the same project, target and global properties across consumers so
+       MSBuild shares the result for the duration of this build. -->
   <Target Name="ValidateMorphicPolicy" BeforeTargets="ClCompile" Condition="'$(DesignTimeBuild)' != 'true'">
-    <Error Condition="!Exists('$(MorphicPolicyValidatorExecutable)')" Text="MorphicPolicyValidator has not been built: $(MorphicPolicyValidatorExecutable)" />
-    <Exec Command="&quot;$(MorphicPolicyValidatorExecutable)&quot; --root &quot;$(MorphicRepositoryRoot)&quot; --project &quot;$(ProjectName)&quot; --configuration &quot;$(Configuration)&quot; --platform &quot;$(Platform)&quot;" />
+    <Error Condition="'$(MORPHIC_POLICY_JOB)' != '' and ('$(GITHUB_ACTIONS)' != 'true' or '$(MORPHIC_POLICY_VALIDATED)' != '$(MORPHIC_POLICY_JOB)')"
+           Text="Missing successful policy validation for this Windows CI build step." />
+    <MSBuild Condition="'$(MORPHIC_POLICY_JOB)' == ''"
+             Projects="$(MSBuildThisFileDirectory)MorphicPolicyValidator.vcxproj"
+             Targets="$(MorphicPolicyTargets)" RemoveProperties="FixtureRole;SelectedFiles"
+             Properties="Configuration=Release;Platform=x64;PolicyConfiguration=$(Configuration);PolicyPlatform=$(Platform)" />
   </Target>
 </Project>

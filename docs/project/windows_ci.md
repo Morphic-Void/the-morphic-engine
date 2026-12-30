@@ -17,9 +17,27 @@ distribution, verifies line endings and the pinned Audio initializer, builds the
 solution, and runs `MorphicTests.exe -t1`, the Host-worker acceptance harness,
 the DLL lifecycle harness, and the Host-pump harness. The ordinary suites include
 the synthetic Platform input and configuration tests and prepared-schema tests.
-The existing `MorphicPolicy.targets` integration builds and runs `MorphicPolicyValidator`
-before compilation of consuming projects. Policy errors fail the build;
-the workflow does not bypass them. Test failures also fail the job.
+Policy errors and test failures fail the job.
+
+## Policy validation
+
+Each matrix job builds the Release x64 [validator](policy_validator.md#build-integration-and-reports)
+and runs it once before the solution. The solution, lifecycle, pump, report
+reader and input build steps each require that job's successful policy step.
+
+Before validation and at the start of each build step, `tools/check_ci_checkout.ps1`
+checks tracked changes against `GITHUB_SHA` and looks for new files, including
+ignored files in the checkout and its initialised submodules. Keep generated
+outputs under `build/` and `development/logical-roots/`. Only untracked files in
+those two top-level output areas are excluded.
+
+The script passes approval only to that step's child builds. Project builds
+within a group must leave policy inputs unchanged. Start a new checked step
+after any preparation that could change source. A changed checkout fails the
+job. The diagnostics upload includes the original report and the policy
+step's text and binary logs under `build/ci/`.
+
+## Test coverage
 
 Seven bounded regression harnesses also run in every configuration, separately
 from the ordinary suite and using the same MorphicTests executable and libraries:

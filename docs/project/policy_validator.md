@@ -20,10 +20,32 @@ deliberately outside the validator's first-version scope.
 
 ## Build integration and reports
 
-The engine and fixture projects reference the validator project and run it before
-compilation. A failed error-level rule fails that build. Every invocation checks
-all configured sources and projects; the project/configuration/platform arguments
-label reports rather than restrict validation.
+Windows builds use one Release x64 host tool at
+`build/tools/MorphicPolicyValidator.exe`. All solution configurations and
+direct project references select that configuration. Building
+`visual_studio/MorphicPolicyValidator.vcxproj` directly uses the same defaults.
+
+In developer builds, project references build the tool. Before compilation,
+consumers request the same `RunMorphicPolicy` target on the validator project.
+MSBuild shares its result within the build. If the build skips project
+references, as with `BuildProjectReferences=false` or a compile-only request,
+the consumer requests the tool build before validation. An error blocks
+compilation.
+
+Visual Studio delegates up-to-date checks to MSBuild for these consumers
+because policy also covers files outside their project items. Compilation
+remains incremental. Clean and design-time operations do not run the check.
+Each independent developer build validates again. [Windows CI](windows_ci.md#policy-validation)
+shares a successful validation across the builds of one unchanged checkout
+within a matrix job.
+
+All configurations share the tool and its intermediate files. Avoid overlapping
+independent builds or cleans in one checkout. Parallel projects within a single
+build share MSBuild's dependency ordering.
+
+Each invocation checks all configured sources and projects. Windows builds
+label the report `MorphicEngine` with the requesting configuration and platform.
+These labels do not restrict validation.
 
 The executable can also be run directly:
 
