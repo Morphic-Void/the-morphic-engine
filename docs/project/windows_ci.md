@@ -13,11 +13,21 @@ One failed job does not cancel the other configurations. A newer run for the
 same workflow, event, and ref cancels an older run still in progress.
 
 Each job checks out the repository and its submodules, acquires the pinned DXC
-distribution, verifies line endings and the pinned Audio initializer, builds the
-solution, and runs `MorphicTests.exe -t1`, the Host-worker acceptance harness,
+distribution and Vulkan headers, verifies line endings and the pinned Audio
+initializer, validates policy, builds the solution, and runs
+`MorphicTests.exe -t1`, the Host-worker acceptance harness,
 the DLL lifecycle harness, and the Host-pump harness. The ordinary suites include
 the synthetic Platform input and configuration tests and prepared-schema tests.
 Policy errors and test failures fail the job.
+
+## MSVC host tools
+
+The workflow selects x64 MSBuild. The [shared project default](../../Directory.Build.props)
+selects x64-hosted MSVC tools independently of the MSBuild process.
+In the diagnostics artifact, check `build/ci/msbuild.log` for `CL.exe`,
+`link.exe` and `Lib.exe` under `HostX64\x86` for Win32 or `HostX64\x64`
+for x64. The validator build in `build/ci/policy.log` uses `HostX64\x64`
+in every job.
 
 ## Policy validation
 
@@ -141,9 +151,9 @@ standalone DLL lifecycle harness is currently Windows-only.
 
 ## Enabling and using the workflow
 
-Commit the workflow and this document separately from unrelated work, then
-push that commit to GitHub. Only committed content available on GitHub is
-built; local uncommitted changes are not included. No additional repository
+The push trigger runs when the commit reaches the `github` remote. Pushing
+only to `origin` does not trigger GitHub Actions. Each run checks the
+committed revision and its pinned submodules. No additional repository
 secrets are needed for the current public submodules. GitHub Actions
 must be enabled and the referenced actions allowed by repository or
 organization settings.

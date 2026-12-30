@@ -194,6 +194,17 @@ External projects remain under `external/`. Build outputs remain under
 `build/`, and the Host's Visual Studio debugger working directory is the
 repository root.
 
+On x64 Windows, [Directory.Build.props](../../Directory.Build.props) defaults
+C++ projects to the x64-hosted MSVC compiler, linker and librarian, including
+when 32-bit MSBuild builds a Win32 target. An explicit
+`PreferredToolArchitecture` takes precedence. The target platform still
+determines the architecture of the engine and its modules.
+
+All configurations share a Release x64 [policy validator](policy_validator.md#build-integration-and-reports).
+Each independent developer build validates once before dependent compilation,
+including direct project and fixture builds. [Windows CI](windows_ci.md#policy-validation)
+shares the result across build steps within one matrix job.
+
 Foundation uses the `foundation/` directory and `MorphicFoundation`
 shared items. It contains reusable mechanisms and abstract identities.
 `MorphicFramework` supplies configured catalogues, shared contracts and common
@@ -611,7 +622,7 @@ and test-output roots. It reports the selected MSBuild path/version and tool hos
 architecture. Installation directory names are not version ordering: `2022`
 would sort ahead of the newer Visual Studio `18` directory as text.
 
-On 64-bit Windows the helper selects the x64-hosted compiler and linker through
+On 64-bit Windows the helper explicitly selects the x64-hosted compiler and linker through
 `PreferredToolArchitecture=x64`, including when building x86 targets. This avoids
 the sandbox failure observed with x86-hosted PDB tools (`LNK1101: incorrect
 MSPDB140.DLL version`) despite matching installed DLL versions. It does not change

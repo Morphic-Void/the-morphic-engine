@@ -1,6 +1,6 @@
 # Windows policy validation plan
 
-Agreed 30 December 2026. All three stages implemented locally. The
+Completed 30 December 2026. All three stages passed local and hosted checks. The
 [validator reference](../project/policy_validator.md#build-integration-and-reports)
 describes current behaviour.
 
@@ -10,8 +10,8 @@ Every invocation checks the whole repository. Project, configuration and
 platform only label reports. In [Windows CI run 50519320069](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50519320069),
 each job reported 43 validations. In Debug x86, 35 calls after the solution
 build accounted for roughly 20 minutes of log intervals. The main solution
-build took about seven minutes on both Debug platforms. Measure actual savings
-separately from the slower Win32 Debug test execution we want to preserve.
+build took about seven minutes on both Debug platforms. Debug Win32's slower
+test execution provides useful coverage of a different performance profile.
 
 ## Decisions
 
@@ -48,5 +48,28 @@ separately from the slower Win32 Debug test execution we want to preserve.
    A local Debug x86 simulation ran policy once across the solution and 18
    fixture builds. Missing or stale results and changed inputs blocked reuse.
    A failing candidate retained diagnostics and published no success. The
-   corrected candidate passed. Confirm counts and compare timings with the
-   baseline on the next authorised hosted run.
+   corrected candidate passed.
+
+## Hosted results and decision
+
+Windows job durations (minutes:seconds), measured from the first to the last
+job log timestamp. The final run includes the separate
+[x64 MSVC host-tool default](../project/building_and_testing.md#visual-studio-layout).
+
+| Windows job | [Baseline](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/50519320069) | [Shared validation](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/52744326940) | [With x64 host tools](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/52758214773) |
+| --- | ---: | ---: | ---: |
+| Debug Win32 | 44:32 | 29:51 | 28:26 |
+| Debug x64 | 29:54 | 18:26 | 12:16 |
+| Release Win32 | 12:06 | 12:01 | 9:33 |
+| Release x64 | 18:27 | 17:11 | 10:25 |
+
+Both changes passed all four Windows jobs and all four Linux jobs
+([shared validation](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/52744326858),
+[host tools](https://github.com/Morphic-Void/the-morphic-engine/actions/runs/52758214801)).
+Each Windows job ran validation once, down from 43 times. The final Debug
+Win32 job spent 3:53 building the solution and 11:47 running ordinary tests.
+
+**Defer further optimisation.** Keep the full matrix and test coverage.
+The x64 jobs already used x64 tools and also varied substantially between
+runs. Runner variability makes it difficult to isolate the host-tool effect
+or justify further tuning from these timings.
