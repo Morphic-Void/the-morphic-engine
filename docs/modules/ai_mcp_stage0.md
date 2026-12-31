@@ -7,28 +7,54 @@ Date:   31 Dec 26
 
 # Stage 0 — local MCP client trials
 
-**Desktop recovery remains unverified.** The Windows desktop package's
-`codex-cli 0.180.0-alpha.5.1` recovered in one isolated App Server thread.
-Keep Streamable HTTP as the candidate pending the [milestone](ai_module_first_milestone.md)
-desktop check. The running conversation had no registered trial tool or
-in-session registration control available to the harness. We left the
-user's app, settings, sign-in and sessions alone.
+**A desktop chat that had used echo recovered on the next call after
+rebind.** In the chat started offline, the first successful echo came
+after a full desktop restart with the endpoint up. The tested refresh
+actions failed to make echo available in that chat. Other recovery routes
+may exist. Keep Streamable HTTP
+as a [milestone](ai_module_first_milestone.md) candidate if this cold-start
+recovery is acceptable. No engine lifecycle or native integration was tested.
 
-## Setup and observed traffic
+## Shared endpoint
 
-Run the bundled `codex app-server --stdio` in a disposable working directory
-with a fresh `CODEX_HOME`, file credential stores and isolated logs. App
-Server stdio carried test control only. Configure a named MCP server with
-`url = "http://127.0.0.1:<port>/mcp"`, `bearer_token_env_var = "TRIAL_MCP_KEY"`,
-`startup_timeout_sec = 4` and `tool_timeout_sec = 5`. Use a free port and
-retain it across listener replacements. The Node 22 harness kept a random
-per-run secret in memory and passed it to the child via its environment.
-Only the variable name went in configuration. No account or model was used.
+Both trials configured `morphic_trial` at `http://127.0.0.1:<port>/mcp`
+with `startup_timeout_sec = 4` and `tool_timeout_sec = 5`. The Node 22
+controller retained the port and a random in-memory bearer across listener
+replacements and client restarts within each run. It supplied the bearer
+through the client environment. Only the variable name went in configuration.
 
 The disposable endpoint checked the exact Host, rejected requests carrying
 Origin and required bearer authentication on every request. It exposed only
 `morphic_echo` for bounded synthetic labels and added a fresh public marker
 per bind. These checks do not authenticate the listener to the client.
+
+## Signed-in Windows desktop
+
+The user operated `ChatGPT.exe` from OpenAI.Codex 26.1218.14179.0. The
+controller set `--user-data-dir` and `CODEX_ELECTRON_USER_DATA_PATH` to
+the same new directory, with a fresh `CODEX_HOME`, file credential store
+and `bearer_token_env_var = "MORPHIC_STAGE0_BEARER"`. Separate processes,
+desktop data and a Codex database were verified while the normal desktop
+stayed open. There was no tool approval override. All observed desktop
+negotiations used `2025-06-18`.
+
+| Trial | Desktop observation and endpoint evidence |
+| --- | --- |
+| 1–2, original chat | Echo unavailable with the listener down and again after bind. No traffic reached the endpoint. |
+| 3, original chat | Toggling the server off and on in Settings → Plugins → MCPs produced authenticated `initialize`, `notifications/initialized` and `tools/list`. The UI showed a four-second startup failure and one tool. The chat still lacked echo. |
+| 4–5, original chat | `@morphic` had no match. `/mcp` showed “Configured” and “Authenticated (API key)” around the time of fresh discovery, `resources/list` and `resources/templates/list`. Echo remained unavailable, including by explicit tool search. |
+| 6–7, endpoint already up | A new local chat in the same app returned `trial-6@07399d65ff4e`. Reselecting the original chat and searching again found no match. Trial 6 was the only tool call through trial 7. |
+| 8–9, second chat | After confirmed listener closure the chat found echo but reported a transport error. On rebind at the same address the first request was authenticated `tools/call`, returning `trial-9@82244193836b` without refresh or handshake. |
+| 10, original chat | Closing the window left the app running. Ctrl+Q gave verified full exit. Relaunching with the same profile and bearer while listening produced authenticated discovery before the prompt. The original history survived and `trial-10@82244193836b` succeeded without another sign-in. |
+
+No approval prompt was reported for trials 1–4 or 6–10. Trial 5 is unknown.
+
+## Isolated App Server comparison
+
+The bundled `codex-cli 0.180.0-alpha.5.1` ran `codex app-server --stdio`
+in disposable working directories with fresh Codex homes, file credential
+stores and isolated logs. Stdio carried App Server control. HTTP used
+`bearer_token_env_var = "TRIAL_MCP_KEY"`. No account or model was used.
 
 - `codex-mcp-client` offered `2025-06-18` in `initialize`. We selected
   `2025-11-25` in the endpoint-first RPC run and `2025-06-18` in the
@@ -46,7 +72,7 @@ per bind. These checks do not authenticate the listener to the client.
   left echo usable. Treat call metadata as private. It included thread
   and session identifiers and turn metadata alongside progress information.
 
-## Recovery evidence
+### App Server recovery
 
 Direct `mcpServer/tool/call` probes used the same thread ID within each run.
 Resuming these IDs after restarting App Server reported **zero turns**.
@@ -62,7 +88,7 @@ fixture answered its Responses API requests with scripted tool selections.
 Codex performed the MCP calls and passed the results back to the fixture.
 With `approvalPolicy = "never"` the calls initially failed for lack of
 approval. We added this [per-tool setting](https://learn.chatgpt.com/docs/config-file/config-reference)
-only in the disposable profile.
+only in the scripted trial profile.
 
 ```toml
 [mcp_servers.morphic_trial.tools.morphic_echo]
@@ -85,20 +111,15 @@ launch, so the isolated bridge trial ran outside that sandbox. It avoids
 cold discovery failure at the cost of a persistent process, a resolvable
 launch path and separate instance selection, authentication and IPC.
 
-## Cleanup and remaining desktop check
+## Cleanup
 
-Close App Server input, wait for client and bridge exit, stop the listeners
-and discard the temporary environment and profiles. Checks of client output
-and temporary run files found no literal trial secret. We removed the
-temporary profiles and harness and verified no trial process or listener
-remained. Keep the bearer off portable media and rotate it on suspected
-misdirection.
+For the App Server comparison we closed client input, waited for client
+and bridge exit and stopped the listeners. Checks of client output and
+temporary run files found no literal trial secret. We removed those
+profiles and harness and verified no comparison process or listener remained.
 
-The remaining check requires an isolated **desktop** profile and may need
-interactive sign-in. Provision the temporary variable before launch and
-confirm the intended listener. Test both startup orders, a turn after late
-arrival, actual refresh controls and approval prompts, then loss and rebind
-in the same chat. Verify fresh markers
-and resume after a desktop restart. Record any sign-in, profile residue and
-cleanup. App Server reload does not establish a desktop action or prove
-login continuity. No engine lifecycle or native integration was exercised.
+We verified that the isolated desktop app and controller exited and no
+trial listeners remained. We removed the disposable desktop profiles and
+tooling. The original desktop app was still running.
+
+Keep the bearer off portable media and discard it on suspected misdirection.
