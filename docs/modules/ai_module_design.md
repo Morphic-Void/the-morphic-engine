@@ -7,16 +7,17 @@ Date:    30 Dec 26
 
 # AI module design
 
-**Agreed direction.** This document records the intended capabilities and
-authority of an optional AI module. It does not define a current interface
-or authorise implementation.
+**Current scope.** The optional AI module is a development facility. Its
+usefulness for profiling, diagnosis and content creation justifies it even
+if players never receive it. Whether to distribute the module or expose
+any of its capabilities in the released game remains open. This document
+does not define a current interface or authorise implementation.
 
 ## AI access and cost
 
-**Users and players supply their own AI access and pay any associated
-costs.** AI assistance should be optional during development and in the
-released game. Players should be able to build by hand without an AI
-account.
+Users supply their own AI access and pay any associated costs. If player
+assistance is offered, the same principle applies to players.
+Players should be able to build by hand without an AI account.
 
 The number of players and the amount of AI work each might request make
 the cost of developer-funded access open-ended. The current plan excludes
@@ -40,7 +41,7 @@ and the code that processes it. Other uses include checking references,
 validating design constraints and creating or revising content. Experience
 with these workflows can inform which facilities to offer players.
 
-### Player assistance
+### Possible player assistance
 
 Players should be able to choose how much help they want at each step.
 One player might ask how to build an arch and do all the work by hand.
@@ -54,12 +55,54 @@ AI-created work. Equally, the AI should be able to continue work the player
 started by hand. The player can move between the two approaches throughout
 a project.
 
-### In-game participant
+### Possible in-game participant
 
 An AI might also participate as a contractor taking commissions or pursue
 its own objectives under the rules of the game. An independent participant
 would act under its own authority. Paying for its AI access would not by
 itself make it the player's proxy.
+
+## Distributed editor
+
+The current working assumptions for the editor supplied with the game
+apply whether or not the AI module ships.
+
+- Players can use textures shipped with the game or generate textures
+  using only the configurations the game exposes. They cannot import
+  their own textures.
+- Omit text editing and the glyph editor from the distributed tools.
+- Players cannot add their own audio samples.
+
+These limits reduce opportunities to introduce inappropriate content.
+Apply them to the operations available in the released game, including
+any command-line, plug-in or AI access. A player cannot delegate a
+development capability they do not have. For example, an AI could apply
+a permitted texture on the player's behalf but could not import a new one.
+
+Players can still arrange ordinary objects into images or messages.
+Decide separately what they may create privately, export, show to other
+players in a shared world or publish through game services. Consider how
+automation could affect the volume and speed of creation and distribution.
+
+## Distribution review
+
+Before deciding whether to offer AI assistance, compare keeping the module
+for development, shipping a restricted version and offering a separate
+optional integration. Assess what each arrangement lets users do and what
+Morphic Void Limited would have to operate, support and pay for.
+
+- Review the legal responsibilities in each intended market, including
+  child safety, privacy, data sent to external providers and intellectual
+  property. For the UK, consult [Ofcom's gaming guidance](https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/the-online-safety-act-and-gaming-know-the-risks-know-the-rules-know-how-to-comply)
+  when assessing which creations other users could encounter.
+- Review AI provider terms and each distribution platform's rules. For
+  Steam, check the [Steamworks content survey](https://partner.steamgames.com/doc/gettingstarted/contentsurvey)
+  and clarify with Valve how disclosure, safeguards and payment rules
+  would apply to a player connecting an independently supplied AI client.
+  The compatibility of that arrangement with player-funded access is open.
+- Assess multiplayer fairness and the cost of moderation, reporting and
+  enforcement for any sharing or publication features. Include these
+  questions in the editor review even if all creation is manual.
 
 ## Communication with Codex
 
@@ -68,18 +111,24 @@ Use the Model Context Protocol (MCP) to make engine operations available as
 tools. The user and Codex retain the initiative. There is no current need
 for engine events to wake an idle conversation.
 
-The intended request path is
+Codex calls a tool. A local MCP server translates the call into an engine
+request and returns the module's reply to the same conversation. Keep
+engine operations independent of the external protocol. The first
+integration needs neither direct calls to the OpenAI API nor a Codex App
+Server integration.
 
-```text
-Codex (MCP client)  <-->  Local Morphic MCP server  <-->  AI module
-                             outside the engine          inside the engine
-```
+Where the MCP server runs remains open. None of these options requires
+Morphic Void Limited to host a remote MCP service.
 
-Codex calls a tool. The local server translates the call into an engine
-request and returns the module's reply to the same conversation. Keep MCP
-details in the server so that the engine can define its own operations
-independently of the external AI client. The first integration needs neither
-direct calls to the OpenAI API nor a Codex App Server integration.
+- A separate executable launched by Codex over standard input and output
+  provides process isolation. It needs packaging, client configuration
+  and a way to find and communicate with the running engine.
+- A local HTTP endpoint in the AI module could follow the module's lifetime.
+  Evaluate port selection, authentication, isolation between instances,
+  reconnection and orderly shutdown of outstanding calls.
+- A communication plug-in could provide that endpoint and allow the
+  protocol implementation to be replaced independently. An in-process
+  plug-in shares the engine's exposure to faults in protocol handling.
 
 Codex handles the user's OpenAI sign-in. Keep account details and credentials
 out of engine configuration, messages, logs and diagnostics. Distinguish the
@@ -99,8 +148,8 @@ sequence using the [module lifecycle](asynchronous_module_lifecycle.md).
 3. From an existing Codex conversation, send a test value through an MCP
    tool and verify that the AI module returns it through the server.
 4. Have the Executive request unload. Verify that the Host unloads the
-   module, the engine continues running and a further tool call reports
-   that the module is unavailable.
+   module, the engine continues running and Codex can detect that the
+   module is unavailable even if its endpoint has closed.
 
 This round trip can be demonstrated before in-editor conversation, general
 data queries, editing, event monitoring, plug-in exchange or human delegation
@@ -108,7 +157,7 @@ are available.
 
 ## Conversation inside the editor
 
-A future editor could let the user start a conversation with Codex or
+The development editor could let the user start a conversation with Codex or
 resume an existing one, read replies and ask follow-up questions without
 leaving full-screen editing. The anticipated command-line processor is one
 possible interface. For example, the user could start a profiling discussion
