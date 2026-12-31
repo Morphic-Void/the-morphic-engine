@@ -400,6 +400,7 @@
     <ClCompile Include="..\audio\runtime\pulse_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Audio_test_suite.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
+    <ClCompile Include="..\tests\test_suites\Audio_qualification.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Alsa_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClCompile Include="..\tests\test_suites\Pulse_test_cases.cpp"><Filter>Tests\test_suites</Filter></ClCompile>
     <ClInclude Include="..\tests\test_suites\Audio_test_suite.hpp"><Filter>Tests\test_suites</Filter></ClInclude>

@@ -102,7 +102,7 @@ struct FakeOutput final : audio::IAudioOutput
     static constexpr std::uint32_t k_capacity = 8192u;
     std::array<float, audio::CAudioRun::k_block << 1u> last{};
     audio::SPcmProgress current{};
-    std::uint32_t rate{ 1000u }, written{};
+    std::uint32_t rate{ 1000u }, written{}, capacity{ k_capacity };
     std::uint64_t submitted{};
     std::uint64_t* expire_during_start{ nullptr };
     modules::ETestRunStatus opening{ modules::ETestRunStatus::success };
@@ -113,7 +113,7 @@ struct FakeOutput final : audio::IAudioOutput
     {
         ++opens;
         lost = false;
-        current = { k_capacity, 0u };
+        current = { capacity, 0u };
         submitted = written = 0u;
         sample_rate = rate;
         return opening;
@@ -133,7 +133,7 @@ struct FakeOutput final : audio::IAudioOutput
     }
     void consume(const std::uint32_t frames) noexcept
     {
-        const std::uint32_t count = std::min(frames, (k_capacity - current.writable));
+        const std::uint32_t count = std::min(frames, (capacity - current.writable));
         current.consumed += count;
         current.writable += count;
     }
@@ -467,6 +467,46 @@ void delivery_tests(TTestContext& ctx)
     clock.awake_ms += 2000u;
     run.check();
     TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && (output.closes == 5u)));
+}
+
+//  The device takes 10 ms at a time. Changing a parameter halfway to its
+//  next request has the same submission delay at all three queue depths.
+//  A separate forced 50 ms service gap exposes the cost of a shallow queue.
+void lead_tests(TTestContext& ctx)
+{
+    constexpr unsigned period = 480u;
+    for (const unsigned periods : { 2u, 4u, 8u })
+    {
+        FakeOutput output;
+        FakeClock clock;
+        output.rate = 48000u;
+        output.capacity = periods * period;
+        audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
+        run.begin();
+        const std::uint64_t changed = run.committed();
+        TEST_EXPECT(ctx, ((changed == output.capacity) && (run.accepted() == changed)));
+        clock.awake_ms = 5u;
+        run.set_harmonics(16u);
+        run.check();
+        TEST_EXPECT(ctx, ((run.accepted() == changed) && (run.committed() == changed)));
+        clock.awake_ms = 10u;
+        output.consume(period);
+        run.check();
+        TEST_EXPECT(ctx, ((run.accepted() == (changed + period)) &&
+            ((changed - output.current.consumed) == ((periods - 1u) * period))));
+
+        clock.awake_ms += 50u;
+        output.consume(5u * period);
+        const std::uint64_t lead = run.accepted() - output.current.consumed;
+        const std::uint64_t missing = (6u * period) - output.current.consumed;
+        TEST_EXPECT(ctx, ((lead == ((periods == 8u) ? 1440u : 0u)) &&
+            (missing == ((periods == 2u) ? 1440u : ((periods == 4u) ? 480u : 0u)))));
+        run.check();
+        if (output.current.writable) run.check();
+        TEST_EXPECT(ctx, (run.active() && !output.current.writable &&
+            (run.accepted() == (output.current.consumed + output.capacity))));
+        run.cancel();
+    }
 }
 
 void refill_tests(TTestContext& ctx)
@@ -884,6 +924,8 @@ int run_audio_tests()
     pulse_wait_tests(ctx);
 #endif
     delivery_tests(ctx);
+    lead_tests(ctx);
+    audio_response_tests(ctx);
     refill_tests(ctx);
     run_tests(ctx);
     execution_tests(ctx);

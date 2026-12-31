@@ -540,6 +540,7 @@
     <ClCompile Include="..\audio\runtime\pulse_output.cpp" />
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp" />
     <ClCompile Include="..\tests\test_suites\Audio_test_suite.cpp" />
+    <ClCompile Include="..\tests\test_suites\Audio_qualification.cpp" />
     <ClCompile Include="..\tests\test_suites\Alsa_test_cases.cpp" />
     <ClCompile Include="..\tests\test_suites\Pulse_test_cases.cpp" />
     <ClInclude Include="..\tests\test_suites\Audio_test_suite.hpp" />

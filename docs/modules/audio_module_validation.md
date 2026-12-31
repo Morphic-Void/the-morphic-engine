@@ -327,6 +327,170 @@ build and both Linux binaries were checked for removed adapter and
 vendor dependencies. Both staged licences matched the standalone file.
 These checks involved no physical playback.
 
+### Stage 4 service, buffering and response observations
+
+The hardware-free `MorphicTests --audio` regressions include a 48 kHz scripted
+device taking 480 frames every 10 ms. An update at 5 ms crosses the submission
+boundary at 10 ms in each case. The preceding frames still in the device vary
+with the lead. In a separate forced interruption the owner misses 50 ms of
+service immediately after refilling. The device consumes only available frames
+and the next two bounded service turns restore the queue.
+
+| Initial lead | Frames ahead of the change at submission | Frames missing during interruption | Frames left before recovery |
+| --- | ---: | ---: | ---: |
+| 20 ms | 480 | 1,440 | 0 |
+| 40 ms | 1,440 | 480 | 0 |
+| 80 ms | 3,360 | 0 | 1,440 |
+
+The [opt-in timed exercise](../../tests/test_suites/Audio_qualification.cpp)
+uses the production execution handler, continuous tone, demand, delivery,
+wait and close paths. The test thread acts as the serviced owner. A small
+communication fixture accepts controls and busy replies. These observations
+exclude Host transport, scheduling of the Host preamble and Executive code.
+There is no wall-clock CI criterion or change to production buffer policy.
+
+Run one route at a time and save standard output. The Windows script uses
+the real WASAPI adapter against SDK test doubles, with 1,920 frames of
+padding capacity at 48 kHz. A deadline models 10 ms device ticks. Linux
+uses separate private PulseAudio servers with a 44.1 kHz null sink. The
+ALSA exercise needs the Pulse PCM plugin (Ubuntu `libasound2-plugins`).
+Its temporary ALSA configuration explicitly names the server socket and
+sink. The plugin adds its own buffering and conversion.
+
+```text
+MorphicTests.exe --audio-qualify=wasapi-script
+python3 tests/audio/run_headless.py --qualify pulse /path/to/MorphicTests
+python3 tests/audio/run_headless.py --qualify alsa /path/to/MorphicTests
+```
+
+Only for separately supervised native endpoint checks, the selectors
+`--audio-qualify=wasapi-silent`, `--audio-qualify=pulse-silent` and
+`--audio-qualify=alsa-silent` open the real routes. Leave `MORPHIC_AUDIO_ALSA_PCM`
+unset for Pulse or set it to the exact requested PCM for ALSA. These tests
+generate the workload then substitute zeros at every write, including the
+prime. They measure acceptance of zeros at changed-frame positions. They
+cannot qualify audible latency, fidelity or physical channel routing.
+
+#### Reading the timed results
+
+- From the return of the start request, the first 10 seconds use the cheap
+  tone. A producer publishes changes every 250 ms, cycling 4, 16 and 0 extra
+  harmonics without resetting oscillator phase. From 25 to 40 seconds the
+  owner handles one additional direct request per service pass without
+  idling. From 40 to 55 seconds the producer spins between updates, creating
+  concurrent CPU work with no guarantee of same-core contention. From 56 to
+  57 seconds it omits four publications. Audio continues to run. The final
+  publication requests cancellation at 60 seconds. Phase boundaries fall on
+  the next observed turn. Fixed update spacing can align with a device period.
+- The owner saves the committed frame count at each change. Submission is
+  timed from the scheduled update through the first successful write that
+  passes this position. An older suffix cannot count. The report preserves
+  individual samples, nearest-rank median, p95 and maximum, changes taking
+  at least one update interval, superseded or unseen publications and
+  changes still pending at cancellation. Publication and owner application
+  delays are included. Physical buffering follows submission.
+- Each phase reports owner thread CPU time, turn and wait counts, maximum
+  service-start gap, maximum processing time including generation and
+  submission, longest gap between accepted writes, peak writable demand,
+  frames written and minimum lead before refill. Gaps spanning phases count
+  in the receiving phase. Preparation includes the initial prime and start
+  request. The first consumption report can arrive later. Cancellation spans
+  the producer's stop publication through the connection-closing handler
+  and quiescent reply, including native close. Stop and destruction follow.
+- Lead uses submitted frames minus observed consumption. WASAPI reads padding,
+  ALSA uses reported delay, and Pulse uses a potentially stale read index.
+  Pulse can substantially overstate lead. Events count observed WASAPI
+  depletions, Pulse pre-tail underflow callbacks or ALSA prepare attempts
+  after initial setup (the recovery path). None counts lost physical samples.
+- The fixture measures conditioned allocation requests for the typed Audio
+  execution, including its 16 KiB PCM block, and any ALSA session. Live bytes
+  at start are a lower bound on peak. Cumulative requested bytes through
+  destruction bound it above. Equal values establish the peak. The selected
+  output object is measured separately by size. This excludes test state,
+  native library allocations, operating system buffers and the production
+  enclosing object that stores the output options inline.
+
+#### Release observations on 30 December 2026
+
+One 60-second run per route used Windows x64 Release or Ubuntu GCC
+Release. The three supervised physical runs used zero substitution.
+WASAPI used the default output. PipeWire-Pulse 1.0.5
+used the verified front analogue route (process-selected sink 51) and
+direct ALSA used `hw:CARD=PCH,DEV=0` with S16_LE. HDMI remained the Ubuntu
+desktop default. No settings changed. The script and private servers below
+are independent controls.
+
+Each run accepted all 196 updates, with none superseded, unseen or pending.
+No depletion, underflow or restart event was observed on these runs. All
+cancelled quiescently with zero steady allocation attempts and zero retained
+bytes. Live and cumulative bytes agreed. Response and service times are
+in milliseconds. The initial writable credit, prime and capacity (Pulse
+target) agreed in each case.
+Pulse lead is only a read-index estimate. The fixed phase of these runs
+can favour particular routes, so the figures establish neither a ranking
+nor timing acceptance criteria.
+
+| Route | Hz | Prime frames | Min lead frames | Submit median | p95 | Max | Peak bytes | Output bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| WASAPI | 48,000 | 1,056 | 576 | 3.459 | 4.379 | 4.779 | 16,736 | 120 |
+| PipeWire-Pulse | 48,000 | 2,880 | 2,368 | 11.035 | 20.956 | 21.797 | 16,736 | 136 |
+| Direct ALSA | 48,000 | 1,920 | 1,000 | 0.330 | 1.268 | 1.446 | 25,160 | 304 |
+| WASAPI script | 48,000 | 1,920 | 1,440 | 2.219 | 11.351 | 11.884 | 16,736 | 120 |
+| Private Pulse | 44,100 | 2,802 | 2,768 | 12.574 | 22.897 | 24.386 | 16,736 | 136 |
+| Private ALSA via Pulse | 48,000 | 1,920 | 1,874 | 5.212 | 10.077 | 10.885 | 25,160 | 304 |
+
+| Route | Prepare | First consumption report | Max turn gap | Max processing | Max write gap | Cancel | Of which close |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| WASAPI | 262.791 | 0.001 | 14.685 | 0.195 | 14.687 | 14.497 | 14.489 |
+| PipeWire-Pulse | 31.542 | 229.576 | 80.277 | 1.364 | 239.501 | 0.370 | 0.258 |
+| Direct ALSA | 225.903 | 0.033 | 20.071 | 1.270 | 20.682 | 0.318 | 0.213 |
+| WASAPI script | 0.047 | 10.890 | 11.922 | 0.280 | 11.985 | 0.014 | 0.003 |
+| Private Pulse | 2.644 | 25.306 | 23.591 | 1.355 | 25.213 | 0.355 | 0.249 |
+| Private ALSA via Pulse | 10.986 | 0.223 | 88.088 | 1.133 | 88.279 | 2.190 | 2.086 |
+
+PipeWire-Pulse's 239.501 ms gap occurred during startup. The largest write
+gap after the cheap phase was 22.278 ms. Its negotiated minimum request was
+960 frames versus 882 on private Pulse. Both ALSA routes negotiated
+480-frame periods. The private ALSA startup write gap was 88.279 ms and
+the largest gap after the first ten seconds was 10.726 ms.
+Each physical output accepted frames during the producer pause
+(48,000 WASAPI, 48,128 Pulse and 48,000 ALSA).
+
+Busy service deliberately saturates one thread with replies. Windows thread
+CPU accounting was coarse enough to show zero in the cheap phase.
+
+| Owner CPU ms per 15-second phase | Variable idle | Busy | Competing load |
+| --- | ---: | ---: | ---: |
+| WASAPI | 93.750 | 14,890.625 | 78.125 |
+| PipeWire-Pulse | 528.095 | 14,998.717 | 523.977 |
+| Direct ALSA | 457.831 | 14,998.872 | 464.193 |
+
+Local reports are under `build/audio-4` (ignored). The Windows script and
+supervised logs are `release-script.log` and `parent-wasapi-silent.log`.
+Ubuntu reports are under `/ext/ssd/icabod66/development/build/Morphic-audio-4-91b5c418`
+in `supervised-{pulse,alsa}.log` and `measured-{pulse,alsa}.log`.
+The verified Release `MorphicTests` SHA-256 values were
+`74202f7f97f30146e7f380b5368341bb2f7803c99a5e639347f890acb57b5b79`
+on Windows and
+`b43920e01994c636ea07eaac449c33ee74272b239572c2845cda08307068447b`
+on Ubuntu.
+
+#### Separate local verification
+
+Windows Release passed 9,311 hardware-free assertions. WSL GCC Debug and
+Ubuntu GCC Release each passed 9,282 hardware-free assertions, 17 private
+Pulse and 67 private ALSA checks. Both private timing selectors refused to
+start outside their fixture on WSL. The ordinary suite opens no endpoint.
+
+A preliminary WSL GCC Debug private Pulse run reported one busy-phase
+underflow, with 95.563 ms between writes despite at most 6.738 ms between
+service starts in that phase. It accepted all 196 changes. The revised
+harness on a fresh private server also accepted all 196, with no reported
+underflow and at most 24.204 ms between busy writes. The first event remains
+unexplained. WSL thread CPU exceeded wall time in both busy phases, so
+those CPU readings are unsuitable for estimating utilisation. The local
+reports are `pulse.log` and `wsl-pulse-revised.log` under `build/audio-4`.
+
 ### Stage 2A delivery
 
 `CAudioRun` now owns the tone and one inline block of up to 2,048 stereo

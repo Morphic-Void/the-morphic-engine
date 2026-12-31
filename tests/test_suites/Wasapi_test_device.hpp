@@ -31,7 +31,7 @@ struct SWasapiDevice final : IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudi
     EFault fault{};
     UINT32 rate{ 44100u }, capacity{ 3001u }, padding{}, borrowed{}, prime{};
     unsigned refs{}, apartments{}, uninitialised{}, starts{}, stops{}, gets{}, releases{}, reads{};
-    bool valid{ true }, running{};
+    bool valid{ true }, running{}, verify_samples{ true };
     HANDLE event{};
     std::uint64_t submitted{};
     audio::CToneTest reference;
@@ -229,8 +229,11 @@ struct SWasapiDevice final : IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudi
         borrowed = 0u;
         if (fault == EFault::release) return E_FAIL;
         if (!valid) return E_INVALIDARG;
-        reference.fill(expected.data(), count);
-        valid = std::equal(packet.begin(), (packet.begin() + (count << 1u)), expected.begin());
+        if (verify_samples)
+        {
+            reference.fill(expected.data(), count);
+            valid = std::equal(packet.begin(), (packet.begin() + (count << 1u)), expected.begin());
+        }
         padding += count;
         submitted += count;
         return S_OK;

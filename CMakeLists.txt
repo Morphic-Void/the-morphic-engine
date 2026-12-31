@@ -181,7 +181,7 @@ target_link_options(MorphicTests PRIVATE "LINKER:--wrap=eventfd" "LINKER:--wrap=
     "LINKER:--wrap=eventfd_write" "LINKER:--wrap=ppoll" "LINKER:--wrap=clock_gettime")
 # Inject ALSA boundary faults only in the isolated PCM fixture.
 foreach(operation IN ITEMS hw_params_test_format poll_descriptors_count poll_descriptors
-        poll_descriptors_revents start writei resume drain state)
+        poll_descriptors_revents get_params prepare start writei resume drain state)
     target_link_options(MorphicTests PRIVATE "LINKER:--wrap=snd_pcm_${operation}")
 endforeach()
 set(vulkan_headers_check "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/acquire_vulkan_headers.py" --verify)

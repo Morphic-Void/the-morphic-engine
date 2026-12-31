@@ -23,6 +23,7 @@ public:
     [[nodiscard]] bool complete() const noexcept;
 
 private:
+    friend struct SAudioQualification;
     void service() noexcept;
     void receive(const threading::CErasedPodMsg& message, const connections::SSource& source) noexcept;
     [[nodiscard]] bool reply(const connections::SToken token, const threading::CErasedPodMsg& message) noexcept;

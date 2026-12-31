@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-def run(command, case=None):
+def run(command, case=None, qualification=None):
     with tempfile.TemporaryDirectory(prefix="morphic-audio-") as temporary:
         directory = Path(temporary)
         socket = directory / "native"
@@ -31,6 +31,14 @@ def run(command, case=None):
             # Keep virtual startup away from the production watchdog (50 ms blocks).
             modules.append("--load=module-null-sink sink_name=morphic_private rate=44100 channels=2 norewinds=1")
             environment["PULSE_SINK"] = "morphic_private"
+            if qualification == "alsa":
+                # No system configuration, default PCM or fallback. Use only
+                # this server and sink even if the user has a desktop session.
+                config = directory / "alsa.conf"
+                config.write_text(
+                    f'pcm.morphic_private {{ type pulse server "unix:{socket}" device "morphic_private" }}\n',
+                    encoding="utf-8")
+                environment["ALSA_CONFIG_PATH"] = str(config)
         # The private server needs only its native socket. Do not compete for
         # the user's session D-Bus name (or another concurrently running test).
         server_environment = dict(environment, DBUS_SESSION_BUS_ADDRESS=f"unix:path={directory / 'no-session-bus'}")
@@ -50,7 +58,8 @@ def run(command, case=None):
                     time.sleep(0.05)
                 else:
                     raise RuntimeError("Private PulseAudio socket did not appear")
-                result = subprocess.run(command, env=environment, timeout=30 if case else None)
+                timeout = 90 if qualification else 30
+                result = subprocess.run(command, env=environment, timeout=timeout if case else None)
                 if result.returncode:
                     print((directory / "server.log").read_text(encoding="utf-8"), file=sys.stderr)
             finally:
@@ -62,6 +71,12 @@ def run(command, case=None):
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("Usage: run_headless.py COMMAND [ARGUMENTS...] | --verify-pulse MORPHIC_TESTS")
+    if sys.argv[1] == "--qualify":
+        if len(sys.argv) != 4 or sys.argv[2] not in ("pulse", "alsa"):
+            raise SystemExit("Usage: run_headless.py --qualify {pulse,alsa} MORPHIC_TESTS")
+        route = sys.argv[2]
+        return run([sys.argv[3], f"--audio-qualify=private-{route}", f"--log-tag=qualify-{route}"],
+                   "playback", route)
     if sys.argv[1] != "--verify-pulse":
         return run(sys.argv[1:])
     if len(sys.argv) != 3:

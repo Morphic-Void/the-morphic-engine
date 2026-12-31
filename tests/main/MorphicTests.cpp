@@ -259,6 +259,11 @@ int main(const int argc, char** const argv)
         {
             return run_audio_tests();
         }
+        constexpr char qualify[] = "--audio-qualify=";
+        if (std::strncmp(argv[i], qualify, (sizeof(qualify) - 1u)) == 0)
+        {
+            return qualify_audio(argv[i] + (sizeof(qualify) - 1u));
+        }
 #if MV_PLATFORM_LINUX
         if (std::strcmp(argv[i], "--audio-private-alsa") == 0)
         {

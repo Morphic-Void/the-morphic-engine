@@ -36,6 +36,11 @@ struct SPulseTestAccess
     }
 
     static bool busy(CPulseOutput& output) noexcept { return output.step(0u); }
+    static std::uint64_t underflows(const CPulseOutput& output) noexcept { return output.m_session.underflows; }
+    static const pa_buffer_attr* buffer(const CPulseOutput& output) noexcept
+    {
+        return pa_stream_get_buffer_attr(output.m_session.stream);
+    }
     static Phase phase(const CPulseOutput& output) noexcept { return output.m_session.phase; }
     static bool creating(const CPulseOutput& output) noexcept
     {
@@ -111,6 +116,20 @@ bool busy_playback(audio::CAudioRun& run, const CPulseOutput& output)
     }
     return false;
 }
+}
+
+std::uint64_t pulse_underflows(const audio::CPulseOutput& output)
+{
+    return Access::underflows(output);
+}
+
+void pulse_buffer(const audio::CPulseOutput& output, unsigned& target, unsigned& request)
+{
+    if (const pa_buffer_attr* const attr = Access::buffer(output))
+    {
+        target = attr->tlength >> 3u;
+        request = attr->minreq >> 3u;
+    }
 }
 
 void pulse_wait_tests(TTestContext& ctx)

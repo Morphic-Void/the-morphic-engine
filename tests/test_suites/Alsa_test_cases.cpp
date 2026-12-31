@@ -75,8 +75,37 @@ struct SProbe
 };
 }
 
+static thread_local unsigned preparation_count{};
+static thread_local unsigned period_frames{};
+
+unsigned alsa_period()
+{
+    return period_frames;
+}
+
+unsigned alsa_preparations()
+{
+    return preparation_count;
+}
+
 extern "C"
 {
+int __real_snd_pcm_prepare(snd_pcm_t*);
+int __real_snd_pcm_get_params(snd_pcm_t*, snd_pcm_uframes_t*, snd_pcm_uframes_t*);
+
+int __wrap_snd_pcm_get_params(snd_pcm_t* const pcm, snd_pcm_uframes_t* const capacity, snd_pcm_uframes_t* const period)
+{
+    const int result = __real_snd_pcm_get_params(pcm, capacity, period);
+    period_frames = result ? 0u : static_cast<unsigned>(*period);
+    return result;
+}
+
+int __wrap_snd_pcm_prepare(snd_pcm_t* const pcm)
+{
+    ++preparation_count;
+    return __real_snd_pcm_prepare(pcm);
+}
+
 int __real_snd_pcm_hw_params_test_format(snd_pcm_t*, snd_pcm_hw_params_t*, snd_pcm_format_t);
 int __real_snd_pcm_poll_descriptors_count(snd_pcm_t*);
 int __real_snd_pcm_poll_descriptors(snd_pcm_t*, pollfd*, unsigned);
