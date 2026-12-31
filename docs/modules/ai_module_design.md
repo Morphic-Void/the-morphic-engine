@@ -7,11 +7,32 @@ Date:    30 Dec 26
 
 # AI module design
 
-**Current scope.** The optional AI module is a development facility. Its
-usefulness for profiling, diagnosis and content creation justifies it even
-if players never receive it. Whether to distribute the module or expose
-any of its capabilities in the released game remains open. This document
-does not define a current interface or authorise implementation.
+**Current scope.** The optional AI module is a development facility.
+Which components to publish in the public Morphic repository and whether
+to offer AI capabilities in the released game are separate, open decisions.
+This document does not define a current interface or authorise implementation.
+
+## Development, publication and distribution
+
+Consider each capability in three settings.
+
+- **Our own development.** Build the inspection, profiling, authoring and
+  automation facilities we need. We can give an authorised AI collaborator
+  broad access to our development tools and data. Restrictions on player
+  content need not constrain the underlying data model or tooling.
+- **Public Morphic repository.** Decide which engine facilities, tools,
+  plug-ins and examples to publish for other developers. We could publish
+  reusable AI interfaces and authoring tools while keeping particular
+  integrations or configurations private. Assess each component on its
+  suitability for public use, independently of the game's feature set.
+- **Distributed game.** Select the modules, plug-ins and operations players
+  can use. Publication of a tool's source does not imply that the game
+  should include it or expose its capabilities through an AI assistant.
+  Consider user-generated content (UGC) risks when making this selection.
+
+For example, we can develop a texture importer for our own content pipeline
+and separately consider publishing it for other Morphic developers. The
+game can omit the importer in either case.
 
 ## AI access and cost
 
@@ -64,8 +85,8 @@ itself make it the player's proxy.
 
 ## Distributed editor
 
-The current working assumptions for the editor supplied with the game
-apply whether or not the AI module ships.
+The following UGC restrictions are working assumptions for the editor
+supplied with the game. They apply whether or not the AI module ships.
 
 - Players can use textures shipped with the game or generate textures
   using only the configurations the game exposes. They cannot import
@@ -84,11 +105,11 @@ Decide separately what they may create privately, export, show to other
 players in a shared world or publish through game services. Consider how
 automation could affect the volume and speed of creation and distribution.
 
-## Distribution review
+## Game distribution review
 
-Before deciding whether to offer AI assistance, compare keeping the module
-for development, shipping a restricted version and offering a separate
-optional integration. Assess what each arrangement lets users do and what
+Before deciding whether to offer AI assistance, compare omitting the module
+from the game, shipping a restricted version and offering a separate
+optional integration. Assess what each arrangement lets players do and what
 Morphic Void Limited would have to operate, support and pay for.
 
 - Review the legal responsibilities in each intended market, including
