@@ -18,7 +18,7 @@ class CAudioExecution
 {
 public:
     CAudioExecution(const modules::SExecutionContext& context, IAudioOutput& output,
-        const SRunClock clock = native_run_clock(), const EToneDuration duration = EToneDuration::finite) noexcept;
+        const SRunClock clock = native_run_clock()) noexcept;
     [[nodiscard]] modules::EExecutionStatus handle(const modules::SInvocation& invocation, modules::SExecutionProgress& progress) noexcept;
     [[nodiscard]] bool complete() const noexcept;
 
@@ -30,6 +30,8 @@ private:
     const modules::CCommunication m_communication;
     CAudioRun m_run;
     connections::SToken m_conversation, m_rejected_connection;
+    connections::SToken m_owner;
+    std::int32_t m_last_slot{ -1 };
     threading::CErasedPodMsg m_rejected_reply;
     std::int32_t m_correlation{ -1 };
     bool m_pending{ false }, m_rejected{ false }, m_reported{ false };

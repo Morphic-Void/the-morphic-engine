@@ -9,6 +9,7 @@
 //
 //  Real nonblocking null PCM with controlled faults at libasound calls.
 
+#include "executive/runtime/audio_generator.hpp"
 #include "tests/test_suites/Audio_test_suite.hpp"
 
 #if MV_PLATFORM_LINUX
@@ -43,7 +44,7 @@ struct SProbe
     int next_write{}, count{ 2 };
     const std::int16_t* conversion{};
     bool integer{}, valid{ true }, delayed_drain{}, fail_drain{}, fail_resume{};
-    audio::CToneTest reference;
+    executive::CAudioGenerator reference;
 
     SProbe() noexcept
     {
@@ -251,9 +252,10 @@ bool until(CAudioRun& run, CAlsaOutput& output, const bool stop_at_drain = false
 
 void transfer_tests(TTestContext& ctx, CAlsaOutput& output)
 {
+    executive::CAudioGenerator generator;
     CAudioRun run{ output };
     //  No scripted calls. Require the actual negotiated null PCM to drain.
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, (until(run, output) && (run.result() == ETestRunStatus::success) &&
         (run.accepted() == 252000u)));
 
@@ -277,7 +279,7 @@ void transfer_tests(TTestContext& ctx, CAlsaOutput& output)
         SProbe probe;
         probe.integer = integer;
         probe.next_write = 17;
-        run.begin();
+        run.begin(generator.request());
         SOwnerWaitDiagnostic diagnostic{};
         TEST_EXPECT(ctx, (run.active() && (run.accepted() == 17u) && (run.committed() > 17u) &&
             !probe.starts && (output.wait(deadline(), diagnostic) == EIdleResult::engine_only)));
@@ -297,7 +299,7 @@ void transfer_tests(TTestContext& ctx, CAlsaOutput& output)
     {
         SProbe probe;
         probe.fail_resume = true;
-        run.begin();
+        run.begin(generator.request());
         probe.next_write = error;
         if (error == -EPIPE)
         {
@@ -323,21 +325,21 @@ void transfer_tests(TTestContext& ctx, CAlsaOutput& output)
     {
         SProbe probe;
         probe.fail_drain = true;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (until(run, output) && (run.result() == ETestRunStatus::failed) &&
             (run.accepted() == 252000u) && (probe.drains == 1u)));
     }
     {
         SProbe probe;
         probe.delayed_drain = true;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, until(run, output, true));
         run.cancel();
         TEST_EXPECT(ctx, ((run.result() == ETestRunStatus::cancelled) && (probe.drains == 1u) && !probe.states));
     }
     {
         SProbe probe;
-        run.begin();
+        run.begin(generator.request());
         probe.next_write = -EPIPE;
         run.check();
         (void)poll(nullptr, 0u, 6);
@@ -355,6 +357,7 @@ void descriptor_tests(TTestContext& ctx, CAlsaOutput& output, COwnerWait& owner)
     TEST_EXPECT(ctx, (result == 0));
     if (result != 0) return;
     TEST_EXPECT(ctx, (write(ends[1], "x", 1u) == 1));
+    executive::CAudioGenerator generator;
     CAudioRun run{ output };
     SOwnerWaitDiagnostic diagnostic{};
     {
@@ -364,11 +367,11 @@ void descriptor_tests(TTestContext& ctx, CAlsaOutput& output, COwnerWait& owner)
         for (const int count : { 0, 1, 17 })
         {
             probe.count = count;
-            run.begin();
+            run.begin(generator.request());
             TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed)));
         }
         probe.count = 2;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (run.active() && probe.valid && probe.decodes));
         TEST_EXPECT(ctx, owner.endpoint().signal());
         TEST_EXPECT(ctx, (output.wait(deadline(), diagnostic) == EIdleResult::resume));
@@ -386,7 +389,7 @@ void descriptor_tests(TTestContext& ctx, CAlsaOutput& output, COwnerWait& owner)
         SProbe probe;
         probe.reader = ends[0];
         probe.writer = ends[1];
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (output.wait(deadline(), diagnostic) == EIdleResult::resume));
         const unsigned decoded = probe.decodes;
         run.cancel();
@@ -397,7 +400,7 @@ void descriptor_tests(TTestContext& ctx, CAlsaOutput& output, COwnerWait& owner)
         probe.reader = ends[0];
         probe.writer = ends[1];
         probe.events = POLLHUP;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && probe.valid));
         TEST_EXPECT(ctx, (output.wait(deadline(), diagnostic) == EIdleResult::engine_only));
     }
@@ -406,7 +409,7 @@ void descriptor_tests(TTestContext& ctx, CAlsaOutput& output, COwnerWait& owner)
         probe.reader = ends[0];
         probe.writer = ends[1];
         probe.delayed_drain = true;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (until(run, output, true) && (run.accepted() == 252000u) &&
             (output.progress().consumed < 252000u) && probe.valid));
         //  Closing the reader leaves POLLERR on the write descriptor while
@@ -430,8 +433,9 @@ void wake_failure_tests(TTestContext& ctx, memory::CMemoryContext& memory, const
         if (result != 0) return;
         {
             CAlsaOutput output{ { ends[0] }, memory, name };
+            executive::CAudioGenerator generator;
             CAudioRun run{ output };
-            run.begin();
+            run.begin(generator.request());
             TEST_EXPECT(ctx, run.active());
             TEST_EXPECT(ctx, (write(ends[1], "x", 1u) == 1));
             TEST_EXPECT(ctx, (close(ends[1]) == 0));
@@ -478,8 +482,9 @@ int run_private_alsa_tests()
     for (const char* const invalid : { "", "morphic_missing" })
     {
         CAlsaOutput output{ owner.borrow(), memory, invalid };
+        executive::CAudioGenerator generator;
         CAudioRun run{ output };
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (output.selected() && !run.active() && (run.result() == ETestRunStatus::failed) &&
             memory.is_attribution_empty()));
     }

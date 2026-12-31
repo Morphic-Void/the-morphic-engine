@@ -15,6 +15,7 @@
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/communications/module_tests.hpp"
+#include "framework/communications/audio_generator.hpp"
 
 namespace tests
 {
@@ -63,9 +64,10 @@ struct SLifecycleExecutiveFacade
         const threading::CErasedPodMsg& message) noexcept
     {
         SLifecycleExecutiveFacade& self = *static_cast<SLifecycleExecutiveFacade*>(cookie);
-        modules::RunTestsRequest request;
+        modules::SAudioGenerator request;
         self.valid &= (destination.kind == modules::SDestination::EKind::connection) &&
-            (destination.token.value == 17u) && message.copy_payload_to(request) && (request.module == module_ids::audio);
+            (destination.token.value == 17u) && message.copy_payload_to(request) && request.compatible() &&
+            request.state && request.fill && (request.duration_ms == 5250u);
         if (modules::accepted(self.pod_result))
         {
             if (self.pods < 3u) self.pod_slots[self.pods] = message.query_async_slot();

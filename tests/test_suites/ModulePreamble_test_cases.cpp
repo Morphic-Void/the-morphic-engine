@@ -27,6 +27,8 @@
 #include "framework/services/service_protocol.hpp"
 #include "framework/services/provider_client.hpp"
 #include "framework/communications/module_tests.hpp"
+#include "framework/communications/audio_generator.hpp"
+#include "tests/test_suites/Audio_test_suite.hpp"
 #include "foundation/platform/threading/thread_lifetime.hpp"
 #include "foundation/debug/service.hpp"
 #include "executive/runtime/execution_timing.hpp"
@@ -1964,6 +1966,7 @@ void rejected_child_contracts(tests::TTestContext& ctx)
 
 struct SExecutiveFacade
 {
+    modules::SAudioGenerator generator;
     modules::ESubmission result{ modules::ESubmission::busy };
     unsigned owner_attempts{ 0u }, owners{ 0u }, requests{ 0u }, connects{ 0u }, closes{ 0u }, quiescences{ 0u };
     std::int32_t load_slot{ -1 }, connect_slot{ -1 }, request_slot{ -1 };
@@ -1988,7 +1991,9 @@ struct SExecutiveFacade
     {
         SExecutiveFacade& self = *static_cast<SExecutiveFacade*>(cookie);
         self.valid = self.valid && (destination.kind == modules::SDestination::EKind::connection) &&
-            (destination.token.value == 77u) && message.is_payload_a<modules::RunTestsRequest>();
+            (((destination.token.value == 77u) && message.is_payload_a<modules::RunTestsRequest>()) ||
+                ((destination.token.value == 78u) && message.copy_payload_to(self.generator) &&
+                    self.generator.compatible() && self.generator.state && self.generator.fill));
         if (modules::accepted(self.result))
         {
             self.request_slot = message.query_async_slot();
@@ -2026,11 +2031,12 @@ struct SExecutiveFacade
     }
     static modules::SConnectionQuery MV_STD_ABI_CALL query(void*, const modules::SDestination& destination) noexcept
     {
-        return { destination.token, modules::test_connections::address(module_ids::rendering), 1u, 0u };
+        const auto peer = (destination.token.value == 78u) ? module_ids::audio : module_ids::rendering;
+        return { destination.token, modules::test_connections::address(peer), 1u, 0u };
     }
 };
 
-void executive_dll_retries(tests::TTestContext& ctx)
+void executive_dll_retries(tests::TTestContext& ctx, const bool unread)
 {
     TInstance<debug_system::CDebugServiceState> debug_service = TInstance<debug_system::CDebugServiceState>::create();
     TEST_EXPECT(ctx, debug_service.is_ready());
@@ -2165,9 +2171,71 @@ void executive_dll_retries(tests::TTestContext& ctx)
                     invoke(modules::EExecutionEvent::service_async);
                     TEST_EXPECT(ctx, ((state.quiescences == 1u) && (state.owner_attempts == 2u) &&
                         !progress.work_pending && (progress.next_wake_ns == executive::k_timing_retry_ns)));
+
+                    snapshot.sampling = 0u;
+                    TEST_EXPECT(ctx, restrictions.publish(snapshot));
+                    state.result = modules::ESubmission::accepted;
+                    invoke(modules::EExecutionEvent::service_async);
+                    TEST_EXPECT(ctx, (state.owners == 2u));
+                    source = {};
+                    source.kind = connections::SSource::EKind::host;
+                    source.address = system_ids::host;
+                    loaded.module = module_ids::audio;
+                    loaded.available = false;
+                    loaded.notice = modules::EModuleNotice::acknowledged;
+                    message = threading::make_pod_message(state.load_slot, loaded);
+                    invoke(modules::EExecutionEvent::message, {}, &message, source);
+                    loaded.available = true;
+                    loaded.notice = modules::EModuleNotice::completed;
+                    message = threading::make_pod_message(state.load_slot, loaded);
+                    invoke(modules::EExecutionEvent::message, {}, &message, source);
+                    invoke(modules::EExecutionEvent::service_async);
+                    connected.connection = { 78u };
+                    connected.correlation = state.connect_slot;
+                    invoke(modules::EExecutionEvent::connection_result, connected);
+                    state.result = modules::ESubmission::busy;
+                    invoke(modules::EExecutionEvent::service_async);
+                    TEST_EXPECT(ctx, (state.requests == 1u));
+                    state.result = modules::ESubmission::published_wake_failed;
+                    invoke(modules::EExecutionEvent::service_async);
+                    invoke(modules::EExecutionEvent::service_async);
+                    TEST_EXPECT(ctx, (state.valid && (state.requests == 2u)));
+                    if (unread)
+                    {
+                        modules::SInvocation stale;
+                        stale.event = modules::EExecutionEvent::message;
+                        stale.source.kind = connections::SSource::EKind::direct;
+                        stale.source.address = modules::test_connections::address(module_ids::audio);
+                        stale.source.connection = connected.connection;
+                        message = threading::make_pod_message((state.request_slot - 1),
+                            modules::RunTestsResult{ module_ids::audio, modules::ETestRunStatus::success, 1u });
+                        stale.message = &message;
+                        TEST_EXPECT(ctx, binding.prepare_host_call(thread_ids::executive, &context));
+                        TEST_EXPECT(ctx, (execution.handle(runtime, &stale, &progress) == modules::EExecutionStatus::failed));
+                    }
                 }
-                invoke(modules::EExecutionEvent::stop);
-                TEST_EXPECT(ctx, (progress.work_complete && !progress.work_pending && (progress.next_wake_ns == UINT64_MAX)));
+                modules::SExecutionNotification closing;
+                closing.connection = { 78u };
+                const auto stop = [&]
+                {
+                    invoke(modules::EExecutionEvent::stop);
+                    TEST_EXPECT(ctx, (progress.work_complete && !progress.work_pending && (progress.next_wake_ns == UINT64_MAX)));
+                    if (early_stop) return;
+                    invoke(modules::EExecutionEvent::connection_closing, closing);
+                    //  Stop and local quiescence cannot release peer-visible code or state.
+                    TEST_EXPECT(ctx, (execution.destroy(runtime) == modules::EExecutionStatus::failed));
+                };
+                if (!early_stop && !unread && state.valid && state.generator.fill)
+                {
+                    exercise_executive_generator(ctx, state.generator, &stop,
+                        [](const void* const context) { (*static_cast<decltype(stop)*>(context))(); });
+                }
+                else stop();
+                if (!early_stop)
+                {
+                    state.generator = {};
+                    invoke(modules::EExecutionEvent::connection_retired, closing);
+                }
                 TEST_EXPECT(ctx, (execution.destroy(runtime) == modules::EExecutionStatus::success));
                 TEST_EXPECT(ctx, (state.valid && module_memory.is_attribution_empty()));
             }
@@ -2893,7 +2961,8 @@ void run_module_preamble_tests(tests::TTestContext& ctx)
     standard_coordinator_controls(ctx);
     run_pump_fixture_tests(ctx);
     run_input_fixture_tests(ctx);
-    executive_dll_retries(ctx);
+    executive_dll_retries(ctx, false);
+    executive_dll_retries(ctx, true);
     rejected_execution_roles(ctx);
     native_borrows(ctx);
     setup_allocation_rollback(ctx);

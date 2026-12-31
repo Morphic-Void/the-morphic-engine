@@ -26,7 +26,8 @@
 #include <time.h>
 #endif
 #include <algorithm>
-#include <array>
+#include "executive/runtime/audio_generator.hpp"
+#include <vector>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -57,14 +58,33 @@ constexpr Time second = 1000u * ms;
 constexpr Time interval = 250u * ms;
 constexpr Time cheap = 10u * second;
 constexpr Time pause = 56u * second;
-constexpr Time duration = 60u * second;
-constexpr unsigned changes = (duration - cheap - second) / interval;
+constexpr Time minute = 60u * second;
 
-Time scheduled(const unsigned index)
+//  Allocate and populate the whole observation schedule before opening.
+//  A long run keeps one stream, with repeated phases and changing cadence.
+struct SPlan
 {
-    const Time due = cheap + (index * interval);
-    return (due < pause) ? due : (due + second);
-}
+    const Time duration;
+    std::vector<Time> due;
+    unsigned changes{};
+
+    explicit SPlan(const unsigned minutes) : duration{ minutes * minute }
+    {
+        constexpr unsigned irregular[]{ 137u, 83u, 191u, 89u };
+        for (unsigned i = 0; i < minutes; ++i)
+        {
+            unsigned step{};
+            for (Time t = cheap; t < minute; )
+            {
+                if ((t < pause) || (t >= (pause + second))) due.push_back((i * minute) + t);
+                const unsigned cadence = i % 3u;
+                t += (cadence == 0u) ? interval : ((cadence == 1u) ? 100u : irregular[step++ & 3u]) * ms;
+            }
+        }
+        changes = static_cast<unsigned>(due.size());
+        due.push_back(duration);
+    }
+};
 
 Time now()
 {
@@ -102,6 +122,7 @@ double milliseconds(const Time ns) { return static_cast<double>(ns) / ms; }
 //  acknowledging its wake. All scheduled times stay relative to start.
 struct SProducer
 {
+    const SPlan& plan;
     std::atomic<unsigned> published{};
     std::atomic<bool> quit{};
     bool failed{};
@@ -115,21 +136,22 @@ struct SProducer
         {
             const Time time = now();
             const Time elapsed = time - start;
-            const bool load = (elapsed >= (40u * second)) && (elapsed < (55u * second));
+            const Time offset = elapsed % minute;
+            const bool load = (offset >= (40u * second)) && (offset < (55u * second));
             if (load && !load_start) load_start = owner_cpu();
             if (!load && load_start)
             {
-                load_cpu = owner_cpu() - load_start;
+                load_cpu += owner_cpu() - load_start;
                 load_start = 0u;
             }
-            const Time due = (index < changes) ? scheduled(index) : duration;
+            const Time due = plan.due[index];
             if (elapsed >= due)
             {
-                if (index == changes) stop_sent = time;
+                if (index == plan.changes) stop_sent = time;
                 else publication_lag = std::max(publication_lag, (elapsed - due));
                 published.store(++index);
                 if (!wake.signal()) failed = true;
-                if (failed || (index > changes)) return;
+                if (failed || (index > plan.changes)) return;
             }
             else if (!load)
             {
@@ -153,8 +175,11 @@ struct SResponses
 {
     struct SMark { Time frame{}, due{}; unsigned index{}, harmonics{}; };
 
-    std::array<Time, changes> samples{};
-    std::array<SMark, changes> accepted{};
+    const SPlan& plan;
+    std::vector<Time> samples;
+    std::vector<SMark> accepted;
+    explicit SResponses(const SPlan& schedule)
+        : plan{ schedule }, samples(schedule.changes), accepted(schedule.changes) {}
     SMark pending[2]{};
     unsigned seen{}, count{}, delivered{}, crossed_interval{}, superseded{};
     Time worst_lag{};
@@ -163,7 +188,7 @@ struct SResponses
     {
         superseded += index - seen - 1u;
         seen = index;
-        const Time due = start + scheduled(index - 1u);
+        const Time due = start + plan.due[index - 1u];
         worst_lag = std::max(worst_lag, (time - due));
         if (count && (pending[count - 1u].frame == committed))
         {
@@ -182,7 +207,8 @@ struct SResponses
         const Time delay = time - pending[0].due;
         accepted[delivered] = pending[0];
         samples[delivered++] = delay;
-        if (delay >= interval) ++crossed_interval;
+        const unsigned index = pending[0].index;
+        if (delay >= (plan.due[index] - plan.due[index - 1u])) ++crossed_interval;
         pending[0] = pending[1];
         --count;
     }
@@ -193,7 +219,7 @@ struct SResponses
         {
             const SMark& mark = accepted[i];
             std::printf("update=%u scheduled_ms=%.0f harmonics=%u frame=%llu submit_ms=%.3f\n",
-                mark.index, milliseconds(scheduled(mark.index - 1u)), mark.harmonics,
+                mark.index, milliseconds(plan.due[mark.index - 1u]), mark.harmonics,
                 static_cast<unsigned long long>(mark.frame), milliseconds(samples[i]));
         }
         std::sort(samples.begin(), (samples.begin() + delivered));
@@ -204,7 +230,7 @@ struct SResponses
         };
         std::printf("scheduled=%u accepted=%u superseded=%u unseen=%u pending=%u apply_max_ms=%.3f "
             "submit_p50_ms=%.3f submit_p95_ms=%.3f submit_max_ms=%.3f at_least_one_interval=%u\n",
-            changes, delivered, superseded, (changes - seen), count, milliseconds(worst_lag),
+            plan.changes, delivered, superseded, (plan.changes - seen), count, milliseconds(worst_lag),
             percentile(50u), percentile(95u), percentile(100u), crossed_interval);
     }
 };
@@ -229,7 +255,8 @@ struct TObserve final : audio::IAudioOutput
     unsigned rate{}, initial{}, target{}, period{};
     static constexpr float silence[CAudioRun::k_block << 1u]{};
 
-    TObserve(Output& device, const bool mute) : output{ device }, silent{ mute } {}
+    TObserve(Output& device, const bool mute, const SPlan& plan)
+        : output{ device }, silent{ mute }, responses{ plan } {}
 
     ETestRunStatus open(std::uint32_t& frequency) noexcept override
     {
@@ -312,17 +339,27 @@ struct TObserve final : audio::IAudioOutput
 struct STransport
 {
     Time replies{};
+    std::int32_t retiring{ -1 };
+    unsigned retired{};
     bool quiescent{};
 
     static modules::ESubmission MV_STD_ABI_CALL reply(void* const context, const modules::SDestination&,
         const threading::CErasedPodMsg& message) noexcept
     {
         modules::RunTestsResult result;
-        if (!message.copy_payload_to(result) || (result.status != ETestRunStatus::busy))
+        STransport& self = *static_cast<STransport*>(context);
+        if (!message.copy_payload_to(result) || (result.module != module_ids::audio))
         {
             return modules::ESubmission::invalid;
         }
-        ++static_cast<STransport*>(context)->replies;
+        if (result.status == ETestRunStatus::busy) ++self.replies;
+        else if ((result.status == ETestRunStatus::cancelled) && (self.retiring >= 0) &&
+            (message.query_async_slot() == self.retiring))
+        {
+            self.retiring = -1;
+            ++self.retired;
+        }
+        else return modules::ESubmission::invalid;
         return modules::ESubmission::accepted;
     }
     static modules::ESubmission MV_STD_ABI_CALL control(void* const context, const modules::SExecutionIntent& intent) noexcept
@@ -343,9 +380,19 @@ struct SService
 {
     audio::CAudioExecution& execution;
     modules::SExecutionProgress progress{};
-    const threading::CErasedPodMsg request = threading::make_pod_message(1, modules::RunTestsRequest{ module_ids::audio });
+    std::int32_t slot{}, current{};
 
-    bool invoke(const EExecutionEvent event)
+    bool send(const modules::SAudioGenerator& generator)
+    {
+        if (slot == INT32_MAX) return false;
+        const bool update = generator.operation == modules::EAudioOperation::update;
+        const std::int32_t id = update ? current : ++slot;
+        const threading::CErasedPodMsg message = threading::make_pod_message(id, generator);
+        if (!current || (generator.operation == modules::EAudioOperation::replace)) current = id;
+        return invoke(EExecutionEvent::message, &message);
+    }
+
+    bool invoke(const EExecutionEvent event, const threading::CErasedPodMsg* const message = nullptr)
     {
         modules::SInvocation call;
         call.event = event;
@@ -353,7 +400,7 @@ struct SService
         call.source.address = system_ids::executive;
         call.source.connection.value = 31u;
         call.notification.connection.value = 31u;
-        if (event == EExecutionEvent::message) call.message = &request;
+        call.message = message;
         return execution.handle(call, progress) == modules::EExecutionStatus::success;
     }
 };
@@ -411,21 +458,36 @@ struct SPacing
 
 template<class Output>
 bool measure(COwnerWait& owner, Output& output, SPacing pacing, const bool silent,
-    memory::CMemoryContext& memory, const tests::TAllocationFailureFixture& fixture)
+    memory::CMemoryContext& memory, const tests::TAllocationFailureFixture& fixture, const unsigned minutes)
 {
     STransport transport;
     const modules::SCommunicationV1 functions{ &STransport::reply, nullptr, &STransport::control, &STransport::query };
     const modules::CCommunication communication{ functions, &transport };
     modules::SExecutionContext context;
     context.communication = &communication;
-    TObserve<Output> monitor{ output, silent };
+    const SPlan plan{ minutes };
+    TObserve<Output> monitor{ output, silent, plan };
+    executive::CAudioGenerator generators[2], rejected;
+    constexpr executive::EToneDuration continuous = executive::EToneDuration::continuous;
+    std::vector<SPhase> phases;
+    for (unsigned i = 0; i < minutes; ++i)
+    {
+        const Time base = i * minute;
+        phases.push_back({ i ? "held" : "cheap", base + cheap });
+        phases.push_back({ "idle", base + (25u * second) });
+        phases.push_back({ "busy", base + (40u * second) });
+        phases.push_back({ "load", base + (55u * second) });
+        phases.push_back({ "before_pause", base + pause });
+        phases.push_back({ "paused", base + pause + second });
+        phases.push_back({ "resumed", base + minute });
+    }
     const Time before = now();
     using Instance = modules::TExecutionInstance<audio::CAudioExecution>;
-    void* const handle = Instance::create_in(memory, context, monitor, audio::native_run_clock(), audio::EToneDuration::continuous);
+    void* const handle = Instance::create_in(memory, context, monitor);
     if (!handle) return false;
     SService service{ *Instance::get(handle) };
     CAudioRun& run = audio::SAudioQualification::run(service.execution);
-    bool ok = service.invoke(EExecutionEvent::start) && service.invoke(EExecutionEvent::message);
+    bool ok = service.invoke(EExecutionEvent::start) && service.send(generators[0].request(continuous));
     while (ok && run.active() && !monitor.start_time)
     {
         ok = pacing.idle(owner, monitor, service.progress.next_wake_ns) &&
@@ -441,14 +503,11 @@ bool measure(COwnerWait& owner, Output& output, SPacing pacing, const bool silen
     const Time start = monitor.start_time;
     const Time live = memory.get_live_allocated_bytes();
     const std::size_t allocations = fixture.attempts;
-    SPhase phases[]{
-        { "cheap", cheap }, { "idle", 25u * second }, { "busy", 40u * second },
-        { "load", 55u * second }, { "before_pause", pause }, { "paused", pause + second }, { "resumed", duration }
-    };
-    SProducer producer;
+    SProducer producer{ plan };
+    Time busy_turns{};
     std::thread thread{ &SProducer::publish, &producer, owner.endpoint(), start };
     Time last = start, phase_start = start, cpu = owner_cpu();
-    SPhase* phase = phases;
+    SPhase* phase = phases.data();
     bool stopped{};
     while (ok && run.active())
     {
@@ -460,13 +519,13 @@ bool measure(COwnerWait& owner, Output& output, SPacing pacing, const bool silen
         const Time time = now();
         const Time elapsed = time - start;
         const unsigned index = producer.published.load();
-        if (index > changes)
+        if (index > plan.changes)
         {
             stopped = true;
             break;
         }
-        if (elapsed > (duration + second)) break;
-        while ((elapsed >= phase->end) && (phase->end < duration))
+        if (elapsed > (plan.duration + second)) break;
+        while ((elapsed >= phase->end) && (phase->end < plan.duration))
         {
             const Time current = owner_cpu();
             phase->cpu = current - cpu;
@@ -482,10 +541,25 @@ bool measure(COwnerWait& owner, Output& output, SPacing pacing, const bool silen
         pacing.advance(elapsed);
         if (index != monitor.responses.seen)
         {
-            run.set_harmonics(monitor.responses.update(run.committed(), start, index, now()));
+            modules::SAudioGenerator change;
+            change.operation = modules::EAudioOperation::update;
+            const unsigned cycle = static_cast<unsigned>(elapsed / minute);
+            if ((cycle < minutes) && (transport.retired == cycle) && ((elapsed % minute) >= (40u * second)))
+            {
+                transport.retiring = service.current;
+                change = generators[(cycle + 1u) & 1u].request(continuous);
+                change.operation = modules::EAudioOperation::replace;
+                change.previous = service.current;
+            }
+            change.parameter = monitor.responses.update(run.committed(), start, index, now());
+            ok = service.send(change);
         }
-        const bool busy = phase == &phases[2];
-        if (busy) ok = service.invoke(EExecutionEvent::message);
+        const bool busy = ((phase - phases.data()) % 7) == 2;
+        if (busy)
+        {
+            ++busy_turns;
+            ok = ok && service.send(rejected.request(continuous));
+        }
         ok = ok && service.invoke(EExecutionEvent::service_async);
         phase->service = std::max(phase->service, (now() - time));
         if (!ok || !run.active()) break;
@@ -527,13 +601,14 @@ bool measure(COwnerWait& owner, Output& output, SPacing pacing, const bool silen
             static_cast<unsigned long long>(p.events));
     }
     monitor.responses.report();
+    std::printf("minutes=%u replacements_retired=%u generator_bytes=%zu\n", minutes, transport.retired, sizeof(generators));
     std::printf("publication_max_ms=%.3f busy_replies=%llu load_cpu_ms=%.3f cancel_ms=%.3f close_ms=%.3f "
         "stop_destroy_ms=%.3f stopped=%u quiescent_cancel=%u\n", milliseconds(producer.publication_lag),
         static_cast<unsigned long long>(transport.replies), milliseconds(producer.load_cpu),
         milliseconds(stopped ? cancelled - producer.stop_sent : 0u), milliseconds(monitor.close_time),
         milliseconds(destroyed - cancelled), unsigned(stopped), unsigned(cancelled_ok));
     return ok && stopped && cancelled_ok && complete && !producer.failed && memory.is_attribution_empty() &&
-        (transport.replies == phases[2].turns) && monitor.first_progress;
+        (transport.replies == busy_turns) && (transport.retired == minutes) && monitor.first_progress;
 }
 
 #if MV_PLATFORM_LINUX
@@ -560,26 +635,32 @@ bool isolated(const bool alsa)
 
 void audio_response_tests(tests::TTestContext& ctx)
 {
-    SResponses tracker;
+    const SPlan longer{ 5u }, stability{ 30u };
+    TEST_EXPECT(ctx, ((longer.changes == 1764u) && (stability.changes == 10780u) &&
+        (longer.due[197] == ((70u * second) + (100u * ms))) &&
+        (longer.due[687] == ((130u * second) + (137u * ms))) &&
+        (stability.due.back() == (30u * minute))));
+    const SPlan plan{ 1u };
+    SResponses tracker{ plan };
     //  An earlier short write left frames through 2047 pending. A newer
     //  publication overtakes two unseen changes and the ungenerated first.
     TEST_EXPECT(ctx, (tracker.update(2048u, 0u, 1u, cheap) == 4u));
     tracker.accept(1024u, cheap + ms);
-    TEST_EXPECT(ctx, (tracker.update(2048u, 0u, 4u, scheduled(3u)) == 4u));
-    tracker.accept(2048u, scheduled(3u) + ms);
+    TEST_EXPECT(ctx, (tracker.update(2048u, 0u, 4u, plan.due[3u]) == 4u));
+    tracker.accept(2048u, plan.due[3u] + ms);
     TEST_EXPECT(ctx, (!tracker.delivered && (tracker.superseded == 3u) && (tracker.count == 1u)));
 
     //  This change has been generated, but backpressure stopped the write.
     //  A later change cannot erase it. Leave that later one pending at stop.
-    TEST_EXPECT(ctx, (tracker.update(4096u, 0u, 5u, scheduled(4u)) == 16u));
-    tracker.accept(2049u, scheduled(4u) + ms);
-    tracker.accept(4096u, scheduled(4u) + (2u * ms));
+    TEST_EXPECT(ctx, (tracker.update(4096u, 0u, 5u, plan.due[4u]) == 16u));
+    tracker.accept(2049u, plan.due[4u] + ms);
+    tracker.accept(4096u, plan.due[4u] + (2u * ms));
     TEST_EXPECT(ctx, ((tracker.delivered == 1u) && (tracker.accepted[0].index == 4u) &&
         (tracker.samples[0] == (interval + ms)) && (tracker.count == 1u) && (tracker.pending[0].index == 5u)));
-    TEST_EXPECT(ctx, ((scheduled(184u) - scheduled(183u)) == (second + interval)));
+    TEST_EXPECT(ctx, ((plan.due[184u] - plan.due[183u]) == (second + interval)));
 }
 
-int qualify_audio(const char* const route)
+int qualify_audio(const char* const route, const unsigned minutes)
 {
     COwnerWait owner;
     if (owner.initialise().code != EWaitError::none)
@@ -603,7 +684,7 @@ int qualify_audio(const char* const route)
     device.verify_samples = false;
     audio::CWasapiOutput output{ owner.borrow(), simulated ? device.system() : audio::SWasapiSystem{} };
     const SPacing pacing{ simulated ? &device : nullptr };
-    return (measure(owner, output, pacing, !simulated, memory, fixture) && device.clean()) ? 0 : 1;
+    return (measure(owner, output, pacing, !simulated, memory, fixture, minutes) && device.clean()) ? 0 : 1;
 #else
     const bool pulse = !std::strcmp(route, "private-pulse");
     const bool alsa = !std::strcmp(route, "private-alsa");
@@ -614,13 +695,13 @@ int qualify_audio(const char* const route)
     if (pulse || (!std::strcmp(route, "pulse-silent") && !std::getenv("MORPHIC_AUDIO_ALSA_PCM")))
     {
         audio::CPulseOutput output{ owner.borrow() };
-        return measure(owner, output, {}, !pulse, memory, fixture) ? 0 : 1;
+        return measure(owner, output, {}, !pulse, memory, fixture, minutes) ? 0 : 1;
     }
     const char* const name = std::getenv("MORPHIC_AUDIO_ALSA_PCM");
     if (alsa || (!std::strcmp(route, "alsa-silent") && name && *name))
     {
         audio::CAlsaOutput output{ owner.borrow(), memory, alsa ? "morphic_private" : name };
-        return measure(owner, output, {}, !alsa, memory, fixture) ? 0 : 1;
+        return measure(owner, output, {}, !alsa, memory, fixture, minutes) ? 0 : 1;
     }
     return 1;
 #endif

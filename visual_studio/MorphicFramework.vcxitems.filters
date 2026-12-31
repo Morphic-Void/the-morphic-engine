@@ -75,6 +75,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\controllers.hpp"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\input_reader.hpp"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\communications\connection_types.hpp"><Filter>Framework\include\communications</Filter></ClInclude>
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\communications\audio_generator.hpp"><Filter>Framework\include\communications</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\communications\module_tests.hpp"><Filter>Framework\include\communications</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\window_state.hpp"><Filter>Framework\include\platform</Filter></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\system\runtime_ids.def">

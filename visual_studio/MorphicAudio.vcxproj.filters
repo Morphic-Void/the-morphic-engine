@@ -22,7 +22,6 @@
     <ClInclude Include="..\audio\runtime\alsa_output.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\pulse_output.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
     <ClInclude Include="..\audio\runtime\wasapi_output.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
-    <ClInclude Include="..\audio\runtime\tone_test.hpp"><Filter>Audio\include\runtime</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\audio\module\binding\audio_binding.cpp"><Filter>Audio\src\module\binding</Filter></ClCompile>
@@ -32,6 +31,5 @@
     <ClCompile Include="..\audio\runtime\alsa_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\pulse_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
-    <ClCompile Include="..\audio\runtime\tone_test.cpp"><Filter>Audio\src\runtime</Filter></ClCompile>
   </ItemGroup>
 </Project>

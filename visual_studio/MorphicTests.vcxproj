@@ -533,7 +533,6 @@
     <ClInclude Include="..\tests\support\resource_service_fixture.hpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\audio\runtime\tone_test.cpp" />
     <ClCompile Include="..\audio\runtime\audio_run.cpp" />
     <ClCompile Include="..\audio\runtime\audio_execution.cpp" />
     <ClCompile Include="..\audio\runtime\alsa_output.cpp" />

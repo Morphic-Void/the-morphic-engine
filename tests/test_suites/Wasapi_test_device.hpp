@@ -10,6 +10,7 @@
 //  Scripted SDK interfaces with a real auto-reset event and no endpoint access.
 
 #pragma once
+#include "executive/runtime/audio_generator.hpp"
 #include "audio/runtime/wasapi_output.hpp"
 #include <algorithm>
 #include <array>
@@ -34,7 +35,7 @@ struct SWasapiDevice final : IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudi
     bool valid{ true }, running{}, verify_samples{ true };
     HANDLE event{};
     std::uint64_t submitted{};
-    audio::CToneTest reference;
+    executive::CAudioGenerator reference;
     std::array<float, audio::CAudioRun::k_block << 1u> packet{}, expected{};
 
     [[nodiscard]] audio::SWasapiSystem system() noexcept

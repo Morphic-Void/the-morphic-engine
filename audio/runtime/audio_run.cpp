@@ -61,13 +61,14 @@ bool CAudioRun::budgets(std::uint64_t& overall, std::uint64_t& progress, std::ui
     //  finite acceptance exercise has a deadline for the entire performance.
     overall = UINT64_MAX;
     retry_time = UINT64_MAX;
-    return ((m_duration == EToneDuration::continuous) || remaining(m_overall, overall)) &&
+    return (!m_generator.duration_ms || remaining(m_overall, overall)) &&
         remaining(m_progress, progress) &&
         (!m_backpressure || remaining(m_retry, retry_time));
 }
 
 void CAudioRun::finish(modules::ETestRunStatus status) noexcept
 {
+    m_generator = {};
     if (!m_output.close())
     {
         status = modules::ETestRunStatus::failed;
@@ -78,7 +79,7 @@ void CAudioRun::finish(modules::ETestRunStatus status) noexcept
 
 void CAudioRun::deliver(const std::uint32_t demand) noexcept
 {
-    if (!demand || (m_accepted == m_tone.end()))
+    if (!demand || (m_accepted == m_end))
     {
         return;
     }
@@ -88,8 +89,14 @@ void CAudioRun::deliver(const std::uint32_t demand) noexcept
     if (m_accepted == committed())
     {
         const std::uint32_t count = static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(std::min(demand, k_block), (m_tone.end() - committed())));
-        m_tone.fill(m_block, count);
+            std::min<std::uint64_t>(std::min(demand, k_block), (m_end - committed())));
+        if (!m_generator.fill(m_generator.state, m_rate, (m_committed - m_origin),
+            m_generator.parameter, m_block, count))
+        {
+            finish(modules::ETestRunStatus::failed);
+            return;
+        }
+        m_committed += count;
         m_offset = 0u;
     }
     const std::uint32_t pending = static_cast<std::uint32_t>(committed() - m_accepted);
@@ -107,12 +114,26 @@ void CAudioRun::deliver(const std::uint32_t demand) noexcept
     m_backpressure = count < offered;
 }
 
-void CAudioRun::begin() noexcept
+bool CAudioRun::replace(const modules::SAudioGenerator& generator) noexcept
+{
+    if (!m_active || m_generator.duration_ms || generator.duration_ms || (generator.state == m_generator.state))
+    {
+        return false;
+    }
+    //  No invocation can overlap this handoff. Keep the entire old suffix
+    //  and native queue. The successor starts at its own frame zero.
+    m_generator = generator;
+    m_origin = m_committed;
+    return true;
+}
+
+void CAudioRun::begin(const modules::SAudioGenerator& generator) noexcept
 {
     if (m_active) return;
     m_active = true;
     m_consumed = 0u;
-    m_tone = {};
+    m_generator = generator;
+    m_committed = m_origin = 0u;
     m_accepted = 0u;
     m_backpressure = false;
     if (!set(m_overall, 15000u)) return;
@@ -138,16 +159,19 @@ void CAudioRun::prepare() noexcept
         finish(opened);
         return;
     }
-    if (!m_tone.reset(rate, m_duration))
+    if ((rate < 4u) || (rate > 768000u))
     {
         finish(modules::ETestRunStatus::failed);
         return;
     }
+    m_rate = rate;
+    m_end = m_generator.duration_ms ?
+        ((static_cast<std::uint64_t>(rate) * m_generator.duration_ms) + 999u) / 1000u : UINT64_MAX;
     //  Bound priming to four blocks. A short write defers the exact suffix.
     for (unsigned block = 0u; block < 4u; ++block)
     {
         const std::uint32_t demand = m_output.progress().writable;
-        if (!demand || (m_accepted == m_tone.end()))
+        if (!demand || (m_accepted == m_end))
         {
             break;
         }
@@ -155,14 +179,14 @@ void CAudioRun::prepare() noexcept
         if (!m_active) return;
         if (m_backpressure) break;
     }
-    if (!m_output.start(m_tone.end()))
+    if (!m_output.start(m_end))
     {
         finish(modules::ETestRunStatus::failed);
         return;
     }
     //  Continuous playback drops the overall budget only after the blocking
     //  start has returned. The finite path checks completion first in check().
-    if (m_duration == EToneDuration::continuous)
+    if (!m_generator.duration_ms)
     {
         if (!remaining(m_overall, overall)) return;
         if (!overall)
@@ -202,7 +226,7 @@ void CAudioRun::check() noexcept
         return;
     }
     const SPcmProgress output = m_output.progress();
-    if ((m_accepted == m_tone.end()) && (output.consumed == m_accepted))
+    if ((m_accepted == m_end) && (output.consumed == m_accepted))
     {
         finish(modules::ETestRunStatus::success);
         return;
@@ -264,8 +288,8 @@ bool CAudioRun::remaining_wait(std::uint64_t& nanoseconds) noexcept
     if (retry_time < nanoseconds) nanoseconds = retry_time;
     //  A burst during start or a late wake may need another bounded turn.
     const SPcmProgress output = m_output.progress();
-    if ((output.consumed == m_tone.end()) ||
-        (!m_backpressure && output.writable && (m_accepted < m_tone.end())))
+    if ((output.consumed == m_end) ||
+        (!m_backpressure && output.writable && (m_accepted < m_end)))
     {
         nanoseconds = 0u;
     }

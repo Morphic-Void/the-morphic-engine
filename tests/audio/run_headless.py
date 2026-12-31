@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-def run(command, case=None, qualification=None):
+def run(command, case=None, qualification=None, minutes=1):
     with tempfile.TemporaryDirectory(prefix="morphic-audio-") as temporary:
         directory = Path(temporary)
         socket = directory / "native"
@@ -58,7 +58,7 @@ def run(command, case=None, qualification=None):
                     time.sleep(0.05)
                 else:
                     raise RuntimeError("Private PulseAudio socket did not appear")
-                timeout = 90 if qualification else 30
+                timeout = (minutes * 60 + 30) if qualification else 30
                 result = subprocess.run(command, env=environment, timeout=timeout if case else None)
                 if result.returncode:
                     print((directory / "server.log").read_text(encoding="utf-8"), file=sys.stderr)
@@ -72,11 +72,14 @@ def main():
     if len(sys.argv) < 2:
         raise SystemExit("Usage: run_headless.py COMMAND [ARGUMENTS...] | --verify-pulse MORPHIC_TESTS")
     if sys.argv[1] == "--qualify":
-        if len(sys.argv) != 4 or sys.argv[2] not in ("pulse", "alsa"):
-            raise SystemExit("Usage: run_headless.py --qualify {pulse,alsa} MORPHIC_TESTS")
+        if len(sys.argv) not in (4, 5) or sys.argv[2] not in ("pulse", "alsa"):
+            raise SystemExit("Usage: run_headless.py --qualify {pulse,alsa} MORPHIC_TESTS [--audio-minutes=5|30]")
         route = sys.argv[2]
-        return run([sys.argv[3], f"--audio-qualify=private-{route}", f"--log-tag=qualify-{route}"],
-                   "playback", route)
+        durations = {"--audio-minutes=5": 5, "--audio-minutes=30": 30}
+        if len(sys.argv) == 5 and sys.argv[4] not in durations:
+            raise SystemExit("Expected --audio-minutes=5 or --audio-minutes=30")
+        return run([sys.argv[3], f"--audio-qualify=private-{route}", f"--log-tag=qualify-{route}", *sys.argv[4:]],
+                   "playback", route, durations.get(sys.argv[-1], 1))
     if sys.argv[1] != "--verify-pulse":
         return run(sys.argv[1:])
     if len(sys.argv) != 3:

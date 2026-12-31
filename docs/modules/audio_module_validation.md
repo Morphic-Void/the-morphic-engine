@@ -21,18 +21,190 @@ below are not claims about every subsequent binary.
 standard coordinator requests its serviced context; a module-owned execution
 class handles domain messages through the bound facade. Host owns the native
 driver and direct-connection mechanics. Loading Audio leaves
-the device closed. A `RunTestsRequest` on the Executive/Audio direct connection
+the device closed. An `SAudioGenerator` installation on the Executive/Audio direct connection
 opens the selected output and
 plays middle C as float stereo: two seconds fading up, one second at peak 0.1,
 two seconds fading down, then 250 ms of silence before stopping. The serviced
 Audio thread generates the samples. It also owns device creation, start, stop,
 cleanup, logging and completion.
 
+### Stage 5 Executive generation
+
+Executive now selects and owns [one generator class](../../executive/runtime/audio_generator.hpp).
+The ordinary Executive requests the same finite middle C and silent tail.
+Audio has no local oscillator. The generator is inline in Executive's typed
+execution allocation, separate from requests and assets cleared on stop.
+Audio owns the native stream, service deadlines and single committed PCM
+block. No Host execution, device selection or buffering policy changed.
+
+The [version 1 direct request](../../framework/communications/audio_generator.hpp)
+fits a registered POD slot. It carries process-local code and state for a
+trusted Executive only. Size and version are checked together. One
+synchronous operation fills a bounded interleaved stereo float span with
+the negotiated rate, generator-relative starting frame and latest scalar
+parameter. The function is nonthrowing and uses no ambient Executive
+context, communication, allocation or waits. Neither side retains a borrowed
+sample pointer. A false return fails the run before committing that block.
+
+- Installations use fresh increasing slots on one direct connection. Busy
+  publication transfers nothing. Publication with a failed wake still lends
+  the state. An unread request can be cancelled at closure. The sender keeps
+  the state and code resident until positive last use.
+- An update targets its installation slot and cannot affect an older
+  committed suffix. Audio invokes the generator only on new demand. A
+  continuous replacement needs a new slot, the exact current predecessor
+  and distinct state. The new generator starts at its own frame zero.
+  The stream clock continues. Audio keeps already committed or submitted
+  samples, so a retired generator may still have sound in the queue.
+- Audio drops the old binding before queuing its cancelled result. A blocked
+  reply is retained. Duplicate install slots cannot manufacture retirement
+  replies. A connection close cancels the run and discards pending replies
+  before Audio reports local quiescence. Stop, a closed query and local
+  quiescence alone cannot release Executive code or data.
+- Ordinary Executive conservatively keeps its loan through matching
+  `connection_retired`, including failure or stop before receipt. Destroy
+  refuses a live loan. Host already requires both endpoints quiescent and
+  admitted operations drained before retirement. The preamble requires
+  empty connection slots and the execution seal before destruction.
+
+#### Qualification procedure
+
+The Stage 4 observations below predate the move to Executive. The current
+timed exercise uses the Executive operation through the same production
+Audio handler for install, parameter changes and replacement. The test
+publisher and in-process message fixture exclude real Host routing. The
+first update at or after 40 seconds each minute replaces the generator.
+The old slot must receive its terminal reply before that object can be
+reused. Busy traffic uses other distinct slots. The owner continues to
+service the device during publication pauses. Long runs keep one stream
+and preallocate the schedule and timing history outside measured storage.
+
+Keep the 60-second developer commands below. Append `--audio-minutes=5`
+for acceptance on each backend or `--audio-minutes=30` for platform
+stability, including after the executable path in the Linux wrapper.
+Run one at a time on each reference machine. No paced test is a CI gate.
+Each minute repeats the phase sequence with 250 ms, 100 ms and irregular
+137/83/191/89 ms spacing in rotation. Only the first minute starts with
+a cheap tone. Later minutes initially hold the last setting. The one-second
+producer pause remains at seconds 56–57. An uninterrupted five-minute run
+schedules 1,764 updates and a thirty-minute run schedules 10,780.
+The response interval starts at the scheduled time. Timing includes
+producer and owner delay until acceptance of the first newly generated
+frame. Individual rows permit separate analysis by cadence and phase.
+
+| Reference Release criterion | Limit |
+| --- | --- |
+| Submission median / p95 / maximum | 15 / 25 / 50 ms |
+| Missed, superseded or pending at qualified rate | 0 |
+| Unintended interruptions | 0 |
+| Maximum processing per service turn | 5 ms |
+| Variable idle / competing owner CPU | 5% / 10% of one logical processor |
+| Stop publication through quiescent cancellation | 50 ms |
+| Continuous Morphic allocation attempts / retained allocations | 0 / 0 |
+| Requested buffering target | 80 ms unless explicitly excepted |
+
+Exclude deliberate saturated traffic from the CPU limits. Report actual
+negotiation separately. The provisional audible response objectives are
+50 ms preferred and 100 ms upper. Neither submission timing nor zero
+substitution measures audible response.
+
+#### Lifetime checks
+
+The module preamble suite loads and unloads the real Executive library twice.
+The first exercise submits the binding with a simulated failed wake. An
+independent thread uses that operation through Audio's production run and
+a simulated output. The fixture pauses between fills while Executive stops,
+reports local quiescence and refuses premature destruction. Audio then
+finishes using the same code and state. The second residence leaves the
+accepted request unread and injects a stale result. Both cases require
+matching connection retirement before successful destruction, empty
+attribution and library unload. These checks interleave a live loan with
+stop, without interrupting an instruction inside the generator. The fixture
+drives the lifecycle notifications directly.
+
+Hardware-free Audio tests replace a generator after 17 of 2,048 committed
+frames have been written, block its retirement reply, reset the old object
+on receipt and compare both the suffix and successor samples. They cover
+wrong predecessor, stale update, duplicate installation, generation failure,
+failed wake after publication of the retirement result, stop and a fresh
+connection reusing a slot.
+
+On 31 December 2026 the Windows x64 Release candidate rebuilt Host and
+its modules and passed 9,347 Audio, 467 LifecycleExecutive and 36,672
+ModulePreamble assertions. The test executable SHA-256 was
+`3fbb3bbf3d7a62f7b5a59967d2f2c357e47b0c5fbc724a594417936e5fd3cea4`.
+The focused logs are in `build/audio-5/c1-*.log`. These device-free checks
+establish functional behaviour. The measured Stage 4 figures below apply
+to the earlier binaries only.
+
+Ubuntu GCC Release `MorphicTests` SHA-256 was
+`44bf2adaf676a24cce3e954067067490e107d16cc261377fce2c4c687ab71b24`.
+MorphicOrdinary reported 9,318 Audio assertions and 176,769 in the HostPump
+aggregate including the preamble and Executive library cases, all passing.
+The private Pulse and ALSA playback CTests passed. Separately, the real
+two-worker Host exercised Executive and Audio in distinct module images
+through a private 44.1 kHz Pulse sink. Audio reported one pass, zero
+failures and zero skips, and the service joined.
+
+#### Stage 5 reference measurements on 31 December 2026
+
+All three five-minute physical runs met the reference criteria. Each
+accepted 1,764 updates in order and retired five replacements. The
+30-minute Windows simulation and Ubuntu private Pulse stability run each
+met the same criteria, accepted 10,780 updates in order and retired 30
+replacements. All five runs had zero missed, superseded or pending
+changes, zero reported interruptions, no steady Morphic allocation
+attempts and zero retained bytes. Each cancellation reached quiescence.
+
+Times are milliseconds. Submission measures acceptance at changed-frame
+positions. Each physical run substituted zeros at the write boundary.
+These observations cannot establish the provisional acoustic objectives.
+
+| Release route | Minutes | Median | p95 | Max | Max service | Idle CPU | Load CPU | Cancel |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows default WASAPI | 5 | 3.814 | 11.089 | 12.145 | 2.940 | 0.313% | 0.354% | 15.761 |
+| Ubuntu PipeWire-Pulse | 5 | 11.285 | 20.860 | 22.931 | 2.001 | 3.950% | 3.893% | 0.333 |
+| Ubuntu direct ALSA | 5 | 0.299 | 0.966 | 1.682 | 2.003 | 3.449% | 3.729% | 0.291 |
+| Windows scripted WASAPI | 30 | 9.015 | 11.133 | 12.443 | 2.931 | 0.302% | 0.250% | 0.008 |
+| Ubuntu private Pulse | 30 | 12.412 | 23.090 | 25.363 | 2.403 | 3.627% | 3.613% | 0.316 |
+| Upper limit | | 15 | 25 | 50 | 5 | 5% | 10% | 50 |
+
+Each CPU percentage divides total owner CPU time by total wall time in
+the corresponding variable idle or competing-load phases. The deliberate
+busy loop is excluded. **The 5% limit covers ordinary variable work.**
+Sustaining 16 extra harmonics cost more. The worst ten-second holds used
+7.881% on Pulse and 7.353% on ALSA. The worst roughly one-second producer
+pauses reached 8.013% and 7.451% respectively. The private Pulse stability
+run reached 7.336% during a hold and 7.468% during a pause. A customer
+sustaining that workload should account for the higher cost.
+
+The physical routes ran at 48 kHz. WASAPI primed 1,056 frames (22 ms),
+Pulse 2,880 (60 ms) and ALSA 1,920 (40 ms). The process-specific Pulse
+selection was verified on front analogue sink 51. ALSA opened
+`hw:CARD=PCH,DEV=0` directly in stereo S16_LE. HDMI remained the desktop
+default. Pulse first reported consumption 229.987 ms after the start
+request returned. Its 240.189 ms startup write gap preceded the first
+scheduled update. The largest write gap after the initial cheap phase
+was 22.869 ms. These are separate from submission response. The Ubuntu
+stability run used a private 44.1 kHz null sink. Its target and prime
+were both 2,802 frames, with an 882-frame minimum request.
+
+The measured execution and session peaked at 16,768 bytes for WASAPI
+and Pulse and 25,192 for ALSA. The selected output object occupied a
+separate 120, 136 and 304 bytes respectively. The two alternating generator
+objects occupied another 80 bytes. That pair excludes the fixture's third
+generator used for rejected busy requests. Native allocations, test history
+and the surrounding Host and Executive allocations are outside this peak.
+
+The local evidence under `build/audio-5` includes `wasapi-silent.log`,
+`supervised-pulse.log`, `supervised-alsa.log`, `wasapi-script.log`,
+`stability-pulse.log`, `route-pulse.log` and `route-alsa.log`.
+
 ### Stage 3A Windows shared output
 
 Windows uses [WASAPI](../../audio/runtime/wasapi_output.cpp) directly.
 Linux uses libpulse by default or an explicitly named ALSA PCM. Both platforms use
-the Stage 2A generation and delivery operation. The Windows implementation
+the same Audio delivery operation. The Windows implementation
 adapts the pinned miniaudio WASAPI sequence credited in the source and
 [distribution notice](../../THIRD_PARTY_LICENSES.md#audio-device-runtime).
 
@@ -297,8 +469,9 @@ The separate PulseAudio HDMI observation remains unresolved.
 
 ### Stage 3D native ownership and retirement
 
-The serviced execution owns the generator, committed PCM and selected
-output through `TExecutionInstance<CNativeAudioExecution>`. The service
+At Stage 3D the serviced execution owned the generator, committed PCM and
+selected output through `TExecutionInstance<CNativeAudioExecution>`.
+Stage 5 moved generator ownership to Executive. The Audio service
 memory context accounts for the execution and any ALSA session storage.
 Stop, completion of active work and settlement of replies precede
 destruction. The native boundaries above retain their own API resources.
@@ -493,9 +666,10 @@ reports are `pulse.log` and `wsl-pulse-revised.log` under `build/audio-4`.
 
 ### Stage 2A delivery
 
-`CAudioRun` now owns the tone and one inline block of up to 2,048 stereo
-float frames (16 KiB retained for the execution lifetime). Generation commits
-frames into that block at the rate supplied by the output. The output borrows
+At Stage 2A `CAudioRun` owned the tone. It still owns one inline block of
+up to 2,048 stereo float frames (16 KiB retained for the execution lifetime).
+Generation commits frames into that block at the rate supplied by the
+output. The output borrows
 the samples only during a write. Its return value advances acceptance by the
 written prefix. The next write offers the retained suffix first, even if the
 generator parameters or writable capacity have changed. Cancellation discards

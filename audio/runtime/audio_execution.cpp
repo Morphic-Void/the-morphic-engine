@@ -29,8 +29,8 @@ namespace audio
 {
 
 CAudioExecution::CAudioExecution(const modules::SExecutionContext& context, IAudioOutput& output,
-    const SRunClock clock, const EToneDuration duration) noexcept
-    : m_communication{ *context.communication }, m_run{ output, clock, duration }
+    const SRunClock clock) noexcept
+    : m_communication{ *context.communication }, m_run{ output, clock }
 {
 }
 
@@ -98,36 +98,65 @@ void CAudioExecution::service() noexcept
 
 void CAudioExecution::receive(const threading::CErasedPodMsg& message, const connections::SSource& source) noexcept
 {
-    modules::RunTestsRequest request;
+    using modules::EAudioOperation;
+    using modules::ETestRunStatus;
+    const connections::SToken token = source.connection;
+    const std::int32_t slot = message.query_async_slot();
+    modules::SAudioGenerator request;
     if ((source.kind != connections::SSource::EKind::direct) || (source.address != system_ids::executive) ||
-        !message.copy_payload_to(request))
+        !token.value || (slot < 0) || !message.copy_payload_to(request) || m_rejected ||
+        (m_owner.value && (m_owner.value != token.value)))
     {
         m_failed = true;
         return;
     }
-    const std::int32_t slot = message.query_async_slot();
-    modules::ETestRunStatus rejection = modules::ETestRunStatus::invalid_request;
-    if ((request.module == module_ids::audio) && (slot >= 0))
+    const bool closed = m_work_closed || m_stopping || m_failed ||
+        !m_communication.query({ modules::SDestination::EKind::connection, {}, token }).active;
+    if (request.operation == EAudioOperation::update)
     {
-        if (m_work_closed || m_stopping || m_failed) rejection = modules::ETestRunStatus::cancelled;
-        else if (m_pending) rejection = modules::ETestRunStatus::busy;
-        else
+        if (request.compatible() && !closed && m_pending && m_run.active() && (slot == m_correlation))
         {
+            m_run.update(request.parameter);
+        }
+        return;
+    }
+    //  A duplicate request must never manufacture a terminal result for
+    //  an outstanding loan. A new residence gets a fresh connection.
+    if (slot <= m_last_slot)
+    {
+        m_failed = true;
+        return;
+    }
+    m_owner = token;
+    m_last_slot = slot;
+    ETestRunStatus status = ETestRunStatus::invalid_request;
+    std::int32_t reply_slot = slot;
+    if (closed) status = ETestRunStatus::cancelled;
+    else if (request.compatible() && request.state && request.fill)
+    {
+        if (request.operation == EAudioOperation::install)
+        {
+            if (!m_pending)
+            {
+                m_correlation = slot;
+                m_conversation = token;
+                m_pending = true;
+                m_reported = false;
+                m_run.begin(request);
+                return;
+            }
+            status = ETestRunStatus::busy;
+        }
+        else if ((request.operation == EAudioOperation::replace) && m_pending &&
+            (request.previous == m_correlation) && m_run.replace(request))
+        {
+            reply_slot = m_correlation;
             m_correlation = slot;
-            m_conversation = source.connection;
-            m_pending = true;
-            m_reported = false;
-            m_run.begin();
-            return;
+            status = ETestRunStatus::cancelled;
         }
     }
-    if (m_rejected)
-    {
-        m_failed = true;
-        return;
-    }
-    m_rejected_connection = source.connection;
-    m_rejected_reply = threading::make_pod_message(slot, report(rejection));
+    m_rejected_connection = token;
+    m_rejected_reply = threading::make_pod_message(reply_slot, report(status));
     m_rejected = true;
 }
 
@@ -190,6 +219,15 @@ modules::EExecutionStatus CAudioExecution::handle(const modules::SInvocation& in
             intent.kind = modules::SExecutionIntent::EKind::connection_quiescent;
             intent.connection = token;
             if (!modules::accepted(m_communication.submit(intent))) m_failed = true;
+            break;
+        }
+        case modules::EExecutionEvent::connection_retired:
+        {
+            if (m_owner.value == invocation.notification.connection.value)
+            {
+                m_owner = {};
+                m_last_slot = -1;
+            }
             break;
         }
         case modules::EExecutionEvent::message:

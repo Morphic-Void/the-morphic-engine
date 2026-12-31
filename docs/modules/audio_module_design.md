@@ -18,6 +18,10 @@ The [Host execution reference](host_pump_foundation.md) and
 thread-entry, bootstrap and receiver mechanics below. Original planning and review
 statements are retained as history, not open implementation tasks.
 
+The [Stage 5 generator and retirement record](audio_module_validation.md#stage-5-executive-generation)
+describes the current Executive-owned code and state, serviced Audio
+generation, and qualification procedure.
+
 The 5 November 2026 [direct POD connection contract](direct_pod_connections.md)
 supersedes this plan's Host test forwarding, global busy gate and synthetic
 worker-exit completion. Test payloads now live in Framework and travel directly

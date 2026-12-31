@@ -9,6 +9,7 @@
 //
 //  Non-threaded Pulse wait regressions and opt-in private server checks.
 
+#include "executive/runtime/audio_generator.hpp"
 #include "tests/test_suites/Audio_test_suite.hpp"
 
 #if MV_PLATFORM_LINUX
@@ -218,13 +219,14 @@ int run_private_pulse_tests()
         return 1;
     }
     CPulseOutput output{ owner.borrow() };
+    executive::CAudioGenerator generator;
     audio::CAudioRun run{ output };
     if (playback)
     {
         for (const auto phase : { Access::Phase::connecting, Access::Phase::enumerating, Access::Phase::creating,
             Access::Phase::playing })
         {
-            run.begin();
+            run.begin(generator.request());
             TEST_EXPECT(ctx, advance(run, output, phase));
             if (phase == Access::Phase::creating)
             {
@@ -238,7 +240,7 @@ int run_private_pulse_tests()
             TEST_EXPECT(ctx, ((run.result() == ETestRunStatus::cancelled) && Access::closed(output)));
         }
     }
-    run.begin();
+    run.begin(generator.request());
     if (playback)
     {
         constexpr std::uint64_t tail = 44100u * 5u + 11025u;

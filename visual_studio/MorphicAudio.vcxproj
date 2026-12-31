@@ -107,8 +107,6 @@
     <ClInclude Include="..\audio\runtime\alsa_output.hpp" />
     <ClCompile Include="..\audio\runtime\pulse_output.cpp" />
     <ClInclude Include="..\audio\runtime\pulse_output.hpp" />
-    <ClCompile Include="..\audio\runtime\tone_test.cpp" />
-    <ClInclude Include="..\audio\runtime\tone_test.hpp" />
     <ClCompile Include="..\audio\runtime\wasapi_output.cpp" />
     <ClInclude Include="..\audio\runtime\wasapi_output.hpp" />
   </ItemGroup>

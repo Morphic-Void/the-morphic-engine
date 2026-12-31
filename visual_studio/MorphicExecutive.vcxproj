@@ -103,6 +103,7 @@
     <ClInclude Include="..\executive\module\types\local_type_ids.def" />
     <ClInclude Include="..\executive\module\types\local_type_ids.hpp" />
     <ClInclude Include="..\executive\module\types\local_types.hpp" />
+    <ClInclude Include="..\executive\runtime\audio_generator.hpp" />
     <ClInclude Include="..\executive\runtime\executive_execution.hpp" />
     <ClInclude Include="..\executive\runtime\execution_timing.hpp" />
     <ClInclude Include="..\executive\runtime\request_preparation.hpp" />

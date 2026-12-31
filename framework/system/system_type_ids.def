@@ -77,4 +77,5 @@
     type_macro(unsubscribe_module_state) \
     type_macro(module_state_changed) \
     type_macro(module_state_row) \
-    type_macro(module_state_result)
+    type_macro(module_state_result) \
+    type_macro(audio_generator)

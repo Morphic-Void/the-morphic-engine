@@ -262,7 +262,14 @@ int main(const int argc, char** const argv)
         constexpr char qualify[] = "--audio-qualify=";
         if (std::strncmp(argv[i], qualify, (sizeof(qualify) - 1u)) == 0)
         {
-            return qualify_audio(argv[i] + (sizeof(qualify) - 1u));
+            unsigned minutes = 1u;
+            for (int arg = 1; arg < argc; ++arg)
+            {
+                if (!std::strcmp(argv[arg], "--audio-minutes=5")) minutes = 5u;
+                else if (!std::strcmp(argv[arg], "--audio-minutes=30")) minutes = 30u;
+                else if (!std::strncmp(argv[arg], "--audio-minutes", 15u)) return 1;
+            }
+            return qualify_audio((argv[i] + (sizeof(qualify) - 1u)), minutes);
         }
 #if MV_PLATFORM_LINUX
         if (std::strcmp(argv[i], "--audio-private-alsa") == 0)

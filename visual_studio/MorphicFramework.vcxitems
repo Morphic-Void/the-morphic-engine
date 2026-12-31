@@ -69,6 +69,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\controllers.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\input_reader.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\communications\connection_types.hpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\communications\audio_generator.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\communications\module_tests.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\platform\window_state.hpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\framework\system\runtime_ids.def" />

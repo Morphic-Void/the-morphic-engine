@@ -9,6 +9,7 @@
 //
 //  Hardware-free generation, native delivery, timing and execution exercises.
 
+#include "executive/runtime/audio_generator.hpp"
 #include "framework/system/system_ids.hpp"
 #include "framework/communications/module_tests.hpp"
 #include "framework/module/module_messages.hpp"
@@ -16,6 +17,8 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#include <thread>
+#include <atomic>
 #include "audio/runtime/audio_execution.hpp"
 #if MV_PLATFORM_WINDOWS
 #include "tests/test_suites/Wasapi_test_device.hpp"
@@ -37,7 +40,7 @@ void signal_tests(TTestContext& ctx)
 {
     for (const std::uint32_t rate : { 44100u, 48000u, 96000u })
     {
-        audio::CToneTest whole, split;
+        executive::CAudioGenerator whole, split;
         TEST_EXPECT(ctx, (whole.reset(rate) && split.reset(rate)));
         const auto end = rate * 5u;
         const auto padded = end + (rate / 4u);
@@ -91,7 +94,7 @@ void signal_tests(TTestContext& ctx)
         whole.fill(reference.data(), 1u);
         TEST_EXPECT(ctx, (whole.position() == whole.end()));
     }
-    audio::CToneTest invalid;
+    executive::CAudioGenerator invalid;
     TEST_EXPECT(ctx, (!invalid.reset(0u) && !invalid.reset(~0u)));
 }
 
@@ -219,6 +222,7 @@ void wasapi_tests(TTestContext& ctx)
     tests::SWasapiDevice device;
     audio::CWasapiOutput output{ owner.borrow(), device.system() };
     FakeClock clock;
+    executive::CAudioGenerator generator;
     audio::CAudioRun run{ output, clock.clock() };
     SOwnerWaitDiagnostic diagnostic{};
     const auto wait = [&]() {
@@ -233,13 +237,13 @@ void wasapi_tests(TTestContext& ctx)
         EFault::start, EFault::padding, EFault::excess })
     {
         device.fault = fault;
-        run.begin();
+        run.begin(generator.request());
         const ETestRunStatus expected = (fault == EFault::absent) ? ETestRunStatus::unavailable : ETestRunStatus::failed;
         TEST_EXPECT(ctx, (!run.active() && (run.result() == expected) && device.clean() && output.close()));
     }
     TEST_EXPECT(ctx, ((device.gets == (device.releases + 1u)) && (device.starts == 2u)));
     device.fault = EFault::none;
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, (run.active() && (device.prime == 3001u) && (run.accepted() == device.prime)));
     if (!run.active()) return;
     const unsigned polls = device.reads;
@@ -264,7 +268,7 @@ void wasapi_tests(TTestContext& ctx)
     device.fault = EFault::retry;
     run.check();
     const unsigned gets = device.gets;
-    run.set_harmonics(3u);
+    run.update(3u);
     clock.awake_ms += 4u;
     run.check();
     TEST_EXPECT(ctx, ((device.gets == gets) && (run.committed() == 3167u) && (run.accepted() == 3030u) &&
@@ -297,7 +301,7 @@ void wasapi_tests(TTestContext& ctx)
 
     device.rate = 96000u;
     device.capacity = 9600u;
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, (run.active() && (device.prime == 8192u) && (run.accepted() == 9600u) && !output.depletions()));
     TEST_EXPECT(ctx, (SetEvent(device.event) && (wait() == EIdleResult::resume)));
     run.cancel();
@@ -305,7 +309,7 @@ void wasapi_tests(TTestContext& ctx)
     TEST_EXPECT(ctx, (device.clean() && (run.result() == ETestRunStatus::cancelled) && (wait() == EIdleResult::engine_only)));
 
     device.capacity = 511u;
-    run.begin();
+    run.begin(generator.request());
     device.padding = 0u;
     device.fault = EFault::retry;
     run.check();
@@ -313,14 +317,14 @@ void wasapi_tests(TTestContext& ctx)
     run.check();
     TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && device.clean()));
     device.fault = EFault::none;
-    run.begin();
+    run.begin(generator.request());
     clock.awake_ms += 2000u;
     run.check();
     TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && device.clean()));
     for (const EFault fault : { EFault::stop, EFault::close })
     {
         device.fault = fault;
-        run.begin();
+        run.begin(generator.request());
         run.cancel();
         TEST_EXPECT(ctx, ((run.result() == ETestRunStatus::failed) && device.clean()));
     }
@@ -334,7 +338,7 @@ void wasapi_tests(TTestContext& ctx)
     {
         audio::CWasapiOutput other{ { restricted }, device.system() };
         audio::CAudioRun active{ other };
-        active.begin();
+        active.begin(generator.request());
         std::uint64_t now{};
         TEST_EXPECT(ctx, (query_awake_nanoseconds(now).code == EWaitError::none));
         TEST_EXPECT(ctx, (active.active() && (other.wait((now + 250000000u), diagnostic) == EIdleResult::failed) &&
@@ -380,7 +384,7 @@ struct ScriptedOutput final : audio::IAudioOutput
         taken += count;
         return static_cast<std::int32_t>(count);
     }
-    bool start(const std::uint64_t end) noexcept override { return end == k_tail; }
+    bool start(const std::uint64_t end) noexcept override { return (end == k_tail) || (end == UINT64_MAX); }
     bool close() noexcept override { ++closes; return true; }
     bool refresh() noexcept override { return true; }
 };
@@ -391,15 +395,16 @@ void delivery_tests(TTestContext& ctx)
     using modules::ETestRunStatus;
     ScriptedOutput output;
     FakeClock clock;
+    executive::CAudioGenerator generator;
     CAudioRun run{ output, clock.clock() };
     output.demand = UINT32_MAX;
     output.limit = 257u;
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, (run.active() && (output.writes == 1u) && (run.committed() == CAudioRun::k_block) &&
         (run.accepted() == 257u)));
 
     //  A workload change cannot affect any part of the already committed block.
-    run.set_harmonics(7u);
+    run.update(7u);
     std::uint64_t wait = 0u;
     clock.awake_ms += 3u;
     run.check();
@@ -426,7 +431,7 @@ void delivery_tests(TTestContext& ctx)
         bounded = bounded && (output.writes == (before + 1u)) && (run.accepted() == output.taken) &&
             (run.committed() >= run.accepted()) && ((run.committed() - run.accepted()) <= CAudioRun::k_block);
     }
-    audio::CToneTest reference;
+    executive::CAudioGenerator reference;
     TEST_EXPECT(ctx, reference.reset(output.k_rate));
     std::array<float, ScriptedOutput::k_tail << 1u> expected{};
     reference.fill(expected.data(), CAudioRun::k_block);
@@ -444,17 +449,17 @@ void delivery_tests(TTestContext& ctx)
     //  Cancel with a suffix outstanding, then reject writes during prime and retry.
     output.demand = 31u;
     output.limit = 3u;
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, ((run.committed() == 31u) && (run.accepted() == 3u) &&
         std::equal(output.recording.begin(), (output.recording.begin() + 6u), expected.begin())));
     run.cancel();
     run.check();
     TEST_EXPECT(ctx, ((run.result() == ETestRunStatus::cancelled) && (output.writes == 1u) && (output.closes == 2u)));
     output.fail_write = true;
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, (!run.active() && (run.result() == ETestRunStatus::failed) && !run.accepted() && (output.closes == 3u)));
     output.fail_write = false;
-    run.begin();
+    run.begin(generator.request());
     output.over_report = true;
     clock.awake_ms += 5u;
     run.check();
@@ -462,7 +467,7 @@ void delivery_tests(TTestContext& ctx)
         (output.closes == 4u)));
     output.over_report = false;
     output.demand = 0u;
-    run.begin();
+    run.begin(generator.request());
     TEST_EXPECT(ctx, (run.active() && !output.writes && !run.committed() && !run.accepted()));
     clock.awake_ms += 2000u;
     run.check();
@@ -481,12 +486,13 @@ void lead_tests(TTestContext& ctx)
         FakeClock clock;
         output.rate = 48000u;
         output.capacity = periods * period;
-        audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
-        run.begin();
+        executive::CAudioGenerator generator;
+        audio::CAudioRun run{ output, clock.clock() };
+        run.begin(generator.request(executive::EToneDuration::continuous));
         const std::uint64_t changed = run.committed();
         TEST_EXPECT(ctx, ((changed == output.capacity) && (run.accepted() == changed)));
         clock.awake_ms = 5u;
-        run.set_harmonics(16u);
+        run.update(16u);
         run.check();
         TEST_EXPECT(ctx, ((run.accepted() == changed) && (run.committed() == changed)));
         clock.awake_ms = 10u;
@@ -514,18 +520,19 @@ void refill_tests(TTestContext& ctx)
     FakeOutput output;
     FakeClock clock;
     output.rate = 44100u;
-    audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
+    executive::CAudioGenerator generator;
+    audio::CAudioRun run{ output, clock.clock() };
     constexpr std::uint32_t block = audio::CAudioRun::k_block;
     std::array<float, block << 1u> expected{};
-    audio::CToneTest reference;
-    TEST_EXPECT(ctx, reference.reset(output.rate, audio::EToneDuration::continuous));
+    executive::CAudioGenerator reference;
+    TEST_EXPECT(ctx, reference.reset(output.rate, executive::EToneDuration::continuous));
     tests::TAllocationFailureFixture fixture;
     memory::CMemoryAllocator allocator{ &fixture, &tests::allocate_with_failure, &tests::deallocate_test_memory };
     memory::CMemoryContext memory{ allocator };
     {
         const tests::TMemoryContextScope scope{ &memory };
         fixture.reject_all = true;
-        run.begin();
+        run.begin(generator.request(executive::EToneDuration::continuous));
         for (unsigned i = 0; i < 4u; ++i) reference.fill(expected.data(), block);
         TEST_EXPECT(ctx, (run.active() && (output.last == expected) && (run.accepted() == output.k_capacity)));
         //  Exhaust the whole primed buffer. Recover in bounded passes, with
@@ -533,7 +540,7 @@ void refill_tests(TTestContext& ctx)
         output.consume(output.k_capacity);
         for (const std::uint32_t harmonics : { 0u, UINT32_MAX, 3u, 0u })
         {
-            run.set_harmonics(harmonics);
+            run.update(harmonics);
             reference.set_harmonics(std::min(harmonics, 16u));
             reference.fill(expected.data(), block);
             run.check();
@@ -551,22 +558,23 @@ struct SAudioCommunication
 {
     std::vector<threading::CErasedPodMsg> replies;
     std::vector<modules::SExecutionIntent> intents;
-    bool full{ false }, control_full{ false }, control_invalid{ false }, active{ true };
+    bool full{ false }, control_full{ false }, control_invalid{ false }, active{ true }, wake_failed{};
     FakeOutput* output{ nullptr };
     unsigned closes_at_quiescence{ 0u };
+    connections::SToken token{ 31u };
 
     static modules::ESubmission MV_STD_ABI_CALL pod(void* const context, const modules::SDestination& destination,
         const threading::CErasedPodMsg& message) noexcept
     {
         SAudioCommunication& self = *static_cast<SAudioCommunication*>(context);
-        if ((destination.kind != modules::SDestination::EKind::connection) || (destination.token.value != 31u))
+        if ((destination.kind != modules::SDestination::EKind::connection) || (destination.token.value != self.token.value))
         {
             return modules::ESubmission::invalid;
         }
         if (!self.active) return modules::ESubmission::closed;
         if (self.full) return modules::ESubmission::busy;
         self.replies.push_back(message);
-        return modules::ESubmission::accepted;
+        return self.wake_failed ? modules::ESubmission::published_wake_failed : modules::ESubmission::accepted;
     }
     static modules::ESubmission MV_STD_ABI_CALL intent(void* const context, const modules::SExecutionIntent& intent) noexcept
     {
@@ -589,6 +597,122 @@ struct SAudioCommunication
 };
 const modules::SCommunicationV1 SAudioCommunication::functions{
     &SAudioCommunication::pod, nullptr, &SAudioCommunication::intent, &SAudioCommunication::query };
+
+void generator_tests(TTestContext& ctx)
+{
+    using modules::EAudioOperation;
+    using modules::EExecutionEvent;
+    using modules::ETestRunStatus;
+    constexpr executive::EToneDuration continuous = executive::EToneDuration::continuous;
+    executive::CAudioGenerator first, next;
+    ScriptedOutput output;
+    FakeClock clock;
+    SAudioCommunication transport;
+    const modules::CCommunication communication{ SAudioCommunication::functions, &transport };
+    modules::SExecutionContext context;
+    context.communication = &communication;
+    audio::CAudioExecution execution{ context, output, clock.clock() };
+    modules::SExecutionProgress progress;
+    const auto invoke = [&](const EExecutionEvent event, const int slot = 0,
+        const modules::SAudioGenerator binding = {}, const bool failed = false)
+    {
+        const threading::CErasedPodMsg message = threading::make_pod_message(slot, binding);
+        modules::SInvocation call;
+        call.event = event;
+        call.source.kind = connections::SSource::EKind::direct;
+        call.source.address = system_ids::executive;
+        call.source.connection = transport.token;
+        call.notification.connection = transport.token;
+        if (event == EExecutionEvent::message) call.message = &message;
+        const modules::EExecutionStatus result = execution.handle(call, progress);
+        TEST_EXPECT(ctx, (result == (failed ? modules::EExecutionStatus::failed : modules::EExecutionStatus::success)));
+    };
+    const auto sent = [&](const int slot, const ETestRunStatus status)
+    {
+        modules::RunTestsResult reply;
+        return !transport.replies.empty() && transport.replies.back().copy_payload_to(reply) &&
+            (transport.replies.back().query_async_slot() == slot) && (reply.status == status);
+    };
+    invoke(EExecutionEvent::start);
+    output.demand = 2048u;
+    output.limit = 17u;
+    invoke(EExecutionEvent::message, 1, first.request(continuous));
+    TEST_EXPECT(ctx, ((first.position() == 2048u) && (output.taken == 17u)));
+    modules::SAudioGenerator replacement = next.request(continuous);
+    replacement.operation = EAudioOperation::replace;
+    replacement.previous = 99;
+    invoke(EExecutionEvent::message, 2, replacement);
+    invoke(EExecutionEvent::service_async);
+    TEST_EXPECT(ctx, sent(2, ETestRunStatus::invalid_request));
+    replacement.previous = 1;
+    transport.full = true;
+    invoke(EExecutionEvent::message, 3, replacement);
+    invoke(EExecutionEvent::service_async);
+    TEST_EXPECT(ctx, (!progress.direct_input && (transport.replies.size() == 1u)));
+    transport.full = false;
+    invoke(EExecutionEvent::service_async);
+    TEST_EXPECT(ctx, (progress.direct_input && sent(1, ETestRunStatus::cancelled)));
+    //  Retire the old state now, even though only 17 frames reached the sink.
+    first = {};
+    modules::SAudioGenerator update;
+    update.operation = EAudioOperation::update;
+    update.parameter = 4u;
+    invoke(EExecutionEvent::message, 3, update);
+    update.parameter = 16u;
+    invoke(EExecutionEvent::message, 1, update);
+    clock.awake_ms = 5u;
+    output.limit = 2048u;
+    invoke(EExecutionEvent::service_async);
+    TEST_EXPECT(ctx, ((output.taken == 2048u) && !next.position()));
+    invoke(EExecutionEvent::service_async);
+    executive::CAudioGenerator reference;
+    std::array<float, 8192> expected{};
+    TEST_EXPECT(ctx, reference.reset(output.k_rate, continuous));
+    reference.fill(expected.data(), 2048u);
+    TEST_EXPECT(ctx, reference.reset(output.k_rate, continuous));
+    reference.set_harmonics(4u);
+    reference.fill((expected.data() + 4096u), 2048u);
+    TEST_EXPECT(ctx, (!first.position() && (next.position() == 2048u) &&
+        std::equal(expected.begin(), expected.end(), output.recording.begin())));
+    invoke(EExecutionEvent::connection_closing);
+    invoke(EExecutionEvent::connection_retired);
+
+    transport.token = { 32u };
+    modules::SAudioGenerator failure = first.request();
+    failure.fill = [](void* const, const std::uint32_t, const std::uint64_t, const std::uint32_t,
+        float* const, const std::uint32_t) noexcept { return false; };
+    invoke(EExecutionEvent::message, 1, failure);
+    invoke(EExecutionEvent::service_async);
+    TEST_EXPECT(ctx, (!output.taken && (output.closes == 2u) && sent(1, ETestRunStatus::failed)));
+    output.demand = 128u;
+    invoke(EExecutionEvent::message, 2, first.request(continuous));
+    replacement.previous = 2;
+    invoke(EExecutionEvent::message, 3, replacement);
+    transport.wake_failed = true;
+    invoke(EExecutionEvent::service_async, 0, {}, true);
+    TEST_EXPECT(ctx, sent(2, ETestRunStatus::cancelled));
+    invoke(EExecutionEvent::stop);
+    invoke(EExecutionEvent::connection_closing);
+    TEST_EXPECT(ctx, (execution.complete() && (output.closes == 3u) && (transport.replies.size() == 4u)));
+
+    transport = {};
+    audio::CAudioExecution duplicate{ context, output, clock.clock() };
+    modules::SInvocation call;
+    call.event = EExecutionEvent::start;
+    TEST_EXPECT(ctx, (duplicate.handle(call, progress) == modules::EExecutionStatus::success));
+    call.event = EExecutionEvent::message;
+    call.source.kind = connections::SSource::EKind::direct;
+    call.source.address = system_ids::executive;
+    call.source.connection = transport.token;
+    const threading::CErasedPodMsg same = threading::make_pod_message(7, first.request(continuous));
+    call.message = &same;
+    TEST_EXPECT(ctx, (duplicate.handle(call, progress) == modules::EExecutionStatus::success));
+    TEST_EXPECT(ctx, (duplicate.handle(call, progress) == modules::EExecutionStatus::failed));
+    call.event = EExecutionEvent::stop;
+    call.message = nullptr;
+    TEST_EXPECT(ctx, ((duplicate.handle(call, progress) == modules::EExecutionStatus::success) &&
+        duplicate.complete() && transport.replies.empty()));
+}
 
 void execution_tests(TTestContext& ctx)
 {
@@ -613,9 +737,14 @@ void execution_tests(TTestContext& ctx)
         invocation.notification.connection.value = 31u;
         TEST_EXPECT(ctx, (current->handle(invocation, progress) == modules::EExecutionStatus::success));
     };
-    auto request = [&](const int correlation, const module_ids::id_type module = module_ids::audio)
+    executive::CAudioGenerator accepted, other;
+    auto request = [&](const int correlation, const bool invalid = false)
     {
-        const threading::CErasedPodMsg message = threading::make_pod_message(correlation, modules::RunTestsRequest{ module });
+        const bool continuous = (correlation >= 13) && (correlation <= 15);
+        modules::SAudioGenerator binding = ((correlation == 11) ? other : accepted).request(
+            continuous ? executive::EToneDuration::continuous : executive::EToneDuration::finite);
+        if (invalid) ++binding.version;
+        const threading::CErasedPodMsg message = threading::make_pod_message(correlation, binding);
         invoke(modules::EExecutionEvent::message, &message);
     };
     auto check_reply = [&](const std::size_t index, const int correlation, const modules::ETestRunStatus status)
@@ -658,14 +787,14 @@ void execution_tests(TTestContext& ctx)
     check_reply(1u, 10, modules::ETestRunStatus::success);
     invoke(modules::EExecutionEvent::service_async);
     TEST_EXPECT(ctx, (transport.replies.size() == 2u));
-    request(12, module_ids::rendering);
+    request(12, true);
     invoke(modules::EExecutionEvent::service_async);
     check_reply(2u, 12, modules::ETestRunStatus::invalid_request);
     //  The fixture selects continuous output privately. Drive the production
     //  execution path past both the tone tail and the finite overall timeout.
     invoke(modules::EExecutionEvent::stop);
     TEST_EXPECT(ctx, execution.complete());
-    audio::CAudioExecution sustained{ context, output, clock.clock(), audio::EToneDuration::continuous };
+    audio::CAudioExecution sustained{ context, output, clock.clock() };
     current = &sustained;
     clock = {};
     invoke(modules::EExecutionEvent::start);
@@ -673,8 +802,8 @@ void execution_tests(TTestContext& ctx)
     request(13);
     TEST_EXPECT(ctx, ((progress.next_wake_ns == 2000000000u) && !output.current.writable &&
         (output.submitted == output.k_capacity)));
-    audio::CToneTest reference;
-    TEST_EXPECT(ctx, reference.reset(output.rate, audio::EToneDuration::continuous));
+    executive::CAudioGenerator reference;
+    TEST_EXPECT(ctx, reference.reset(output.rate, executive::EToneDuration::continuous));
     std::array<float, audio::CAudioRun::k_block << 1u> expected{};
     for (unsigned i = 0; i < 4u; ++i) reference.fill(expected.data(), audio::CAudioRun::k_block);
     bool continuous = output.last == expected;
@@ -767,9 +896,10 @@ void run_tests(TTestContext& ctx)
     {
         FakeOutput output;
         FakeClock clock;
-        audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
+        executive::CAudioGenerator generator;
+        audio::CAudioRun run{ output, clock.clock() };
         output.opening = modules::ETestRunStatus::busy;
-        run.begin();
+        run.begin(generator.request(executive::EToneDuration::continuous));
         std::uint64_t remaining{};
         clock.awake_ms = 14999u;
         run.check();
@@ -778,10 +908,10 @@ void run_tests(TTestContext& ctx)
         ++clock.awake_ms;
         run.check();
         TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::failed) && (output.closes == 1u)));
-        run.begin();
+        run.begin(generator.request(executive::EToneDuration::continuous));
         run.cancel();
         TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::cancelled) && (output.closes == 2u)));
-        run.begin();
+        run.begin(generator.request(executive::EToneDuration::continuous));
         output.opening = modules::ETestRunStatus::success;
         run.check();
         TEST_EXPECT(ctx, (run.active() && (output.starts == 1u) && run.accepted()));
@@ -790,18 +920,20 @@ void run_tests(TTestContext& ctx)
     {
         FakeOutput output;
         FakeClock clock;
-        audio::CAudioRun run{ output, clock.clock(), audio::EToneDuration::continuous };
+        executive::CAudioGenerator generator;
+        audio::CAudioRun run{ output, clock.clock() };
         output.expire_during_start = &clock.awake_ms;
-        run.begin();
+        run.begin(generator.request(executive::EToneDuration::continuous));
         TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::failed) &&
             (output.submitted == output.k_capacity) && (output.closes == 1u)));
     }
     {
         FakeOutput output;
         FakeClock clock;
+        executive::CAudioGenerator generator;
         audio::CAudioRun run{ output, clock.clock() };
         output.rate = 48000u;
-        run.begin();
+        run.begin(generator.request());
         //  Simulate bursty device demand until only the final silent frame remains.
         constexpr std::uint32_t tail = 252000u;
         for (std::uint32_t cursor = 0u; cursor < (tail - 1u);)
@@ -822,12 +954,12 @@ void run_tests(TTestContext& ctx)
 
         //  Fail after priming, then reopen and consume a fresh finite tail.
         output.start_ok = false;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::failed) &&
             (output.submitted == output.k_capacity) && (output.closes == 2u)));
         output.start_ok = true;
         output.rate = 1600u;
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (run.active() && !output.current.consumed));
         output.consume(output.k_capacity);
         run.check();
@@ -840,18 +972,20 @@ void run_tests(TTestContext& ctx)
     {
         FakeOutput output; output.opening = failure;
         FakeClock clock;
+        executive::CAudioGenerator generator;
         audio::CAudioRun run{ output, clock.clock() };
-        run.begin();
+        run.begin(generator.request());
         TEST_EXPECT(ctx, (!run.active() && (run.result() == failure) && (output.closes == 1u) && (output.starts == 0u)));
     }
     for (unsigned scenario = 0; scenario < 6u; ++scenario)
     {
         FakeOutput output;
         FakeClock clock;
+        executive::CAudioGenerator generator;
         audio::CAudioRun run{ output, clock.clock() };
         if (scenario == 0u) output.start_ok = false;
         if (scenario == 1u) clock.fail_set = true;
-        run.begin();
+        run.begin(generator.request());
         if (scenario == 2u)
         {
             clock.fail_query = true;
@@ -877,8 +1011,9 @@ void run_tests(TTestContext& ctx)
     }
     {
         FakeOutput output; FakeClock clock;
+        executive::CAudioGenerator generator;
         audio::CAudioRun run{ output, clock.clock() };
-        run.begin();
+        run.begin(generator.request());
         //  A flood of ordinary wakeups never renews either budget.
         for (unsigned i = 0; i < 5000u; ++i) run.check();
         TEST_EXPECT(ctx, ((clock.entries[0].sets == 1u) && (clock.entries[1].sets == 1u) && !clock.entries[2].sets));
@@ -891,8 +1026,9 @@ void run_tests(TTestContext& ctx)
     }
     {
         FakeOutput output; FakeClock clock;
+        executive::CAudioGenerator generator;
         audio::CAudioRun run{ output, clock.clock() };
-        run.begin();
+        run.begin(generator.request());
         for (unsigned i = 1u; i <= 15u; ++i)
         {
             clock.awake_ms = i * 1000u;
@@ -903,16 +1039,45 @@ void run_tests(TTestContext& ctx)
     }
     {
         FakeOutput output; FakeClock clock;
+        executive::CAudioGenerator generator;
         audio::CAudioRun run{ output, clock.clock() };
-        run.begin(); clock.awake_ms = 2000u; clock.complete_on_query = &output; run.check();
+        run.begin(generator.request()); clock.awake_ms = 2000u; clock.complete_on_query = &output; run.check();
         TEST_EXPECT(ctx, (!run.active() && (run.result() == modules::ETestRunStatus::success)));
         clock.complete_on_query = nullptr;
-        run.begin(); run.cancel(); run.cancel();
+        run.begin(generator.request()); run.cancel(); run.cancel();
         TEST_EXPECT(ctx, ((run.result() == modules::ETestRunStatus::cancelled) && (output.closes == 2u) && (output.opens == 2u)));
     }
 }
 
 }   //  namespace
+
+void exercise_executive_generator(tests::TTestContext& ctx, const modules::SAudioGenerator& generator,
+    const void* const context, void (*const close)(const void* const))
+{
+    std::atomic<unsigned> stage{};
+    bool ok{};
+    std::thread owner{ [&] {
+        FakeOutput output;
+        output.capacity = 1024u;
+        FakeClock clock;
+        audio::CAudioRun run{ output, clock.clock() };
+        run.begin(generator);
+        //  Pause the fixture between service turns, outside generation.
+        stage.store(1u);
+        while (stage.load() == 1u) std::this_thread::yield();
+        for (unsigned i = 0; run.active() && (i < 6u); ++i)
+        {
+            output.consume(output.capacity);
+            run.check();
+        }
+        ok = (run.result() == modules::ETestRunStatus::success) && (run.accepted() == 5250u);
+    } };
+    while (!stage.load()) std::this_thread::yield();
+    close(context);
+    stage.store(2u);
+    owner.join();
+    TEST_EXPECT(ctx, ok);
+}
 
 int run_audio_tests()
 {
@@ -929,5 +1094,6 @@ int run_audio_tests()
     refill_tests(ctx);
     run_tests(ctx);
     execution_tests(ctx);
+    generator_tests(ctx);
     return ctx.report("Audio");
 }

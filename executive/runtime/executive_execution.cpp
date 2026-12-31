@@ -21,6 +21,7 @@
 #include <utility>      //  std::move
 
 #include "runtime/executive_execution.hpp"
+#include "runtime/audio_generator.hpp"
 #include "runtime/request_preparation.hpp"
 #include "runtime/execution_timing.hpp"
 #include "framework/module/module_binding_context.hpp"
@@ -305,6 +306,10 @@ private:
     bool m_started{ false }, m_enabled{ false }, m_connect_sent{ false }, m_stopping{ false };
     bool m_continuation{ false }, m_stop_sent{ false };
     connections::SToken m_test_connection;
+    //  Separate from request storage released on stop. Even an unread
+    //  publication pins this execution through both endpoints' retirement.
+    CAudioGenerator m_generator;
+    connections::SToken m_audio_loan;
     TExecutionBudget<> m_test_watchdog;
     TExecutionBudget<> m_operation_watchdog;
     TExecutionBudget<> m_acquisition_watchdogs[8];
@@ -1251,7 +1256,7 @@ modules::EExecutionStatus MV_STD_ABI_CALL CExecutiveExecution::handle(void* cons
 modules::EExecutionStatus MV_STD_ABI_CALL CExecutiveExecution::destroy(void* const runtime) noexcept
 {
     CExecutiveExecution* const self = modules::TExecutionInstance<CExecutiveExecution>::get(runtime);
-    if (!self || !self->m_stopping)
+    if (!self || !self->m_stopping || self->m_audio_loan.value)
     {
         return modules::EExecutionStatus::failed;
     }
@@ -1469,9 +1474,16 @@ void CExecutiveExecution::progress_connection() noexcept
     if ((m_phase == EPhase::module_submit) && m_test_watchdog.publishable())
     {
         const modules::SDestination destination{ modules::SDestination::EKind::connection, {}, m_test_connection };
-        const modules::ESubmission result = m_communication.submit(destination,
-            threading::make_pod_message(m_pending_slot, modules::RunTestsRequest{ m_test_module }));
-        if (modules::accepted(result)) m_phase = EPhase::module_tests;
+        const bool audio = m_test_module == module_ids::audio;
+        const threading::CErasedPodMsg request = audio ?
+            threading::make_pod_message(m_pending_slot, m_generator.request()) :
+            threading::make_pod_message(m_pending_slot, modules::RunTestsRequest{ m_test_module });
+        const modules::ESubmission result = m_communication.submit(destination, request);
+        if (modules::accepted(result))
+        {
+            if (audio) m_audio_loan = m_test_connection;
+            m_phase = EPhase::module_tests;
+        }
         else if (result != modules::ESubmission::busy)
         {
             fail(EFailure::submission, "module test request publication");
@@ -1542,6 +1554,7 @@ void CExecutiveExecution::connection_event(const modules::SInvocation& invocatio
         }
         case modules::EExecutionEvent::connection_retired:
         {
+            if (event.connection.value == m_audio_loan.value) m_audio_loan = {};
             if (m_work_closed || m_stopping || m_failure_code || (event.connection.value != m_test_connection.value))
             {
                 break;

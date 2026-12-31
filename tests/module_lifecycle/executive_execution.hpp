@@ -16,6 +16,7 @@
 #include "framework/module/module_execution.hpp"
 #include "framework/module/module_messages.hpp"
 #include "framework/communications/module_tests.hpp"
+#include "executive/runtime/audio_generator.hpp"
 #include "framework/assets/asset_messages.hpp"
 #include "framework/threading/messages/message_helpers.hpp"
 #include "framework/threading/CBatchWork.hpp"
@@ -299,6 +300,7 @@ private:
     services::SClientToken m_peer_endpoint;
     system_ids::id_type m_peer{};
     module_ids::id_type m_peer_module{ module_ids::conditioning_general };
+    executive::CAudioGenerator m_generator;
     connections::EStatus m_connect_status{ connections::EStatus::success };
     modules::RunTestsResult m_test_results[16];
     unsigned m_test_count{ 0u }, m_expected_results{ 0u }, m_retained_results{ 0u };
@@ -589,8 +591,10 @@ private:
         }
         else if (m_operation == EOperation::test)
         {
-            result = m_communication.submit({ modules::SDestination::EKind::connection, {}, m_connection },
-                threading::make_pod_message(m_correlation, modules::RunTestsRequest{ m_peer_module }));
+            const threading::CErasedPodMsg message = (m_peer_module == module_ids::audio) ?
+                threading::make_pod_message(m_correlation, m_generator.request()) :
+                threading::make_pod_message(m_correlation, modules::RunTestsRequest{ m_peer_module });
+            result = m_communication.submit({ modules::SDestination::EKind::connection, {}, m_connection }, message);
         }
         else result = (m_operation == EOperation::dispose) ?
             m_communication.submit({}, threading::make_pod_message(m_correlation, AssetDisposeRequest{ m_disposal })) :
