@@ -138,8 +138,11 @@ engine operations independent of the external protocol. The first
 integration needs neither direct calls to the OpenAI API nor a Codex App
 Server integration.
 
-Where the MCP server runs remains open. None of these options requires
-Morphic Void Limited to host a remote MCP service.
+Our first choice to investigate is a communication plug-in in the AI
+module serving MCP over local Streamable HTTP. A loopback address can
+stay the same when the engine moves to another drive. Server placement
+remains open. None of these options requires Morphic Void Limited to
+host a remote MCP service.
 
 - A separate executable launched by Codex over standard input and output
   provides process isolation. It needs packaging, client configuration
@@ -157,6 +160,28 @@ user's account, the AI to which the user may delegate authority and the
 current connection to an engine instance. Establishing an MCP connection
 neither identifies the delegated AI by itself nor grants proxy authority.
 
+## Portable private demonstrations
+
+We want to demonstrate substantial private development facilities under
+our direct control on a new machine, typically from a removable drive.
+This is a deployment of our own tools and leaves both public repository
+publication and game distribution open.
+
+Aim to launch from any directory or drive letter. Resolve the supplied
+modules, plug-ins, assets and configuration relative to the deployment.
+Avoid requiring an installer, registry changes, a permanent service,
+additional language runtimes or a separately registered server executable.
+Identify platform prerequisites and any writable locations the demo needs.
+The Executive should be able to bring communication up and take it down
+with the module, leaving no listener behind.
+
+Treat the AI client separately. A new machine may still need a compatible
+client, sign-in, permission to connect and endpoint configuration. Keep
+credentials off the demonstration drive. Test what setup is needed on
+first use and what survives relocation, module reload and client restart.
+The [local MCP investigation](ai_mcp_investigation.md) records initial
+findings and the proposed checks for this deployment.
+
 ## First milestone
 
 The AI module is the AI's point of interaction inside the engine. The first
@@ -170,7 +195,7 @@ sequence using the [module lifecycle](asynchronous_module_lifecycle.md).
    tool and verify that the AI module returns it through the server.
 4. Have the Executive request unload. Verify that the Host unloads the
    module, the engine continues running and Codex can detect that the
-   module is unavailable even if its endpoint has closed.
+   tool is unavailable. A connection failure alone cannot confirm unload.
 
 This round trip can be demonstrated before in-editor conversation, general
 data queries, editing, event monitoring, plug-in exchange or human delegation
