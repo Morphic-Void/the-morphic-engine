@@ -136,6 +136,8 @@ ordering are unchanged by this source-layout reconfiguration.
 
 ## Direction and future design
 
+- [AI module design](modules/ai_module_design.md) covers shared engine operations,
+  autonomous action, plug-ins and delegation to a particular AI as a human proxy.
 - [Common endpoints and module lifecycle](modules/common_endpoint_lifecycle_design.md):
   broader design with implemented common/direct endpoints distinguished from
   deferred contracts. The [Host and endpoint backlog](backlog/host_endpoint_follow_on.md)

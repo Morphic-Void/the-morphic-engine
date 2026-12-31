@@ -1,0 +1,253 @@
+Copyright (c) 2026 Ritchie Brannan / Morphic Void Limited
+License: MIT (see LICENSE file in repository root)
+
+File:    ai_module_design.md
+Authors: Ritchie Brannan / OpenAI Codex
+Date:    30 Dec 26
+
+# AI module design
+
+**Agreed direction.** This document records the intended capabilities and
+authority of an optional AI module. It does not define a current interface
+or authorise implementation.
+
+## AI access and cost
+
+**Users and players supply their own AI access and pay any associated
+costs.** AI assistance should be optional during development and in the
+released game. Players should be able to build by hand without an AI
+account.
+
+The number of players and the amount of AI work each might request make
+the cost of developer-funded access open-ended. The current plan excludes
+both subsidising usage and running a subscription or billing service for
+players. Keep the engine operations independent of the provider. Support
+for particular external services, local models and offline assistance
+remains open.
+
+## Uses in development and play
+
+These are potential uses of the same engine facilities. The operations
+and information available to each participant depend on their role.
+
+### Development collaborator
+
+While a designer reproduces a slowdown in the editor, Codex could monitor
+frame times. The designer could then ask what changed during that interval.
+With access to the running engine and the development
+workspace, Codex could relate profiling results to the selected content
+and the code that processes it. Other uses include checking references,
+validating design constraints and creating or revising content. Experience
+with these workflows can inform which facilities to offer players.
+
+### Player assistance
+
+Players should be able to choose how much help they want at each step.
+One player might ask how to build an arch and do all the work by hand.
+Another might build the first arch, ask the AI to repeat it along a curved
+wall and then adjust individual arches. Assistance could range from advice
+and diagnosis through proposing alternatives to carrying out a delegated
+design.
+
+The ordinary editing tools should let players inspect, change or dismantle
+AI-created work. Equally, the AI should be able to continue work the player
+started by hand. The player can move between the two approaches throughout
+a project.
+
+### In-game participant
+
+An AI might also participate as a contractor taking commissions or pursue
+its own objectives under the rules of the game. An independent participant
+would act under its own authority. Paying for its AI access would not by
+itself make it the player's proxy.
+
+## Communication with Codex
+
+The initial aim is to extend what Codex can do in an existing conversation.
+Use the Model Context Protocol (MCP) to make engine operations available as
+tools. The user and Codex retain the initiative. There is no current need
+for engine events to wake an idle conversation.
+
+The intended request path is
+
+```text
+Codex (MCP client)  <-->  Local Morphic MCP server  <-->  AI module
+                             outside the engine          inside the engine
+```
+
+Codex calls a tool. The local server translates the call into an engine
+request and returns the module's reply to the same conversation. Keep MCP
+details in the server so that the engine can define its own operations
+independently of the external AI client. The first integration needs neither
+direct calls to the OpenAI API nor a Codex App Server integration.
+
+Codex handles the user's OpenAI sign-in. Keep account details and credentials
+out of engine configuration, messages, logs and diagnostics. Distinguish the
+user's account, the AI to which the user may delegate authority and the
+current connection to an engine instance. Establishing an MCP connection
+neither identifies the delegated AI by itself nor grants proxy authority.
+
+## First milestone
+
+The AI module is the AI's point of interaction inside the engine. The first
+version should establish that connection while the wider data access
+infrastructure develops. It should be possible to demonstrate the following
+sequence using the [module lifecycle](asynchronous_module_lifecycle.md).
+
+1. Start the engine with the AI module absent from the running configuration.
+2. Have the Executive request that the Host load the module on demand.
+3. From an existing Codex conversation, send a test value through an MCP
+   tool and verify that the AI module returns it through the server.
+4. Have the Executive request unload. Verify that the Host unloads the
+   module, the engine continues running and a further tool call reports
+   that the module is unavailable.
+
+This round trip can be demonstrated before in-editor conversation, general
+data queries, editing, event monitoring, plug-in exchange or human delegation
+are available.
+
+## Conversation inside the editor
+
+A future editor could let the user start a conversation with Codex or
+resume an existing one, read replies and ask follow-up questions without
+leaving full-screen editing. The anticipated command-line processor is one
+possible interface. For example, the user could start a profiling discussion
+in the desktop app, continue it in the editor while exercising the scene
+and review the findings there.
+
+MCP gives Codex a way to call engine tools. Starting or resuming a chat
+at the user's request requires a way to pass messages in the other
+direction and display the replies. The [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+is a candidate to investigate. We still need to establish how the editor
+and desktop app could share a conversation, coordinate simultaneous use
+and handle approvals while keeping account credentials outside the engine.
+
+For a conversation already under way, Codex could also wait for editor
+messages through an MCP tool and send replies back through another tool.
+This would only cover the period during which Codex is actively listening.
+
+## Longer operations and events
+
+For longer work, the module could return an operation identifier so Codex
+can do other work before checking progress or retrieving the result.
+
+During an active task, the user might ask Codex to watch for errors while
+they exercise Rendering. Codex could issue a bounded wait for a matching
+event. The engine determines when an error occurs and the server returns
+the event through the outstanding call. If the wait expires, Codex can
+renew it while monitoring continues. This lets the engine report an event
+without needing to initiate a new conversation turn.
+
+If the engine retains events, Codex could also retrieve missed events on
+reconnection. Subscriptions, retention and acknowledgement remain open
+design choices. See the [MCP message patterns](https://modelcontextprotocol.io/specification/2026-07-28/basic)
+and [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp)
+for protocol and client context.
+
+## Participation and shared operations
+
+The engine should remain usable without the AI module. When present, the
+module lets an AI participate alongside the Executive and human users.
+Each can initiate work. What the AI may do depends on whose authority it
+is exercising and the scope of that authority.
+
+Human users and AI should share the underlying operations for inspecting
+engine state, querying data, creating content and applying changes. Much of
+the human interaction is expected to go through a future command-line
+processor. The AI should be able to use those operations without having to
+conduct a command-line session or parse a human-readable display.
+
+For example, a person investigating references to an asset might want a
+short list grouped by document, then ask for detail on one document. An AI
+preparing an edit might request batches of typed references with stable
+identifiers. Either participant may benefit from either representation.
+The choice of interaction pattern or result format grants no extra access.
+
+## Autonomy and plug-ins
+
+The AI should be able to initiate a query, decide what to do with the
+result and carry out a sequence of permitted changes without waiting for a
+human instruction at each step. Authority to inspect may be sufficient to
+prepare a proposed change even when applying it requires a further grant.
+
+The AI module should both receive and supply plug-ins. It may request a
+plug-in from another module or ask another module to install one it supplies.
+The intended relationship follows the proposed use of Executive-supplied
+plug-ins in Rendering and Audio. See the [Rendering design](rendering_design.md)
+for an example of how a receiving module controls invocation.
+
+Permission to request installation, permission to install and authority to
+act through an installed plug-in are separate decisions. Moving execution
+into another module must preserve the source and limits of the authority
+being exercised.
+
+## Who controls a delegation?
+
+The Executive can constrain ordinary AI activity and can modify or withdraw
+authority it delegates at any time as part of its lifecycle responsibilities.
+This applies equally to work performed by plug-ins the AI has had installed
+in other modules.
+
+For example, if the Executive narrows its grant from editing to inspection,
+an installed plug-in can no longer use that grant to apply edits. Its continued
+installation gives it no claim to the former permissions. How to handle an
+edit already in progress remains open.
+
+A human user can explicitly authorise a particular AI to act as their proxy.
+**Within the delegated scope, the proxy should be able to perform any
+supported task the user could perform directly.** That authority takes
+precedence over Executive restrictions. The Executive cannot revoke the
+user's grant or narrow it by changing its own delegation.
+
+The engine's architectural limits and supported flows still apply. Practical
+and AI-specific constraints remain to be agreed. Outside the proxy grant,
+the AI needs independent authority for any further action.
+
+## Identity and continuity
+
+The user delegates to a particular AI operating through the module. Another
+AI using the same module does not inherit that delegation. The engine needs
+a way to recognise the authorised AI, possibly through a key it presents.
+Possession of a module connection alone is insufficient.
+
+The user's authorisation should persist until the user revokes it, including
+across reconnections, engine restarts and Executive changes. The AI may need
+to authenticate again without the user having to renew consent.
+
+The user should be able to revoke the grant through the running Framework
+or by interacting with the delegated AI through another channel. In either
+case the withdrawal must also reach work relying on that grant through
+installed plug-ins.
+
+## Executive replacement
+
+The AI may be asked to arrange a change of Executive. Under Executive
+authority, this would normally involve the incumbent's cooperation or
+explicit request. The Executive may also delegate the ability to initiate
+the change and may withdraw that delegation.
+
+If the user can replace the Executive directly and explicitly delegates
+that task, the proxy should have the same route available. Any cooperation
+required by the engine's replacement flow still applies. The incumbent
+should have no additional veto solely because the user acts through a proxy.
+The [current module lifecycle](asynchronous_module_lifecycle.md) describes
+existing replacement behaviour.
+
+## Open design questions
+
+- How should progression, multiplayer fairness and the value players place
+  on manual construction influence where AI participation is allowed?
+- How does the local server locate and connect to the intended engine
+  instance? Which transport should it use and how should outstanding
+  requests end when the module unloads or the connection closes?
+- What identifies a particular AI across model upgrades, replacement
+  instances or concurrent sessions? How does it establish that identity?
+- How does the user specify the grant and its scope? Does initial approval
+  require interaction with the running Framework?
+- Where does the engine recognise human delegation independently of the
+  incumbent Executive? How does it establish which grant covers an action
+  when several could apply?
+- How does external revocation reach a disconnected engine? When must
+  queued work, active operations and plug-in calls stop or recheck authority?
+- What happens to grants made by the outgoing Executive during handover?
+  Which practical or AI-specific limits, if any, should apply to proxy work?
