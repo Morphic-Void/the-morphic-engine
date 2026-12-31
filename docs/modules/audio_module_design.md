@@ -53,6 +53,33 @@ suspend treatment and matching Executive watchdog semantics below are agreed.
 File layout and adapter mechanics below describe the original implementation
 guidance; Audio implementation and the later execution-context migration are complete.
 
+## Future direction — resident PCM sample playback
+
+The harvesting programme closed at [Stage 5](audio_module_validation.md#stage-5-executive-generation).
+Sample playback is deferred until Locality has a concrete requirement.
+These preferences leave the interface and feature set open.
+
+For a few short, mostly mono sounds, prefer mono or stereo PCM WAV as the
+authoring input. Validate and prepare each sample before playback. Keep one
+immutable copy of its signed 16-bit PCM in memory with the source sample rate,
+channel count and frame count. Playback instances share that data. Each
+tracks its own position and playback rate, interpolating between source
+frames as needed. Looping, gain, panning and envelopes can vary independently
+so the same mono sound can play on the left and right at different levels.
+
+Executive would mix samples with synthesis. Audio's single serviced thread
+would continue to decide when to generate stereo float output and how many
+frames to request at the negotiated rate. Keep generation bounded and free
+of file I/O, waits, allocations and compressed decoding. Executive must keep
+the backing storage alive until it can confirm that every instance and
+in-flight call has finished using it, including after cancellation or
+replacement. Audio already owns any output frames it has committed.
+
+Start in Executive and move reusable operations into Morphic as actual use
+justifies them. If compression becomes useful, first decode during preparation.
+Consider streaming, a dedicated decoder thread or broader codec support only
+when a demonstrated need warrants the extra machinery.
+
 ## Historical pre-implementation inventory (30–31 October)
 
 | Area | Code at the original checkpoint | Planned use at that checkpoint |
