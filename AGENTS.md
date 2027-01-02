@@ -24,6 +24,14 @@ applies to the coordinator responsible for delivery and covers each push within
 the authorised scope without separate confirmation. Permission to commit alone
 does not authorise a push.
 
+For authorised main pushes from the shared checkout, push the same reviewed
+commit to both `origin/main` and `github/main` unless the user specifies otherwise.
+Check the outgoing commits for each remote before pushing. Preserve private
+work and report any divergence or partial delivery without force-pushing.
+Verify both remote tips and check GitHub Actions for push runs on that exact
+commit. The delivery coordinator tracks Windows and Linux CI to completion,
+coordinates fixes and reports failures or missing runs.
+
 ## Versioning and compatibility
 
 The engine is before product release version 1. Internal API, schema and file-format
