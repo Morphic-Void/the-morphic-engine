@@ -27,7 +27,7 @@ $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $runtime = New-HostTestEnvironment -Repository $repository -Name "lifecycle-runtime-$suffix"
 $externalRoutingCases = @('tests-routing', 'tests-self-stop', 'tests-client-unload')
 if (!$Cases.Count -or @($Cases | Where-Object {
-    !$_.StartsWith('host1a1-') -and !$_.StartsWith('render-workers-') -and ($_ -notin $externalRoutingCases)
+    ($_ -ne 'ai-lifecycle') -and !$_.StartsWith('host1a1-') -and !$_.StartsWith('render-workers-') -and ($_ -notin $externalRoutingCases)
 }).Count) {
     New-BundleTestSources -Repository $repository -Runtime $runtime
 }
@@ -60,7 +60,7 @@ if (!$SkipBuild) {
 }
 
 if ($Cases.Count -eq 0) {
-    $Cases = @('audio-lifecycle', 'bundle', 'bundle-inline', 'bundle-batch-stop', 'bundle-late-reference', 'bundle-replace', 'bundle-shutdown', 'bundle-failures', 'bundle-rendering', 'batch', 'batch-inline', 'batch-exit', 'ordinary', 'dependency', 'disposal', 'disposal-during-save', 'shutdown', 'shutdown-dependency', 'replace', 'replace-dependency', 'replace-missing', 'bootstrap-missing', 'startup-failure', 'replace-startup-failure', 'execution-required', 'render-shutdown', 'render-shutdown-dependency', 'render-replace-dependency', 'render-executive-replace', 'render-drain', 'render-exit-disposal', 'normal-startup', 'normal-unavailable', 'normal-bad-start', 'normal-missing-execution', 'normal-tests-malformed', 'acquire-render-release', 'acquire-render-abandon', 'acquire-render-replace', 'tests-routing', 'tests-self-stop', 'tests-client-unload', 'service-lifecycle', 'service-shutdown', 'service-start-failure',
+    $Cases = @('ai-lifecycle', 'audio-lifecycle', 'bundle', 'bundle-inline', 'bundle-batch-stop', 'bundle-late-reference', 'bundle-replace', 'bundle-shutdown', 'bundle-failures', 'bundle-rendering', 'batch', 'batch-inline', 'batch-exit', 'ordinary', 'dependency', 'disposal', 'disposal-during-save', 'shutdown', 'shutdown-dependency', 'replace', 'replace-dependency', 'replace-missing', 'bootstrap-missing', 'startup-failure', 'replace-startup-failure', 'execution-required', 'render-shutdown', 'render-shutdown-dependency', 'render-replace-dependency', 'render-executive-replace', 'render-drain', 'render-exit-disposal', 'normal-startup', 'normal-unavailable', 'normal-bad-start', 'normal-missing-execution', 'normal-tests-malformed', 'acquire-render-release', 'acquire-render-abandon', 'acquire-render-replace', 'tests-routing', 'tests-self-stop', 'tests-client-unload', 'service-lifecycle', 'service-shutdown', 'service-start-failure',
         'render-workers-startup', 'render-workers-drain', 'render-workers-pressure', 'render-workers-failure', 'render-workers-independent', 'render-workers-platform')
 }
 if ($Cases -contains 'render-workers-drain') { $Cases += @('render-workers-child-first', 'render-workers-late-create') }
@@ -70,6 +70,12 @@ if ($Cases -contains 'host1a1-acquisition') { $Cases += 'host1a1-pending-acquisi
 if ($Cases -contains 'host1a1-failure') { $Cases += @('replace-missing', 'replace-startup-failure') }
 . (Join-Path $PSScriptRoot 'inventory_cases.ps1')
 foreach ($case in $Cases) {
+    if ($case -eq 'ai-lifecycle') {
+        python -B (Join-Path $PSScriptRoot 'ai_lifecycle.py') --engine (Join-Path $binaryDirectory 'MorphicEngine.exe') `
+            --output-directory (Join-Path $runtime 'development/logical-roots/test-output/ai-lifecycle') --host-workers $WorkerCount
+        if ($LASTEXITCODE -ne 0) { throw "AI lifecycle failed ($LASTEXITCODE)." }
+        continue
+    }
     if ($case -eq 'host1a1-inventory') {
         Test-ModuleInventory -Engine (Join-Path $binaryDirectory 'MorphicEngine.exe') -Runtime $runtime -Workers $WorkerCount
         continue

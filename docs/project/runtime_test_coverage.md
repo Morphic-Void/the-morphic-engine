@@ -46,7 +46,7 @@ aggregate error. The wrappers control syscall boundaries outside the kernel.
 
 ## Package and subscription
 
-The seven [package cases](../../tests/test_suites/ThreadPackage_test_cases.cpp)
+The [package cases](../../tests/test_suites/ThreadPackage_test_cases.cpp)
 cover preparation rejection, terminal state versus actual return, native TLS-exit
 retention during join/retirement/shutdown, failed-preparation exit and component
 subscription initial/restricted/resumed notifications. They check buffered data,
@@ -58,6 +58,15 @@ variants fail without requiring a correct join to take a minimum time. Schedulin
 can still let the exit gate expire before join entry; this is not deterministic
 interception of that instruction. Subscription uses the existing installed-binding
 shim and explicit public client signaling, not a real DLL or CHost fan-out.
+
+The `ai-idle` case binds the real AI module, checks the standard coordinator's
+child descriptor and starts that child in a Host thread package. With readiness
+queued, it checks for `Waiting` and an unchanged heartbeat across 250 ms.
+Consuming readiness wakes the child, which must advance its heartbeat and park
+again before direct stop, join and unload. The separate [AI lifecycle fixture](../../tests/module_lifecycle/ai_lifecycle.py)
+runs the full Host and matches each endpoint's join and retirement to its
+activation and worker unload in incident order. The fixture Executive checks
+native residency at readiness and absence after both explicit unloads.
 
 ## Connection retention
 

@@ -30,9 +30,28 @@
 #include "debug/macros.hpp"
 #include <cstdlib>
 #include <cstring>
+#if MV_PLATFORM_WINDOWS
+#include "platform/windows_include.hpp"
+#elif MV_PLATFORM_LINUX
+#include <dlfcn.h>
+#endif
 
 namespace module_lifecycle_tests
 {
+
+//  Observe the loader independently of Host completion. Never retain a reference
+//  across a transition or load an absent implementation to inspect it.
+inline bool ai_resident() noexcept
+{
+#if MV_PLATFORM_WINDOWS
+    return GetModuleHandleW(L"MorphicAI.dll") != nullptr;
+#elif MV_PLATFORM_LINUX
+    void* const handle = dlopen("MorphicAI.so", (RTLD_NOW | RTLD_NOLOAD));
+    if (!handle) return false;
+    dlclose(handle);
+    return true;
+#endif
+}
 
 class CExecutiveExecution
 {
@@ -456,6 +475,10 @@ private:
         transition.module = target;
         transition.action = action;
         transition.expected = m_instances[module_ids::ops::decode_id(target).raw_value()];
+        if (!name && (action == modules::EModuleAction::ensure))
+        {
+            transition.selector = modules::SModuleSelector::by_role(module_ids::ops::get_mount_point_id(target));
+        }
         if (name && !transition.selector.select_name(name, std::strlen(name)))
         {
             m_failed = true;
@@ -614,6 +637,33 @@ private:
         }
         else if (result != modules::ESubmission::busy) m_failed = true;
     }
+    bool check_ai_result(const modules::ModuleResult& result) const noexcept
+    {
+        const modules::SModuleInstance prior = m_instances[module_ids::ai_index.raw_value()];
+        if (m_available)
+        {
+            const modules::SImplementationIdentity* const identity = result.identity;
+            if ((result.action != modules::EModuleAction::ensure) || !result.instance.value ||
+                (result.instance.value == prior.value) || !identity || (identity->size != sizeof(*identity)) ||
+                (identity->version != 1u) || (identity->role != mount_point_ids::ai) ||
+                !modules::valid_inline_name(identity->name, identity->name_length) ||
+                (std::strcmp(identity->name, "ai.main") != 0) || !ai_resident())
+            {
+                return false;
+            }
+            MV_LOG(info, "AI lifecycle: ready and resident instance {}", result.instance.value);
+        }
+        else
+        {
+            if ((result.action != modules::EModuleAction::unload) || !prior.value ||
+                (result.previous.value != prior.value) || result.instance.value || result.identity || ai_resident())
+            {
+                return false;
+            }
+            MV_LOG(info, "AI lifecycle: unloaded and absent instance {}", prior.value);
+        }
+        return true;
+    }
     bool receive(const threading::CErasedPodMsg& message) noexcept
     {
         if (m_operation == EOperation::self)
@@ -643,12 +693,12 @@ private:
                         (result.status == modules::EModuleStatus::success);
                     return m_acknowledged;
                 }
-                if (result.instance.value) m_instances[module_ids::ops::decode_id(result.module).raw_value()] = result.instance;
                 if ((result.notice != modules::EModuleNotice::completed) || (result.status != m_module_status) ||
-                    (result.available != m_available))
+                    (result.available != m_available) || ((m_module == module_ids::ai) && !check_ai_result(result)))
                 {
                     return false;
                 }
+                if (result.instance.value) m_instances[module_ids::ops::decode_id(result.module).raw_value()] = result.instance;
                 MV_LOG(info, "Lifecycle fixture: operation {} passed", m_correlation);
                 // A failed service startup initiates global shutdown. Its result
                 // may be cancelled by quiescence; if delivered, await stop.
@@ -897,6 +947,41 @@ private:
                 }
                 default:
                 {
+                    stop();
+                    break;
+                }
+            }
+            return;
+        }
+        if (scenario("ai-lifecycle"))
+        {
+            const std::int32_t correlation = static_cast<std::int32_t>(m_step + 1u);
+            switch (m_step)
+            {
+                case 0u:
+                case 2u:
+                case 4u:
+                {
+                    if (ai_resident())
+                    {
+                        m_failed = true;
+                        return;
+                    }
+                    //  Exercise both the inventory default and the exact implementation.
+                    module(EModuleAction::ensure, ((m_step == 2u) ? "ai.main" : nullptr),
+                        correlation, EModuleStatus::success, true, module_ids::ai);
+                    break;
+                }
+                case 1u:
+                case 3u:
+                {
+                    module(EModuleAction::unload, nullptr, correlation, EModuleStatus::success, false, module_ids::ai);
+                    break;
+                }
+                default:
+                {
+                    MV_LOG(info, "AI lifecycle: requesting shutdown with active instance {}",
+                        m_instances[module_ids::ai_index.raw_value()].value);
                     stop();
                     break;
                 }

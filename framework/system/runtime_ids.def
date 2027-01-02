@@ -22,3 +22,6 @@ MV_SYSTEM_MODULE(audio, audio)
 
 MV_SYSTEM_MOUNT_POINT(platform)
 MV_SYSTEM_MODULE(platform, platform)
+
+MV_SYSTEM_MOUNT_POINT(ai)
+MV_SYSTEM_MODULE(ai, ai)

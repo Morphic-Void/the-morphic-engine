@@ -60,15 +60,14 @@ def ordered_events(runtime, pid):
     return events
 
 
-def run_case(engine, output, case, workers):
-    selector = f"render-workers-{case}"
+def run_lifecycle(engine, output, case, workers, selector, expected_exit, check):
     runtime = Path(tempfile.mkdtemp(prefix=f"{case}-{workers}-", dir=output))
     command = [str(engine), str(configure(runtime, case, workers))]
     environment = dict(os.environ, MORPHIC_LIFECYCLE_CASE=selector)
     environment.pop("DISPLAY", None)
     environment.pop("MORPHIC_INVENTORY_FIXTURE", None)
     result = dict(case=selector, command=command, requested_workers=workers, effective_workers=None,
-                  expected_exit=CASES[case], watchdog_seconds=WATCHDOG, timed_out=False, passed=False)
+                  expected_exit=expected_exit, watchdog_seconds=WATCHDOG, timed_out=False, passed=False)
     started = time.monotonic()
     try:
         with (runtime / "console.log").open("w", encoding="utf-8") as console, subprocess.Popen(
@@ -84,9 +83,9 @@ def run_case(engine, output, case, workers):
             result.update(exit_code=child.returncode, elapsed_seconds=time.monotonic() - started)
         events = ordered_events(runtime, child.pid)
         result["effective_workers"] = verify_worker_count(selector, runtime, events, workers)
-        if result["timed_out"] or child.returncode != CASES[case]:
-            raise RuntimeError(f"timeout or wrong exit {child.returncode}, expected {CASES[case]}")
-        check_process(case, events)
+        if result["timed_out"] or child.returncode != expected_exit:
+            raise RuntimeError(f"timeout or wrong exit {child.returncode}, expected {expected_exit}")
+        check(case, events)
         result["passed"] = True
     except (RuntimeError, OSError, UnicodeError) as error:
         result["error"] = str(error)
@@ -106,7 +105,8 @@ def main():
     args = parser.parse_args()
     output = args.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    passed = [run_case(args.engine.resolve(), output, case, args.host_workers) for case in CASES]
+    passed = [run_lifecycle(args.engine.resolve(), output, case, args.host_workers,
+                            f"render-workers-{case}", expected, check_process) for case, expected in CASES.items()]
     return 0 if all(passed) else 1
 
 

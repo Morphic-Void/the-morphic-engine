@@ -19,7 +19,7 @@ def main():
     output = args.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=True)
     cases = ["preparation", "terminal", "join-exit", "retire-exit",
-             "shutdown-exit", "prepare-exit", "subscription"]
+             "shutdown-exit", "prepare-exit", "subscription", "ai-idle"]
     results = []
     for case in cases:
         started = time.monotonic()

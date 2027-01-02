@@ -33,8 +33,8 @@ Unsupported message selectors fail explicitly on other platforms. See the
 
 ## Package lifetime regression tests
 
-The package preparation, terminal/returned distinction, native exit and
-subscription cases run in the existing MorphicTests executable through:
+Run the package preparation, terminal/returned distinction, native exit,
+subscription and idle AI service cases with the existing MorphicTests executable.
 
 ```powershell
 python tests/thread_package/run_tests.py --binary build/bin/x64/Debug/MorphicTests.exe --output-directory build/thread-package
@@ -44,8 +44,8 @@ On Linux, use `ctest --test-dir <cmake-build-directory> -R '^MorphicThreadPackag
 Both CI matrices run this harness separately from the ordinary suite. Each case
 has its own 20-second process watchdog and saved log/JSON result. The diagnostic
 selector `--thread-package=<case>` accepts `preparation`, `terminal`, `join-exit`,
-`retire-exit`, `shutdown-exit`, `prepare-exit` and `subscription`; use the harness
-for bounded validation. See the [coverage reference](runtime_test_coverage.md#package-and-subscription)
+`retire-exit`, `shutdown-exit`, `prepare-exit`, `subscription` and `ai-idle`. Use the
+harness for bounded validation. See the [coverage reference](runtime_test_coverage.md#package-and-subscription)
 for the native TLS gate, scheduling limits and coverage still outstanding.
 
 ## Preamble lifecycle retention tests
@@ -254,7 +254,7 @@ with `python -B -m unittest discover -s tools/tests -p test_vs_filters.py`.
 ### Module source organisation
 
 Module binding and local catalogues remain under each module's `module/binding`
-and `module/types` directories. Audio, Rendering and Executive expose their
+and `module/types` directories. AI, Audio, Rendering and Executive expose their
 execution descriptors from `runtime/*_execution.cpp/.hpp`; these implement module
 execution contexts rather than native thread entry points. Platform retains its
 small execution adapter beside its binding export and its domain runtime in
@@ -703,6 +703,16 @@ fixtures and checks bootstrap, replacement, shutdown, asset disposal and bundle
 lifetimes, including queued and inline batch borrowers. See
 the [asset](../assets/asynchronous_asset_services.md) and
 [module](../modules/asynchronous_module_lifecycle.md) references for details.
+
+The [private lifecycle inventory](../../tests/module_lifecycle/modules.json)
+selects `MorphicAI` for the `ai` role. The development inventory and production
+Executive leave AI unloaded. Run the [Stage 1 fixture](../../tests/module_lifecycle/ai_lifecycle.py)
+on Windows with `./tests/module_lifecycle/run_tests.ps1 -Cases ai-lifecycle`.
+On Linux run `ctest --test-dir <build> -R '^MorphicAILifecycle' --output-on-failure`.
+The fixture verifies three activations, two explicit unloads and normal shutdown
+with the last instance active. With readable Host logs, the harness retains
+`ordered.log` and `process-result.json` in the directory it prints. The
+separate `ai-idle` package case checks the service wait and wake.
 
 Requested batch-runner counts remain subject to Host's hardware budget.
 `bundle-batch-stop` explicitly skips its queued-cancellation workload when the

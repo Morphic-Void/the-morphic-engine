@@ -10,6 +10,8 @@
 //  Native package preparation, join, retention and subscription contracts.
 
 #include "tests/test_suites/ThreadPackage_test_cases.hpp"
+#include "tests/environment/test_environment.hpp"
+#include "tests/environment/test_paths.hpp"
 #include "tests/support/thread_helpers.hpp"
 #include "tests/support/module_preamble_fixture.hpp"
 #include "tests/support/test_scopes.hpp"
@@ -18,6 +20,8 @@
 #include "host/runtime/execution/client_record.hpp"
 #include "framework/threading/CThreadContext.hpp"
 #include "framework/threading/messages/message_errors.hpp"
+#include "debug/service.hpp"
+#include "system/system_context.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -496,6 +500,75 @@ void subscription(TTestContext& ctx)
     TEST_EXPECT(ctx, (package.resources().host_execution == nullptr));
     require(ctx, package.shutdown(), "release subscriber package");
 }
+
+//  Observe the real service without adding any instrumentation to Host or AI.
+void ai_idle(TTestContext& ctx, SAllocationLedger& ledger)
+{
+    TInstance<debug_system::CDebugServiceState> debug = TInstance<debug_system::CDebugServiceState>::create();
+    const std::string log = test_environment::test_log_path("AIIdle");
+    const std::string direct = test_environment::test_log_path("AIIdle_direct");
+    require(ctx, (debug && debug->configure_log_paths(log.c_str(), direct.c_str()) && debug->open_logs() &&
+        debug->start({ thread_ids::debug_service, "ai_idle" })), "start AI debug service");
+    constexpr system_ids::id_type address = system_ids::ops::make_system_id(module_ids::ai, thread_ids::ai);
+    memory::CMemoryAllocator allocator{ &ledger, &SAllocationLedger::allocate, &SAllocationLedger::free, address };
+    memory::CMemoryContext memory{ allocator, address };
+    modules::CBoundModule binding;
+    const modules::SAdvertisedIdentity host_identity{ module_ids::executable,
+        { modules::k_binding_abi_major, 0u }, modules::k_binding_abi_major, modules::k_binding_abi_major };
+    const std::string filename = test_environment::binary_path(test_environment::module_filename("MorphicAI").c_str());
+    const platform::path::NativePath path = platform::path::makeNativePath(filename.c_str());
+    require(ctx, (path.is_ready() && binding.bind(path, module_ids::ai,
+        modules::implementation_identity(module_ids::ai, "ai.main"), host_identity) &&
+        binding.install(test_environment::system_registry_view(), module_ids::ai, &memory,
+            system_context::sequence_counter, debug.operator->())), "install AI module");
+    modules::SExecutionV1 coordinator;
+    require(ctx, ((binding.query_execution(coordinator) == modules::EBindingResult::success) &&
+        !coordinator.create && coordinator.initial_child), "AI uses the standard coordinator");
+    const modules::SChildExecution& child = *coordinator.initial_child;
+    require(ctx, ((child.thread == thread_ids::ai) && child.descriptor && child.descriptor->is_valid() &&
+        child.descriptor->create && !child.descriptor->wait), "AI selects a dedicated engine-wait child");
+
+    platform::threading::COwnerWait owner;
+    require(ctx, (owner.initialise().code == platform::threading::EWaitError::none), "initialise AI owner wake");
+    const threading::ThreadConfig config{ child.thread, module_ids::ai, child.priority };
+    threading::CThreadPackage package{ config, {} };
+    host::SClientRecord client{ module_ids::ai, 71u, &package, { 72u } };
+    client.owner_wake = owner.endpoint();
+    require(ctx, client.initialise_execution(binding, *child.descriptor, child.context), "install AI preamble");
+    require(ctx, package.startup(), "start AI child");
+    //  Reading readiness signals returned capacity. Leave it queued until the
+    //  idle sample ends, then confirm that the engine wake resumes the child.
+    require(ctx, await([&] {
+        return (client.channel->lifecycle.to_host.readable_count() == 1u) &&
+            (package.query_state() == threading::EThreadRunState::Waiting);
+    }), "AI parks after reporting readiness");
+    const std::uint32_t heartbeat = package.resources().control_state.query_heartbeat_epoch();
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    const std::uint32_t after = package.resources().control_state.query_heartbeat_epoch();
+    TEST_EXPECT(ctx, ((package.query_state() == threading::EThreadRunState::Waiting) && (after == heartbeat)));
+    std::cout << "AI idle 250 ms, heartbeat " << heartbeat << " -> " << after << '\n';
+    const auto receive = [&](const host::ELifecycle expected)
+    {
+        host::SLifecycleMessage message;
+        require(ctx, (await([&] { return client.channel->read_host_control(message); }) &&
+            (message.operation == expected)), "expected AI lifecycle control");
+    };
+    receive(host::ELifecycle::ready);
+    require(ctx, await([&] {
+        return (package.resources().control_state.query_heartbeat_epoch() != after) &&
+            (package.query_state() == threading::EThreadRunState::Waiting);
+    }), "AI wakes and parks again");
+    client.request_exit();
+    receive(host::ELifecycle::close_provider_admission);
+    require(ctx, client.channel->host_control({ host::ELifecycle::provider_admission_closed }), "close AI admission");
+    receive(host::ELifecycle::seal);
+    require(ctx, client.channel->host_control({ host::ELifecycle::sealed }), "grant AI seal");
+    require(ctx, (await([&] { return package.execution_ended(); }) && package.join_terminated_execution()), "join AI");
+    TEST_EXPECT(ctx, (client.preamble->destroyed() && !client.preamble->failed() && memory.is_attribution_empty()));
+    require(ctx, package.shutdown(), "release AI package");
+    require(ctx, binding.unbind(), "unbind AI module");
+    TEST_EXPECT(ctx, debug->stop());
+}
 }
 
 int run_thread_package_tests(const char* const case_name)
@@ -513,6 +586,7 @@ int run_thread_package_tests(const char* const case_name)
         else if (std::strcmp(case_name, "shutdown-exit") == 0) native_exit(ctx, ledger, EJoinPath::shutdown);
         else if (std::strcmp(case_name, "prepare-exit") == 0) native_exit(ctx, ledger, EJoinPath::failed_preparation);
         else if (std::strcmp(case_name, "subscription") == 0) subscription(ctx);
+        else if (std::strcmp(case_name, "ai-idle") == 0) ai_idle(ctx, ledger);
         else
         {
             std::cerr << "Unknown thread-package case: " << case_name << '\n';

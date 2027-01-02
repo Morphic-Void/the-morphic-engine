@@ -106,7 +106,7 @@ add_dependencies(BasisUniversal MorphicPolicyCheck)
 
 morphic_sources(pump_fixture_sources visual_studio/MorphicPumpFixture.vcxproj)
 morphic_sources(lifecycle_fixture_sources visual_studio/MorphicLifecycleFixture.vcxproj)
-foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform MorphicTests MorphicSchemaFixture
+foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicAI MorphicPlatform MorphicTests MorphicSchemaFixture
         MorphicLifecycleExecutive MorphicLifecycleWorkerPlatform MorphicRenderingWorkersFixture
         MorphicPumpProvider MorphicPumpExecutive MorphicPumpReplacement MorphicInputPlatform MorphicInputExecutive MorphicInputSecondary)
     if(target MATCHES "^MorphicPump")
@@ -117,7 +117,7 @@ foreach(target IN ITEMS MorphicHost MorphicExecutive MorphicRendering MorphicAud
         morphic_sources(target_sources "visual_studio/${target}.vcxproj")
     endif()
     if(target STREQUAL "MorphicExecutive" OR target STREQUAL "MorphicRendering" OR target STREQUAL "MorphicAudio"
-            OR target STREQUAL "MorphicPlatform" OR target STREQUAL "MorphicRenderingWorkersFixture"
+            OR target STREQUAL "MorphicAI" OR target STREQUAL "MorphicPlatform" OR target STREQUAL "MorphicRenderingWorkersFixture"
             OR target MATCHES "^Morphic(Pump|Input|Lifecycle)")
         add_library(${target} SHARED ${target_sources})
         # Engine modules retain their basename and use the native library suffix.
@@ -164,6 +164,7 @@ target_include_directories(MorphicInputPlatform PRIVATE "${CMAKE_SOURCE_DIR}/pla
 target_compile_definitions(MorphicInputPlatform PRIVATE MV_INPUT_ACCEPTANCE=1)
 target_compile_definitions(MorphicInputSecondary PRIVATE MV_INPUT_SECONDARY=1)
 target_include_directories(MorphicAudio PRIVATE "${CMAKE_SOURCE_DIR}/audio")
+target_include_directories(MorphicAI PRIVATE "${CMAKE_SOURCE_DIR}/ai")
 add_custom_command(TARGET MorphicAudio POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/external/miniaudio-LICENSE.txt"
         "$<TARGET_FILE_DIR:MorphicAudio>/miniaudio-LICENSE.txt"
@@ -209,8 +210,8 @@ foreach(licence IN LISTS dxc_licences)
         VERBATIM)
 endforeach()
 set_target_properties(MorphicHost PROPERTIES OUTPUT_NAME MorphicEngine)
-add_dependencies(MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform)
-add_dependencies(MorphicTests MorphicExecutive MorphicRendering MorphicAudio MorphicPlatform
+add_dependencies(MorphicHost MorphicExecutive MorphicRendering MorphicAudio MorphicAI MorphicPlatform)
+add_dependencies(MorphicTests MorphicExecutive MorphicRendering MorphicAudio MorphicAI MorphicPlatform
     MorphicInputPlatform MorphicPumpProvider)
 
 enable_testing()
@@ -299,6 +300,10 @@ add_test(NAME MorphicEndpointFixtureFatal COMMAND "${Python3_EXECUTABLE}"
     "--output-directory=${CMAKE_BINARY_DIR}/endpoint-fixture-fatal")
 set_tests_properties(MorphicEndpointFixtureFatal PROPERTIES TIMEOUT 30)
 foreach(workers IN ITEMS 1 2)
+    add_test(NAME MorphicAILifecycle${workers}Worker COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_SOURCE_DIR}/tests/module_lifecycle/ai_lifecycle.py" --engine "$<TARGET_FILE:MorphicHost>"
+        --output-directory "${CMAKE_BINARY_DIR}/logs/ai-lifecycle" --host-workers ${workers})
+    set_tests_properties(MorphicAILifecycle${workers}Worker PROPERTIES TIMEOUT 45)
     add_test(NAME MorphicRenderingWorkersHost${workers}Worker COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_SOURCE_DIR}/tests/rendering_workers/run_process.py" --engine "$<TARGET_FILE:MorphicHost>"
         --output-directory "${CMAKE_BINARY_DIR}/rendering-workers" --host-workers ${workers})

@@ -1244,7 +1244,7 @@ static void check_include(
     // when that source is compiled into the test executable.
     const fs::path component = *relative_path.begin();
     if ((component == "host") || (component == "executive") || (component == "rendering") ||
-        (component == "audio") || (component == "platform"))
+        (component == "audio") || (component == "ai") || (component == "platform"))
     {
         candidates.push_back(root / component / fs::path(project_operand));
     }

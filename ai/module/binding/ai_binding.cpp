@@ -1,0 +1,62 @@
+
+//  Copyright (c) 2027 Ritchie Brannan / Morphic Void Limited
+//  License: MIT (see LICENSE file in repository root)
+//
+//  File:    ai_binding.cpp
+//  Authors: Ritchie Brannan / OpenAI Codex
+//  Date:    02 Jan 27
+//
+//  AI module identity, exported functions, and bootstrap entry point.
+
+#include "framework/system/system_ids.hpp"
+#include <cstdint>      //  std::uint32_t
+
+#include "framework/module/module_binding.hpp"
+
+#include "module/types/local_type_ids.hpp"
+#include "runtime/ai_execution.hpp"
+#include "framework/module/module_binding_context.hpp"
+
+namespace ai::module_binding
+{
+
+//  Module-local configuration.
+static constexpr module_ids::id_type k_advertised_module_id{ module_ids::ai };
+static constexpr char k_implementation_name[]{ "ai.main" };
+static_assert(modules::valid_implementation_name(k_implementation_name, (sizeof(k_implementation_name) - 1u)));
+static constexpr std::uint32_t k_advertised_version_minor{ 0u };
+
+static constexpr modules::SModuleBindingConfig k_binding_config = MV_MODULE_BINDING_CONFIG();
+
+static modules::CModuleBindingContext s_binding{ k_binding_config };
+
+}   //  namespace ai::module_binding
+
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_identity_v1(
+    const std::uint32_t version, const std::uint32_t capacity, modules::SImplementationIdentity* const output) noexcept
+{
+    using namespace ai::module_binding;
+    static constexpr modules::SImplementationIdentity identity =
+        modules::implementation_identity(k_advertised_module_id, k_implementation_name);
+    return modules::advertise_implementation(identity, version, capacity, output);
+}
+
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_bootstrap_checked_v1(
+    modules::SBootstrapFunctions* const functions) noexcept
+{
+    return ai::module_binding::s_binding.bootstrap(functions);
+}
+
+MV_MODULE_EXPORT modules::EBindingResult MV_STD_ABI_CALL morphic_module_execution_v1(
+    const std::uint32_t capacity, modules::SExecutionV1* const execution) noexcept
+{
+    if (!execution || (capacity != sizeof(*execution)))
+    {
+        return modules::EBindingResult::invalid_argument;
+    }
+    static const modules::SExecutionV1 service = ai::ai_execution();
+    static const modules::SChildExecution child{ &service, nullptr, thread_ids::ai };
+    *execution = {};
+    execution->initial_child = &child;
+    return modules::EBindingResult::success;
+}

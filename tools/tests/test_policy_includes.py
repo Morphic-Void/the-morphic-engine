@@ -38,7 +38,7 @@ def main():
         root = Path(directory)
         (root / "MorphicEngine.sln").touch()
         (root / "policy").mkdir()
-        roots = ("foundation", "framework", "host", "executive", "rendering", "audio", "platform", "tests")
+        roots = ("foundation", "framework", "host", "executive", "rendering", "audio", "ai", "platform", "tests")
         policy = "version|1\n"
         for component in roots:
             (root / component).mkdir()
@@ -62,6 +62,7 @@ def main():
             "executive/module/types/local_type_ids.hpp",
             "rendering/module/types/local_type_ids.hpp",
             "audio/module/types/local_type_ids.hpp",
+            "ai/module/types/local_type_ids.hpp",
             "platform/module/types/local_type_ids.hpp",
             "rendering/runtime/only_rendering.hpp",
             "host/runtime/local.hpp", "host/debug/macros.hpp",
@@ -76,7 +77,7 @@ def main():
             path.touch()
 
         # Identically named catalogues in other modules must not be candidates.
-        for component in ("host", "executive", "rendering", "audio", "platform"):
+        for component in ("host", "executive", "rendering", "audio", "ai", "platform"):
             check(binary, root, f"{component}/module/binding/probe.cpp",
                   "module/types/local_type_ids.hpp")
         check(binary, root, "rendering/runtime/probe.cpp", "runtime/only_rendering.hpp")
@@ -89,7 +90,7 @@ def main():
         check(binary, root, "host/runtime/probe.cpp", "runtime/only_rendering.hpp",
               errors=1, rule="INC004")
         check(binary, root, "host/runtime/probe.cpp", "rendering/runtime/only_rendering.hpp")
-        for component in ("host", "executive", "rendering", "audio", "platform", "tests"):
+        for component in ("host", "executive", "rendering", "audio", "ai", "platform", "tests"):
             check(binary, root, f"{component}/probe.cpp", "framework/platform/window.hpp")
         check(binary, root, "framework/platform/probe.hpp", "window_state.hpp")
         check(binary, root, "framework/platform/probe.hpp", "debug/macros.hpp")

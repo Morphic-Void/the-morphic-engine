@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="AI"><UniqueIdentifier>{f7cfc4ad-b64a-44bb-b1cb-a2013eacf692}</UniqueIdentifier></Filter>
+    <Filter Include="AI\include"><UniqueIdentifier>{1b2fa995-c793-437e-928a-565d0880cba9}</UniqueIdentifier></Filter>
+    <Filter Include="AI\include\module"><UniqueIdentifier>{3a53734c-e9da-4ee7-afdc-ed2789a836c3}</UniqueIdentifier></Filter>
+    <Filter Include="AI\include\module\types"><UniqueIdentifier>{1bba176b-2d18-49a2-a477-96bc79ceb82e}</UniqueIdentifier></Filter>
+    <Filter Include="AI\include\runtime"><UniqueIdentifier>{dee93c99-cdc0-4d96-9ded-83893a0c47b5}</UniqueIdentifier></Filter>
+    <Filter Include="AI\src"><UniqueIdentifier>{0edbc907-ac00-4daf-a89e-9f3f819906b2}</UniqueIdentifier></Filter>
+    <Filter Include="AI\src\module"><UniqueIdentifier>{a533d176-25ac-4611-b047-3824a9ec74c1}</UniqueIdentifier></Filter>
+    <Filter Include="AI\src\module\binding"><UniqueIdentifier>{2dc14ebd-a7ab-4a3f-bc5b-3dd5c1b774f3}</UniqueIdentifier></Filter>
+    <Filter Include="AI\src\module\types"><UniqueIdentifier>{7807f663-debe-4b84-a2d2-e9ef1bc1c2f1}</UniqueIdentifier></Filter>
+    <Filter Include="AI\src\runtime"><UniqueIdentifier>{e562f4de-2654-40b3-81d2-7493314c966a}</UniqueIdentifier></Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\ai\module\types\erased_owner_payloads.def"><Filter>AI\include\module\types</Filter></ClInclude>
+    <ClInclude Include="..\ai\module\types\local_type_ids.def"><Filter>AI\include\module\types</Filter></ClInclude>
+    <ClInclude Include="..\ai\module\types\local_type_ids.hpp"><Filter>AI\include\module\types</Filter></ClInclude>
+    <ClInclude Include="..\ai\module\types\local_types.hpp"><Filter>AI\include\module\types</Filter></ClInclude>
+    <ClInclude Include="..\ai\runtime\ai_execution.hpp"><Filter>AI\include\runtime</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\ai\module\binding\ai_binding.cpp"><Filter>AI\src\module\binding</Filter></ClCompile>
+    <ClCompile Include="..\ai\module\types\local_type_ids.cpp"><Filter>AI\src\module\types</Filter></ClCompile>
+    <ClCompile Include="..\ai\runtime\ai_execution.cpp"><Filter>AI\src\runtime</Filter></ClCompile>
+  </ItemGroup>
+</Project>

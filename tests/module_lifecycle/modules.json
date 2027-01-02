@@ -4,6 +4,7 @@
     {"id": "executive.main", "role": "executive", "file": "package:/bin/MorphicExecutive.${module_extension}"},
     {"id": "rendering.main", "role": "rendering", "file": "package:/bin/MorphicRendering.${module_extension}"},
     {"id": "audio.main", "role": "audio", "file": "package:/bin/MorphicAudio.${module_extension}"},
+    {"id": "ai.main", "role": "ai", "file": "package:/bin/MorphicAI.${module_extension}"},
     {"id": "platform.workers-fixture", "role": "platform", "file": "package:/bin/MorphicLifecycleWorkerPlatform.${module_extension}"},
     {"id": "platform.native", "role": "platform", "file": "package:/bin/MorphicPlatform.${module_extension}"},
     {"id": "executive.lifecycle", "role": "executive", "file": "package:/bin/MorphicLifecycleExecutive.${module_extension}"},
@@ -20,6 +21,7 @@
     "executive": "executive.lifecycle",
     "rendering": "rendering.main",
     "audio": "audio.main",
+    "ai": "ai.main",
     "conditioning": "conditioning.service"
   }
 }

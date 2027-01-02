@@ -45,3 +45,5 @@ MV_SYSTEM_THREAD(batch_runner_30)
 MV_SYSTEM_THREAD(batch_runner_31)
 //  Independent service thread used by module lifecycle fixtures.
 MV_SYSTEM_THREAD(simulation)
+
+MV_SYSTEM_THREAD(ai)
